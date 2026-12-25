@@ -1,8 +1,16 @@
 # EvaScript
 
+**AI writes. EvaScript verifies. Humans decide.**
+
 [简体中文](README.zh-CN.md) · [Getting started](#build-on-windows-x64) · [Language tour](docs/tour.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
 
 EvaScript is a self-hosted, Lisp-style language for writing small native programs and checking business rules against examples. It compiles to Windows x64 and WebAssembly, with an experimental Linux x86-64 target.
+
+## Our vision
+
+When an AI agent misunderstands a requirement, it can carry the same mistake into both the code and the tests. Our goal is for agents to verify their own work against rules people set. Given what should change and what must stay the same, an agent could write code, fix failures using EvaScript’s counterexamples, and rerun the checks on its own. People resolve ambiguity and decide what may ship.
+
+**Today, EvaScript can verify candidate rules** over a declared set of inputs, show where a rule fails, and [pick a question that distinguishes the remaining choices](examples/intent.eva). If a member pays for shipping at 39 CNY and gets it free at 42 CNY, *should shipping be free at exactly 40 CNY?*
 
 ## A rule that looks right until you test it
 
