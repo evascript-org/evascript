@@ -10,7 +10,7 @@ const packaged = path.resolve(process.argv[3] || "EvaView.exe");
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
   !["PATH","EVASCRIPT_COMPILER"].includes(name.toUpperCase())));
 env.Path = "";
-const parent = fs.realpathSync(os.tmpdir());
+const parent = fs.realpathSync.native(os.tmpdir());
 const dir = fs.mkdtempSync(path.join(parent, "EvaView Ω "));
 const local = name => path.join(dir, name);
 const view = local("EvaView.exe");
@@ -106,6 +106,10 @@ try {
   verifyAppIcon(pe,header,ico);
   assert.match(invoke(["--help"]),/EvaView 1\.9/);
   assert.match(invoke(["--window-test"]),/native window passed/);
+  const otherDriveCase = dir.replace(/^[a-z]:/i, drive =>
+    drive === drive.toUpperCase() ? drive.toLowerCase() : drive.toUpperCase());
+  if (dir !== otherDriveCase)
+    assert.match(run(view, ["--window-test"], 0, otherDriveCase), /native window passed/);
   const project = local("项目 Ω"), branch=path.join(project,"01 source","utils");
   const nested=path.join(branch,"shared.EVA"), direct=path.join(project,"shared.EVA");
   fs.mkdirSync(branch,{recursive:true});
@@ -269,7 +273,7 @@ const hostCode='(embed TEXT "./note.eva")\n(fn host-read [args] (rt-str TEXT))\n
   }
   console.log(all.length+" project sources opened, "+checks+" viewer and compiler invocations passed");
 } finally {
-  const resolved = fs.realpathSync(dir);
+  const resolved = fs.realpathSync.native(dir);
   if(resolved===dir && path.dirname(resolved)===parent && path.basename(resolved).startsWith("EvaView Ω ")) {
     fs.rmSync(resolved,{recursive:true});
   }

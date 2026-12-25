@@ -2,6 +2,20 @@
 ; used in the desktop app. No global keyboard or clipboard state is changed.
 (fn check-view [condition where]
   (if condition 0 (do (write-z (z "FAILED ")) (write-z where) (write-z (z "\n")) (stop 1))))
+; The shell can return a different case or the long form of a short path.
+; Compare volume serial and 64-bit file index from BY_HANDLE_FILE_INFORMATION.
+(extern ViewFolderInfo "kernel32.dll" "GetFileInformationByHandle" 2)
+(fn test-directory-info [path]
+  (let [handle (WCreate (to-wide path) 0 7 0 3 33554432 0)]
+    (if (= handle -1) 0
+      (let [info (rt-alloc 52) ok (ViewFolderInfo handle (ptr info))]
+        (WClose handle)
+        (if (and ok (band (m32 info) 16)) info 0)))))
+(fn same-test-directory [first second]
+  (let [a (test-directory-info first) b (test-directory-info second)]
+    (and a b (= (m32 (+ a 28)) (m32 (+ b 28)))
+         (= (m32 (+ a 44)) (m32 (+ b 44)))
+         (= (m32 (+ a 48)) (m32 (+ b 48))))))
 (fn test-point [msg x y]
   (let [xy (bor (pixel-x x) (shl (pixel-y y) 16))]
     (SendMessage (hwnd) msg 0 xy)))
@@ -51,7 +65,11 @@
   (if (tree-active) (test-tree) 0)
   (check-view (com-ok (ComInit 0 6)) (z "folder dialog COM apartment"))
   (let [dir (absolute-path (z ".")) item (shell-item dir) pane (new-folder-pane)]
-    (check-view (and pane item (equal-z (shell-name item) dir)) (z "shell folder path"))
+    (check-view pane (z "create folder dialog"))
+    (check-view item (z "create shell folder item"))
+    (let [name (shell-name item)]
+      (check-view (> name 0) (z "get shell folder name"))
+      (check-view (same-test-directory name dir) (z "shell folder identity")))
     (check-view (folder-options pane (label (z ":pick-folder")) dir) (z "folder dialog options"))
     (com-release pane) (com-release item))
   (ComEnd)
