@@ -7,6 +7,8 @@
 (import "./review/session.eva" :as review)
 (import "./review/history.eva" :as history)
 (import "./review/view.eva" :as desk)
+(import "./release/session.eva" :as release)
+(import "./release/view.eva" :as rollout)
 
 (document-window
   {:title text/title
@@ -19,6 +21,10 @@
    :palette syntax/palette
    :trials model/trials
    :key model/shortcut
+   :release-draw rollout/draw
+   :release-update release/update
+   :release-inspect release/inspect
+   :release-pages release/pages
    :review-draw desk/draw
    :review-update review/update
    :history-start history/start

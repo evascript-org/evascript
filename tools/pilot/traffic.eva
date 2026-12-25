@@ -1,0 +1,59 @@
+(import "./endpoint.eva" :as http)
+(import "./story.eva" :as story)
+(import "../../stdlib/trial.eva" :as trial)
+(import "../../examples/returns/transport.eva" :as returns)
+(import "../../examples/shipping-review/request.eva" :as shipping)
+
+; Send every protected request to the actual service image over a socket.
+; No service response is allowed to replace an expectation from the oracle.
+(fn observed [project port row key]
+  (let [input (get row "input")
+        req (if (= project "returns") (returns/request input) (shipping/request input))
+        reply (http/send port (get req :method) (get req :target) (get req :body))
+        actual {"status" (get reply :status) "body" (get reply :body)}]
+    (if (= (get row key) actual) nil
+      {:case (get row "index") :expected (get row key) :actual actual})))
+(fn verify [ctx port key]
+  (let [rows (get ctx :rows) project (get ctx :project)
+        bad (filter (lambda [x] (not (= x nil)))
+              (map (lambda [row] (observed project port row key)) rows))]
+    {:checked (count rows) :violations (count bad) :first (first bad)
+     :ok (and (= (count rows) (get ctx :count)) (empty? bad))}))
+(fn record [ctx file value] (trial/save (get ctx :run) file (json value)) value)
+(fn switch [ctx marker] (trial/save (get ctx :run) marker (get ctx :id)))
+(fn monitor [ctx port project]
+  (let [outcome (story/run port project "candidate")]
+    (if (get ctx :fault)
+      (let [probe (http/get-json port "/missing-health-probe")]
+        (assoc outcome :injectedProbe probe :ok (and (get outcome :ok) (= (get probe :status) 200))))
+      outcome)))
+(fn drill [ctx port]
+  (let [project (get ctx :project) before (record ctx "before.json" (story/run port project "previous"))]
+    (trial/require (get before :ok) "Previous release failed. No cutover.")
+    (switch ctx "activated")
+    (let [online (record ctx "online.json" (monitor ctx port project))
+          healthy (get online :ok)]
+      ; Both the planned drill and a failed post-switch probe return traffic
+      ; to the same previous image, without undoing any committed payments.
+      (switch ctx "restored")
+      (let [back (record ctx "back.json" (story/run port project "restored"))
+            checked (record ctx "rollback.json" (verify ctx (get ctx :blue) "before"))
+            restored (and (get back :ok) (get checked :ok))]
+        {:traffic [before online back] :port port :restored restored
+         :cause (cond (get ctx :fault) "injected_failure" healthy "planned" :else "probe_failed")
+         :rollback checked :ok (and healthy restored)}))))
+(fn supervise [ctx blue green]
+  (let [before (record ctx "previous.json" (verify ctx blue "before"))
+        final (record ctx "candidate.json" (verify ctx green "expected"))]
+    (trial/require (and (get before :ok) (get final :ok)) "Socket preflight failed. No cutover.")
+    (let [result (with-service (path-join (get ctx :bin) "gateway.exe") (get ctx :gateway)
+                   [(get ctx :run) (get ctx :project) (str blue) (str green)]
+                   (lambda [port] (drill (assoc ctx :blue blue) port)))]
+      (assoc result :previous before :candidate final))))
+(fn execute [ctx]
+  (let [dir (get ctx :bin) options ["0" "0" "120" "2"]]
+    (with-service (path-join dir "previous.exe") (get ctx :previous) options
+      (lambda [blue]
+        (with-service (path-join dir "candidate.exe") (get ctx :candidate) options
+          (lambda [green] (supervise ctx blue green)))))))
+(export execute verify)

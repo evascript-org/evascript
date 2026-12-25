@@ -1,0 +1,30 @@
+(import "./projects.eva" :as projects)
+(import "./pilot/decision.eva" :as decision)
+(import "../stdlib/trial.eva" :as trial)
+(import "../stdlib/release.eva" :as release)
+(fn prepare [profile root a]
+  (let [mode (get a 3) ai (path-join root "ai")]
+    (cond
+      (and (= mode "evidence") (= (count a) 4)) (trial/require (dir? ai) "Missing ai directory")
+      (or (and (= mode "recorded") (= (count a) 4)) (and (= mode "deepseek") (= (count a) 5))
+          (and (= mode "live") (= (count a) 6) (not (= (get a 5) "deepseek"))))
+        (do (trial/fresh root) (trial/run profile ai (get a 4) (if (= mode "deepseek") mode (get a 5))))
+      :else (fail "Use prepare PROJECT NEW_DIR recorded|live MODEL PORT|deepseek MODEL or prepare PROJECT DIR evidence"))
+    (release/prepare profile root)))
+(fn main [a]
+  (let [op (first a) profile (projects/select (get a 1)) destination (get a 2)
+        root (if (and (= op "demo") (= destination "auto"))
+               (path-join "bin" "pilot" (release-id)) destination) n (count a)]
+    (trial/require (and root (not (empty? root))) "Expected a dedicated release directory")
+    (cond
+      (= op "demo")
+        (do (print "Local review" root)
+            (prepare profile root a)
+            (decision/decide profile root "gate" nil))
+      (= op "prepare") (prepare profile root a)
+      (and (= n 3) (= op "verify")) (print "Reproduced" (get (release/verify profile root) :id))
+      (or (and (= n 3) (or (= op "gate") (= op "exercise") (= op "fault")))
+          (and (= n 4) (or (= op "approve") (= op "decline") (= op "clarify"))))
+        (decision/decide profile root op (get a 3))
+      :else (fail "Use prepare, verify, gate, exercise, fault or approve|decline|clarify PROJECT DIR ID"))))
+(main (args))

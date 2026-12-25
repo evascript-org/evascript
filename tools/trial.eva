@@ -1,0 +1,10 @@
+(import "./projects.eva" :as projects)
+(import "../stdlib/trial.eva" :as trial)
+(let [a (args) mode (get a 2)]
+  (trial/require (or (and (= mode "live") (= (count a) 5) (not (= (get a 4) "deepseek")))
+                     (and (= mode "deepseek") (<= 4 (count a) 5))
+                     (and (= mode "recorded") (= (count a) 3)))
+                 "Usage: returns|shipping NEW_DIR recorded|live MODEL PORT|deepseek MODEL [PRIOR_DRAFT_DIR]")
+  (let [profile (projects/select (first a)) remote (= mode "deepseek")]
+    (trial/run (if (and remote (get a 4)) (assoc profile :resume (get a 4)) profile)
+               (get a 1) (get a 3) (if remote mode (get a 4)))))

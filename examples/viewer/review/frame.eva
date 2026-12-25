@@ -20,7 +20,7 @@
 (fn logo []
   (review-icon 18 22 44)
   (d/strong "EvaView" 69 20 126 32 22 d/paper)
-  (d/text (str (z/t :product) "   /   1.9") 70 48 126 21 13 "#A0C8C3"))
+  (d/text (str (z/t :product) "   /   2.0") 70 48 126 21 13 "#A0C8C3"))
 (fn rail [state height]
   (let [locked (s/testing state) end (- height 175)]
     (d/box 0 0 d/side height 0 d/navy)

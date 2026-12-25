@@ -1,0 +1,29 @@
+(import "std/review" :as review)
+
+; This oracle constructs the entire wire result independently of the
+; router, old implementation and candidate. Bounds include the exact cent.
+(fn price [x]
+  (let [gross (get x 1) shop (get x 2) platform (get x 3) member (get x 4)
+        pair (and member shop platform (<= 10000 gross))
+        cut (cond pair 2500 (and platform (<= 9000 gross)) 1500
+                  (and shop (<= 6000 gross)) 1000 :else 0)]
+    (review/expect (if pair "stack-at-100" "best-eligible-voucher")
+      {:status 200 :body {:gross gross :discount cut :paid (- gross cut)}})))
+
+(fn response [rule status outcome paid total delta]
+  (review/expect rule
+    {:status status :body {:decision outcome :credit delta :issued total :remaining (- paid total)}}))
+(fn credit [x]
+  (let [paid (get x 1) issued (get x 2) amount (get x 3) role (get x 4)
+        locked (get x 5) prior (get x 6) left (- paid issued)]
+    (cond
+      (= role "viewer") (response "read-only" 403 "forbidden" paid issued 0)
+      (= prior amount) (response "retry" 200 "duplicate" paid issued 0)
+      (not (= prior 0)) (response "changed-request" 409 "conflict" paid issued 0)
+      locked (response "frozen-order" 423 "frozen" paid issued 0)
+      (< left amount) (response "captured-payment" 422 "exceeds" paid issued 0)
+      (and (= role "agent") (> amount (- 5000 issued)))
+        (response "cumulative-authority" 403 "escalate" paid issued 0)
+      :else (response "refund-within-bounds" 200 "accept" paid (+ issued amount) amount))))
+(fn http [x] (if (= (first x) "checkout") (price x) (credit x)))
+(export http)

@@ -1,0 +1,98 @@
+(import "std/json" :as wire)
+(import "./draft.eva" :as draft)
+(fn require [ok message] (if ok true (fail message)))
+(fn fresh [dir]
+  (require (create-directory dir) "Use a new trial directory"))
+(fn save [dir filename text]
+  (let [path (path-join dir filename)]
+    (mkdir (path-dir path))
+    (require (create-text path text) (str "Cannot create " filename))))
+(fn read [p]
+  (let [s (read-limited p 4194304)]
+    (if s (replace s "\r\n" "\n") (fail (str "Missing or unsafe input " (path-name p))))))
+(fn document [p] (wire/decode (read p)))
+(fn contract [profile]
+  (let [text (read-limited (get profile :lock) 4194304)]
+    (require (and text (= (sha256 text) (get profile :pin))) "Approval digest mismatch")
+    (let [lock (wire/decode text) policy (wire/decode (get lock "policy"))]
+      (require (and (= (get lock "format") "eva-approval/1") (= (get policy "disclosure") "synthetic"))
+               "Expected a pinned synthetic project")
+      (assoc profile :approval lock :policy policy :path (get policy "proposal")
+                     :count (get policy "count") :raw text))))
+(fn stage [ctx root source]
+  (let [lock (get ctx :approval)]
+    (fresh root)
+    (save root (get ctx :lock) (get ctx :raw))
+    (save root (get lock "manifest") (get lock "policy"))
+    (map (lambda [entry] (save root (get entry 1) (get entry 2))) (get lock "sources"))
+    (save root (get ctx :path) source)))
+(fn compile-check [ctx dir source]
+  (let [root (path-join dir "draft") file (path-join dir "draft-check.json")]
+    (stage ctx root source)
+    (let [code (review-file ["review" "--approved" (get ctx :lock) "--pin" (get ctx :pin)
+                             "--root" root "--all"] file)
+          r (document file) err (get r "error")]
+      (require (and (= (get r "schema") "evascript.guard/v1") (= (get r "operation") "review")
+                    (= (get r "pin") (get ctx :pin)) (= (get r "proposalHash") (sha256 source)))
+               "Unverified draft")
+      (cond (and (= code 3) err (= (get err "stage") "proposal") (= (get err "code") "invalid_program"))
+              false
+            (and (or (= code 0) (= code 1)) (= (get r "checked") (get ctx :count))) true
+            :else (fail "Draft verification stopped")))))
+(fn syntax [ctx dir model port raw remote]
+  (let [path (get ctx :path) before (read (get ctx :previous))
+        request (draft/syntax model path before raw remote)]
+    (print "First draft did not compile. Retrying delimiters only.")
+    (require (<= (count (utf8 request)) 65536) "Syntax request too large")
+    (save dir "syntax-request.json" request)
+    (let [reply (if port (draft/ask model port request)
+                  (read (path-join (get ctx :record) "syntax.json")))]
+      (save dir "syntax-reply.json" reply)
+      (draft/correct raw path reply))))
+(fn write-draft [ctx dir model port]
+  (let [source (read (get ctx :previous)) path (get ctx :path) brief (get ctx :brief)
+        remote (= (if port port (get ctx :provider)) "deepseek") resume (get ctx :resume)
+        request (draft/prepare model brief path source remote)]
+    (require (not (empty? (filter (lambda [pair] (and (= (get pair 1) (get ctx :previous))
+                                                       (= (get pair 2) source)))
+                                  (get (get ctx :approval) "sources"))))
+             "Draft input must be pinned before sending")
+    (if resume (require (= request (read (path-join resume "request.json"))) "Different draft request") nil)
+    (save dir "request.json" request)
+    (let [reply (cond resume (read (path-join resume "reply.json"))
+                      port (draft/ask model port request)
+                      :else (read (path-join (get ctx :record) "draft.json")))]
+      (save dir "reply.json" reply)
+      (let [raw (draft/propose source path reply)]
+        (if (compile-check ctx dir raw) raw (syntax ctx dir model port raw remote))))))
+(fn command [ctx dir model port]
+  (let [common ["repair" "--approved" (get ctx :lock) "--pin" (get ctx :pin)
+                "--root" (path-join dir "original") "-o" (path-join dir "trial")
+                "--context" (get ctx :context) "--focus" (get ctx :focus)]]
+    (apply vector
+      (reduce (lambda [xs v] (cons v xs))
+        (cond (= port "deepseek") ["--deepseek" model]
+              port ["--model" model "--port" port]
+              :else ["--fixture" (path-join (get ctx :record) "replies.json")])
+        (reduce (lambda [xs v] (cons v xs)) () common)))))
+(fn run [profile dir model port]
+  (let [ctx (contract profile) name (if port model (get ctx :model))]
+    (fresh dir)
+    (let [source (if (get ctx :fixture) (read (get ctx :fixture)) (write-draft ctx dir name port))]
+      (if (get ctx :fixture) (require (= (sha256 source) (get ctx :fixtureHash)) "Unapproved fixture") nil)
+      (stage ctx (path-join dir "original") source)
+      (let [result (path-join dir "controller.json")
+            code (review-file (command ctx dir name port) result) r (document result)
+            first-run (get r "initial" {}) last-run (get r "final" {})]
+        (print (get ctx :id) (get r "mode") (get r "reason")
+               (get first-run "violations") "->" (get last-run "violations")
+               "of" (get ctx :count) "checks," (get r "modelCalls") "repair calls")
+        (require (and (= (get r "schema") "evascript.repair/v1") (= (get r "pin") (get ctx :pin))
+                      (= (get r "mode") (if port "model" "fixture"))
+                      (= r (document (path-join dir "trial/result.json")))
+                      (= (get first-run "proposalHash") (sha256 source))
+                      (= (get r "accepted") true) (= code 0) (= (get last-run "checked") (get ctx :count))
+                      (= (get last-run "violations") 0) (= (get last-run "unreviewed") 0))
+                 "Trial failed. Keep the evidence and withhold approval.")
+        r))))
+(export contract stage run command fresh save read document require compile-check)

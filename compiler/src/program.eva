@@ -294,8 +294,12 @@
   (if (= (m32 FILE-TOOLS) 1)
     (do (if (wasm) (die (z "Disk tools require --windows") 0) 0)
         (sdk-include (z "runtime/process.eva"))
+        (sdk-include (z "runtime/integrity.eva"))
         (sdk-include (z "runtime/files.eva"))
-        (primitive-file (z "runtime/files.def"))) 0)
+        (primitive-file (z "runtime/files.def"))
+        (if (m32 GUARD-CLI) 0
+          (do (sdk-include (z "runtime/scoped.eva"))
+              (primitive-file (z "runtime/scoped.def"))))) 0)
   (generated (z "rt-init") 0 0 BODY-INIT)
   (generated (z "rt-fold-plus") 0 2 BODY-SUM)
   (if (wasm) 0 (fp-declarations OP-ADD))

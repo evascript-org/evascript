@@ -16,7 +16,8 @@
                          (= name "user32.dll") (= name "gdi32.dll")
                          (and (= app "EvaLocal.exe") (= name "ws2_32.dll"))
                          (and (= app "EvaClient.exe") (= name "winhttp.dll"))
-                         (and (= app "EvaView.exe") (or (= name "gdiplus.dll") (= name "comdlg32.dll") (= name "ole32.dll"))))
+                         (and (= app "EvaView.exe") (or (= name "gdiplus.dll") (= name "comdlg32.dll")
+                                                       (= name "ole32.dll") (= name "bcrypt.dll"))))
                      (str "Unexpected library " name))
             (libraries data (+ pos 20) delta (assoc seen name true) (cons name names) app)))))))
 (fn inspect-icons [data opt section]
@@ -82,7 +83,7 @@
                    [".exe" ".wasm" ".html"])]
     (require (= original (zip/archive files)) "ZIP differs from current artifacts")
     (print (str (path-name base) ".zip") (count original) "bytes, three matching entries")))
-(let [folder (get (args) 0 "bin/v1.9.0") name (get (args) 1 "FluxDrop")
+(let [folder (get (args) 0 "bin/v2.0.0") name (get (args) 1 "FluxDrop")
       base (path-join folder name)
       compiler (path-join folder "eva.exe")]
   (inspect-pe (if (file? compiler) compiler "eva.exe") 3)

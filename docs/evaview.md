@@ -1,6 +1,8 @@
 # Review a shipping change in EvaView
 
-EvaView 1.9 is a native Windows x64 application with Chinese labels. It works offline with the source hidden. The shipping example covers integer CNY amounts from 0 through 100, two membership states, and GET and POST requests. The 404 requests represent **202 distinct orders**. This says nothing about traffic volumes or money actually lost.
+For the 2.0 release workflow, see [rehearsing a release](release.md). Run `.\eva.exe run --tools tools/release.eva -- demo returns auto recorded` to open a supervised review. `EvaView.exe --release plan.json` and `--release result.json` open read-only views. The earlier shipping study and report viewer below remain independent of the release gate.
+
+EvaView 2.0 is a native Windows x64 application with Chinese labels. It works offline with the source hidden. The shipping example covers integer CNY amounts from 0 through 100, two membership states, and GET and POST requests. The 404 requests represent **202 distinct orders**. This says nothing about traffic volumes or money actually lost.
 
 From the repository root with a [built compiler](../README.md#build-on-windows-x64), run the following commands.
 

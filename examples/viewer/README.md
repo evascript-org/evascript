@@ -1,5 +1,7 @@
 # EvaView
 
+在完整的 EvaScript 源码树或开发包中执行 `.\eva.exe run --tools tools/release.eva -- demo returns auto recorded`，可进入 v2.0 [结算与售后审查](../returns/README.md)。`--release plan.json` 和 `--release result.json` 支持查看已生成的发布计划和结果。只有发布工具启动的审批窗口可以返回本次决定。
+
 EvaView 是用 EvaScript 编写的 Windows x64 桌面程序。可按订单审查运费 API 的修改，也能把 `.eva` 文件显示为原文、简洁表达式或图解。查看器不执行打开的文件。
 
 ## 开始
@@ -108,7 +110,7 @@ Clean 用缩进和中缀运算表示结构，保留减法、除法等操作的�
 
 ## 构建
 
-在有 `eva.exe` 的目录执行。单独的查看器源码压缩包也可以配合 1.9.0 编译器使用。更新原地 EXE 前先关闭它。
+在有 `eva.exe` 的目录执行。单独的查看器源码压缩包也可以配合 2.0.0 编译器使用。更新原地 EXE 前先关闭它。
 
 ```powershell
 .\eva.exe check --host examples/viewer/desktop.eva examples/viewer/viewer.eva
@@ -116,7 +118,7 @@ Clean 用缩进和中缀运算表示结构，保留减法、除法等操作的�
 .\eva.exe run --tools tools/build-viewer.eva
 ```
 
-第三条命令同时更新根目录的 EXE，生成 `bin/v1.9.0/EvaView.exe` 和带源码的 `EvaView.zip`。指定 `-- out/EvaView` 即可只写自定义路径。`--host` 是有系统调用权限的可信模块，只能用于可信源码。
+第三条命令同时更新根目录的 EXE，生成 `bin/v2.0.0/EvaView.exe` 和带源码的 `EvaView.zip`。指定 `-- out/EvaView` 即可只写自定义路径。`--host` 是有系统调用权限的可信模块，只能用于可信源码。
 
 ## 无界面验证
 

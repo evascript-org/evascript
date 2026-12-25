@@ -60,6 +60,8 @@ try {
     Invoke-EvaCheck $eva @('build', '--wasm', 'examples/server/check.eva', '-o', 'bin/check/orders.wasm')
     Invoke-EvaCheck $eva @('build', '--linux', 'examples/server/check.eva', '-o', 'bin/check/orders.elf')
     Invoke-EvaCheck $eva @('build', '--linux', 'examples/server/main.eva', '-o', 'bin/check/shipping.elf')
+    Invoke-EvaCheck $eva @('build', '--linux', 'examples/returns/main.eva', '-o', 'bin/check/returns.elf')
+    Invoke-EvaCheck $eva @('build', '--windows', 'examples/returns/main.eva', '-o', 'bin/check/returns.exe')
     $elf = [IO.File]::ReadAllBytes((Join-Path $root 'bin/check/shipping.elf'))
     if ([BitConverter]::ToString($elf,0,6) -ne '7F-45-4C-46-02-01' -or
         [BitConverter]::ToUInt16($elf,18) -ne 62) { throw 'Expected an x86-64 ELF file.' }
@@ -88,6 +90,8 @@ try {
         Invoke-EvaCheck $node @('tests/aot/viewer.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/viewer-review.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/server.cjs', 'bin/check/EvaLocal.exe')
+        Invoke-EvaCheck $node @('tests/aot/returns.cjs', 'bin/check/returns.exe')
+        Invoke-EvaCheck $node @('tests/aot/release.cjs', $eva)
         & .\tests\aot\isolated.ps1 -Release bin/check
     }
     Write-Host 'EvaScript verification passed.'

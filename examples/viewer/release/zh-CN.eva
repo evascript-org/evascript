@@ -1,0 +1,119 @@
+(def ui
+  {:digest-note "摘要均显示前 16 位" :journal "查看网关记录" :back "返回总览" :prev-page "上一页"
+   :compile "首次编译" :syntax "语法失败，模型修正括号后重新验收" :deepseek "DeepSeek 实时调用"
+   :rule-check "验收规则已在 AI 编写前锁定"
+   :rule-guard "模型只能编辑业务模块。重放只检查原反例，完整验收另起进程执行。"
+   :next-page "下一页" :brand "EvaView" :release "发布审查" :returns "结算与售后" :shipping "运费报价"
+   :tabs ["业务变化" "逐笔核对" "AI 修复" "部署与回滚"]
+   :intro "这次会改变什么" :verified "全量通过" :changed "符合需求的变化"
+   :same "保持原样" :risk "首稿错误" :checked "最终验收" :scope "合成场景 · 本机隔离"
+   :not-covered "尚未验证" :boundary "支付渠道、真实身份与并发写入"
+   :shipping-boundary "外部网关、真实订单与并发时序"
+   :order "会员订单 100 元，持两张券" :agent "已退 49 元，客服再退 2 元"
+   :order-old "实付 85 元" :order-new "实付 75 元" :agent-old "允许" :agent-new "需主管"
+   :coupon "会员满 100 元，店铺券与平台券可叠加。其他订单仍选优惠更高的一张。"
+   :authority "客服每单累计最多退 50 元。主管也不能超出实付金额。"
+   :origin "会员消费 40 元" :regular "普通顾客消费 40 元"
+   :member-rule "会员满 40 元免运费。相同金额用两种请求方式核对。"
+   :regular-rule "普通顾客仍然满 50 元免运费。其他订单收 8 元。"
+   :eight "运费 8 元" :zero "免运费" :keep "不变" :rollback "回滚后"
+   :expect-restore "新单恢复旧价，客服恢复单次限额。原订单按实付退款。"
+   :ship-restore "会员 40 元订单恢复收取 8 元运费。"
+   :example "业务核对" :request "输入条件" :previous "上线前" :draft "首个可运行稿" :target "验收要求"
+   :actual "修复后" :mismatch "首稿有误" :ok "符合预期" :detail "核对这一笔"
+   :changes "全部变化和首稿反例" :prev "上一笔" :next "下一笔" :model "本机模型"
+   :recorded "模型记录重放" :generated "实时编写" :fixture "预设缺陷" :review "独立全量验收"
+   :first "首次业务验收" :repair "按反例修复" :replay "重放反例" :retry "再次全检" :done "提交人工决策"
+   :all "全量检查" :unreviewed "未检查" :remaining "还剩" :passed "通过"
+   :builder "可执行文件" :passed-in "本轮模型调用" :input "输入集" :lock "验收规则"
+   :report "验收报告" :artifact "候选构建" :compiler "编译器" :source "源码版本"
+   :receipts "本次绑定的文件" :await "等待人工决策" :read "只读记录" :authorized "人工已确认"
+   :approved "已批准本机演练" :auto "自动演练 · 无人工批准" :closed "已结束"
+   :decline "退回修改" :question "要求澄清" :approve "批准部署并回滚" :cancel "取消"
+   :act "确认本次决定" :only "仅本机回环地址 · 不对外发布" :pending "当前窗口仅供查阅"
+   :view-only "从发布工具进入审批，直接打开的文件只能查看。"
+   :return-note "退回后本次候选失效。修改后需要重新验收。"
+   :question-note "本次暂停，确认需求后再生成新的候选。"
+   :accept-note "将切换到新版本，检查业务流程，随后自动切回旧版本。"
+   :approval-note "审批仅对当前构建有效。任一关键文件发生变化，操作都会停止。"
+   :terminal "本轮已结束，操作记录仅供查阅。" :untrusted "本地文件 · 无身份签名"
+   :witness "同一地址的业务结果" :switch "切换后" :plan "待执行" :stopped "未部署"
+   :exercise "按计划回滚" :unexpected "检查失败后回滚" :restored "已恢复旧版"
+   :not-restored "恢复未确认" :after "切回后" :gate "审批范围" :address "演练时端口"
+   :no-external "没有外部流量，进程在检查后退出。" :no-flow "审批前不会切换流量。"
+   :desk "操作记录" :return-proof "回滚后按实付上限退完，重复请求新增 0 元。"
+   :ship-proof "普通顾客未获得错误免邮，会员恢复旧价。"
+   :before-caption "旧版处理新订单" :during-caption "候选处理新订单" :after-caption "恢复旧版后再下单"
+   :before-ship "旧版对会员报价" :during-ship "候选对会员报价" :after-ship "恢复旧版后再报价"
+   :protected "已核对规则与构建" :read-prompt "用业务结果判断是否允许本机切换"
+   :repaired "已按要求修正" :plain "门槛及金额以人民币计" :new "新版本" :old "旧版本"
+   :no-repair "首稿已通过，无需修复" :real "本机实时调用" :test "仅记录本地核对结果"
+   :replayed "重放通过，仍需独立全量验收" :failed-gate "记录有失败，需复核"
+   :id "构建" :build "发布凭证" :samples "样本" :required "确认批准" :receipt "决定记录"
+   :status "当前状态" :calls "次" :items "项" :errors "处错误" :checks "次请求" :yes "是" :no "否"})
+(fn cents [n]
+  (let [r (% n 100)]
+    (str (/ (- n r) 100) (if (= r 0) "" (str "." (if (< r 10) "0" "") r)) " 元")))
+(fn flag [value yes no] (if value yes no))
+(fn name [kind]
+  (match kind "stack-at-100" "会员叠券" "best-eligible-voucher" "择优用券"
+    "cumulative-authority" "累计权限" "read-only" "只读账户" "captured-payment" "实付上限"
+    "retry" "相同请求" "changed-request" "重复编号" "frozen-order" "冻结订单"
+    "refund-within-bounds" "正常退款" "member-free-from-40" "会员包邮"
+    "regular-unchanged" "普通顾客" "member-below-40" "未满门槛" _ "原有优惠"))
+(fn decision [key]
+  (match key "accept" "允许退款" "escalate" "需主管" "exceeds" "超出实付"
+             "forbidden" "权限不足" "duplicate" "已处理" "conflict" "编号冲突"
+             "frozen" "暂时冻结" _ "需核对"))
+(fn role [key] (match key "agent" "客服" "lead" "主管" _ "只读用户"))
+(fn action [n] (get ui (get [:cancel :approve :decline :question] n)))
+(fn prompt [n] (get ui (get [:cancel :accept-note :return-note :question-note] n)))
+(fn inputs [row]
+  (let [x (get row 1)]
+    (match (first x)
+      "checkout" (str (flag (get x 4) "会员" "普通顾客") "  ·  商品金额 " (cents (get x 1))
+                      "  ·  " (flag (get x 2) "有店铺券" "无店铺券")
+                      "  ·  " (flag (get x 3) "有平台券" "无平台券"))
+      "refund" (str (role (get x 4)) "  ·  实付 " (cents (get x 1)) "  ·  已退 " (cents (get x 2))
+                    "  ·  再退 " (cents (get x 3)) (flag (get x 5) "  ·  已冻结" "")
+                    (if (> (get x 6) 0) (str "  ·  原请求 " (cents (get x 6))) ""))
+      _ (str (first x) "  ·  " (flag (get x 2) "会员" "普通顾客") "  ·  消费 " (get x 1) " 元"))))
+(fn outcome [row i]
+  (let [kind (first (get row 1)) result (get row i) b (get result "body")]
+    (cond
+      (get b "error") "服务拒绝"
+      (= kind "checkout") (str "实付 " (cents (get b "paid")))
+      (= kind "refund") (decision (get b "decision"))
+      :else (str "运费 " (get b "shipping") " 元"))))
+(fn detail [row i]
+  (let [kind (first (get row 1)) b (get (get row i) "body")]
+    (cond
+      (get b "error") "未处理"
+      (= kind "checkout") (str "优惠 " (cents (get b "discount")))
+      (= kind "refund") (str "新增 " (cents (get b "credit")))
+      :else (str "合计 " (get b "total") " 元"))))
+(fn amount [n] (str n " 项"))
+(fn probes [n] (str n " 次 HTTP 核对"))
+(fn failure [n] (str n " 处错误"))
+(fn step-title [i] (str "第 " (+ i 1) " 轮"))
+(fn cost [returns n] (if returns (str "实付 " (cents n)) (str "运费 " n " 元")))
+(fn caption [returns i]
+  (get ui (get (if returns [:before-caption :during-caption :after-caption]
+                            [:before-ship :during-ship :after-ship]) i)))
+(fn text [key] (get ui key))
+(fn step [key]
+  (match key "traffic" "流量去向" "member" "会员" "regular" "普通顾客" "capture" "下单"
+             "receipt" "查询订单" "freeze" "变更冻结状态" "refund" "退款" _ "请求"))
+(fn statement [b]
+  (cond
+    (get b "error") "请求失败"
+    (get b "active") (match (get b "active") "previous" "上线前" "candidate" "切换后" _ "已回滚")
+    (get b "decision") (str (decision (get b "decision")) "    新增 " (cents (get b "credit"))
+                             "    剩余可退 " (cents (get b "remaining")))
+    (get b "order") (str "#" (get b "order") "    实付 " (cents (get b "paid"))
+                         "    累计已退 " (cents (get b "issued")) (if (get b "frozen") "    已冻结" ""))
+    :else (str "运费 " (get b "shipping") " 元")))
+(fn note [ret]
+  (if ret "检查了 104 种结算组合和 576 种退款组合。这里列出发生变化或首稿有误的场景。"
+          "202 种订单各核对两次。这里列出发生变化或首稿有误的请求。"))
+(export note step statement text cents flag name action prompt inputs outcome detail amount probes failure step-title cost caption)

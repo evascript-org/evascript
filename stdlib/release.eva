@@ -1,0 +1,114 @@
+(import "std/json" :as wire)
+(import "./trial.eva" :as trial)
+(import "./provenance.eva" :as proof)
+; One reconstruction for any approved project. Compile only after the
+; complete initial run, patches, replays and final run have reproduced.
+(def compiler "2.0.0")
+(fn require [x] (proof/require x))
+(fn measured [ctx root output]
+  (let [args ["review" "--approved" (get ctx :lock) "--pin" (get ctx :pin) "--root" root "--all"]]
+    (require (= 0 (review-file args output)))
+    (let [r (trial/document output) total (get ctx :count)]
+      (require (and (= (get r "schema") "evascript.guard/v1") (= (get r "operation") "review")
+                    (= (get r "pin") (get ctx :pin)) (= (get r "accepted") true)
+                    (= (get r "candidateStarted") true) (= (get r "status") "pass")
+                    (= (get r "proposalHash") (sha256 (trial/read (path-join root (get ctx :path)))))
+                    (= total (count (get r "rows")) (get r "scopeSize") (get r "checked")
+                       (get r "planned") (get r "completed"))
+                    (= 0 (get r "violations") (get r "unreviewed"))))
+      r)))
+(fn item [initial row]
+  (let [i (get row "index") first-row (get initial i)]
+    [i (get row "input") (get row "rule") (get row "before")
+     (get first-row "actual") (get row "expected") (get row "actual") (get first-row "kind")]))
+(fn summary [ctx trace ai report]
+  (let [controller (get trace :controller) rows (get report "rows") change (get report "changed")
+        start (trial/document (path-join ai "trial/initial.json")) initial (get start "rows")
+        live (= (get controller "mode") "model")
+        selected (filter (lambda [row]
+                    (or (= (get row "kind") "intended")
+                        (not (= (get (get initial (get row "index")) "actual") (get row "expected"))))) rows)
+        rounds (map (lambda [step]
+          {:replay (get (get step "replay") "checked") :remaining (get (get step "replay") "violations")
+           :full (get (get step "full") "checked") :failed (get (get step "full") "violations")
+           :outcome (get step "outcome")}) (get controller "rounds"))]
+    (require (<= (count selected) 64))
+    {:checked (count rows) :changed change :unchanged (get (get report "counts") "unchanged")
+     :initial (get start "violations") :failed (get report "violations") :unreviewed (get report "unreviewed")
+     :live live :model (if live (get controller "model") (get ctx :model))
+     :provider (if live (get controller "provider" "loopback") (get ctx :provider "loopback"))
+     :draft (if (get ctx :brief) "model" "fixture")
+     :syntaxRetry (get trace :syntax)
+     :calls (+ (get controller "modelCalls") (if (and live (get ctx :brief)) (if (get trace :syntax) 2 1) 0))
+     :rounds rounds :cases (map (lambda [row] (item initial row)) selected)}))
+(fn binary [dir name] (proof/digest (path-join dir name)))
+(fn artifacts [dir]
+  {:candidate (binary dir "candidate.exe") :previous (binary dir "previous.exe")
+   :linux (binary dir "candidate.elf") :previousLinux (binary dir "previous.elf")
+   :reviewer (binary dir "EvaView.exe") :gateway (binary dir "gateway.exe")})
+(fn build [ctx root binary-dir]
+  (let [entry (path-join root (get ctx :entry)) old (path-join binary-dir "baseline")
+        base (path-join old (get ctx :entry))]
+    (trial/stage ctx old (trial/read (get ctx :previous)))
+    (compile-file base :windows (path-join binary-dir "previous.exe"))
+    (compile-file base :linux (path-join binary-dir "previous.elf"))
+    (compile-file entry :windows (path-join binary-dir "candidate.exe"))
+    (compile-file entry :linux (path-join binary-dir "candidate.elf"))
+    (compile-file "tools/pilot/gateway.eva" :tools (path-join binary-dir "gateway.exe"))
+    (compile-file "examples/viewer/viewer.eva" :windows (path-join binary-dir "EvaView.exe")
+                  "examples/viewer/desktop.eva")
+    (artifacts binary-dir)))
+(fn identity [ctx trace dir]
+  (let [r (get trace :controller) root (proof/location (path-join dir "proof") (count (get r "rounds")))]
+    {:compiler compiler :compilerHash (compiler-digest)
+     :project (get ctx :id) :pin (get ctx :pin) :worktree (proof/project ctx ".")
+     :inputs (proof/fingerprint (get (get ctx :approval) "records"))
+     :proposal (get (get r "final") "proposalHash") :source (proof/tree ctx root)
+     :baseline (proof/tree ctx (path-join dir "baseline"))
+     :evidence (get trace :id) :report (binary dir "acceptance.json") :artifacts (artifacts dir)}))
+(fn packet [instance facts bindings]
+  (let [body {:instance instance :bindings bindings :facts facts}]
+    {:schema "evascript.release/v1" :id (proof/fingerprint body) :body body}))
+(fn reconstruct [ctx ai dir instance]
+  (let [start (proof/project ctx ".") trace (proof/evidence ctx ai)]
+    (trial/fresh dir)
+    (let [root (proof/replay ctx ai trace (path-join dir "proof"))
+          report (measured ctx root (path-join dir "acceptance.json"))
+          facts (summary ctx trace ai report)
+          check (build ctx root dir) values (identity ctx trace dir)]
+      (require (and (= start (get values :worktree)) (= check (get values :artifacts))
+                    (= (get report "proposalHash") (get values :proposal))))
+      (packet instance facts values))))
+(fn prepare [profile root]
+  (let [ctx (trial/contract profile) ai (path-join root "ai")
+        plan (reconstruct ctx ai (path-join root "package") (release-id))]
+    (trial/save root "plan.json" (json plan))
+    (print "Pending human decision" (get plan :id))
+    plan))
+(fn unchanged [profile root plan]
+  (let [ctx (trial/contract profile) ai (path-join root "ai") trace (proof/evidence ctx ai)
+        actual (identity ctx trace (path-join root "package"))]
+    (require (and (= (json plan) (trial/read (path-join root "plan.json")))
+                  (= (json actual) (json (get (get plan :body) :bindings)))))
+    true))
+(fn verify [profile root]
+  (let [ctx (trial/contract profile) ai (path-join root "ai") text (trial/read (path-join root "plan.json"))
+        supplied (wire/decode text) body (get supplied "body") instance (get body "instance")
+        dir (path-join root "package") bindings (get body "bindings")]
+    ; Fast negative checks before a costly replay. A matching self-reported
+    ; digest never replaces the independent reconstruction below.
+    (require (and (= (get supplied "schema") "evascript.release/v1")
+                  (= (type instance) :string) (= (count instance) 32)
+                  (= (get supplied "id") (proof/fingerprint body))
+                  (= (get bindings "project") (get ctx :id))
+                  (= (get bindings "pin") (get ctx :pin))
+                  (= (get bindings "compilerHash") (compiler-digest))
+                  (= (get bindings "worktree") (proof/project ctx "."))
+                  (= (get bindings "report") (binary dir "acceptance.json"))
+                  (= (json (get bindings "artifacts")) (json (artifacts dir)))
+                  (= (get bindings "evidence") (get (proof/evidence ctx ai) :id))))
+    (let [plan (reconstruct ctx ai (path-join root (str "check-" (release-id))) instance)]
+      (require (= (json plan) text))
+      (unchanged profile root plan)
+      plan)))
+(export prepare verify unchanged)

@@ -10,6 +10,8 @@
    "examples/viewer/native/format.eva" "examples/viewer/native/projection.eva"
    "examples/viewer/native/files.eva" "examples/viewer/native/tree.eva"
    "examples/viewer/native/navigation.eva"
+   "examples/viewer/native/release.eva" "examples/viewer/release/session.eva"
+   "examples/viewer/release/view.eva" "examples/viewer/release/zh-CN.eva"
    "examples/viewer/native/launch.eva" "examples/viewer/native/chrome.eva"
    "examples/viewer/native/render.eva" "examples/viewer/native/actions.eva"
    "examples/viewer/native/window.eva" "examples/viewer/native/smoke.eva"

@@ -1,0 +1,21 @@
+{
+  "schema": "evascript.acceptance/v1",
+  "name": "Checkout and returns",
+  "version": "returns-1",
+  "domain": "POST /checkout x vouchers and membership + POST /refund x captured payment, history, role, freeze, retry (integer CNY cents)",
+  "count": 680,
+  "disclosure": "synthetic",
+  "proposal": "examples/returns/policy.eva",
+  "files": [
+    ["spec", "examples/returns/spec.eva"],
+    ["baseline", "examples/returns/baseline.eva"],
+    ["cases", "examples/returns/cases.eva"],
+    ["scope", "examples/returns/scope.eva"],
+    ["oracle", "examples/returns/oracle.eva"],
+    ["adapter", "examples/returns/adapter.eva"],
+    ["shared", "examples/returns/previous.eva"],
+    ["shared", "examples/returns/transport.eva"],
+    ["shared", "examples/returns/routes.eva"],
+    ["shared", "examples/returns/main.eva"]
+  ]
+}

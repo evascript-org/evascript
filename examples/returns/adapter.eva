@@ -1,0 +1,7 @@
+(import "./policy.eva" :as policy)
+(import "./routes.eva" :as api)
+(import "./transport.eva" :as wire)
+(fn adapt [decide]
+  (let [handler (api/routes-with decide)]
+    (lambda [row] (handler (wire/request row)))))
+{:implementation policy/decide :adapt adapt}

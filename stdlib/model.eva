@@ -1,0 +1,73 @@
+; Structured source edits from an explicitly selected model.
+; Neither a response nor a successful completion grants release authority.
+(import "std/http/client" :as client)
+(import "std/json" :as wire)
+(fn object? [v] (= (type v) :map))
+(fn array? [v] (= (type v) :vector))
+(fn text? [v] (= (type v) :string))
+(fn includes [xs value] (not (empty? (filter (lambda [x] (= value x)) xs))))
+(fn invalid [reason] {:status "incomplete" :reason reason :accepted false})
+(fn parsed [s] (if (text? s) (get (wire/parse s) :value) nil))
+(fn number [s low high]
+  (let [n (parsed s)]
+    (if (and (= (type n) :number) (<= low n high) (= 0 (% n 1)) (= s (str n))) n nil)))
+(fn model-bytes? [b i]
+  (if (>= i (count b)) true
+    (let [c (get b i)]
+      (and (or (<= 65 c 90) (<= 97 c 122) (<= 48 c 57) (includes [45 46 47 58 95] c))
+           (model-bytes? b (+ i 1))))))
+(fn model-name? [s]
+  (and (text? s) (<= 1 (count s) 96) (not (starts? s "/")) (model-bytes? (utf8 s) 0)))
+
+(fn deepseek? [model]
+  (and (model-name? model) (starts? model "deepseek-")))
+(fn local-request [ctx prompt problem]
+    {:model (get ctx :model) :temperature 0.6 :top_p 0.95 :seed 42 :max_tokens 3584 :stream false
+     :response_format
+       {:type "json_schema" :json_schema
+         {:name "source_patch" :strict true :schema
+           {:type "object" :additionalProperties false :required ["path" "edits"]
+            :properties
+              {:path {:type "string"}
+               :edits {:type "array" :items
+                 {:type "object" :additionalProperties false :required ["line" "replacement"]
+                  :properties {:line {:type "integer"} :replacement {:type "string"}}}}}}}}
+     :messages [{:role "system" :content prompt} {:role "user" :content (json problem)}]})
+(fn request [ctx prompt problem]
+  (if (get ctx :remote)
+    {:model (get ctx :model) :thinking {:type "disabled"} :stream false :max_tokens 2048
+     :response_format {:type "json_object"}
+     :messages [{:role "system" :content prompt} {:role "user" :content (json problem)}]}
+    (local-request ctx prompt problem)))
+(fn completion [ctx response]
+  (let [choices (if (object? response) (get response "choices") nil)
+        choice (if (and (array? choices) (= (count choices) 1)) (first choices) nil)
+        message (if (object? choice) (get choice "message") nil)
+        content (if (object? message) (get message "content") nil)]
+    (cond
+      (not (and (text? content) (<= 1 (count (utf8 content)) 65536)
+                (= (get choice "finish_reason") "stop") (= (get message "role") "assistant")))
+        (invalid "invalid_completion")
+      (not (= (get response "model") (get ctx :model))) (invalid "model_mismatch")
+      :else {:reply (parsed content) :text content})))
+; Keep authorization out of the persisted JSON body. The trusted transport
+; has a fixed HTTPS address and disables redirects. Never echo error bodies.
+(fn call-model [ctx body]
+  (let [remote (get ctx :remote) key (if remote (tool-env "DEEPSEEK_API_KEY") nil)
+        url (if remote "https://api.deepseek.com/v1/chat/completions"
+              (str "http://127.0.0.1:" (get ctx :port) "/v1/chat/completions"))
+        fields {"Content-Type" "application/json"}
+        response (if (and remote (or (not key) (not (deepseek? (get ctx :model))))) nil
+                   (client/request {:url url :method "POST" :timeout-ms 60000
+                                    :headers (if remote (assoc fields "Authorization" (str "Bearer " key)) fields)
+                                    :body body}))]
+    (cond
+      (not response) (invalid "deepseek_key_or_model_required")
+      (not (get response :ok)) (invalid "model_unavailable")
+      (and remote (not (= (get response :status) 200)))
+        (invalid (str "deepseek_http_" (get response :status)))
+      (not (= (get response :status) 200)) (invalid "model_http_error")
+      :else (let [result (completion ctx (get (wire/parse (get response :body)) :value))]
+              (if (and key (get result :text) (> (count (split (get result :text) key)) 1))
+                (invalid "invalid_completion") result)))))
+(export number model-name? deepseek? request call-model)

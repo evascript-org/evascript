@@ -1,5 +1,5 @@
 ; User-facing strings only.
-(def title "EvaView 1.9   ·   EvaScript 查看器")
+(def title "EvaView 2.0   ·   EvaScript 查看器")
 (def review "审查   4")
 (def eva "Eva  源码   1")
 (def clean "Clean  简洁   2")
@@ -15,6 +15,7 @@
 (def trials "运行示例")
 (def labels
   {:readonly "只读" :search "查找  Ctrl+F" :placeholder "输入关键词"
+   :release-title "发布审查   ·   本机隔离演练" :bad-release "无法核对发布凭证，已停止操作。"
    :review-title "运费 API   ·   行为审查" :pick-report "打开运费验收或反例重放报告"
    :bad-report "无法核对这份报告。请选择完整的运费验收报告或反例重放报告。"
    :no-hits "无匹配" :copy-view "复制视图" :copied "已复制到剪贴板"

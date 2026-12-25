@@ -1,0 +1,70 @@
+(def CLI-RELEASE 2596)
+(def CLI-DECIDE 2600)
+(def RELEASE-EXIT 2604)
+(expose release-hash p-guard-hash 1)
+; No command switches traffic here. A supervised window can return one
+; decision to its caller. Inspection and hidden tests always exit neutral.
+(fn prepare-release []
+  (let [digest (m32 CLI-DECIDE) page (m32 CLI-PAGE) id (m32 CLI-CASE)]
+    (require-option (not (or (m32 CLI-REVIEW) (m32 CLI-REPORT) (m32 CLI-FILE)
+                             (m32 CLI-DEMO) (m32 CLI-SELF) (m32 CLI-ROUND) (m32 CLI-STAGE)
+                             (m32 CLI-ANSWER) (m32 CLI-REPLAY) (m32 CLI-FIND) (m32 CLI-LINE)
+                             (>= (m32 CLI-TRIAL) 0) (>= (m32 CLI-VIEW) 0))))
+    (if digest (require-option (= (arg-count) 4)) 0)
+    (let [raw (read-report-file (absolute-path (m32 CLI-RELEASE)))]
+      (if (or (= raw 0) (> (rt-size raw) 110000)
+              (and digest (not (rt-text-eq (sha-value raw) digest))))
+        (startup-failure (label (z ":bad-release")) 1) 0)
+      (s32 MODE VISUAL)
+      (review-update (if digest (z "supervised") (z "open")) raw)
+      (if (not (rt-truth (review-prop (z "release"))))
+        (startup-failure (label (z ":bad-release")) 1) 0)
+      (enter-review)
+      (if page (let [index (review-index (cfg (z ":release-pages")) page 0)]
+                 (require-option (within index 0 4)) (review-step (z "section") index)) 0)
+      (if id (let [index (number-argument id)]
+               (require-option (within index 0 4096)) (review-step (z "index") index)
+               (require-option (= index (rt-integer (review-prop (z "case")))))) 0)
+      true)))
+(fn release-action [cmd arg]
+  (cond
+    (or (equal-z cmd (z ":left")) (equal-z cmd (z ":up"))) (review-step (z "move") -1)
+    (or (equal-z cmd (z ":right")) (equal-z cmd (z ":down"))) (review-step (z "move") 1)
+    (equal-z cmd (z ":escape")) (review-step (z "cancel") 0)
+    (equal-z cmd (z "commit"))
+      (if (and (m32 CLI-DECIDE) (not (m32 CLI-TEST)) (= (m32 RELEASE-EXIT) 0))
+        (let [action (rt-integer (review-prop (z "confirm")))]
+          (if (and (within action 1 4) (= action arg))
+            (do (s32 RELEASE-EXIT (+ 19 action)) (PostMessage (hwnd) 16 0 0)) 0)) 0)
+    :else (review-step cmd arg)))
+(fn run-release-check []
+  (test-press (z "section") 1)
+  (check-view (= (test-number (z "page")) 1) (z "cases"))
+  (let [old (test-number (z "case"))]
+    (test-press (z "move") 1)
+    (check-view (not (= (test-number (z "case")) old)) (z "next case"))
+    (test-press (z "move") -1)
+    (check-view (= (test-number (z "case")) old) (z "previous case")))
+  (test-press (z "section") 2)
+  (test-press (z "section") 3)
+  (if (review-prop (z "rollout"))
+    (do (test-press (z "journal") 1)
+        (test-press (z "journal") 2)
+        (if (test-control (z "shift") 6 0) (test-press (z "shift") 6) 0)
+        (test-press (z "journal") 3)
+        (test-press (z "journal") 0)) 0)
+  (test-press (z "section") 0)
+  (check-view (and (= (m32 RELEASE-EXIT) 0) (= (test-control (z "vote") 1 0) 0))
+              (z "read-only release"))
+  ; Exercise confirmation and cancellation without ever granting the test
+  ; window a decision exit code.
+  (if (not (review-prop (z "decision")))
+    (do (review-update (z "supervised") (read-report-file (absolute-path (m32 CLI-RELEASE))))
+        (refresh-frame)
+        (test-press (z "vote") 2) (test-press (z "cancel") 0)
+        (test-press (z "vote") 3) (test-press (z "cancel") 0)
+        (test-press (z "vote") 1) (test-press (z "commit") 1)
+        (check-view (= (m32 RELEASE-EXIT) 0) (z "test cannot approve"))
+        (test-press (z "cancel") 0)) 0)
+  (s32 WINDOW-TESTED 1)
+  (write-z (z "EvaView release window passed\n")))

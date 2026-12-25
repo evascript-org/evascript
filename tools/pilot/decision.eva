@@ -1,0 +1,61 @@
+(import "../../stdlib/trial.eva" :as trial)
+(import "../../stdlib/release.eva" :as release)
+(import "../../stdlib/provenance.eva" :as proof)
+(import "./traffic.eva" :as traffic)
+
+; No receipt file is ever taken as authority. The controller obtains
+; a fresh decision, rechecks the same packet and claims this run once.
+(fn ask [root plan]
+  (let [reviewer (get (get (get (get plan :body) :bindings) :artifacts) :reviewer)
+        code (review-window (path-join root "package/EvaView.exe") reviewer
+                            (path-join root "plan.json") (sha256 (json plan)))]
+    (match code 20 "approve" 21 "decline" 22 "clarify" _ "closed")))
+(fn vote [root plan mode id]
+  (cond
+    (= mode "gate") (ask root plan)
+    (or (= mode "exercise") (= mode "fault")) "exercise"
+    (and (= id (get plan :id)) (or (= mode "approve") (= mode "decline") (= mode "clarify"))) mode
+    :else (fail "Exact current release ID required")))
+(fn receipt [mode plan choice]
+  {:schema "evascript.decision/v1" :release (get plan :id)
+   :scope "isolated-loopback-and-rollback" :choice choice
+   :via (cond (= choice "exercise") "automation" (= mode "gate") "EvaView" :else "operator")
+   :approved (= choice "approve")})
+(fn run [root plan mode]
+  (let [dir (path-join root "package") state (path-join root "run")
+        body (get plan :body) bindings (get body :bindings)
+        report (trial/document (path-join dir "acceptance.json"))
+        values (get bindings :artifacts)]
+    (trial/fresh state)
+    (proof/require (= (proof/digest (path-join dir "acceptance.json")) (get bindings :report)))
+    (traffic/execute (assoc values :bin dir :run state :project (get bindings :project)
+                            :id (get plan :id) :rows (get report "rows")
+                            :count (get (get body :facts) :checked) :fault (= mode "fault")))))
+(fn finalize [root plan approval mode]
+  (let [choice (get approval :choice)
+        rollout (if (or (get approval :approved) (= choice "exercise")) (run root plan mode) nil)
+        report {:schema "evascript.rollout/v1" :plan plan :decision approval :rollout rollout}]
+    (trial/save root "result.json" (json report))
+    (print "Decision" choice "via" (get approval :via) "approved" (get approval :approved))
+    (if rollout
+      (do (print "Loopback cutover" (get rollout :cause) "restored" (get rollout :restored)
+                 "socket checks" (get (get rollout :candidate) :checked) "x 3")
+          (trial/require (and (get rollout :restored) (get rollout :ok))
+                         "Rollout failed. Inspect result.json and rollback probes."))
+      (print "No traffic switched."))))
+(fn decide [profile root mode id]
+  (trial/require (and (not (exists? (path-join root "decision.json")))
+                      (not (exists? (path-join root "run")))
+                      (not (exists? (path-join root "result.json"))))
+                 "A previous decision or run exists. Prepare a fresh release.")
+  (let [plan (release/verify profile root) choice (vote root plan mode id)
+        approval (receipt mode plan choice)]
+    (if (= choice "closed") (fail "No decision received. No traffic switched.") nil)
+    (release/unchanged profile root plan)
+    (trial/save root "decision.json" (json approval))
+    (finalize root plan approval mode)
+    (if (= mode "gate")
+      (let [reviewer (get (get (get (get plan :body) :bindings) :artifacts) :reviewer)]
+        (review-window (path-join root "package/EvaView.exe") reviewer (path-join root "result.json") nil))
+      nil)))
+(export decide)

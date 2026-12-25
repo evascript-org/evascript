@@ -1,5 +1,5 @@
 # Test harness only. All compilations and archive writing are done by eva.exe.
-param([string]$Release="bin/v1.9.0")
+param([string]$Release="bin/v2.0.0")
 $ErrorActionPreference = "Stop"
 $project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "../..")).Path
 $build = (Resolve-Path -LiteralPath $Release).Path
@@ -78,7 +78,7 @@ try {
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName((Join-Path $workspace $file))) | Out-Null
         Copy-Item -LiteralPath (Join-Path $project $file) -Destination $file
     }
-    foreach ($file in "runtime/win-api.eva","stdlib/zip.eva","tools/build-viewer.eva","tools/viewer-files.eva") {
+    foreach ($file in "runtime/win-api.eva","runtime/integrity.eva","stdlib/zip.eva","tools/build-viewer.eva","tools/viewer-files.eva") {
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName((Join-Path $workspace $file))) | Out-Null
         Copy-Item -LiteralPath (Join-Path "sdk" $file) -Destination $file
     }

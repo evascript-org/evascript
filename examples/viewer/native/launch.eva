@@ -48,6 +48,8 @@
 (fn option-pair [name value]
   (cond
     (= value 0) false
+    (equal-z name (z "release")) (and (not (m32 CLI-RELEASE)) (s32 CLI-RELEASE value))
+    (equal-z name (z "decide")) (and (not (m32 CLI-DECIDE)) (s32 CLI-DECIDE value))
     (equal-z name (z "report")) (s32 CLI-REPORT value)
     (equal-z name (z "stage")) (s32 CLI-STAGE value)
     (equal-z name (z "round")) (s32 CLI-ROUND value)
@@ -110,6 +112,7 @@
         :else (review-index items name (+ n 1))))
 (fn require-option [ok] (if (not ok) (startup-failure (label (z ":invalid-option")) 2) 0))
 (fn prepare-request []
+  (require-option (not (m32 CLI-DECIDE)))
   (let [file (m32 CLI-FILE) path (m32 CLI-REPORT)
         report (if path path (if (and file (not (m32 CLI-FOLDER)) (report-path file)) file 0))
         requested (or report (m32 CLI-REVIEW)) stage (m32 CLI-STAGE) page (m32 CLI-PAGE)
@@ -146,7 +149,8 @@
             (require-option (review-prop (z "replay")))) 0)
         true))))
 (fn viewer-usage []
-  (write-z (z "EvaView 1.9 | EvaScript source and behavior viewer\n"))
+  (write-z (z "EvaView 2.0 | EvaScript source and behavior viewer\n"))
+  (write-z (z "  EvaView --release plan.json|result.json [--page overview|cases|repair|rollout] [--case index]\n"))
   (write-z (z "  EvaView --review [--stage broken|fixed|late|flat|restored|reverse|repeat | --report guard.json]\n"))
   (write-z (z "  EvaView --report path/to/result.json [--round 0..5]\n"))
   (write-z (z "          [--page summary|orders|repair|question|study] [--case 0..403] [--answer 0|8]\n"))

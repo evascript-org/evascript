@@ -1,0 +1,56 @@
+(import "./endpoint.eva" :as http)
+; Assertions go through the stable gateway address. Keep actual responses
+; alongside each expectation so a failed probe is reviewable after rollback.
+(fn expect [name response code fields]
+  (let [body (get response :body)
+        ok (and (= (get response :status) code) (= (type body) :map)
+                (reduce (lambda [matches pair]
+                          (and matches (= (get body (first pair)) (get pair 1)))) true fields))]
+    {:step name :ok ok :response response :expectStatus code :expect fields}))
+(fn active [port project stage]
+  (expect "traffic" (http/get-json port "/status") 200 [["project" project] ["active" stage]]))
+(fn order [p id paid]
+  (expect "capture" (http/post p "/orders" {:order id :gross 10000 :member true :shop true :platform true})
+    201 [["order" id] ["paid" paid] ["issued" 0] ["revision" 0]]))
+(fn balance [p id paid issued]
+  (expect "receipt" (http/get-json p (str "/orders/" id)) 200
+          [["paid" paid] ["issued" issued] ["remaining" (- paid issued)]]))
+(fn credit [p key amount role status decision issued]
+  (expect "refund" (http/post p "/refunds" {:order 202 :key key :amount amount :role role}) status
+    [["decision" decision] ["credit" (if (= decision "accept") amount 0)] ["issued" issued]
+     ["remaining" (- 7500 issued)]]))
+(fn freeze [p flag]
+  (expect "freeze" (http/post p "/freeze" {:order 202 :frozen flag :role "lead"}) 200 [["frozen" flag]]))
+(fn campaign [p fee]
+  [(expect "member" (http/get-json p "/shipping?amount=40&member=true") 200 [["shipping" fee]])
+   (expect "regular" (http/post p "/shipping" {:amount 40 :member false}) 200 [["shipping" 8]])])
+(fn actions [port project stage]
+  (if (= project "shipping") (campaign port (if (= stage "candidate") 0 8))
+    (match stage
+      "previous" [(order port 101 8500)]
+      "candidate"
+        [(balance port 101 8500 0)
+         (order port 202 7500)
+         (credit port 1 4900 "agent" 200 "accept" 4900)
+         (credit port 1 4900 "agent" 200 "duplicate" 4900)
+         (credit port 1 4901 "agent" 409 "conflict" 4900)
+         (credit port 2 200 "viewer" 403 "forbidden" 4900)
+         (credit port 2 200 "agent" 403 "escalate" 4900)
+         (freeze port true)
+         (credit port 2 200 "lead" 423 "frozen" 4900)
+         (freeze port false)
+         (credit port 2 200 "lead" 200 "accept" 5100)
+         (balance port 202 7500 5100)]
+      "restored"
+        [(order port 303 8500)
+         (balance port 101 8500 0)
+         (balance port 202 7500 5100)
+         (credit port 2 200 "lead" 200 "duplicate" 5100)
+         (credit port 3 2401 "lead" 422 "exceeds" 5100)
+         (credit port 3 2400 "lead" 200 "accept" 7500)
+         (balance port 202 7500 7500)]
+      _ (fail "Unknown traffic stage"))))
+(fn run [port project stage]
+  (let [steps (cons (active port project stage) (actions port project stage))]
+    {:stage stage :ok (reduce (lambda [ok x] (and ok (get x :ok))) true steps) :steps steps}))
+(export run)

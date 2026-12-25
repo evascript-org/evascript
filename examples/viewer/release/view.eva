@@ -1,0 +1,276 @@
+(import "../review/design.eva" :as d)
+(import "./session.eva" :as state)
+(import "./zh-CN.eva" :as t)
+(fn label [k] (t/text k))
+(fn returns? [s] (= (state/project s) "returns"))
+(fn number [clip] (slice clip 0 12))
+(fn facts [s k] (get (state/facts s) k))
+(fn nav [s x i]
+  (let [selected (= i (get s "page")) title (get (label :tabs) i)]
+    (d/control "section" i (str "0" (+ i 1) "   " title) x 92 161 36
+               (if selected "selected" "white"))))
+(fn stage [s]
+  (let [decision (get s "decision") choice (if decision (get decision "choice") nil)]
+    (match choice "approve" :authorized "decline" :decline "clarify" :question
+           "exercise" :auto _ (if (get s "supervised") :await :read))))
+(fn header [s w]
+  (d/box 0 0 w 78 0 d/navy)
+  (review-icon 33 19 40)
+  (d/strong "EvaView" 85 17 135 43 24 d/paper)
+  (d/box 210 24 1 30 0 "#45616A")
+  (d/strong (label (if (returns? s) :returns :shipping)) 233 16 196 44 22 d/paper)
+  (d/text (str (label :release) "    /    2.0") 426 17 200 43 15 "#B3CCCE")
+  (d/right (str (label :build) "    " (state/label s)) (- w 518) 18 284 41 15 "#CDE4E0")
+  (d/badge (label (stage s)) (- w 209) 22 176 34 "#214A50" "#ACF5DB")
+  (d/box 0 78 w 64 0 d/paper)
+  (map (lambda [i] (nav s (+ 28 (* 171 i)) i)) [0 1 2 3])
+  (d/right (label :scope) (- w 395) 92 358 36 15 d/sub)
+  (d/divider 0 142 w))
+(fn row [key value x y w tone]
+  (d/text (label key) x y 135 29 15 d/sub)
+  (d/strong value (+ x 144) y (- w 144) 29 16 tone))
+(fn title [v x y w] (d/strong v x y w 35 21 d/ink))
+(fn pill [k x y] (d/badge (label k) x y 98 29 d/mint d/teal))
+(fn metric [x y w key value color note]
+  (d/text (label key) x y w 23 15 d/sub)
+  (d/strong value x (+ y 24) w 45 31 color)
+  (d/text note x (+ y 70) w 22 14 d/muted))
+(fn actions [s w h]
+  (let [y (- h 78) action (get s "confirm") project (state/project s)]
+    (d/box 0 y w 78 0 d/paper)
+    (d/divider 0 y w)
+    (if (get s "supervised")
+      (do
+        (d/strong (label :read-prompt) 36 (+ y 12) 534 26 16 d/ink)
+        (d/text (label :only) 36 (+ y 38) 505 24 14 d/sub)
+        (d/control "vote" 2 (label :decline) (- w 508) (+ y 17) 120 44 "plain")
+        (d/control "vote" 3 (label :question) (- w 376) (+ y 17) 122 44 "ask")
+        (d/control "vote" 1 (label :approve) (- w 242) (+ y 17) 208 44 "primary"))
+      (do
+        (d/strong (label (if (get s "decision") :terminal :pending)) 35 (+ y 12) 577 26 16 d/ink)
+        (d/text (label (if (get s "decision") :untrusted :view-only)) 35 (+ y 38) 560 24 14 d/sub)
+        (d/right (label :only) (- w 505) (+ y 17) 256 44 14 d/sub)
+        (let [next (% (+ 1 (get s "page")) 4)]
+          (d/control "section" next (str (get (label :tabs) next) "    →") (- w 223) (+ y 17) 188 44 "primary"))))))
+(fn confirmation [s w h]
+  (let [choice (get s "confirm") left (d/half (- w 786)) y (d/half (- h 406))
+        x (+ left 40) action (t/action choice)]
+    (d/box 0 0 w h 0 d/navy)
+    (d/panel left y 786 406)
+    (d/badge (label :act) x (+ y 32) 128 30 d/sand d/amber)
+    (d/strong action x (+ y 80) 640 48 28 d/ink)
+    (d/text (t/prompt choice) x (+ y 145) 700 30 18 d/ink)
+    (d/text (label :approval-note) x (+ y 187) 710 27 16 d/sub)
+    (d/strong (str (label :build) "    " (state/label s) "      /      " (label :only)) x (+ y 239) 704 30 16 d/teal)
+    (d/divider x (+ y 295) 706)
+    (d/control "cancel" 0 (label :cancel) (+ x 357) (+ y 322) 130 46 "plain")
+    (d/control "commit" choice (if (= choice 1) (label :required) action)
+               (+ x 501) (+ y 322) 205 46 (if (= choice 1) "primary" "dark"))))
+(fn rule [x y width subject old next detail]
+  (d/strong (label subject) x y (- width 324) 31 17 d/ink)
+  (d/center (label old) (+ x (- width 320)) y 120 32 16 d/sub)
+  (d/center "→" (+ x (- width 200)) y 46 32 18 d/muted)
+  (d/badge (label next) (+ x (- width 145)) y 145 32 d/mint d/teal)
+  (d/text (label detail) x (+ y 42) width 28 15 d/sub))
+(fn overview [s w h]
+  (let [x 34 wide (- w 68) col (d/divide wide 4) bottom (- h 100)
+        y 312 right (- w 391) extent (- right 54) r (+ right 23)
+        ret (returns? s) f (state/facts s) first-row (state/current s) failed (> (facts s "initial") 0)]
+    (d/panel x 162 wide 129)
+    (map (lambda [i] (d/box (+ x (* i col)) 185 1 81 0 d/line)) [1 2 3])
+    (metric 62 180 col :checked (str (facts s "checked") " / " (facts s "checked")) d/green
+            (str (label :unreviewed) "   " (facts s "unreviewed")))
+    (metric (+ 62 col) 180 col :changed (facts s "changed") d/blue (label :verified))
+    (metric (+ 62 (* col 2)) 180 col :same (facts s "unchanged") d/ink (label :ok))
+    (metric (+ 62 (* col 3)) 180 col :risk (str (facts s "initial") "  →  " (facts s "failed"))
+            (if failed d/amber d/teal) (label (if failed :repaired :no-repair)))
+    (d/panel x y extent (- bottom y))
+    (title (label :intro) 60 (+ y 16) (- extent 170))
+    (pill :verified (- right 149) (+ y 18))
+    (d/divider 59 (+ y 66) (- extent 52))
+    (if ret
+      (rule 60 (+ y 85) (- extent 52) :order :order-old :order-new :coupon)
+      (rule 60 (+ y 85) (- extent 52) :origin :eight :zero :member-rule))
+    (d/divider 59 (+ y 171) (- extent 52))
+    (if ret
+      (rule 60 (+ y 189) (- extent 52) :agent :agent-old :agent-new :authority)
+      (rule 60 (+ y 189) (- extent 52) :regular :eight :eight :regular-rule))
+    (if (>= h 777)
+      (do (d/box 58 (- bottom 69) (- extent 48) 48 10 d/fog)
+          (d/strong (label :rollback) 75 (- bottom 61) 92 31 15 d/ink)
+          (d/text (label (if ret :expect-restore :ship-restore)) 162 (- bottom 61) (- extent 154) 31 15 d/sub)) nil)
+    (d/panel right y 357 (- bottom y))
+    (title (label :example) r (+ y 16) 194)
+    (d/right (str "#" (first first-row)) (+ r 198) (+ y 18) 105 30 15 d/muted)
+    (d/strong (t/name (get first-row 2)) r (+ y 65) 290 29 18 d/ink)
+    (row :draft (t/outcome first-row 4) r (+ y 106) 312 (if (state/failed? first-row) d/red d/ink))
+    (row :actual (t/outcome first-row 6) r (+ y 142) 312 d/green)
+    (d/control "index" (first first-row) (label :detail) r (+ y 188) 310 40 "selected")
+    (d/divider r (+ y 247) 310)
+    (d/strong (label :not-covered) r (+ y 259) 295 23 14 d/amber)
+    (d/text (label (if ret :boundary :shipping-boundary)) r (+ y 281) 316 23 14 d/sub)
+    (if (>= h 802)
+      (d/text (str (label :compiler) "    " (get (state/bindings s) "compiler"))
+              r (- bottom 50) 310 29 14 d/muted) nil)))
+(fn card [row index x y w]
+  (let [k (+ 3 index) bad (and (= index 1) (state/failed? row))
+        bg (cond bad d/rose (= index 3) d/mint :else d/fog)
+        fg (cond bad d/red (= index 3) d/teal :else d/ink)]
+    (d/box x y w 142 13 bg)
+    (d/strong (label (get [:previous :draft :target :actual] index)) (+ x 20) (+ y 15) (- w 40) 25 15 d/sub)
+    (d/strong (t/outcome row k) (+ x 20) (+ y 44) (- w 30) 47 25 fg)
+    (d/text (t/detail row k) (+ x 20) (+ y 96) (- w 30) 26 16 fg)))
+(fn indices [n out] (if (= n 0) out (indices (- n 1) (cons (- n 1) out))))
+(fn cell [s n x y w]
+  (let [row (get (state/cases s) n) current (= n (get s "at"))
+        colour (cond current "dark" (state/failed? row) "ask" :else "plain")]
+    (d/control "index" (first row) (str "#" (first row)) x y w 34 colour)))
+(fn cases [s w h]
+  (let [row (state/current s) rows (state/cases s) len (count rows) at (get s "at")
+        x 34 wide (- w 68) card-w (d/divide (- wide 86) 4)
+        step (d/divide (- wide 38) 14) start (* (d/divide at 28) 28) err (state/failed? row)]
+    (d/panel x 162 wide 302)
+    (title (str "#" (first row) "    " (t/name (get row 2))) 59 181 610)
+    (d/badge (label (if err :mismatch :ok)) (- w 184) 184 124 30
+             (if err d/rose d/mint) (if err d/red d/green))
+    (d/text (t/inputs row) 59 227 (- wide 60) 32 18 d/ink)
+    (map (lambda [i] (card row i (+ 58 (* i (+ card-w 13))) 282 card-w)) [0 1 2 3])
+    (d/panel x 480 wide (- h 580))
+    (title (label :changes) 59 497 291)
+    (d/text (str (+ at 1) " / " len) 358 497 105 35 16 d/sub)
+    (d/badge (label :mismatch) (- w 450) 499 120 29 d/sand d/amber)
+    (d/control "move" -1 (label :prev) (- w 305) 495 116 36 "plain")
+    (d/control "move" 1 (label :next) (- w 176) 495 116 36 "selected")
+    (map (lambda [i] (cell s (+ i start) (+ 58 (* (% i 14) step))
+                                (+ 543 (* (d/divide i 14) 41)) (- step 7)))
+         (indices (d/min 28 (- len start)) ()))
+    (if (>= h 782)
+      (do (d/divider 58 (- h 163) (- w 116))
+          (d/text (t/note (returns? s)) 59 (- h 151) (- w 118) 29 15 d/sub)) nil)))
+(fn evidence [s x y w]
+  (let [b (state/bindings s) art (get b "artifacts")]
+    (title (label :receipts) x y w)
+    (map (lambda [i]
+           (let [id (get [:source :lock :input :compiler :report :artifact] i)
+                 field (get ["source" "pin" "inputs" "compilerHash" "report" "candidate"] i)
+                 value (get (if (= i 5) art b) field) top (+ y 55 (* 51 i))]
+             (row id (slice value 0 16) x top w d/ink)
+             (if (< i 5) (d/divider x (+ top 38) w) nil))) [0 1 2 3 4 5])))
+(fn round-row [x y w i r]
+  (let [ok (and (= (get r "failed") 0) (= (get r "remaining") 0))]
+    (d/box x y w 65 11 (if ok d/mint d/sand))
+    (d/strong (t/step-title i) (+ x 15) (+ y 7) 107 27 16 (if ok d/teal d/amber))
+    (d/text (str (label :replay) "    " (get r "replay" 0) "    /    " (t/failure (get r "remaining" 0)))
+            (+ x 128) (+ y 7) (- w 154) 26 15 d/ink)
+    (d/text (str (label :retry) "    " (get r "full" 0) "    /    " (t/failure (get r "failed" 0)))
+            (+ x 128) (+ y 34) (- w 154) 25 15 d/sub)))
+(fn repair [s w h]
+  (let [x 34 right (- w 427) len (- right 53) y 162 height (- h 262)
+        rounds (facts s "rounds") n (count rounds) live (facts s "live")]
+    (d/panel x y len height)
+    (title (label (cond (not live) :recorded (= (facts s "provider") "deepseek") :deepseek :else :real)) 59 183 372)
+    (d/badge (str (facts s "calls") " " (label :calls) "  ·  " (label :passed-in))
+             (- right 248) 184 202 31 (if live d/mint d/ice) (if live d/teal d/blue))
+    (d/text (str (facts s "model") "     /     "
+                 (label (cond (= (facts s "draft") "fixture") :fixture live :generated :else :recorded)))
+            59 231 (- len 53) 25 16 d/sub)
+    (d/divider 59 266 (- len 52))
+    (if (facts s "syntaxRetry")
+      (row :compile (label :syntax) 59 277 (- len 55) d/amber) nil)
+    (row :first (str (t/amount (facts s "checked")) "    /    " (t/failure (facts s "initial")))
+         59 (if (facts s "syntaxRetry") 310 284) (- len 55) (if (> (facts s "initial") 0) d/red d/teal))
+    (if (= n 0)
+      (d/text (label :no-repair) 59 343 (- len 60) 36 17 d/teal)
+      (map (lambda [i] (round-row 59 (+ (if (facts s "syntaxRetry") 349 328) (* 69 i)) (- len 50) i (get rounds i))) (indices n ())))
+    (if (and (<= n 1) (>= h 735))
+      (do (d/box 59 443 (- len 50) 75 11 d/ice)
+          (d/strong (label :rule-check) 76 453 (- len 84) 25 15 d/blue)
+          (d/text (label :rule-guard) 76 482 (- len 84) 25 14 d/sub)) nil)
+    (let [bottom (- h 100)]
+      (d/divider 59 (- bottom 70) (- len 52))
+      (row :review (str (t/amount (facts s "checked")) "   /   " (label :passed)) 59 (- bottom 49)
+           (- len 255) d/teal)
+      (d/control "index" (get s "case") (label :detail) (- right 208) (- bottom 55) 161 40 "selected"))
+    (d/panel right y 393 height)
+    (evidence s (+ right 25) 182 345)
+    (if (>= h 759)
+      (d/text (label :digest-note) (+ right 25) (- h 160) 342 28 14 d/muted) nil)))
+(fn stamp [step] (get (get step "response") "body"))
+(fn slot-result [s i]
+  (let [r (state/result s) ret (returns? s) middle (= i 1)]
+    (if r
+      (let [steps (get (get (get r "traffic") i) "steps")
+            value (get (stamp (get steps (if (and ret middle) 2 1))) (if ret "paid" "shipping"))]
+        (if (= (type value) :number) (t/cost ret value) (label :failed-gate)))
+      (label (if ret (if middle :order-new :order-old) (if middle :zero :eight))))))
+(fn traffic-card [s x y width i]
+  (let [r (state/result s) middle (= i 1) check (if r (get r (get ["previous" "candidate" "rollback"] i)) nil)
+        tone (if middle d/teal d/ink)]
+    (d/panel x y width 161)
+    (d/text (t/caption (returns? s) i) (+ x 22) (+ y 18) (- width 93) 25 16 d/sub)
+    (d/badge (str "0" (+ 1 i)) (- (+ x width) 67) (+ y 17) 44 26
+             (if middle d/mint d/fog) tone)
+    (d/strong (slot-result s i) (+ x 22) (+ y 49) (- width 38) 49 28 tone)
+    (d/text (if check (t/probes (get check "checked")) (label :plan)) (+ x 22) (+ y 111) (- width 34) 28 15 d/sub)))
+(fn traffic-summary [s w h]
+  (let [r (state/result s) ret (returns? s) done (get s "decision")
+        x 34 y 347 wide (- w 68) height (- h 447) partial (and r (not (get r "ok")))
+        aside (- w 390) approval (stage s)]
+    (d/panel x y wide height)
+    (title (label (if r :witness :gate)) 59 367 608)
+    (d/badge (label (cond r (if (get r "restored") :restored :not-restored)
+                         done :stopped :else :plan))
+             (- w 252) 369 194 32 (if partial d/sand d/mint) (if partial d/amber d/teal))
+    (d/divider 59 422 (- wide 52))
+    (row :receipt (label approval) 59 440 (- aside 86) d/ink)
+    (row :switch (label (cond partial :unexpected r :exercise done :stopped :else :accept-note))
+         59 485 (- aside 88) (if partial d/red d/ink))
+    (row :rollback
+         (label (cond partial :failed-gate r (if ret :return-proof :ship-proof)
+                      :else (if ret :expect-restore :ship-restore))) 59 530 (- aside 80) d/teal)
+    (if (>= h 767)
+      (d/text (label (if r :no-external :no-flow)) 59 (- h 157) (- aside 65) 29 15 d/sub) nil)
+    (d/box aside 440 1 125 0 d/line)
+    (let [a (get (state/bindings s) "artifacts")]
+      (row :old (number (get a "previous")) (+ aside 22) 438 303 d/ink)
+      (row :new (number (get a "candidate")) (+ aside 22) 478 303 d/teal)
+      (if r
+        (d/control "journal" 1 (label :journal) (+ aside 25) 526 291 40 "selected")
+        (d/text (label :only) (+ aside 25) 528 320 30 15 d/sub)))))
+(fn logs [s w h]
+  (let [r (state/result s) i (get s "journal") data (get (get r "traffic") (- i 1))
+        steps (get data "steps") n (count steps) start (get s "offset")
+        x 34 y 162 wide (- w 68) height (- h 262)]
+    (d/panel x y wide height)
+    (title (label :journal) 59 182 267)
+    (map (lambda [k] (d/control "journal" k (label (get [:cancel :previous :switch :after] k))
+                         (+ 295 (* k 134)) 182 122 36 (if (= k i) "selected" "plain"))) [1 2 3])
+    (d/control "journal" 0 (label :back) (- w 210) 182 150 36 "selected")
+    (d/divider 59 237 (- wide 52))
+    (map (lambda [k]
+           (let [j (+ start k) step (get steps j) top (+ 248 (* k 50)) ok (get step "ok")]
+             (d/text (str (+ 1 j)) 61 top 42 37 15 d/muted)
+             (d/strong (t/step (get step "step")) 108 top 155 37 16 d/ink)
+             (d/text (str "HTTP  " (get (get step "response") "status")) 285 top 129 37 15 d/sub)
+             (d/text (t/statement (stamp step)) 415 top (- w 650) 37 16 d/ink)
+             (d/badge (label (if ok :ok :failed-gate)) (- w 207) (+ top 4) 147 29
+                      (if ok d/mint d/rose) (if ok d/teal d/red)))) (indices (d/min 6 (- n start)) ()))
+    (d/text (str (+ start 1) " – " (d/min (+ start 6) n) "    /    " n) 62 (- h 158) 260 32 16 d/sub)
+    (d/control "shift" -6 (label :prev-page) (- w 313) (- h 159) 120 36 (if (= start 0) "off" "plain"))
+    (d/control "shift" 6 (label :next-page) (- w 181) (- h 159) 120 36
+               (if (>= (+ start 6) n) "off" "selected"))))
+(fn rollout [s w h]
+  (if (> (get s "journal") 0) (logs s w h)
+    (let [stride (d/divide (- w 50) 3)]
+      (map (lambda [i] (traffic-card s (+ 34 (* i stride)) 162 (- stride 18) i)) [0 1 2])
+      (traffic-summary s w h))))
+(fn draw [s w h]
+  (d/box 0 0 w h 0 d/canvas)
+  (if (> (get s "confirm") 0) (confirmation s w h)
+    (do
+      (header s w)
+      (match (get s "page")
+        0 (overview s w h) 1 (cases s w h) 2 (repair s w h) 3 (rollout s w h) _ nil)
+      (actions s w h)))
+  [true false])
+(export draw)

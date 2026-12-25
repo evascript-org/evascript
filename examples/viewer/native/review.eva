@@ -36,7 +36,7 @@
   (let [mark (m32 RT-HEAP) args (rt-new-seq RT-VEC 4) dst (m32 REVIEW-STATE)]
     (rt-set args 0 dst) (rt-set args 1 (rt-str event)) (rt-set args 2 arg)
     (rt-set args 3 (rt-small (band (ReviewClock) 268435455)))
-    (let [next (rt-text (rt-call (cfg (z ":review-update")) args)) n (rt-size next)]
+    (let [next (rt-text (rt-call (cfg (if (m32 CLI-RELEASE) (z ":release-update") (z ":review-update"))) args)) n (rt-size next)]
       (if (> n MAX-SESSION) (rt-fail (z "Review session too large")) 0)
       (text-copy (rt-data dst) (rt-data next) n) (s32 (+ dst 4) n))
     (s32 RT-HEAP mark)))
@@ -78,7 +78,7 @@
     (s32 BUTTON-COUNT 0)
     (rt-set args 0 (review-state)) (rt-set args 1 (rt-small (screen-w)))
     (rt-set args 2 (rt-small (screen-h)))
-    (let [flags (rt-call (cfg (z ":review-draw")) args)]
+    (let [flags (rt-call (cfg (if (m32 CLI-RELEASE) (z ":release-draw") (z ":review-draw"))) args)]
       (s32 REVIEW-LOCK (rt-truth (rt-a flags)))
       (s32 REVIEW-SOURCE (rt-truth (rt-b flags))))
     (s32 RT-HEAP mark) (s32 FRAME-READY 1)))
@@ -136,6 +136,7 @@
     (review-step (z "copied") (if (copy-utf8 start (+ start (rt-size s))) 1 0))))
 (fn review-command [cmd arg]
   (cond
+    (m32 CLI-RELEASE) (release-action cmd arg)
     (equal-z cmd (z ":escape"))
       (cond (m32 REVIEW-SOURCE) (review-step (if (m32 REVIEW-LOCK) (z "peek") (z "dismiss")) 0)
             (m32 REVIEW-LOCK) (review-step (z "cancel") 0) :else (leave-review))

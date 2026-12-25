@@ -1,0 +1,50 @@
+(import "std/json" :as wire)
+(import "std/router" :as web)
+
+; All money is integer CNY cents. A trusted order system supplies the
+; captured payment, total already issued and the amount for this retry key.
+(fn money? [n low]
+  (and (= (type n) :number) (<= low n 10000000) (= (% n 1) 0)))
+(def invalid (web/reply 400 {:error "invalid_statement"}))
+(fn checkout [decide body]
+  (let [gross (get body "gross") shop (get body "shop")
+        platform (get body "platform") member (get body "member")]
+    (if (and (= (count body) 4) (money? gross 1) (= (type shop) :bool)
+             (= (type platform) :bool) (= (type member) :bool))
+      (let [off (decide ["checkout" gross shop platform member])]
+        (if (and (money? off 0) (< off gross))
+          (web/reply 200 {:gross gross :discount off :paid (- gross off)})
+          (web/reply 500 {:error "invalid_price"}))) invalid)))
+
+(fn settlement [paid issued amount result]
+  (let [credit (if (= result "accept") amount 0) total (+ issued credit)
+        status (match result "accept" 200 "duplicate" 200 "forbidden" 403 "escalate" 403
+                             "conflict" 409 "frozen" 423 "exceeds" 422 _ 500)]
+    (if (or (= status 500) (> total paid))
+      (web/reply 500 {:error "unsafe_refund"})
+      (web/reply status {:decision result :credit credit :issued total :remaining (- paid total)}))))
+
+(fn refund [decide body]
+  (let [paid (get body "paid") issued (get body "issued") amount (get body "amount")
+        role (get body "role") frozen (get body "frozen") prior (get body "prior")]
+    (if (and (= (count body) 6) (money? paid 1) (money? amount 1) (money? issued 0)
+             (money? prior 0) (<= prior issued paid) (= (type frozen) :bool)
+             (or (= role "agent") (= role "lead") (= role "viewer")))
+      (settlement paid issued amount
+        (cond (= role "viewer") "forbidden"
+              (> prior 0) (if (= prior amount) "duplicate" "conflict")
+              frozen "frozen"
+              :else (decide ["refund" paid issued amount role frozen prior]))) invalid)))
+
+(fn dispatch [decide action req]
+  (if (not (web/content-type? req "application/json"))
+    (web/reply 415 {:error "expected_json"})
+    (let [parsed (wire/parse (get req :body)) body (get parsed :value)]
+      (if (and (empty? (get req :query)) (get parsed :ok) (= (type body) :map))
+        (action decide body) invalid))))
+(fn routes-with [decide]
+  (web/routes
+    [["GET" "/health" (lambda [req] (web/reply 200 {:service "returns" :status "ok"}))]
+     ["POST" "/checkout" (lambda [req] (dispatch decide checkout req))]
+     ["POST" "/refund" (lambda [req] (dispatch decide refund req))]]))
+(export routes-with)

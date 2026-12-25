@@ -1,0 +1,20 @@
+(fn specification []
+  (str "Implement this change to our existing checkout and refund policy. "
+       "Members can combine the shop and platform vouchers on qualifying baskets starting at CNY 100. "
+       "Preserve all voucher eligibility conditions, and the better single discount otherwise. "
+       "Keep an agent's refund authority at CNY 50 per order even for partial refunds. "
+       "A lead may refund up to the captured payment. Preserve the hard cap and the existing response vocabulary. "
+       "All monetary inputs and outputs are integer cents. issued is what has already been refunded."))
+(def context
+  (str "Money is in cents. Checkout rows are [checkout, gross, shop, platform, member]. "
+       "Refund rows are [refund, paid, issued, amount, role, frozen, prior]. "
+       "The current credit request is amount. issued is the total previously credited for this order. "
+       "For each business decision, compare the expected result to the implementation on either side of the boundary. "
+       "Preserve the hard payment cap. Do not edit the router or the interface."))
+(def profile
+  {:id "returns" :lock "examples/returns/returns.lock"
+   :pin "089b28f2d678271f2b1033c3e93c097094f3e9cc971682e5d9e7f967f0f6aebf"
+   :entry "examples/returns/main.eva" :previous "examples/returns/previous.eva"
+   :brief (specification) :context context :focus "body.decision"
+   :record "examples/returns/record" :provider "deepseek" :model "deepseek-flash"})
+(export profile)

@@ -6,7 +6,7 @@ try {
         docker context inspect --format '{{.Endpoints.docker.Host}}'
     }
     if ($endpoint -notlike 'npipe:////./pipe/*') { throw 'Use a local Docker Desktop engine.' }
-    $image = 'evascript-shipping:1.9-local'
+    $image = 'evascript-shipping:2.0-local'
     $compiler = '.\bin\docker\eva.exe'
     & .\examples\server\docker\start.ps1 -BuildOnly
     $base = (New-Item -ItemType Directory -Path bin\docker\offline -Force).FullName

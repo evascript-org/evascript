@@ -1,0 +1,16 @@
+(import "./scope.eva" :as scope)
+(def flags [false true])
+(fn prices [out gross]
+  (reduce (lambda [a shop]
+    (reduce (lambda [b platform]
+      (reduce (lambda [c member] (cons ["checkout" gross shop platform member] c))
+              b flags)) a flags)) out flags))
+(fn returns [out history]
+  (reduce (lambda [a amount]
+    (reduce (lambda [b role]
+      (reduce (lambda [c frozen]
+        (cons ["refund" (first history) (get history 1) amount role frozen (get history 2)] c))
+        b flags)) a scope/roles)) out scope/amounts))
+(def items (reduce returns (reduce prices () scope/gross) scope/histories))
+(def inputs (reduce (lambda [xs x] (cons x xs)) () items))
+(export inputs)

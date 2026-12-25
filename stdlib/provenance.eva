@@ -1,0 +1,122 @@
+(import "std/json" :as wire)
+(import "./trial.eva" :as trial)
+(import "./draft.eva" :as draft)
+
+; Only a trusted profile supplies filenames and a pin. No path from a
+; report becomes an input to a compiler or process invocation.
+(fn require [condition] (trial/require condition "Stale or inconsistent release evidence"))
+(fn fingerprint [s] (sha256 (json s)))
+(fn digest [path]
+  (require (and (plain-path? path) (file? path) (<= (file-size path) 4194304)))
+  (sha256 (read-bytes path)))
+(fn known-file [root pair]
+  (let [name (get pair 1) file (path-join root name)]
+    (require (= (trial/read file) (get pair 2)))
+    [name (digest file)]))
+(fn tree [ctx root]
+  (let [lock (get ctx :approval) manifest (get lock "manifest") path (path-join root (get ctx :path))]
+    (require (and (plain-path? root) (= (digest (path-join root (get ctx :lock))) (get ctx :pin))
+                  (= (trial/read (path-join root manifest)) (get lock "policy"))))
+    (fingerprint [(digest (path-join root manifest))
+                  (map (lambda [p] (known-file root p)) (get lock "sources"))
+                  (get ctx :path) (digest path)])))
+(fn project [ctx root]
+  (let [control (map (lambda [path] [path (digest path)]) (get ctx :controls []))]
+    (fingerprint [(tree ctx root) (digest (get ctx :previous))
+                  (get ctx :entry) (get ctx :brief) (get ctx :context) (get ctx :focus)
+                  (get ctx :id) (get ctx :model) (get ctx :provider) control])))
+(fn step-name [i] (str "round-" i))
+(fn step-dir [dir i] (path-join dir "trial" (step-name i)))
+(fn selected [count]
+  (if (= count 0) "original" (str (step-name count) "/project")))
+(fn location [dir count]
+  (if (= count 0) (path-join dir "original") (path-join dir "trial" (selected count))))
+(fn response [ctx ai r]
+  (if (get ctx :brief)
+    (let [name (if (= (get r "mode") "model") (get r "model") (get ctx :model))
+          original (trial/read (get ctx :previous)) path (get ctx :path)
+          remote (= "deepseek" (if (= (get r "mode") "model") (get r "provider") (get ctx :provider)))
+          request (draft/prepare name (get ctx :brief) path original remote)
+          reply (trial/read (path-join ai "reply.json")) raw (draft/propose original path reply)
+          syntax (file? (path-join ai "syntax-reply.json"))
+          prompt (if syntax (draft/syntax name path original raw remote) nil)
+          correction (if syntax (trial/read (path-join ai "syntax-reply.json")) nil)]
+      (require (= request (trial/read (path-join ai "request.json"))))
+      (if syntax (require (= prompt (trial/read (path-join ai "syntax-request.json")))) nil)
+      {:source (if syntax (draft/correct raw path correction) raw)
+       :raw raw :syntax syntax :request (sha256 request) :reply (sha256 reply)
+       :capture (fingerprint [(tree ctx (path-join ai "draft")) (digest (path-join ai "draft-check.json"))
+                              prompt correction])})
+    {:source (trial/read (get ctx :fixture))}))
+(fn step [ctx ai i reported live]
+  (let [n (+ 1 i) dir (step-dir ai n) trace (trial/document (path-join dir "trace.json"))
+        request (path-join dir "request.json") reply (path-join dir "reply.json")
+        replay (path-join dir "replay.json") full (path-join dir "full.json")]
+    (require (and (plain-path? dir) (= trace reported) (= (get trace "number") n)
+                  (= (get trace "modelCalled") live)
+                  (= (digest request) (get trace "requestHash"))
+                  (= (digest reply) (get trace "replyHash"))))
+    {:reply (trial/document reply)
+     :digest (fingerprint [(digest (path-join dir "trace.json")) (digest request) (digest reply)
+                           (digest replay) (if (get trace "full") (digest full) nil)
+                           (tree ctx (path-join dir "project"))])}))
+(fn evidence [ctx ai]
+  (let [controller (path-join ai "controller.json") r (trial/document controller)
+        rounds (get r "rounds") n (count rounds) live (= (get r "mode") "model")
+        final (get r "final") initial (get r "initial") size (get ctx :count)]
+    (require
+      (and (plain-path? ai) (plain-path? (path-join ai "trial"))
+           (= r (trial/document (path-join ai "trial/result.json")))
+           (= (get r "schema") "evascript.repair/v1") (= (get r "operation") "repair")
+           (= (get r "pin") (get ctx :pin)) (= (get r "proposal") (get ctx :path))
+           (= (get r "scopeSize") size) (= (get r "status") "pass") (= (get r "accepted") true)
+           (or live (= (get r "mode") "fixture")) (<= 0 n 5)
+           (= (get r "modelCalls") (if live n 0)) (= (get r "bestProject") (selected n))
+           (= (get final "accepted") true) (= (get final "status") "pass")
+           (= (get final "checked") size) (= (get final "violations") 0) (= (get final "unreviewed") 0)))
+    (let [first-step (response ctx ai r) source (get first-step :source)
+          all (map (lambda [i] (step ctx ai i (get rounds i) live)) (slice [0 1 2 3 4] 0 n))
+          original (path-join ai "original") candidate (location ai n)]
+      (require (and (= (sha256 source) (get initial "proposalHash"))
+                    (= source (trial/read (path-join original (get ctx :path))))
+                    (= (sha256 (trial/read (path-join candidate (get ctx :path)))) (get final "proposalHash"))))
+      {:controller r :source source :raw (get first-step :raw) :syntax (get first-step :syntax false)
+       :replies (map (lambda [x] (get x :reply)) all)
+       :id (fingerprint [(digest controller) (digest (path-join ai "trial/result.json"))
+                         (digest (path-join ai "trial/initial.json"))
+                         (get first-step :request) (get first-step :reply) (get first-step :capture) (tree ctx original)
+                         (map (lambda [x] (get x :digest)) all)])})))
+(fn same-step [ai out row]
+  (let [n (get row "number") a (step-dir ai n) b (step-dir out n)
+        check (lambda [name] (= (digest (path-join a name)) (digest (path-join b name))))]
+    (require (and (check "replay.json") (or (not (get row "full")) (check "full.json"))
+                  (= (wire/decode (trial/read (path-join a "reply.json")))
+                     (wire/decode (trial/read (path-join b "reply.json"))))))
+    (let [actual (trial/document (path-join b "trace.json"))]
+      (map (lambda [field] (require (= (get actual field) (get row field))))
+           ["number" "startHash" "proposalHash" "cases" "examples" "outcome"
+            "discarded" "changedLines" "failuresBefore" "replay" "full"]))))
+; Treat a live exchange as a transcript. Ask the protected controller to
+; replay it in a fresh directory with zero calls to the original model.
+(fn replay [ctx ai proof out]
+  (let [r (get proof :controller) trace (get r "rounds") n (count trace)
+        source (get proof :source) report (path-join out "controller.json")]
+    (trial/fresh out)
+    (if (get proof :raw)
+      (require (and (= (not (trial/compile-check ctx out (get proof :raw))) (get proof :syntax))
+                    (= (digest (path-join out "draft-check.json")) (digest (path-join ai "draft-check.json")))
+                    (= (tree ctx (path-join ai "draft")) (tree ctx (path-join out "draft"))))) nil)
+    (trial/save out "replies.json" (json (get proof :replies)))
+    (trial/stage ctx (path-join out "original") source)
+    (require (= (review-file (trial/command (assoc ctx :record out) out nil nil) report) 0))
+    (let [now (trial/document report) root (location out n)]
+      (require (and (= (get now "mode") "fixture") (= (get now "modelCalls") 0)
+                    (= (get now "accepted") true) (= (get now "bestProject") (selected n))
+                    (= (get now "initial") (get r "initial")) (= (get now "final") (get r "final"))
+                    (= (count (get now "rounds")) n)
+                    (= (digest (path-join ai "trial/initial.json"))
+                       (digest (path-join out "trial/initial.json")))
+                    (= (tree ctx root) (tree ctx (location ai n)))))
+      (map (lambda [row] (same-step ai out row)) trace)
+      root)))
+(export fingerprint digest evidence project tree replay location require)

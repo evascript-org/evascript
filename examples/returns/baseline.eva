@@ -1,0 +1,6 @@
+(import "./previous.eva" :as previous)
+(import "./routes.eva" :as api)
+(import "./transport.eva" :as wire)
+(def handler (api/routes-with previous/decide))
+(fn http [input] (handler (wire/request input)))
+(export http)

@@ -1,0 +1,93 @@
+(import "std/json" :as wire)
+(import "std/router" :as web)
+
+; One gateway worker serializes statements. No price or running balance
+; from a refund caller can override the original receipt. Each immutable
+; revision is published with CREATE_NEW. A corrupt tail stops the order.
+(def limit 64)
+(fn id? [n] (and (= (type n) :number) (= (% n 1) 0) (<= 1 n 999999)))
+(fn money? [n] (and (= (type n) :number) (= (% n 1) 0) (<= 1 n 10000000)))
+(fn file [root id n] (path-join root (str "order-" id "-" n ".json")))
+(fn load [root id n previous]
+  (let [p (file root id n)]
+    (if (not (exists? p)) previous
+      (let [raw (read-limited p 65536) row (if raw (wire/decode raw) nil)]
+        (if (not (and (<= n limit) row (= (get row "order") id) (= (get row "revision") n)
+                      (money? (get row "paid")) (<= 0 (get row "issued") (get row "paid"))
+                      (= (type (get row "keys")) :map)))
+          (fail "Invalid order revision") (load root id (+ n 1) row))))))
+(fn snapshot [order]
+  {:order (get order "order") :paid (get order "paid") :issued (get order "issued")
+   :remaining (- (get order "paid") (get order "issued")) :revision (get order "revision")
+   :frozen (get order "frozen")})
+(def invalid (web/reply 400 {:error "invalid_order_command"}))
+(def missing (web/reply 404 {:error "order_not_found"}))
+(fn persist [root order response]
+  (let [rev (get order "revision") p (file root (get order "order") rev)]
+    (cond (> rev limit) (web/reply 409 {:error "revision_limit"})
+          (create-text p (json order)) response
+          :else (web/reply 503 {:error "journal_write_failed"}))))
+(fn open-order [root call order body]
+  (let [id (get body "order") basket {"gross" (get body "gross") "shop" (get body "shop")
+                                     "platform" (get body "platform") "member" (get body "member")}]
+    (cond
+      (not (= (count body) 5)) invalid
+      order (if (= basket (get order "basket"))
+              (web/reply 200 (snapshot order)) (web/reply 409 {:error "order_conflict"}))
+      :else
+        (let [receipt (call "/checkout" basket) details (get receipt :body)
+              paid (get details "paid") discount (get details "discount")
+              state {"order" id "basket" basket "paid" paid "issued" 0
+                     "keys" {} "revision" 0 "frozen" false}]
+          (cond
+            (not (= (get receipt :status) 200)) receipt
+            (not (and (money? paid) (or (= discount 0) (money? discount))
+                      (= (get basket "gross") (get details "gross") (+ paid discount))))
+              (web/reply 502 {:error "invalid_receipt"})
+            :else (persist root state (web/reply 201 (snapshot state))))))))
+(fn refund [root call order body]
+  (let [key (get body "key") amount (get body "amount") role (get body "role")]
+    (cond
+      (not (and (= (count body) 4) (id? key) (money? amount)
+                (or (= role "agent") (= role "lead") (= role "viewer")))) invalid
+      (not order) missing
+      :else
+        (let [paid (get order "paid") issued (get order "issued") keys (get order "keys")
+              prior (get keys (str key) 0) frozen (get order "frozen")
+              reply (call "/refund" {:paid paid :issued issued :amount amount :role role
+                                      :frozen frozen :prior prior})
+              result (get reply :body) decision (get result "decision") next (+ issued amount)]
+          (cond
+            (not (= (get reply :status) 200)) reply
+            (and (= decision "duplicate") (= prior amount) (= (get result "issued") issued)
+                 (= (get result "credit") 0) (= (get result "remaining") (- paid issued))) reply
+            (not (and (= decision "accept") (= prior 0) (not frozen) (not (= role "viewer"))
+                      (<= next paid) (= (get result "credit") amount) (= (get result "issued") next)
+                      (= (get result "remaining") (- paid next))))
+              (web/reply 502 {:error "invalid_credit"})
+            :else
+              (persist root (assoc order "issued" next "revision" (+ 1 (get order "revision"))
+                                   "keys" (assoc keys (str key) amount)) reply))))))
+(fn freeze [root call order body]
+  (let [flag (get body "frozen")]
+    (cond (not (and (= (count body) 3) (= (type flag) :bool))) invalid
+          (not (= (get body "role") "lead")) (web/reply 403 {:error "lead_required"})
+          (not order) missing
+          (= flag (get order "frozen")) (web/reply 200 (snapshot order))
+          :else (let [next (assoc order "frozen" flag "revision" (+ 1 (get order "revision")))]
+                  (persist root next (web/reply 200 (snapshot next)))))))
+(fn command [root call action req]
+  (if (not (web/content-type? req "application/json")) (web/reply 415 {:error "expected_json"})
+    (let [data (get (wire/parse (get req :body)) :value) id (if (= (type data) :map) (get data "order") nil)]
+      (if (and (empty? (get req :query)) (id? id))
+        (action root call (load root id 0 nil) data) invalid))))
+(fn lookup [root req]
+  (let [raw (get (get req :params) "id") id (get (wire/parse raw) :value)]
+    (if (and (id? id) (= (str id) raw) (empty? (get req :query)))
+      (let [order (load root id 0 nil)] (if order (web/reply 200 (snapshot order)) missing)) invalid)))
+(fn routes [root call]
+  (web/routes [["POST" "/orders" (lambda [req] (command root call open-order req))]
+               ["GET" "/orders/:id" (lambda [req] (lookup root req))]
+               ["POST" "/refunds" (lambda [req] (command root call refund req))]
+               ["POST" "/freeze" (lambda [req] (command root call freeze req))]]))
+(export routes)

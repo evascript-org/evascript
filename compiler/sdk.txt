@@ -30,6 +30,9 @@ runtime/collections.eva
 runtime/text.eva
 runtime/strings.eva
 runtime/files.eva
+runtime/integrity.eva
+runtime/scoped.eva
+runtime/scoped.def
 runtime/files.def
 runtime/core.def
 runtime/intent.eva
@@ -50,6 +53,11 @@ stdlib/guard.eva
 stdlib/guard-cli.eva
 stdlib/patch.eva
 stdlib/repair.eva
+stdlib/model.eva
+stdlib/draft.eva
+stdlib/trial.eva
+stdlib/provenance.eva
+stdlib/release.eva
 stdlib/evidence.eva
 stdlib/zip.eva
 tools/application.eva

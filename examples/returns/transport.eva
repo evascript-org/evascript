@@ -1,0 +1,9 @@
+(fn payload [row]
+  (if (= (first row) "checkout")
+    {:gross (get row 1) :shop (get row 2) :platform (get row 3) :member (get row 4)}
+    {:paid (get row 1) :issued (get row 2) :amount (get row 3) :role (get row 4)
+     :frozen (get row 5) :prior (get row 6)}))
+(fn request [row]
+  {:method "POST" :target (str "/" (first row)) :headers {"content-type" "application/json"}
+   :body (utf8 (json (payload row)))})
+(export request payload)

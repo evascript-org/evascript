@@ -1,0 +1,82 @@
+(import "std/json" :as wire)
+(def pages ["overview" "cases" "repair" "rollout"])
+(fn plan [s] (get s "plan"))
+(fn body [s] (get (plan s) "body"))
+(fn facts [s] (get (body s) "facts"))
+(fn bindings [s] (get (body s) "bindings"))
+(fn cases [s] (get (facts s) "cases"))
+(fn current [s] (get (cases s) (get s "at")))
+(fn project [s] (get (bindings s) "project"))
+(fn result [s] (get s "rollout"))
+(fn label [s] (slice (get (plan s) "id") 0 12))
+(fn object? [v] (= (type v) :map))
+(fn array? [v] (= (type v) :vector))
+(fn bounded? [v low high] (and (= (type v) :number) (= (% v 1) 0) (<= low v high)))
+(fn digest? [v] (and (= (type v) :string) (= (count v) 64)))
+(fn valid-case [n row]
+  (and (array? row) (= (count row) 8) (bounded? (first row) 0 (- n 1))
+       (array? (get row 1)) (object? (get row 3)) (object? (get row 4))
+       (object? (get row 5)) (= (get row 5) (get row 6))))
+(fn valid [p]
+  (and (object? p) (= (get p "schema") "evascript.release/v1")
+    (let [b (get p "body") a (get b "bindings") f (get b "facts") id (get a "project")
+          n (get f "checked") items (get f "cases") artifacts (get a "artifacts")]
+      (and (= (get p "id") (release-hash (json b)))
+           (or (and (= id "returns") (= n 680)) (and (= id "shipping") (= n 404)))
+           (= (get f "failed") 0) (= (get f "unreviewed") 0)
+           (bounded? (get f "changed") 0 n) (bounded? (get f "unchanged") 0 n)
+           (= (+ (get f "changed") (get f "unchanged")) n)
+           (bounded? (get f "initial") 0 n) (array? items) (<= 1 (count items) 64)
+           (reduce (lambda [ok row] (and ok (valid-case n row))) true items)
+           (array? (get f "rounds")) (<= (count (get f "rounds")) 5)
+           (digest? (get artifacts "candidate")) (digest? (get artifacts "previous"))
+           (digest? (get a "report")) (digest? (get a "pin"))))))
+(fn decided? [p report]
+  (let [decision (get report "decision") choice (get decision "choice") r (get report "rollout")]
+    (and (= (get decision "schema") "evascript.decision/v1")
+         (= (get decision "scope") "isolated-loopback-and-rollback")
+         (= (get decision "release") (get p "id"))
+         (= (get decision "approved") (= choice "approve"))
+         (if (or (= choice "approve") (= choice "exercise"))
+           (and (object? r) (array? (get r "traffic")) (= (count (get r "traffic")) 3)
+                (= (= choice "exercise") (= (get decision "via") "automation")))
+           (and (= r nil) (or (= choice "decline") (= choice "clarify")))))))
+(fn choose [s i]
+  (let [n (count (cases s)) at (% (+ n i) n)]
+    (assoc s "at" at "case" (first (get (cases s) at)))))
+(fn find [rows id i]
+  (cond (= i (count rows)) -1 (= (first (get rows i)) id) i :else (find rows id (+ 1 i))))
+(fn locate [s id]
+  (let [i (find (cases s) id 0)] (if (< i 0) s (choose s i))))
+(fn failed? [row] (not (= (get row 4) (get row 5))))
+(fn open [raw supervised]
+  (let [r (get (wire/parse raw) :value) done (and (object? r) (= (get r "schema") "evascript.rollout/v1"))
+        p (if done (get r "plan") r)]
+    (if (not (and (valid p) (or (not done) (and (not supervised) (decided? p r))))) {"release" false}
+      (let [s {"release" true "plan" p "supervised" supervised "page" 0 "confirm" 0 "journal" 0 "offset" 0
+               "decision" (if done (get r "decision") nil) "rollout" (if done (get r "rollout") nil)}
+            bad (filter failed? (cases s))]
+        (if (empty? bad) (choose s 0) (locate s (first (first bad))))))))
+(fn step [s event arg]
+  (cond
+    (= event "cancel") (assoc s "confirm" 0)
+    (> (get s "confirm") 0) s
+    (and (= event "vote") (get s "supervised") (bounded? arg 1 3)) (assoc s "confirm" arg)
+    (and (= event "journal") (result s) (bounded? arg 0 3)) (assoc s "journal" arg "offset" 0)
+    (and (= event "shift") (> (get s "journal") 0))
+      (let [next (+ (get s "offset") arg)
+            n (count (get (get (get (result s) "traffic") (- (get s "journal") 1)) "steps"))]
+        (if (and (>= next 0) (< next n)) (assoc s "offset" next) s))
+    (and (= event "section") (bounded? arg 0 3)) (assoc s "page" arg "journal" 0 "offset" 0)
+    (= event "index") (assoc (locate s arg) "page" 1)
+    (= event "move") (choose (assoc s "page" 1) (+ (get s "at") arg))
+    :else s))
+(fn update [raw event arg now]
+  (json (if (or (= event "supervised") (= event "open"))
+          (open arg (= event "supervised")) (step (wire/decode raw) event arg))))
+(fn inspect [raw]
+  (let [s (wire/decode raw)]
+    (json {:view "release" :page (get pages (get s "page")) :project (project s)
+           :id (get (plan s) "id") :sourceVisible false :supervised (get s "supervised")
+           :case (get s "case") :facts (facts s) :decision (get s "decision") :rollout (result s)})))
+(export pages plan body facts bindings cases current project result label failed? update inspect)

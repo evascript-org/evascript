@@ -75,6 +75,48 @@
     (if (= h -1)
       (if (= (WLastError) 2) (rt-new-seq 3 0) (fs-error (z "Cannot list") (rt-data pattern)))
       (fs-list h (rt-new-seq 3 32) 0))))
+; Never reuse an existing output directory, even if it was created between
+; the existence check and the request to materialize a trial.
+(fn p-guard-directory [args]
+  (let [name (fs-path (rt-a args))]
+    (rt-bool (and (win-mkdir-parents name name false) (not (= (WDir (win-path name) 0) 0))))))
+(fn p-guard-safe [args]
+  (let [attrs (win-attributes (fs-path (rt-a args)))]
+    (rt-bool (and (not (= attrs -1)) (= (band attrs 1024) 0)))))
+; Invalid UTF-8 and unreadable sources are integrity failures. Check the
+; size at the read boundary and return no text on failure.
+(fn p-guard-read [args]
+  (let [path (fs-path (rt-a args)) limit (rt-integer (rt-b args))
+        attrs (win-attributes path)]
+    (if (or (= attrs -1) (not (= (band attrs 1040) 0))) 0
+      (let [n (file-length path)]
+        (if (or (< n 0) (> n limit)) 0
+          (let [v (rt-blob RT-STRING n) p (rt-data v)]
+            (if (and (= (load-file path p n) n) (= (rt-zlen p) n)
+                     (rt-valid-utf8 p (+ p n))) v 0)))))))
+; An approval always creates a new file, even if another writer raced us.
+(fn p-guard-create [args]
+  (let [name (fs-path (rt-a args)) text (rt-text (rt-b args))
+        out (WCreate (win-path name) 1073741824 0 0 1 128 0)]
+    (if (= out -1) 2
+      (let [n (rt-size text) ok (WWrite out (ptr (rt-data text)) n (ptr 1040) 0)
+            closed (WClose out)]
+        (rt-bool (and ok closed (= n (m32 1040))))))))
+(fn p-tool-compiler [args]
+  (rt-effect)
+  (let [p (win-compiler-path)]
+    (if (= p 0) (rt-fail (z "compiler-digest needs eva run --tools"))
+      (sha-value (fs-read (rt-one (rt-str p)) RT-BYTES)))))
+; Only trusted Windows tools can read a process variable. Like file
+; access, this primitive is not linked into either acceptance probe.
+(fn p-tool-env [args]
+  (let [name (fs-path (rt-a args)) key (win-wide name 1760 128)]
+    (if (= key 0) 0
+      (let [value (rt-alloc 16384) n (WEnvRead key (ptr value) 8192)]
+        (if (or (= n 0) (>= n 8192)) 0
+          (let [utf (rt-alloc 32768) size (win-utf8 (ptr value) utf 32768)]
+            (mem-fill value 0 16384)
+            (if size (rt-str utf) 0)))))))
 ; Capture only a new file. Do not let a report replace an earlier approval.
 (fn fs-capture [path]
   (let [security (rt-alloc 24)]
@@ -104,10 +146,11 @@
   (let [src (fs-path (rt-a args)) target (rt-b args) dst (fs-path (rt-c args))
         option (cond
                  (rt-eq target (rt-key (z ":windows"))) (z "--windows")
+                 (rt-eq target (rt-key (z ":linux"))) (z "--linux")
                  (rt-eq target (rt-key (z ":wasm"))) (z "--wasm")
                  (rt-eq target (rt-key (z ":web"))) (z "--web")
                  (rt-eq target (rt-key (z ":tools"))) (z "--tools")
-                 :else (rt-fail (z "Expected :windows, :wasm, :web or :tools")))
+                 :else (rt-fail (z "Expected :windows, :linux, :wasm, :web or :tools")))
         host (if (= (rt-size args) 4) (fs-path (rt-nth args 3)) 0)
         argv (rt-alloc 28) cmd (rt-alloc 131072) compiler (win-compiler-path)]
     (if (and (> host 0) (not (rt-eq target (rt-key (z ":windows")))))

@@ -6,7 +6,7 @@
        "(import \"std/json\" :as wire)\n"
        "(def snapshot (wire/decode " (json data) "))\n"
        "{:state (panel/start snapshot) :view panel/view :update panel/update :bind panel/bind}\n"))
-(let [base (get (args) 0 "bin/v1.9.0") parts (split base "/")
+(let [base (get (args) 0 "bin/v2.0.0") parts (split base "/")
       input (get (args) 1 "examples/shipping-repair/record/trace.json")
       failed (get (args) 2 "examples/shipping-repair/record/rejected-trace.json")
       feedback (get (args) 3 "examples/shipping-repair/record/retry-trace.json")

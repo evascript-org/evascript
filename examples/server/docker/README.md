@@ -55,12 +55,12 @@ docker start evascript-shipping
 可将本机镜像保存为一个文件。目标机器需要同架构的 Linux 容器引擎。
 
 ```powershell
-docker image save -o bin/docker/evascript-shipping-1.8-linux-amd64.tar evascript-shipping:1.9-local
+docker image save -o bin/docker/evascript-shipping-1.8-linux-amd64.tar evascript-shipping:2.0-local
 ```
 
 将文件复制到目标机器，在文件所在目录执行以下命令。若目标机器已有同名服务或已占用 8787 端口，请先确认使用哪个实例。
 
 ```powershell
 docker image load -i evascript-shipping-1.8-linux-amd64.tar
-docker run -d --name evascript-shipping --init --read-only --cap-drop ALL --security-opt no-new-privileges=true --pids-limit 32 --memory 192m -p 127.0.0.1:8787:8787 evascript-shipping:1.9-local
+docker run -d --name evascript-shipping --init --read-only --cap-drop ALL --security-opt no-new-privileges=true --pids-limit 32 --memory 192m -p 127.0.0.1:8787:8787 evascript-shipping:2.0-local
 ```

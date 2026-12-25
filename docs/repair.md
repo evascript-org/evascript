@@ -1,5 +1,7 @@
 # Repairing a proposal from counterexamples
 
+EvaScript 2.0 also supports a directly selected DeepSeek API model. Use [the release walkthrough](release.md#live-deepseek-calls) for the credential boundary, data sent and a complete recorded example. The loopback instructions below apply when using `--model` and `--port`.
+
 EvaScript 1.8 adds `eva repair`, a Windows x64 controller written in EvaScript. It asks a local model for line edits, applies them in a new project directory, replays the failures and runs an independent protected review. The original checkout stays intact.
 
 [Shipping walkthrough](../examples/shipping-repair/README.md) · [Recorded model exchange](../examples/shipping-repair/record/trace.json) · [Controller](../stdlib/repair.eva) · [Edit validation](../stdlib/patch.eva) · [Integration tests](../tests/aot/repair.cjs)

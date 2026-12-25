@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.0 · Review and rehearse two business services
+
+- Added [checkout and returns](examples/returns/README.md) with stacked vouchers, cumulative refund limits, role checks, retry keys, frozen orders and a local order journal.
+- Replayed a real DeepSeek draft, a syntax retry and a counterexample-driven change. The first runnable draft missed seven cases. The corrected service passed all 680.
+- Bound the rule pin, observations, source snapshots, compiler, reports and native images to a [single local decision](docs/release.md). EvaView can show the proposed change, accept a decision and display recorded gateway checks after rollback.
+- Added explicit DeepSeek HTTPS support, Linux builds from trusted EvaScript tools, digest checks and a scoped Windows service supervisor. CI exercises both projects without model or deployment credentials.
+- Shipping, guard and repair reports retain their v1 formats. Release supervision requires Windows x64. The new HTTP service also targets Linux x86-64.
+
 ## 1.9.0 · Review a change in EvaView
 
 - Added [native behavior review](docs/evaview.md) next to the existing source views. Inspect the old, expected and actual fees and follow one order across recorded model attempts.

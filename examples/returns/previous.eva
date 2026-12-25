@@ -1,0 +1,14 @@
+(fn discount [gross shop platform member]
+  (let [store (if (and shop (>= gross 6000)) 1000 0)
+        partner (if (and platform (>= gross 9000)) 1500 0)]
+    (if (> store partner) store partner)))
+(fn authorize [paid issued amount lead]
+  (cond
+    (> (+ issued amount) paid) "exceeds"
+    (and (not lead) (> amount 5000)) "escalate"
+    :else "accept"))
+(fn decide [row]
+  (if (= (first row) "checkout")
+    (discount (get row 1) (get row 2) (get row 3) (get row 4))
+    (authorize (get row 1) (get row 2) (get row 3) (= (get row 4) "lead"))))
+(export decide)

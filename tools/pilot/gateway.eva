@@ -1,0 +1,32 @@
+(import "std/http" :as http)
+(import "std/router" :as web)
+(import "std/json" :as wire)
+(import "./endpoint.eva" :as endpoint)
+(import "../../examples/returns/ledger.eva" :as ledger)
+; Only the supervisor can change traffic direction. There is no deploy,
+; rollback or loader endpoint. The gateway owns a single-writer journal.
+(def root (first (args)))
+(def project (get (args) 1))
+(fn port [i]
+  (let [n (wire/decode (get (args) i))]
+    (if (and (= (type n) :number) (= (% n 1) 0) (<= 1 n 65535)) n (fail "Invalid local port"))))
+(def blue (port 2))
+(def green (port 3))
+(fn active []
+  (cond (exists? (path-join root "restored")) "restored"
+        (exists? (path-join root "activated")) "candidate" :else "previous"))
+(fn destination [] (if (= (active) "candidate") green blue))
+(fn call [target body] (endpoint/post (destination) target body))
+(def orders (ledger/routes root call))
+(fn handle [req]
+  (let [target (get req :target) method (get req :method) shipping (= project "shipping")]
+    (cond
+      (and (= method "GET") (= target "/status"))
+        (web/reply 200 {:project project :active (active)})
+      (and shipping (or (and (= method "GET") (starts? target "/shipping?"))
+                        (and (= method "POST") (= target "/shipping")
+                             (web/content-type? req "application/json"))))
+        (endpoint/send (destination) method target (if (= method "POST") (get req :body) nil))
+      shipping (web/reply 404 {:error "unknown_route"})
+      :else (orders req))))
+(http/serve {:port 0 :workers 1 :idle-seconds 120 :max-clients 16} handle)

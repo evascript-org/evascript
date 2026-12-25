@@ -7,7 +7,7 @@
 ```powershell
 .\eva.exe run examples/calculator/eva06.eva
 .\eva.exe --view examples/calculator/arithmetic.eva
-.\eva.exe run --tools tools/build.eva -- examples/calculator/eva06.eva bin/v1.9.0/EvaCalc
+.\eva.exe run --tools tools/build.eva -- examples/calculator/eva06.eva bin/v2.0.0/EvaCalc
 ```
 
 应用沿用 [eva06.eva](eva06.eva) 作为入口。它和 [panels.eva](panels.eva) 通过 [EvaUI](../../evaui/ui.eva) 描述控件与局部更新。[model.eva](model.eva) 处理按键，[session.eva](session.eva) 负责会话历史和回放，[arithmetic.eva](arithmetic.eva) 实现四则和百分比规则，[number.eva](number.eva) 负责数字读取和显示。[zh-CN.eva](zh-CN.eva) 保存本地化文案。

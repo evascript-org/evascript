@@ -10,9 +10,17 @@ EvaScript 是一门采用 Lisp 风格语法的自举语言，支持用示例和�
 
 AI 写代码时误解了需求，写测试时也可能犯同一个错。我们希望让 AI 智能体根据人制定的验收标准，自主验证和修复代码。人先明确哪些行为应该改变、哪些必须保持不变。理想情况下，AI 会编写代码，利用 EvaScript 找出的反例修复错误，再运行检查。需求有歧义时如何取舍、哪些改动可以上线，最终由人决定。
 
-**EvaScript v1.9 可以让人隐藏源码，直接审查一次 AI 修改。** 打开 [EvaView](examples/viewer/README.md)，看同一笔订单在不同版本收费多少，找出 AI 漏改的地方，再决定退回、追问或确认符合需求。
+**EvaScript v2.0 可以在运费和售后两个项目中，按业务结果决定是否部署。** 一笔订单已退 25 元，客服又申请退 49.99 元。DeepSeek 首个可运行版本只看本次金额，错误放行了。客服每单累计退款超过 50 元需要主管处理。EvaScript 找到 7 个这样的漏改，模型修复后 680 项验收全部通过。
 
-[自动修复引擎](docs/repair.md)可以把反例交给本机模型修复。审核人预先确认规则、基线和检查范围。AI 只提交业务模块的逐行修改。EvaScript 自动重放反例，再用独立进程检查全部输入。
+编译 `eva.exe` 后，在仓库根目录运行下面的命令。它重放公开的模型记录，不需要账号，也不下载模型。
+
+```powershell
+.\eva.exe run --tools tools/release.eva -- demo returns auto recorded
+```
+
+在 EvaView 选择“逐笔核对”，打开第 200 项，比较修改前后的结果，再决定退回、追问或批准本机演练。批准后会自动切换服务并回滚。新订单恢复旧价，已经按优惠价成交的订单仍按实付退款。[查看完整售后演示](examples/returns/README.md)或将 `returns` 换成 `shipping` 复核运费项目的 404 项验收。
+
+[自动修复引擎](docs/repair.md)支持离线重放、本机模型和显式启用的 [DeepSeek API](docs/release.md)。审核人预先确认规则、基线和检查范围。AI 只提交业务模块的逐行修改。EvaScript 自动重放反例，再用独立进程检查全部输入。
 
 [开发计划 · v1.6 至 v2.0](docs/roadmap.zh-CN.md) · [保护验收标准与重放反例](examples/shipping-guard/README.md) · [行为差异](examples/shipping-review/README.md) · [验收接口与报告格式](docs/review.md)
 
@@ -64,7 +72,7 @@ Set-Location evascript
 
 ```powershell
 .\eva.exe run --tools examples/shipping-repair/build.eva
-.\bin\v1.9.0\EvaRepair.exe
+.\bin\v2.0.0\EvaRepair.exe
 .\eva.exe run --tools examples/shipping-repair/experiment.eva -- bin/recheck retry
 ```
 
@@ -76,10 +84,10 @@ Set-Location evascript
 
 ```powershell
 .\eva.exe run --tools examples/shipping-guard/build.eva
-.\bin\v1.9.0\EvaGuard.exe
+.\bin\v2.0.0\EvaGuard.exe
 ```
 
-点击上方五个场景比较两种验收结果，点击下方的普通用户、会员和修正版查看反例。桌面程序和 `bin/v1.9.0/EvaGuard.html` 都展示本次构建实际采集的记录。[按命令行逐步复现](examples/shipping-guard/README.md)时，单条重放正确仍需完成 404 条全量验收。实际使用时，审核人要把验证器和预期的批准摘要保存在提交者无权修改的地方。
+点击上方五个场景比较两种验收结果，点击下方的普通用户、会员和修正版查看反例。桌面程序和 `bin/v2.0.0/EvaGuard.html` 都展示本次构建实际采集的记录。[按命令行逐步复现](examples/shipping-guard/README.md)时，单条重放正确仍需完成 404 条全量验收。实际使用时，审核人要把验证器和预期的批准摘要保存在提交者无权修改的地方。
 
 ## 看 AI 改错和漏改的地方
 

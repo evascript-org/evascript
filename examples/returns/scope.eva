@@ -1,0 +1,8 @@
+(def gross [1 5999 6000 6001 8999 9000 9001 9999 10000 10001 12000 19999 1000000])
+; [paid, already refunded, previous credit for the same key]
+(def histories
+  [[7500 0 0] [7500 2500 0] [7500 7000 0] [7500 7500 0]
+   [7500 5000 5000] [8500 1000 0] [8500 7500 7500] [8500 0 0]])
+(def amounts [1 499 500 501 4999 5000 5001 7499 7500 7501 8500 8501])
+(def roles ["agent" "lead" "viewer"])
+(export gross histories amounts roles)

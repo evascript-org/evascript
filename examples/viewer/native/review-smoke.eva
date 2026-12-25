@@ -103,4 +103,5 @@
   (print-number (z "frames") (m32 REPAINTS))
   (write-z (z "EvaView review window passed\n")))
 (fn run-window-check []
-  (if (m32 REVIEWING) (run-review-check) (run-source-check)))
+  (cond (m32 CLI-RELEASE) (run-release-check)
+        (m32 REVIEWING) (run-review-check) :else (run-source-check)))

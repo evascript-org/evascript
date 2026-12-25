@@ -10,9 +10,17 @@ EvaScript is a self-hosted, Lisp-style language for writing small native program
 
 When an AI agent misunderstands a requirement, it can carry the same mistake into both the code and the tests. Our goal is for agents to verify their own work against rules people set. Given what should change and what must stay the same, an agent could write code, fix failures using EvaScript’s counterexamples, and rerun the checks on its own. People resolve ambiguity and decide what may ship.
 
-**EvaScript 1.9 lets a reviewer judge a shipping change in [EvaView](docs/evaview.md) with the source hidden.** The model fixed both reports of an overcharge. Should we accept the change? A full check caught ten kinds of member orders that would still pay 8 CNY too much. Open a receipt, compare attempts and decide whether to return the change, ask a question or confirm a match.
+**EvaScript 2.0 takes two projects from an AI change to a local release decision.** In [checkout and returns](examples/returns/README.md), a support agent had already refunded 25 CNY and asked to refund another 49.99. DeepSeek's first runnable draft allowed it. The limit is 50 CNY per order, so a supervisor must decide. EvaScript found seven such failures. The repaired policy passed all 680 checks.
 
-The [repair controller](docs/repair.md) can ask a local model to fix a failing module. A reviewer pins the rules, baseline and inputs. The model proposes line edits. EvaScript replays the original counterexamples and independently checks the entire approved scope, including cases the model never saw.
+After [building on Windows](#build-on-windows-x64), try the recorded run. The desktop review opens with the source hidden. No API key, model download or external deployment is involved.
+
+```powershell
+.\eva.exe run --tools tools/release.eva -- demo returns auto recorded
+```
+
+Inspect case 200, compare the model's attempts and decide whether to allow the switch. After approval, a local gateway routes orders to the new service and back. The earlier service must honor an order captured at the new price. [Reproduce the release](docs/release.md) or use `shipping` in the same command for the 404-check shipping example.
+
+The [repair controller](docs/repair.md) accepts recorded edits, a loopback model or an explicitly selected DeepSeek API model. A reviewer pins the rules, baseline and inputs. The model proposes line edits. EvaScript replays the original counterexamples and independently checks the entire approved scope, including cases the model never saw.
 
 [Protected acceptance and replay](docs/guard.md) · [Behavior review](docs/review.md) · [Development roadmap through v2.0, in Chinese](docs/roadmap.zh-CN.md)
 
@@ -85,7 +93,7 @@ EvaRepair opens with a [real two-attempt run](examples/shipping-repair/record/re
 
 ```powershell
 .\eva.exe run --tools examples/shipping-repair/build.eva
-.\bin\v1.9.0\EvaRepair.exe
+.\bin\v2.0.0\EvaRepair.exe
 .\eva.exe run --tools examples/shipping-repair/experiment.eva -- bin/recheck retry
 ```
 
@@ -97,10 +105,10 @@ In the [shipping demo](examples/shipping-guard/README.md), deleting the two fail
 
 ```powershell
 .\eva.exe run --tools examples/shipping-guard/build.eva
-.\bin\v1.9.0\EvaGuard.exe
+.\bin\v2.0.0\EvaGuard.exe
 ```
 
-The build records five comparisons and four single-case replays. EvaGuard displays the captured evidence on the desktop or in `bin/v1.9.0/EvaGuard.html`. [Run the verifier directly](docs/guard.md#try-the-shipping-check) to check another implementation. Keep the verifier and the expected approval digest outside the proposing agent's control. A single matching replay cannot pass the full check.
+The build records five comparisons and four single-case replays. EvaGuard displays the captured evidence on the desktop or in `bin/v2.0.0/EvaGuard.html`. [Run the verifier directly](docs/guard.md#try-the-shipping-check) to check another implementation. Keep the verifier and the expected approval digest outside the proposing agent's control. A single matching replay cannot pass the full check.
 
 ## Catch an incorrect change and a missing change
 

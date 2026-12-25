@@ -47,22 +47,28 @@ function reject(code,message,opts=[],mode="check"){
 }
 try{
   const version=run(exe,["--version"]);
-  assert.match(version,/EvaScript 1\.(?:3\.[012]|[4-9]\.0)\b/);
-  const minor=Number(version.split(".")[1]);
-  if(minor>=8){
+  assert.match(version,/EvaScript (?:1\.(?:3\.[012]|[4-9]\.0)|2\.0\.0)\b/);
+  const [major,minor]=version.split(" ")[1].split(".").map(Number);
+  if(major>=2){
+    reject('(tool-env "SAMPLE")',/--tools/);
+    reject('(sha256 "sample")',/--tools/);
+    reject('(release-id)',/Unknown name/);
+    reject('(with-service "sample.exe" "hash" [] (lambda [p] p))',/Unknown name/);
+  }
+  if(major>=2||minor>=8){
     compare("tests/aot/repair-core.eva",/Repair patch and scope checks passed/);
     reject('(__guard-directory "work")',/Unknown name/);
   }
-  if(minor>=7){
+  if(major>=2||minor>=7){
     compare("tests/aot/guard-protocol.eva",/Guard protocol checks passed/);
     reject('(review-file ["review" "fake.eva"] "output.json")',/--tools/);
     reject('(__guard-hash "abc")',/Unknown name/);
   }
-  if(minor>=6){
+  if(major>=2||minor>=6){
     compare("tests/aot/review.eva",/Review semantics passed/);
     compare("tests/aot/review-api.eva",/Shipping review passed/);
   }
-  if(minor>=5){
+  if(major>=2||minor>=5){
     assert.match(run(compile("tests/aot/parallel.eva","--windows"),[]),/Parallel checks passed/);
     reject('(import "std/parallel" :as p) (__parallel-index)',/Unknown name/);
     reject('(import "std/parallel" :as p)',/requires a Windows console application/,["--wasm"]);
@@ -72,7 +78,7 @@ try{
     reject('(import "std/parallel" :as p) (p/map 33 (lambda [n] n) [1])',/Expected 0..32 workers/,[],"run");
     reject('(import "std/parallel" :as p) (p/map 1 (lambda [n] (/ 4 n)) [1 0])',/Division by zero/i,[],"run");
   }
-  if(minor>=4){
+  if(major>=2||minor>=4){
     compare("tests/aot/json.eva",/JSON checks passed/);
     compare("tests/aot/router.eva",/Router checks passed/);
     compare("examples/server/check.eva",/202 GET and 202 POST orders and route checks passed/);

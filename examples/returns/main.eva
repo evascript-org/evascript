@@ -1,0 +1,4 @@
+(import "std/http" :as http)
+(import "./routes.eva" :as api)
+(import "./policy.eva" :as policy)
+(http/serve (assoc (http/options 8790) :max-clients 64) (api/routes-with policy/decide))

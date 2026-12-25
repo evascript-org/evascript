@@ -1,0 +1,82 @@
+{
+  "schema": "evascript.returns-trial/v1",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "pin": "089b28f2d678271f2b1033c3e93c097094f3e9cc971682e5d9e7f967f0f6aebf",
+  "draftStatus": "invalid_program",
+  "syntaxRetries": 1,
+  "initial": {
+    "status": "fail",
+    "accepted": false,
+    "checked": 680,
+    "violations": 7,
+    "counts": {
+      "unchanged": 668,
+      "intended": 5,
+      "unexpected": 0,
+      "missed": 7,
+      "wrong": 0,
+      "needs_decision": 0
+    },
+    "proposalHash": "061efe5d8ca2a7a02022297932444df903b9927f070c5f5173cc567dd2967fe3",
+    "unreviewed": 0
+  },
+  "counterexamples": [
+    200,
+    206,
+    248,
+    254,
+    260,
+    488,
+    494
+  ],
+  "replay": {
+    "status": "matched",
+    "accepted": false,
+    "checked": 7,
+    "violations": 0,
+    "counts": {
+      "unchanged": 0,
+      "intended": 7,
+      "unexpected": 0,
+      "missed": 0,
+      "wrong": 0,
+      "needs_decision": 0
+    },
+    "proposalHash": "1eb098c9d83f76296279a254592d3baaefcacf0e3fe8e974168041eb2a71f800",
+    "unreviewed": 673
+  },
+  "final": {
+    "status": "pass",
+    "accepted": true,
+    "checked": 680,
+    "violations": 0,
+    "counts": {
+      "unchanged": 668,
+      "intended": 12,
+      "unexpected": 0,
+      "missed": 0,
+      "wrong": 0,
+      "needs_decision": 0
+    },
+    "proposalHash": "1eb098c9d83f76296279a254592d3baaefcacf0e3fe8e974168041eb2a71f800",
+    "unreviewed": 0
+  },
+  "exchanges": [
+    {
+      "phase": "draft",
+      "requestHash": "6f1b9d0dbf8babb22a047a959e3e017b859247cf4820e8f1dcc5d2d6f0794e2b",
+      "replyHash": "55253efe934e60b122d29a13c43d45ae279b8469fbf3abde1a4ba55cadaada2d"
+    },
+    {
+      "phase": "syntax",
+      "requestHash": "c250136dc1fcd582a0766e0dca0fefe438fa77fe980b0ad97381ae6e53f2c0c9",
+      "replyHash": "19fe9d9cdca94eff79f25cd6bb94224ef6a8c3373bf3f8caee8fcdf2c36cd519"
+    },
+    {
+      "phase": "repair",
+      "requestHash": "0e51f957c702c55128e256816872cdf148e4c07417afc73e3bba6e104aaf83b2",
+      "replyHash": "37df84aebb99dd197b68418bf7ab61bed0468296939a63896fcf041a361f64d2"
+    }
+  ]
+}

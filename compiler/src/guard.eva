@@ -17,6 +17,8 @@
       (and (same op (z "review")) (guard-flag 1))))
 (fn guard-options []
   (s32 GUARD-CLI (if (same (arg-at 0) (z "repair")) 2 1))
+  ; A verifier and its child probes never need the optional provider key.
+  (if (= (m32 GUARD-CLI) 1) (WEnvSet (win-wide (z "DEEPSEEK_API_KEY") 1760 128) 0) 0)
   (s32 FILE-TOOLS 1) (s32 RUN 1) (s32 RUN-ARGS 0)
   (s32 REVIEW-JSON (review-has-json 1))
   (s32 INPUT (if (= (m32 GUARD-CLI) 2) (z "stdlib/repair.eva") (z "stdlib/guard-cli.eva"))))
@@ -81,7 +83,8 @@
       (if (or (same path (z "stdlib/guard.eva")) (same path (z "stdlib/evidence.eva"))
               (same path (z "stdlib/guard-cli.eva"))
               (and (= (m32 GUARD-CLI) 2)
-                (or (same path (z "stdlib/repair.eva")) (same path (z "stdlib/patch.eva")))))
+                (or (same path (z "stdlib/repair.eva")) (same path (z "stdlib/patch.eva"))
+                    (same path (z "stdlib/model.eva")))))
         (parse-memory path scope (sdk-source path))
         (die (z "Unexpected controller module") 0))
     :else (parse path scope)))

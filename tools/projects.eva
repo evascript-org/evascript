@@ -1,0 +1,31 @@
+(import "../examples/returns/project.eva" :as returns)
+(import "./viewer-files.eva" :as viewer)
+; Bind reviewer, gateway and controller sources as well as the application.
+; Documentation edits need no rebuild.
+(def controls
+  (reduce (lambda [out f] (if (ends? f ".md") out (cons f out)))
+    ["tools/projects.eva" "tools/release.eva" "tools/trial.eva" "tools/viewer-files.eva"
+     "tools/pilot/decision.eva" "tools/pilot/gateway.eva" "tools/pilot/endpoint.eva"
+     "tools/pilot/story.eva" "tools/pilot/traffic.eva" "runtime/integrity.eva" "runtime/win-api.eva"
+     "stdlib/model.eva" "stdlib/patch.eva" "stdlib/draft.eva" "stdlib/trial.eva"
+     "stdlib/provenance.eva" "stdlib/release.eva" "examples/returns/project.eva"
+     "examples/returns/ledger.eva" "examples/returns/transport.eva"
+     "examples/shipping-review/request.eva" "examples/calculator/arithmetic.eva"
+     "examples/shipping-review/baseline.eva" "examples/shipping-review/spec.eva"
+     "examples/shipping-guard/cases.eva" "examples/shipping-guard/scope.eva"]
+    viewer/sources))
+(def shipping
+  {:id "shipping" :lock "examples/shipping-guard/shipping.lock"
+   :pin "88cb13c8676845da53b886c72c5aeaf8d4ed50b67ddba60d2c8dfd5d51244f29"
+   :entry "examples/server/main.eva" :previous "examples/shipping-repair/previous.eva"
+   :fixture "examples/shipping-guard/fixtures/regression.eva"
+   :fixtureHash "8f3e4476ca8a44ec1fe26ae377cad3a98cb6604aa3f4ce397408b2d4db6e099a"
+   :record "examples/shipping-repair/record" :model "Qwen3.5-4B-Q4_K_M"
+   :focus "body.shipping"
+   :context (str "Each input is [method, amount, member]. Both methods use the same pricing. "
+                 "Use expected transitions for each member status to update the inclusive fee "
+                 "thresholds and corresponding metadata. Preserve the response structure.")})
+(fn select [id]
+  (assoc (match id "returns" returns/profile "shipping" shipping _ (fail "Expected returns or shipping"))
+         :controls controls))
+(export select)

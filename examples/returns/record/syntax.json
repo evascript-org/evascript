@@ -1,0 +1,1 @@
+{"path":"examples/returns/policy.eva","edits":[{"line":3,"replacement":"        partner (if (and platform (>= gross 9000)) 1500 0)]"},{"line":4,"replacement":"    (if (and member (>= gross 10000)) (+ store partner) (if (> store partner) store partner))))"}]}

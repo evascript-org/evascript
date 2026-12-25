@@ -1,0 +1,13 @@
+(import "std/http/client" :as client)
+(import "std/json" :as wire)
+(fn send [port method path body]
+  (let [target (str "http://127.0.0.1:" port path)
+        response (client/request {:url target :method method :timeout-ms 3000
+                                   :headers {"Content-Type" "application/json"} :body body})
+        decoded (if (get response :ok) (wire/parse (get response :body)) nil)]
+    (if (and decoded (get decoded :ok))
+      {:status (get response :status) :body (get decoded :value)}
+      {:status 502 :body {"error" "upstream_unavailable"}})))
+(fn post [port path body] (send port "POST" path (json body)))
+(fn get-json [port path] (send port "GET" path nil))
+(export send post get-json)

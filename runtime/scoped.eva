@@ -1,0 +1,111 @@
+; A trusted --tools process can supervise a reviewed Windows HTTP image.
+; Always use CreateProcessW directly. Keep a deny-write, deny-delete handle
+; on the hashed image until it has been mapped into the child process.
+(extern SJob "kernel32.dll" "CreateJobObjectW" 2)
+(extern SLimit "kernel32.dll" "SetInformationJobObject" 4)
+(extern SAssign "kernel32.dll" "AssignProcessToJobObject" 2)
+(extern SResume "kernel32.dll" "ResumeThread" 1)
+(extern SPipe "kernel32.dll" "CreatePipe" 4)
+(extern SPrivate "kernel32.dll" "SetHandleInformation" 3)
+(extern SPeek "kernel32.dll" "PeekNamedPipe" 6)
+(extern SRandom "bcrypt.dll" "BCryptGenRandom" 4)
+(fn p-release-id [args]
+  (rt-effect)
+  (let [raw (rt-alloc 16) id (rt-blob RT-STRING 32)]
+    (if (not (= (SRandom 0 (ptr raw) 16 2) 0)) (rt-fail (z "No release identifier")) 0)
+    (guard-hex raw (rt-data id) 16) id))
+(fn scoped-path [args]
+  (rt-effect)
+  (if (m64 RT-GUARD) (rt-fail (z "A scoped process requires a top-level tool")) 0)
+  (let [file (p-absolute args) p (fs-path file) n (rt-size file)]
+    (if (or (< n 8) (not (= (m8 (+ p 1)) 58)) (not (= (m32 (- (+ p n) 4)) 1702389038))
+            (not (= (band (win-attributes p) 1040) 0)))
+      (rt-fail (z "Expected a local .exe file")) p)))
+(fn scoped-lock [path expected]
+  (let [h (WCreate (win-path path) -2147483648 1 0 3 128 0) size (rt-alloc 8)]
+    (if (or (= h -1) (= (WFileSize h (ptr size)) 0) (< (m64 size) 64) (> (m64 size) 16777216))
+      (rt-fail (z "Cannot lock a bounded local executable")) 0)
+    (let [n (m32 size) b (rt-blob RT-BYTES n)]
+      (if (or (= (WRead h (ptr (rt-data b)) n (ptr 1040) 0) 0)
+              (not (= (m32 1040) n)) (not (rt-eq (sha-value b) expected)))
+        (do (WClose h) (rt-fail (z "Executable digest mismatch"))) h))))
+(fn scoped-job []
+  (let [h (SJob 0 0) limits (rt-alloc 144)]
+    (mem-fill limits 0 144) (s32 (+ limits 16) 8192)
+    (if (or (= h 0) (= (SLimit h 9 (ptr limits) 144) 0))
+      (rt-fail (z "Cannot set up a child lifetime boundary")) h)))
+(fn scoped-pipe [handles]
+  (let [security (rt-alloc 24)]
+    (mem-fill security 0 24) (s32 security 24) (s32 (+ security 16) 1)
+    (if (or (= (SPipe (ptr handles) (ptr (+ handles 8)) (ptr security) 0) 0)
+            (= (SPrivate (m64 handles) 1 0) 0))
+      (rt-fail (z "Cannot capture the local service address")) 0)))
+(fn scoped-args [items array i]
+  (if (< i (rt-size items))
+    (do (s32 (+ array (* i 4)) (fs-path (rt-nth items i)))
+        (scoped-args items array (+ i 1))) 0))
+(fn scoped-command [exe items]
+  (let [n (rt-size items) argv (rt-alloc 64) cmd (rt-alloc 131072) limit (+ cmd 131070)]
+    (if (> n 16) (rt-fail (z "Too many service arguments")) 0)
+    (scoped-args items argv 0)
+    (s8 cmd 34)
+    (if (= (win-command argv n (win-quote exe (+ cmd 1) limit 0) limit) 0)
+      (rt-fail (z "Service argument limit exceeded")) cmd)))
+(fn scoped-start [job pipe exe cmd]
+  (let [si (rt-alloc 136) pi (+ si 104) command (win-wide cmd 1966080 32768) app (win-path exe)]
+    (mem-fill si 0 136) (s32 si 104) (s32 (+ si 60) 256)
+    (s64 (+ si 80) pipe) (s64 (+ si 88) pipe)
+    ; CREATE_NO_WINDOW | CREATE_SUSPENDED. The service cannot execute
+    ; until assignment to the kill-on-close job succeeds.
+    (if (or (= command 0) (= app 0)
+            (= (WLaunch app command 0 0 1 134217732 0 0 (ptr si) (ptr pi)) 0))
+      (rt-fail (z "Could not start local service")) 0)
+    (let [proc (m64 pi) thread (m64 (+ pi 8))]
+      (if (or (= (SAssign job proc) 0) (not (= (SResume thread) 1)))
+        (do (WEndChild proc 1) (rt-fail (z "Could not supervise local service"))) 0)
+      (WClose thread) proc)))
+(fn scoped-port [p end number]
+  (if (>= p end) 0
+    (let [v (m8 p)]
+      (cond (= v 10) (if (and (> number 0) (<= number 65535)) number 0)
+            (or (< v 48) (> v 57) (> number 6553)) 0
+            :else (scoped-port (+ p 1) end (+ (* 10 number) (- v 48)))))))
+(fn scoped-read [proc handle buffer used tries]
+  (cond (or (> used 63) (= tries 0) (not (= (WWait proc 0) 258))) 0
+        (and (> used 17) (= (m8 (- (+ buffer used) 1)) 10))
+          (if (rt-text-eq (rt-copy RT-STRING buffer 17) (z "LISTEN 127.0.0.1:"))
+            (scoped-port (+ buffer 17) (+ buffer used) 0) 0)
+        (= (SPeek handle 0 0 0 (ptr 1040) 0) 0) 0
+        :else
+          (let [n (m32 1040)]
+            (cond (or (< n 0) (> n (- 64 used))) 0
+                  (= n 0) (do (WWait proc 10) (scoped-read proc handle buffer used (- tries 1)))
+                  (= (WRead handle (ptr (+ buffer used)) n (ptr 1040) 0) 0) 0
+                  :else (scoped-read proc handle buffer (+ used (m32 1040)) (- tries 1))))))
+(fn p-with-service [args]
+  (let [path (scoped-path args) cmd (scoped-command path (rt-seq (rt-c args)))
+        callback (rt-nth args 3) pipe (rt-alloc 16)]
+    (rt-call-id callback 1) (scoped-pipe pipe)
+    (let [lock (scoped-lock path (rt-b args)) job (scoped-job)
+          proc (scoped-start job (m64 (+ pipe 8)) path cmd)]
+      (WClose lock) (WClose (m64 (+ pipe 8)))
+      (let [port (scoped-read proc (m64 pipe) (rt-alloc 64) 0 500)]
+        (WClose (m64 pipe))
+        (if (= port 0)
+          (do (WClose job) (WClose proc) (rt-fail (z "Expected a ready loopback HTTP service"))) 0)
+        (let [result (rt-call callback (rt-one (rt-small port)))]
+          (WClose job)
+          (let [ended (WWait proc 5000)]
+            (WClose proc)
+            (if (= ended 0) result (rt-fail (z "Service did not stop")))))))))
+; A supervised window receives an exact content digest. A result window
+; gets no authority to return a decision.
+(fn p-review-window [args]
+  (let [exe (scoped-path args) file (fs-path (rt-c args)) next (rt-nth args 3)
+        digest (if next (fs-path next) 0)
+        lock (scoped-lock exe (rt-b args)) argv (rt-alloc 16)]
+    (s32 argv (z "--release")) (s32 (+ argv 4) file)
+    (s32 (+ argv 8) (if digest (z "--decide") (z "--page")))
+    (s32 (+ argv 12) (if digest digest (z "rollout")))
+    (let [code (win-launch-to exe argv 4 (rt-alloc 131072) (if digest 3600000 -1) 0)]
+      (WClose lock) (rt-small (if (and digest (>= code 20) (<= code 22)) code 0)))))

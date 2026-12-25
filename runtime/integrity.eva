@@ -1,0 +1,23 @@
+; Shared by trusted builds and the read-only desktop handshake. Digest the
+; exact bytes, including NULs. No private implementation of SHA-256.
+(extern GOpen "bcrypt.dll" "BCryptOpenAlgorithmProvider" 4)
+(extern GHash "bcrypt.dll" "BCryptHash" 7)
+(extern GClose "bcrypt.dll" "BCryptCloseAlgorithmProvider" 2)
+(fn guard-nibble [n] (if (< n 10) (+ 48 n) (+ 87 n)))
+(fn guard-hex [src dst n]
+  (if (> n 0)
+    (let [v (m8 src)]
+      (s8 dst (guard-nibble (shr v 4))) (s8 (+ dst 1) (guard-nibble (band v 15)))
+      (guard-hex (+ src 1) (+ dst 2) (- n 1))) 0))
+(fn sha-value [s]
+  (let [alg (rt-alloc 8) digest (rt-alloc 32)
+        wide (rt-alloc 32) value (rt-blob RT-STRING 64)]
+    (if (not (= (GOpen (ptr alg) (win-wide (z "SHA256") wide 16) 0 0) 0))
+      (rt-fail (z "Cannot open SHA-256 provider")) 0)
+    (let [status (GHash (m64 alg) 0 0 (ptr (rt-data s)) (rt-size s) (ptr digest) 32)]
+      (GClose (m64 alg) 0)
+      (if (not (= status 0)) (rt-fail (z "Cannot compute SHA-256 digest")) 0)
+      (guard-hex digest (rt-data value) 32) value)))
+(fn p-guard-hash [args]
+  (let [x (rt-a args)]
+    (sha-value (if (= (rt-kind x) RT-STRING) x (rt-octets x)))))

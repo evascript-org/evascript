@@ -2,11 +2,11 @@
 ; The model can return data only. Each disposition comes from another process.
 (import "./guard.eva" :as guard)
 (import "./patch.eva" :as patch)
-(import "std/http/client" :as client)
+(import "./model.eva" :as local)
 (import "std/json" :as wire)
 
 (def schema "evascript.repair/v1")
-(def keys ["--approved" "--pin" "--root" "-o" "--model" "--port" "--fixture" "--max-rounds"
+(def keys ["--approved" "--pin" "--root" "-o" "--model" "--port" "--fixture" "--deepseek" "--max-rounds"
            "--focus" "--context"])
 (fn object? [v] (= (type v) :map))
 (fn array? [v] (= (type v) :vector))
@@ -26,18 +26,8 @@
 (fn save [dir file s]
   (if (__guard-create (path-join dir file) s) true (fail "Cannot create repair evidence")))
 (fn save-json [dir file value] (save dir file (json value)))
-(fn number [s low high]
-  (let [n (parsed s)]
-    (if (and (= (type n) :number) (<= low n high) (= 0 (% n 1)) (= s (str n))) n nil)))
-(fn model-bytes? [b i]
-  (if (>= i (count b)) true
-    (let [c (get b i)]
-      (and (or (<= 65 c 90) (<= 97 c 122) (<= 48 c 57) (includes [45 46 47 58 95] c))
-           (model-bytes? b (+ i 1))))))
-(fn model-name? [s]
-  (and (text? s) (<= 1 (count s) 96) (not (starts? s "/")) (model-bytes? (utf8 s) 0)))
 (fn focus? [s]
-  (and (model-name? s) (<= (count (split s ".")) 8)
+  (and (local/model-name? s) (<= (count (split s ".")) 8)
        (not (includes (split s ".") ""))))
 (fn options [argv i out]
   (if (>= i (count argv)) out
@@ -49,20 +39,25 @@
           (options argv (+ i 2) (assoc out key value))
         :else nil))))
 (fn settings [args]
-  (let [model (get args "--model") port (number (get args "--port") 1 65535)
-        fixture (get args "--fixture") rounds (number (get args "--max-rounds" "3") 1 5)]
+  (let [remote (get args "--deepseek") model (if remote remote (get args "--model"))
+        port (local/number (get args "--port") 1 65535)
+        fixture (get args "--fixture") rounds (local/number (get args "--max-rounds" "3") 1 5)]
     (cond
       (not (and (get args "--approved") (get args "--pin") (get args "--root") (get args "-o")))
         (invalid "approval_root_and_output_required")
       (not rounds) (invalid "invalid_round_limit")
       (and (get args "--focus") (not (focus? (get args "--focus")))) (invalid "invalid_focus")
       (> (count (utf8 (get args "--context" ""))) 1024) (invalid "context_limit")
-      (if fixture (or model (get args "--port")) (not (and (model-name? model) port)))
+      (and remote (or fixture (get args "--model") (get args "--port")
+                      (not (local/deepseek? model))))
+        (invalid "invalid_deepseek_options")
+      (and (not remote) (if fixture (or model (get args "--port")) (not (and (local/model-name? model) port))))
         (invalid "choose_model_and_port_or_fixture")
       :else {:root (absolute (get args "--root")) :dir (absolute (get args "-o"))
              :lockPath (absolute (get args "--approved")) :pin (get args "--pin")
              :limit rounds :mode (if fixture "fixture" "model") :fixture fixture
-             :model model :port port :focus (get args "--focus") :context (get args "--context")})))
+             :model model :remote (not (= remote nil)) :port port
+             :focus (get args "--focus") :context (get args "--context")})))
 
 ; Verify the child exit code, record identity and complete ordered coverage.
 ; Partial, redacted or stale evidence cannot become a successful repair.
@@ -178,36 +173,7 @@
               :expectedTransitions (if (get view :field) (patch/transitions (get view :observations)) [])}
         feedback (get current :feedback)
         problem (if feedback (assoc task :rejectedAttempt feedback) task)]
-    {:model (get ctx :model) :temperature 0.6 :top_p 0.95 :seed 42 :max_tokens 3584 :stream false
-     :response_format
-       {:type "json_schema" :json_schema
-         {:name "source_patch" :strict true :schema
-           {:type "object" :additionalProperties false :required ["path" "edits"]
-            :properties
-              {:path {:type "string"}
-               :edits {:type "array" :items
-                 {:type "object" :additionalProperties false :required ["line" "replacement"]
-                  :properties {:line {:type "integer"} :replacement {:type "string"}}}}}}}}
-     :messages [{:role "system" :content prompt} {:role "user" :content (json problem)}]}))
-(fn completion [ctx response]
-  (let [choices (if (object? response) (get response "choices") nil)
-        choice (if (and (array? choices) (= (count choices) 1)) (first choices) nil)
-        message (if (object? choice) (get choice "message") nil)
-        content (if (object? message) (get message "content") nil)]
-    (cond
-      (not (and (text? content) (<= 1 (count (utf8 content)) 65536)
-                (= (get choice "finish_reason") "stop") (= (get message "role") "assistant")))
-        (invalid "invalid_completion")
-      (not (= (get response "model") (get ctx :model))) (invalid "model_mismatch")
-      :else {:reply (parsed content) :text content})))
-(fn call-model [ctx body]
-  (let [url (str "http://127.0.0.1:" (get ctx :port) "/v1/chat/completions")
-        response (client/request {:url url :method "POST" :timeout-ms 60000
-                                   :headers {"Content-Type" "application/json"} :body body})]
-    (cond
-      (not (get response :ok)) (invalid "model_unavailable")
-      (not (= (get response :status) 200)) (invalid "model_http_error")
-      :else (completion ctx (get (wire/parse (get response :body)) :value)))))
+    (local/request ctx prompt problem)))
 (fn generate [ctx current dir n]
   (let [examples (patch/examples (get current :report)) simulated (get ctx :fixture)
         request-text (json (request ctx current examples))]
@@ -218,7 +184,7 @@
               out (if simulated
                     (let [reply (get (get ctx :replies) (- n 1))]
                       (if reply {:reply reply :text (json reply)} (stopped "fixture_exhausted")))
-                    (call-model ctx request-text))]
+                    (local/call-model ctx request-text))]
           (assoc out :requestHash (guard/digest request-text) :duration (elapsed start)
                      :examples (map (lambda [r] (get r :case)) examples)
                      :called (not simulated)))))))
@@ -388,7 +354,8 @@
       (not (__guard-directory (get config :dir))) (format-result (invalid "new_directory_required"))
       :else
         (let [result (protect config)
-              out (format-result (assoc result :mode (get config :mode) :model (get config :model)
+              annotated (if (get config :remote) (assoc result :provider "deepseek") result)
+              out (format-result (assoc annotated :mode (get config :mode) :model (get config :model)
                                         :maxRounds (get config :limit) :focus (get config :focus)
                                         :elapsedMs (elapsed t)))]
           (save-json (get config :dir) "result.json" out)

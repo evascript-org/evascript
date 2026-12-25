@@ -1,13 +1,30 @@
-# Run from a reviewer-controlled checkout. Only the measurement input comes
-# from the proposed tree. Do not rebuild or refresh the approval from it.
+# Only the approved checkout supplies executable tools, policy pins and scopes.
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Project)
-
 $ErrorActionPreference = 'Stop'
 $approved = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $candidate = (Resolve-Path -LiteralPath $Project).Path
-$pin = '88cb13c8676845da53b886c72c5aeaf8d4ed50b67ddba60d2c8dfd5d51244f29'
-$policy = 'examples/shipping-guard/shipping.lock'
+$projects = @(
+    @{Name='Shipping'; Path='examples/shipping-guard/shipping.lock'; Count=404
+      Pin='88cb13c8676845da53b886c72c5aeaf8d4ed50b67ddba60d2c8dfd5d51244f29'}
+    @{Name='Checkout and returns'; Path='examples/returns/returns.lock'; Count=680
+      Pin='089b28f2d678271f2b1033c3e93c097094f3e9cc971682e5d9e7f967f0f6aebf'}
+)
+function Assert-EvaPolicy {
+    param([string]$Root, [hashtable]$Plan)
+    $current = $Root
+    foreach ($part in $Plan.Path.Split('/')) {
+        $current = Join-Path $current $part
+        $node = Get-Item -LiteralPath $current -ErrorAction Stop
+        if ($node.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Unsafe path for $($Plan.Name) approval."
+        }
+    }
+    if (!(Test-Path -LiteralPath $current -PathType Leaf) -or
+        (Get-FileHash -Algorithm SHA256 -LiteralPath $current).Hash -ne $Plan.Pin) {
+        throw "Unexpected $($Plan.Name) approval. A separate approval is required."
+    }
+}
 Push-Location -LiteralPath $approved
 try {
     $seed = '.\bootstrap\eva-1.0-windows-x64.exe'
@@ -15,32 +32,38 @@ try {
         '0E6E985761E63465FEAFDF31B05064E825ED2D836447D83AF8C6746A788E19B2') {
         throw 'Unexpected bootstrap compiler.'
     }
-    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $policy).Hash -ne $pin) {
-        throw 'Unexpected trusted shipping approval.'
-    }
-    # Refuse a replacement in the proposed tree before compiling its code.
-    $proposedLock = Join-Path $candidate $policy
-    if (!(Test-Path -LiteralPath $proposedLock -PathType Leaf) -or
-        (Get-FileHash -Algorithm SHA256 -LiteralPath $proposedLock).Hash -ne $pin) {
-        throw 'Candidate changed the shipping approval. A separate approval is required.'
+    foreach ($plan in $projects) {
+        Assert-EvaPolicy $approved $plan
+        Assert-EvaPolicy $candidate $plan
     }
     $compiler = '.\bin\trusted\eva.exe'
     [IO.Directory]::CreateDirectory((Join-Path $approved 'bin/trusted')) | Out-Null
     & $seed self --sdk . -o $compiler
     if ($LASTEXITCODE) { throw 'Failed to bootstrap the trusted verifier.' }
-    $report = & $compiler review --approved $policy --pin $pin --root $candidate --json
-    $exitCode = $LASTEXITCODE
-    $result = $report | ConvertFrom-Json
-    if ($exitCode -ne 0 -or $result.schema -cne 'evascript.guard/v1' -or
-        $result.operation -cne 'review' -or $result.status -cne 'pass' -or
-        $result.accepted -isnot [bool] -or !$result.accepted -or
-        $result.candidateStarted -ne $true -or $result.pin -cne $pin -or
-        $result.scopeSize -ne 404 -or $result.planned -ne 404 -or
-        $result.completed -ne 404 -or $result.checked -ne 404 -or
-        $result.violations -ne 0 -or $result.unreviewed -ne 0) {
-        throw "Shipping acceptance rejected. Status $($result.status), reason $($result.error.code), violations $($result.violations)."
+    $summary = @('### Protected acceptance', '', '| Project | Checked | Changed as planned | Preserved | Violations |',
+                 '| --- | ---: | ---: | ---: | ---: |')
+    foreach ($plan in $projects) {
+        $report = & $compiler review --approved $plan.Path --pin $plan.Pin --root $candidate --json
+        $exitCode = $LASTEXITCODE
+        $result = $report | ConvertFrom-Json
+        $n = $plan.Count
+        if ($exitCode -ne 0 -or $result.schema -cne 'evascript.guard/v1' -or
+            $result.operation -cne 'review' -or $result.status -cne 'pass' -or
+            $result.accepted -isnot [bool] -or !$result.accepted -or
+            $result.candidateStarted -ne $true -or $result.pin -cne $plan.Pin -or
+            $result.scopeSize -ne $n -or $result.planned -ne $n -or
+            $result.completed -ne $n -or $result.checked -ne $n -or
+            $result.violations -ne 0 -or $result.unreviewed -ne 0 -or
+            $result.counts.intended + $result.counts.unchanged -ne $n) {
+            throw "$($plan.Name) rejected. Status $($result.status), reason $($result.error.code), violations $($result.violations)."
+        }
+        Write-Host "Protected $($plan.Name) acceptance passed. All $n responses matched."
+        $summary += "| $($plan.Name) | $n | $($result.counts.intended) | $($result.counts.unchanged) | 0 |"
     }
-    Write-Host "Protected shipping acceptance passed. All $($result.checked) responses matched."
+    if ($env:GITHUB_STEP_SUMMARY -and $env:GITHUB_ACTIONS -eq 'true') {
+        $summary += @('', 'These finite checks grant no deployment authority.')
+        Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $summary -Encoding UTF8
+    }
 }
 finally {
     Pop-Location

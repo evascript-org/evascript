@@ -11,7 +11,7 @@
 (def MOUSE-Y 2512)
 (fn update-caption []
   (let [title (text-of (m32 CONFIG) (z ":title"))]
-    (SetText (hwnd) (to-wide (join3 (if (m32 REVIEWING) (label (z ":review-title")) (m32 NAME))
+    (SetText (hwnd) (to-wide (join3 (if (m32 REVIEWING) (label (if (m32 CLI-RELEASE) (z ":release-title") (z ":review-title"))) (m32 NAME))
                                    (z "    ·    ") title)))))
 (fn refresh-frame []
   (if (hwnd)
@@ -182,7 +182,7 @@
     (do (s32 STATUS 0) (s32 ERROR-TEXT 0) (set-search (field-value)) (refresh-frame)) 0))
 (fn receive-drop [handle]
   (let [path (dropped-path handle)]
-    (cond (m32 REVIEW-LOCK) 0
+    (cond (or (m32 CLI-RELEASE) (m32 REVIEW-LOCK)) 0
           (not path) (report-error (z ":unreadable"))
           (report-path path) (import-report path)
           (open-path path) (leave-review)

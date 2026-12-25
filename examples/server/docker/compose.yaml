@@ -2,7 +2,7 @@ name: evascript-shipping
 services:
   shipping:
     container_name: evascript-shipping
-    image: evascript-shipping:1.9-local
+    image: evascript-shipping:2.0-local
     platform: linux/amd64
     build:
       context: ../../../bin/docker/image
