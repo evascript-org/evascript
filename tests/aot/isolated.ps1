@@ -1,5 +1,5 @@
 # Test harness only. All compilations and archive writing are done by eva.exe.
-param([string]$Release="bin/v1.5.0")
+param([string]$Release="bin/v1.6.0")
 $ErrorActionPreference = "Stop"
 $project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "../..")).Path
 $build = (Resolve-Path -LiteralPath $Release).Path
@@ -38,12 +38,15 @@ try {
     Assert-SameArtifact "eva.exe" "from-source.exe"
     $files = "examples/parallel.eva","tests/aot/parallel.eva","evaui/ui.eva","examples/fluxdrop/game.eva","examples/fluxdrop/layout.eva",
              "examples/fluxdrop/main.eva","examples/fluxdrop/zh-CN.eva",
+             "examples/shipping-review/cases.eva","examples/shipping-review/spec.eva",
+             "examples/shipping-review/api.eva","examples/shipping-review/baseline.eva",
              "examples/server/main.eva","examples/server/policy.eva","examples/server/routes.eva",
              "examples/server/check.eva","examples/server/client.eva","examples/server/README.md"
     foreach ($file in $files) {
         [IO.Directory]::CreateDirectory((Split-Path -Parent (Join-Path $workspace $file))) | Out-Null
         Copy-Item -LiteralPath (Join-Path $project $file) -Destination $file
     }
+    Invoke-IsolatedEva ".\from-source.exe" @("review","examples/shipping-review/api.eva")
     Invoke-IsolatedEva ".\from-source.exe" @("run","--tools","sdk/tools/build.eva","--","examples/fluxdrop/main.eva","out/FluxDrop")
     Copy-Item -LiteralPath "from-source.exe" -Destination "out/eva.exe"
     Invoke-IsolatedEva ".\out\eva.exe" @("run","--tools","sdk/tools/verify.eva","--","out")

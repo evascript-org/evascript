@@ -35,6 +35,12 @@ runtime/core.def
 runtime/intent.eva
 runtime/intent.def
 stdlib/intent.eva
+runtime/review.eva
+runtime/review-native.eva
+runtime/review-wasm.eva
+runtime/review-console.eva
+runtime/review.def
+stdlib/review.eva
 stdlib/zip.eva
 tools/build.eva
 tools/build-viewer.eva

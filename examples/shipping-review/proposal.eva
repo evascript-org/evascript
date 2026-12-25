@@ -1,0 +1,21 @@
+; Deliberately flawed candidate implementations. Never selected by the server.
+(fn receipt [amount member cost]
+  {:amount amount :member member :shipping cost :total (+ amount cost) :currency "CNY"})
+
+; Bug A. Membership was ignored when lowering the threshold.
+(fn both-groups [amount member]
+  (receipt amount member (if (>= amount 40) 0 8)))
+
+; Bug B. Strict comparison missed the exact member threshold.
+(fn off-by-one [amount member]
+  (receipt amount member (if (if member (> amount 40) (>= amount 50)) 0 8)))
+
+; One candidate with both defects for the GET and POST demonstration.
+(fn regression [amount member]
+  (receipt amount member (if (if member (> amount 40) (>= amount 40)) 0 8)))
+
+; A change at the right inputs but for the wrong amount.
+(fn half-price [amount member]
+  (receipt amount member (cond (>= amount 50) 0 (and member (>= amount 40)) 4 :else 8)))
+
+(export both-groups off-by-one regression half-price)

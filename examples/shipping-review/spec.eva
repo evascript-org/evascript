@@ -1,0 +1,20 @@
+; Independent acceptance rules. No imports from either implementation.
+(import "std/review" :as review)
+(fn rule [amount member]
+  (cond (not member) "regular-unchanged"
+        (< amount 40) "member-below-40"
+        (< amount 50) "member-free-from-40"
+        :else "existing-free-shipping"))
+(fn price [amount member]
+  (cond (>= amount 50) 0
+        (and member (<= 40 amount 49)) 0
+        :else 8))
+(fn fee [order]
+  (let [amount (first order) member (get order 1)]
+    (review/expect (rule amount member) (price amount member))))
+(fn http [input]
+  (let [amount (get input 1) member (get input 2) cost (price amount member)]
+    (review/expect (rule amount member)
+      {:status 200 :body {:amount amount :member member :shipping cost
+                          :total (+ amount cost) :currency "CNY"}})))
+(export fee http)

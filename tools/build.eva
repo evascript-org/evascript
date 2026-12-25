@@ -1,4 +1,4 @@
-; EvaScript 1.5 build and release script for a desktop and web application.
+; EvaScript 1.6 build and release script for a desktop and web application.
 (import "../stdlib/zip.eva" :as zip)
 (fn target [src base kind extension]
   (let [path (compile-file src kind (str base extension))]
@@ -12,6 +12,6 @@
     (print "Packaged" path size "bytes")))
 (let [options (args)]
   (cond
-    (empty? options) (release "examples/fluxdrop/main.eva" "bin/v1.5.0/FluxDrop")
+    (empty? options) (release "examples/fluxdrop/main.eva" "bin/v1.6.0/FluxDrop")
     (= (count options) 2) (release (first options) (get options 1))
     :else (fail "Usage: eva run --tools tools/build.eva -- [entry.eva output-base]")))

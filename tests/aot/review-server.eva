@@ -1,0 +1,5 @@
+; Loopback-only fixture for a deliberately incorrect quote implementation.
+(import "std/http" :as http)
+(import "../../examples/server/routes.eva" :as api)
+(import "../../examples/shipping-review/proposal.eva" :as proposed)
+(http/serve (http/options 0) (api/routes-with proposed/regression))

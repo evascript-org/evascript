@@ -1,0 +1,3 @@
+; The minimal Wasm ABI has no exception import. A runtime exception calls
+; the host's stop function and aborts the program without returning a verdict.
+(fn review-guard [slot] (review-one slot) 0)

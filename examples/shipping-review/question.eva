@@ -1,0 +1,9 @@
+(import "std/review" :as review)
+(import "./cases.eva" :as cases)
+(import "./spec.eva" :as spec)
+(import "../server/policy.eva" :as pricing)
+(fn pending [input]
+  (if (= input [40 true])
+    (review/question "member-threshold" "Does a member qualify at exactly 40 CNY?")
+    (spec/fee input)))
+(assoc (cases/fees "Shipping | boundary not approved" pricing/quote-order) :spec pending)

@@ -6,6 +6,11 @@
           (split (replace (read-text file) "\r" "") "\n")))
 (fn entry [file] [file (read-bytes file)])
 (fn entries [names] (map entry names))
+(def review-files
+  (map (lambda [name] (str "examples/shipping-review/" name))
+    ["README.md" "api-regression.eva" "api.eva" "baseline.eva" "cases.eva" "main.eva"
+     "missed.eva" "proposal.eva" "question.eva" "spec.eva" "unchanged.eva" "unexpected.eva"
+     "wrong-value.eva" "demo.eva" "model.eva" "zh-CN.eva"]))
 (def samples
   ["examples/parallel.eva" "examples/hello.eva" "examples/closures.eva" "examples/quote.eva"
    "examples/intent.eva" "examples/shipping-rule.eva" "examples/triage.eva" "examples/photo_plan.eva"
@@ -31,16 +36,19 @@
    "tests/aot/http.eva" "tests/aot/http-client.eva" "tests/aot/http.cjs"
    "tests/aot/parallel.eva" "tests/aot/workers.eva" "tests/aot/workers.cjs" "docs/parallel.md"
    "tests/aot/server.cjs" "tests/aot/server-memory.ps1" "docs/http.md"
-   "bin/v1.5.0/EvaLocal.exe" "bin/v1.5.0/EvaClient.exe" "bin/v1.5.0/server-check.wasm"
+   "tests/aot/review.eva" "tests/aot/review-api.eva" "tests/aot/review-server.eva"
+   "tests/aot/review.cjs" "tests/aot/review-ui.cjs" "docs/review.md" "docs/roadmap.zh-CN.md"
+   "bin/v1.6.0/EvaLocal.exe" "bin/v1.6.0/EvaClient.exe" "bin/v1.6.0/server-check.wasm"
    "tests/aot/viewer-dialog.ps1"])
 (fn outputs [name]
-  (map (lambda [ext] (str "bin/v1.5.0/" name "." ext)) ["exe" "html" "wasm" "zip"]))
+  (map (lambda [ext] (str "bin/v1.6.0/" name "." ext)) ["exe" "html" "wasm" "zip"]))
 (fn prepend [out file] (cons file out))
 (fn files [groups]
   (reduce (lambda [out group] (reduce prepend out group)) () groups))
 (let [sources (files [project (manifest "compiler/sources.txt") (manifest "compiler/sdk.txt")
-                      samples viewer/sources (outputs "FluxDrop") (outputs "EvaCalc")])
+                      samples review-files viewer/sources (outputs "FluxDrop") (outputs "EvaCalc")
+                      (outputs "EvaReview")])
       all (cons ["README.md" (read-bytes "tools/portable.md")] (entries sources))
       archive (zip/archive all)
-      path (get (args) 0 "bin/v1.5.0/EvaScript-1.5.0-windows-x64.zip")]
+      path (get (args) 0 "bin/v1.6.0/EvaScript-1.6.0-windows-x64.zip")]
   (print "Packaged" (count all) "files" path (write-bytes path archive) "bytes"))

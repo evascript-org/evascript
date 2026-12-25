@@ -1,0 +1,122 @@
+; Compile this EvaUI application for Windows or for the offline web host.
+(import "../../evaui/ui.eva" :as ui)
+(import "./model.eva" :as model)
+(import "./zh-CN.eva" :as msg)
+
+(def ink "#172940")
+(def muted "#51647B")
+(def white "#FFFFFF")
+(def teal "#006E5E")
+(def blue "#2853A0")
+(def red "#AF3126")
+(def gold "#934711")
+(def light "#E2EAF3")
+(fn text [id title size color align]
+  (ui/label id title size color align))
+(fn strong [id title size color align]
+  (assoc (text id title size color align) :bold true))
+(fn control [id title]
+  (assoc (ui/button id title id) :size 15 :bold true :radius 9 :fg ink :bg white))
+(fn option [active]
+  {:fg (if active white muted) :bg (if active ink white)})
+(fn stat [id caption]
+  (ui/column [23 0] 1
+    [(text (str id "-caption") caption 14 "#C2D2E4" :center)
+     (strong id "" 26 white :center)]))
+(fn summary []
+  (ui/panel ink 15 [14 12]
+    (ui/row [0 0 0 0 0] 10
+      [(stat "checked" msg/checks) (stat "intended" msg/intended)
+       (stat "unexpected" msg/unexpected) (stat "missed" msg/missed)
+       (stat "violations" msg/failures)])))
+(fn preset [n] (control (str n) (str n)))
+(fn controls []
+  (ui/row [79 39 82 39 0 46 46 46 46 46 0 66 78] 8
+    [(strong "order" msg/amount 16 ink :left)
+     (control "minus" "−") (strong "amount" "" 21 ink :center) (control "plus" "+")
+     nil (preset 39) (preset 40) (preset 41) (preset 49) (preset 50) nil
+     (control "GET" "GET") (control "POST" "POST")]))
+(def tracks [174 118 118 118 0])
+(fn heading [id name] (text id name 15 muted :center))
+(fn item [id name]
+  (ui/row tracks 8
+    [(strong id name 18 ink :left)
+     (strong (str id "-before") "" 19 muted :center)
+     (strong (str id "-actual") "" 19 ink :center)
+     (strong (str id "-expected") "" 19 ink :center)
+     (assoc (strong (str id "-result") "" 16 ink :center) :radius 10)]))
+(fn report-table []
+  (ui/panel white 15 [23 15]
+    (ui/column [27 1 0 1 0] 9
+      [(ui/row tracks 8
+        [(text "identity" msg/identity 15 muted :left)
+         (heading "before" msg/before) (heading "actual" msg/actual)
+         (heading "expected" msg/expected) (heading "reason" msg/reason)])
+       (ui/panel light 0 0 nil) (item "regular" msg/regular)
+       (ui/panel light 0 0 nil) (item "member" msg/member)])))
+(fn view [state]
+  {:title (str "EvaScript   /   " msg/title) :width 896 :height 610
+   :keys {"Left" "minus" "Right" "plus" "ArrowLeft" "minus" "ArrowRight" "plus"
+          "Space" "toggle" " " "toggle" "Repeat+Space" "ignore" "Repeat+ " "ignore" "n" "next"}
+   :body (ui/panel "#EFF4F9" 0 [28 22]
+     (ui/column [25 48 26 88 43 0 42] 15
+       [(ui/row [0 260] 0
+         [(strong "brand" "EvaScript    /    REVIEW      1.6" 15 teal :left)
+          (text "scope" msg/scope 14 muted :right)])
+        (ui/row [0 120 120] 9
+          [(strong "title" msg/title 30 ink :left)
+           (control "candidate" msg/candidate) (control "fixed" msg/corrected)])
+        (text "policy" msg/policy 16 muted :left)
+        (summary) (controls) (report-table)
+        (ui/row [0 286 150] 14
+          [(strong "evidence" "" 15 ink :left)
+           (text "shortcuts" msg/shortcuts 14 muted :center) (control "next" msg/next)])]))})
+
+(fn money [value] (str value msg/money))
+(fn fee [r key] (get (get (get r key) :body) :shipping))
+(fn verdict [kind actual expected]
+  (cond (= kind :unchanged) msg/kept
+        (= kind :intended) msg/intended
+        :else (str (match kind :unexpected msg/unexpected :missed msg/missed _ msg/wrong)
+                   "   ·   " (if (< actual expected)
+                              (str msg/less (money (- expected actual)))
+                              (str msg/more (money (- actual expected)))))))
+(fn fill [nodes id r]
+  (let [kind (get r :kind) actual (fee r :actual) expected (fee r :expected)
+        color (match kind :unexpected red :missed gold :wrong red :intended teal _ muted)
+        bg (match kind :unexpected "#FDE9E5" :missed "#FFF0DA" :wrong "#FDE9E5"
+                       :intended "#D7F5EA" _ "#EFF4F9")]
+    (assoc nodes
+      (str id "-before") {:text (money (fee r :before))}
+      (str id "-actual") {:text (money actual) :fg color}
+      (str id "-expected") {:text (money expected)}
+      (str id "-result") {:text (verdict kind actual expected) :fg color :bg bg})))
+(fn evidence [regular member]
+  (let [a (model/violation? regular) b (model/violation? member)
+        first-id (str "#" (get regular :index)) second-id (str "#" (get member :index))]
+    (str (if (or a b) msg/witness msg/record) "   "
+      (cond (= a b) (str first-id "   /   " second-id)
+            a first-id :else second-id))))
+(fn bind [state]
+  (let [report (model/selected state) counts (get report :counts)
+        pass (= (get report :status) :pass) amount (get state :amount)
+        fixed (get state :fixed) post (get state :post)
+        regular (model/row state false) member (model/row state true)
+        nodes
+          {"candidate" (option (not fixed)) "fixed" (option fixed)
+           "GET" (option (not post)) "POST" (option post)
+           "amount" {:text (money amount)}
+           "minus" {:disabled (= amount 0)} "plus" {:disabled (= amount 100)}
+           "checked" {:text (str (get report :checked) " / " (get report :planned))}
+           "unexpected" {:text (str (get counts :unexpected))}
+           "missed" {:text (str (get counts :missed))}
+           "intended" {:text (str (get counts :intended)) :fg "#94EFCD"}
+           "violations" {:text (str (get report :violations)) :fg (if pass "#94EFCD" "#FFAB9F")}
+           "evidence" {:text (str (if post "POST" "GET") "  /shipping     " (evidence regular member))}
+           "next" {:text (if pass msg/passed msg/next) :disabled pass :dim false
+                   :bg (if pass "#D7F5EA" blue) :fg (if pass teal white)}}
+        controls (reduce (lambda [n v] (assoc n (str v) (option (= v amount))))
+                   nodes [39 40 41 49 50])]
+    {:nodes (fill (fill controls "regular" regular) "member" member)}))
+
+{:state model/initial :view view :update model/update :bind bind}

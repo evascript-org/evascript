@@ -139,7 +139,7 @@
     (s32 LOCAL-TOP (+ (+ arity 1) (m32 WIDE-LOCALS))) (s32 LOCAL-COUNT (m32 LOCAL-TOP))
     (if (= (at f 32) 0) (raw-params (child params) 0) 0)
     (put f 20 (pos))
-    (if (and (m32 WORKER-RT) (same (at f 4) (z "rt-fail"))) (pe-raise) 0)
+    (if (and (native-guards) (same (at f 4) (z "rt-fail"))) (pe-raise) 0)
     (let [start (if (wasm) (begin-size) 0) patch (prologue)]
       (s32 FN-START (pos))
       (if (= (at f 32) 0) (raw-seq (next params) true) (program-body f))

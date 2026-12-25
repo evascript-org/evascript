@@ -10,7 +10,9 @@ EvaScript 是一门采用 Lisp 风格语法的自举语言，支持用示例和�
 
 AI 写代码时误解了需求，写测试时也可能犯同一个错。我们希望让 AI 智能体根据人制定的验收标准，自主验证和修复代码。人先明确哪些行为应该改变、哪些必须保持不变。理想情况下，AI 会编写代码，利用 EvaScript 找出的反例修复错误，再运行检查。需求有歧义时如何取舍、哪些改动可以上线，最终由人决定。
 
-**今天，EvaScript 已经能验证规则。** 它可以在声明的输入范围内检查候选方案、找出反例，还能[挑出一个能区分剩余方案的问题](examples/intent.eva)。比如，已知会员买 39 元的商品要付运费，买 42 元的商品包邮，**那正好买 40 元呢？**
+**EvaScript v1.6 能同时比较旧实现、候选实现和独立验收规则。** 它可以在声明的输入范围内检查候选方案、找出反例，还能[挑出一个能区分剩余方案的问题](examples/intent.eva)。比如，已知会员买 39 元的商品要付运费，买 42 元的商品包邮，**那正好买 40 元呢？**
+
+[开发计划 · v1.6 至 v2.0](docs/roadmap.zh-CN.md) · [运费演示](examples/shipping-review/README.md) · [验收接口与报告格式](docs/review.md)
 
 ## 两个例子都通过了，为什么还会算错运费？
 
@@ -34,6 +36,18 @@ Set-Location evascript
 ```
 
 编译器、运行时和打包工具都用 EvaScript 实现。构建应用不需要 Go、Python 或 Node.js。编译器修改后，用 `self --sdk .` 从当前源码重新构建。单独运行 `self` 会使用已有编译器内嵌的 SDK。
+
+## 看 AI 改错和漏改的地方
+
+```powershell
+.\eva.exe review examples/shipping-review/api-regression.eva
+.\eva.exe review examples/shipping-review/api.eva
+.\eva.exe run examples/shipping-review/demo.eva
+```
+
+第一条命令运行[故意写错的候选实现](examples/shipping-review/proposal.eva)，**预期退出码为 1**。同样是 40 元订单，普通用户本应付 8 元却被免邮，会员本应免邮却仍被收取 8 元。只比较新旧结果，会漏掉会员这笔没有变化的错误。
+
+第二条命令验证服务当前使用的策略。202 种订单各走一次 GET 和 POST，失败响应从 22 个降到 0 个。第三条打开 EvaUI 窗口，可以切换版本、金额和请求方法。给前两条命令加上 `--json --all`，可以查看每一笔结果与对应的验收规则。
 
 ## 查看示例
 

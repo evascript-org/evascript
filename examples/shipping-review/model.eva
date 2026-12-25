@@ -1,0 +1,39 @@
+; Run both suites once. The UI only selects responses from these reports.
+(import "std/review" :as review)
+(import "./cases.eva" :as cases)
+(import "./proposal.eva" :as proposed)
+(import "../server/routes.eva" :as api)
+
+(fn inspect [name handler]
+  (let [result (review/check (cases/http name handler)) status (get result :status)]
+    (if (and (or (= status :pass) (= status :fail)) (= (get result :checked) 404))
+      result (fail "Shipping review is incomplete"))))
+
+(def failed (inspect "Candidate" (api/routes-with proposed/regression)))
+(def fixed (inspect "Corrected" api/handle))
+(def initial {:amount 40 :fixed false :post false})
+(fn selected [state] (if (get state :fixed) fixed failed))
+(fn row [state member]
+  (let [offset (+ (* 4 (get state :amount)) (if member 2 0) (if (get state :post) 1 0))]
+    (get (get (selected state) :rows) offset)))
+(fn violation? [result]
+  (let [kind (get result :kind)] (or (= kind :unexpected) (= kind :missed) (= kind :wrong))))
+(fn find-next [state tries]
+  (if (= tries 0) state
+    (let [next (assoc state :amount (% (+ (get state :amount) 1) 101))]
+      (if (or (violation? (row next false)) (violation? (row next true)))
+        next (find-next next (- tries 1))))))
+(def presets {"39" 39 "40" 40 "41" 41 "49" 49 "50" 50})
+(fn update [state event]
+  (let [amount (get state :amount)]
+    (match event
+      "fixed" (assoc state :fixed true)
+      "candidate" (assoc state :fixed false)
+      "toggle" (assoc state :fixed (not (get state :fixed)))
+      "GET" (assoc state :post false)
+      "POST" (assoc state :post true)
+      "minus" (if (> amount 0) (assoc state :amount (- amount 1)) state)
+      "plus" (if (< amount 100) (assoc state :amount (+ amount 1)) state)
+      "next" (if (> (get (selected state) :violations) 0) (find-next state 101) state)
+      _ (assoc state :amount (get presets event amount)))))
+(export initial selected row violation? update)

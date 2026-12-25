@@ -35,11 +35,12 @@ jobs:
           path: |
             bin/check/shipping.elf
             bin/check/orders.elf
+            bin/check/review-api.elf
           if-no-files-found: error
           retention-days: 1
 
   linux:
-    name: Linux x64 HTTP
+    name: Linux x64 HTTP and acceptance
     needs: windows
     runs-on: ubuntu-24.04
     timeout-minutes: 4
@@ -51,8 +52,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          chmod +x orders.elf shipping.elf
+          chmod +x orders.elf shipping.elf review-api.elf
           ./orders.elf | grep -F '202 GET and 202 POST orders and route checks passed'
+          ./review-api.elf | grep -F 'Shipping review passed'
           ./shipping.elf 18787 3 20 4 > server.log &
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT

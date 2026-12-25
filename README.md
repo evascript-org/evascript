@@ -10,7 +10,9 @@ EvaScript is a self-hosted, Lisp-style language for writing small native program
 
 When an AI agent misunderstands a requirement, it can carry the same mistake into both the code and the tests. Our goal is for agents to verify their own work against rules people set. Given what should change and what must stay the same, an agent could write code, fix failures using EvaScript’s counterexamples, and rerun the checks on its own. People resolve ambiguity and decide what may ship.
 
-**Today, EvaScript can verify candidate rules** over a declared set of inputs, show where a rule fails, and [pick a question that distinguishes the remaining choices](examples/intent.eva). If a member pays for shipping at 39 CNY and gets it free at 42 CNY, *should shipping be free at exactly 40 CNY?*
+**EvaScript 1.6 checks a proposed implementation against a baseline and an independent specification.** It can also [pick a question that distinguishes remaining choices](examples/intent.eva). If a member pays for shipping at 39 CNY and gets it free at 42 CNY, *should shipping be free at exactly 40 CNY?*
+
+[Behavior review guide](docs/review.md) · [Development roadmap through v2.0, in Chinese](docs/roadmap.zh-CN.md)
 
 ## A rule that looks right until you test it
 
@@ -55,6 +57,18 @@ Set-Location evascript
 ```
 
 The compiler, runtime and application build tools are written in EvaScript. The compiler embeds the SDK. You can build and run these examples offline without Go, Python or Node.js.
+
+## Catch an incorrect change and a missing change
+
+The [shipping review](examples/shipping-review/README.md) includes a deliberately faulty proposal. On a 40 CNY order it incorrectly waives the non-member's 8 CNY fee and still charges the member 8 CNY. The second error is invisible if you only compare the old and new implementations.
+
+```powershell
+.\eva.exe review examples/shipping-review/api-regression.eva
+.\eva.exe review examples/shipping-review/api.eva
+.\eva.exe run examples/shipping-review/demo.eva
+```
+
+The first command **should fail** with exit 1. It finds 20 unexpected changes and two missed changes. The second checks the service's verified pricing policy and passes all 404 responses. The last command opens an EvaUI comparison of both runs. The review covers integer amounts from 0 through 100 CNY, two membership states and two HTTP methods. Add `--json --all` to either review command to inspect every response.
 
 ## Try a project
 

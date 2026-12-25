@@ -22,7 +22,11 @@
       (if (not (= (save-file exe IMAGE size) size))
         (do (WRemoveDir (win-path root)) (die (z "Cannot write program") exe)) 0)
       (if (= (m32 FILE-TOOLS) 1) (win-child-env) 0)
-      (let [status (win-launch exe args n command)]
-        (if (= (WRemoveTemp (win-path exe)) 0) (say (z "Warning: temporary program is in use\n")) 0)
+      (let [status (if (m32 REVIEW-MODE) (win-launch-with-limit exe args n command 15000)
+                      (win-launch exe args n command))]
+        (if (and (= (WRemoveTemp (win-path exe)) 0) (not (m32 REVIEW-JSON)))
+          (say (z "Warning: temporary program is in use\n")) 0)
         (WRemoveDir (win-path root))
-        (if (= status -1) (die (z "Cannot launch program") 0) status)))))
+        (cond (and (m32 REVIEW-MODE) (or (< status 0) (> status 3))) (review-aborted)
+              (= status -1) (die (z "Cannot launch program") 0)
+              :else status)))))

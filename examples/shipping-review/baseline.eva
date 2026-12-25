@@ -1,0 +1,5 @@
+; Frozen behavior before the membership change.
+(fn quote-order [amount member]
+  (let [fee (if (< amount 50) 8 0)]
+    {:amount amount :member member :shipping fee :total (+ amount fee) :currency "CNY"}))
+(export quote-order)

@@ -1,0 +1,82 @@
+; Use the property names that appear in the JSON report. A keyword key and
+; its string spelling compare alike, including for duplicate input detection.
+; Keep the original values intact so callbacks can still use keyword access.
+(fn review-key [a b]
+  (let [x (if (= (rt-kind a) RT-KEY) 1 0) y (if (= (rt-kind b) RT-KEY) 1 0)
+        size (- (rt-size a) x)]
+    (and (= size (- (rt-size b) y))
+         (rt-eq-bytes (+ (rt-data a) x) (+ (rt-data b) y) size))))
+(fn review-find [v key i]
+  (cond (>= i (rt-size v)) -1
+        (review-key key (rt-nth v i)) i
+        :else (review-find v key (+ i 2))))
+(fn review-same-items [a b i fields]
+  (if (>= i (rt-size a)) true
+    (let [j (if fields (review-find b (rt-nth a i) 0) i) delta (if fields 1 0)]
+      (and (>= j 0) (review-equal (rt-nth a (+ i delta)) (rt-nth b (+ j delta)))
+           (review-same-items a b (+ i (+ 1 delta)) fields)))))
+(fn review-equal [a b]
+  (if (= a b) true
+    (let [k (rt-kind a)]
+      (if (or (= k RT-VEC) (= k RT-MAP))
+        (and (= k (rt-kind b)) (= (rt-size a) (rt-size b))
+             (review-same-items a b 0 (= k RT-MAP)))
+        (rt-eq a b)))))
+(fn p-review-equal [args] (rt-bool (review-equal (rt-a args) (rt-b args))))
+
+; Reject data that would lose information in the machine-readable report.
+(fn review-items [v i depth fields]
+  (if (>= i (rt-size v)) true
+    (let [field (rt-nth v i)]
+      (and (if fields
+             (and (< (review-find v field (+ i 2)) 0)
+                  (review-data (rt-nth v (+ i 1)) depth))
+             (review-data field depth))
+           (review-items v (+ i (if fields 2 1)) depth fields)))))
+(fn review-data [v depth]
+  (let [k (rt-kind v)]
+    (cond (> depth 32) false
+          (or (= v 0) (= k RT-BOOL) (= k RT-SMALL) (= k RT-DOUBLE) (= k RT-STRING)) true
+          (or (= k RT-VEC) (= k RT-MAP)) (review-items v 0 (+ 1 depth) (= k RT-MAP))
+          :else false)))
+(fn p-review-data [args] (rt-bool (review-data (rt-a args) 0)))
+(fn review-seen [inputs value i]
+  (cond (< i 0) false
+        (review-equal value (rt-nth inputs i)) true
+        :else (review-seen inputs value (- i 1))))
+(fn p-review-previous [args]
+  (let [inputs (rt-a args) i (rt-unpack (rt-b args))]
+    (rt-bool (review-seen inputs (rt-nth inputs i) (- i 1)))))
+
+; Save the result outside the frame that may be unwound by guard-call.
+(fn review-one [slot]
+  (let [value (rt-call (rt-a slot) (rt-one (rt-b slot)))]
+    (rt-set slot 1 value)))
+(fn p-review-probe [args]
+  (let [slot (rt-two (rt-a args) (rt-b args))
+        mark (m32 RT-HEAP) previous (m32 RT-BUDGET)]
+    (rt-observe)
+    (s32 RT-BUDGET (rt-integer (rt-c args))) (s32 RT-PROBE 1)
+    (let [error (review-guard slot) exhausted (<= (m32 RT-BUDGET) 0)]
+      (s32 RT-PROBE 0) (s32 RT-BUDGET previous)
+      (if error
+        (do (s32 RT-HEAP mark)
+            (rt-two (rt-str (if exhausted (z "budget_exceeded") (z "execution_error"))) 0))
+        (if (review-data (rt-b slot) 0)
+          (rt-set slot 0 0)
+          (do (s32 RT-HEAP mark) (rt-two (rt-str (z "unsupported_value")) 0)))))))
+
+; Accumulate a contiguous prefix without repeatedly copying immutable vectors.
+; The ordinary EvaScript step returns [error row]. Preserve all completed
+; checks on interruption, including any counterexamples in the prefix.
+(fn review-walk [inputs step rows i]
+  (if (>= i (rt-size inputs)) (rt-two rows 0)
+    (let [pair (rt-call step (rt-two (rt-small i) (rt-nth inputs i)))]
+      (if (rt-a pair)
+        (do (s32 (+ rows 4) i) (rt-two rows (rt-a pair)))
+        (do (rt-set rows i (rt-b pair))
+            (review-walk inputs step rows (+ 1 i)))))))
+(fn p-review-rows [args]
+  (rt-observe)
+  (let [inputs (rt-seq (rt-a args))]
+    (review-walk inputs (rt-b args) (rt-new-seq RT-VEC (rt-size inputs)) 0)))

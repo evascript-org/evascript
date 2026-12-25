@@ -1,0 +1,33 @@
+(import "./baseline.eva" :as before)
+(import "./spec.eva" :as spec)
+(import "../server/routes.eva" :as api)
+
+; Stable ordering gives a reproducible witness for each defect.
+(fn domain [n orders requests]
+  (if (< n 0) [orders requests]
+    (domain (- n 1)
+      (cons [n false] (cons [n true] orders))
+      (cons ["GET" n false] (cons ["POST" n false]
+        (cons ["GET" n true] (cons ["POST" n true] requests)))))))
+(def cases (domain 100 [] []))
+
+(fn charge [quote-order]
+  (lambda [input] (get (quote-order (first input) (get input 1)) :shipping)))
+(fn fees [name candidate]
+  {:name name :domain "Amount 0..100 CNY x regular/member"
+   :inputs (first cases) :spec spec/fee
+   :baseline (charge before/quote-order) :proposal (charge candidate)})
+
+(fn request [input]
+  (let [method (first input) amount (get input 1) member (get input 2)]
+    (if (= method "GET")
+      {:method "GET" :target (str "/shipping?amount=" amount "&member=" member)}
+      {:method "POST" :target "/shipping" :headers {"content-type" "application/json"}
+       :body (utf8 (json {:amount amount :member member}))})))
+(def old-handler (api/routes-with before/quote-order))
+(fn http [name handler]
+  {:name name :domain "GET + POST /shipping x amount 0..100 CNY x regular/member"
+   :inputs (get cases 1) :spec spec/http
+   :baseline (lambda [input] (old-handler (request input)))
+   :proposal (lambda [input] (handler (request input)))})
+(export fees http)

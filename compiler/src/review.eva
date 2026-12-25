@@ -1,0 +1,40 @@
+; Review is a restricted console entry. A user's last expression supplies a
+; suite, never a verdict. Only the compiler calls the SDK's private formatter.
+(def REVIEW-MODE 752)
+(def REVIEW-JSON 756)
+(def REVIEW-ALL 760)
+(fn review-has-json [i]
+  (cond (>= i (arg-count)) false
+        (same (arg-at i) (z "--json")) true
+        :else (review-has-json (+ i 1))))
+(fn review-parse [i]
+  (if (>= i (arg-count))
+    (if (m32 INPUT) 0 (die (z "Expected eva review file.eva [--json] [--all]") 0))
+    (let [arg (arg-at i)]
+      (cond
+        (same arg (z "--json")) 0
+        (same arg (z "--all")) (s32 REVIEW-ALL 1)
+        (or (= (m8 arg) 45) (m32 INPUT)) (die (z "Unexpected review argument") arg)
+        :else (s32 INPUT arg))
+      (review-parse (+ i 1)))))
+(fn review-options []
+  (s32 RUN 1) (s32 REVIEW-MODE 1)
+  (s32 REVIEW-JSON (review-has-json 1))
+  (review-parse 1))
+(fn review-compile-error [line]
+  (say (z "{\"schema\":\"evascript.review/v1\",\"status\":\"incomplete\",\"error\":{\"stage\":\"compile\",\"code\":\"invalid_program\",\"line\":"))
+  (say (itoa line)) (say (z "}}\n")) (stop 3))
+(fn review-aborted []
+  (if (m32 REVIEW-JSON)
+    (say (z "{\"schema\":\"evascript.review/v1\",\"status\":\"incomplete\",\"error\":{\"stage\":\"process\",\"code\":\"aborted\"}}\n"))
+    (say (z "INCOMPLETE  Review process failed or timed out.\n")))
+  3)
+(fn emit-review []
+  (let [b (lookup (m32 (m32 REVIEW-NS)) (z "command"))]
+    (if (or (= b 0) (not (= (at b 24) ABI-DIRECT)) (not (= (at b 12) 3)))
+      (die (z "Invalid std/review entry") 0) 0)
+    ; Slot 368 is read only by runtime/review-console.eva on initialization errors.
+    (put DATA 368 (m32 REVIEW-JSON))
+    (c-int (if (m32 REVIEW-JSON) 6 2))
+    (c-int (if (m32 REVIEW-ALL) 6 2))
+    (call-fn (at b 4))))

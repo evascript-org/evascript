@@ -36,9 +36,10 @@
 ; frame pointer in this thread's stack. No unwinding across a host frame.
 (def PE-GUARD 352)
 (def PE-STATIC-SIZE 364)
+(fn native-guards [] (and (not (wasm)) (or (m32 WORKER-RT) (m32 REVIEW-NS))))
 (fn pe-guard [node args]
   (let [f (find-symbol (token args))]
-    (if (or (= (m32 WORKER-RT) 0) (= f 0) (not (= (m32 f) FUNC)) (not (= (at f 12) 1)))
+    (if (or (not (native-guards)) (= f 0) (not (= (m32 f) FUNC)) (not (= (at f 12) 1)))
       (problem node (z "Expected a guarded unary runtime function") (token args)) 0)
     (hex (z "41ffb7")) (dword PE-GUARD)
     (hex (z "55 488d05"))

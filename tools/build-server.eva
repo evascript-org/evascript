@@ -3,7 +3,7 @@
   (let [out (compile-file (str "examples/server/" entry ".eva") target (path-join folder name))]
     [name (read-bytes out)]))
 (fn source [name] [(str "examples/server/" name) (read-bytes (str "examples/server/" name))])
-(let [folder (get (args) 0 "bin/v1.5.0")
+(let [folder (get (args) 0 "bin/v1.6.0")
       api (artifact "main" :windows "EvaLocal.exe" folder)
       client (artifact "client" :windows "EvaClient.exe" folder)
       check (artifact "check" :wasm "server-check.wasm" folder)

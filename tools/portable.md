@@ -1,6 +1,6 @@
-# EvaScript 1.5.0 · Windows x64
+# EvaScript 1.6.0 · Windows x64
 
-使用 `EvaView.exe` 查看脚本，或直接启动 `bin/v1.5.0/EvaCalc.exe` 和 `bin/v1.5.0/FluxDrop.exe`。也可打开离线网页 `bin/v1.5.0/FluxDrop.html`。本开发包采用 MIT 许可，详见根目录的 `LICENSE`。
+使用 `EvaView.exe` 查看脚本，或直接启动 `bin/v1.6.0/EvaCalc.exe` 和 `bin/v1.6.0/FluxDrop.exe`。也可打开离线网页 `bin/v1.6.0/FluxDrop.html`。本开发包采用 MIT 许可，详见根目录的 `LICENSE`。
 
 第一条命令打开项目目录。也可在查看器中按 Ctrl+Shift+O 选择文件夹，按 Ctrl+O 打开单个文件。选择「计算器示例」可试算 `200 + 10%` 和 `100 ÷ 0`，按 Ctrl+1、Ctrl+2、Ctrl+3 切换源码、简洁视图和图解。
 
@@ -12,6 +12,17 @@
 .\eva.exe run examples/intent.eva
 .\eva.exe run examples/fluxdrop/main.eva
 ```
+
+## 自动验收
+
+启动 `bin/v1.6.0/EvaReview.exe` 或打开 `bin/v1.6.0/EvaReview.html`，对照两种实现给同一笔订单的报价。第一条命令会拒绝故意写错的候选版本，退出码为 1。第二条检查当前的运费接口，退出码为 0。
+
+```powershell
+.\eva.exe review examples/shipping-review/api-regression.eva
+.\eva.exe review examples/shipping-review/api.eva --json
+```
+
+[运费验收演示](examples/shipping-review/README.md) · [命令与报告格式](docs/review.md) · [开发计划](docs/roadmap.zh-CN.md)
 
 ## 原生并行任务
 
@@ -27,8 +38,8 @@
 在两个终端分别执行下面两行。服务启动后，客户端会先发送 GET 再提交 JSON，分别返回运费 0 元和 8 元。
 
 ```powershell
-.\bin\v1.5.0\EvaLocal.exe 8787 2 60 0
-.\bin\v1.5.0\EvaClient.exe
+.\bin\v1.6.0\EvaLocal.exe 8787 2 60 0
+.\bin\v1.6.0\EvaClient.exe
 ```
 
 第四个参数设置工作线程数，`0` 自动选择，`1` 到 `32` 用于手动调节。服务监听本机回环，运费示例最多保持 128 条已接纳的连接。
@@ -41,12 +52,13 @@
 
 ```powershell
 .\eva.exe run --tools tools/build-server.eva
-.\eva.exe run --tools tools/verify.eva -- bin/v1.5.0 EvaLocal
+.\eva.exe run --tools tools/verify.eva -- bin/v1.6.0 EvaLocal
 .\eva.exe run --tools tools/build-viewer.eva
-.\eva.exe run --tools tools/verify.eva -- bin/v1.5.0 EvaView
+.\eva.exe run --tools tools/verify.eva -- bin/v1.6.0 EvaView
 .\eva.exe run --tools tools/build.eva
 .\eva.exe run --tools tools/verify.eva
-.\eva.exe run --tools tools/build.eva -- examples/calculator/eva06.eva bin/v1.5.0/EvaCalc
+.\eva.exe run --tools tools/build.eva -- examples/calculator/eva06.eva bin/v1.6.0/EvaCalc
+.\eva.exe run --tools tools/build.eva -- examples/shipping-review/demo.eva bin/v1.6.0/EvaReview
 .\eva.exe self --sdk . -o rebuilt.exe
 Get-FileHash .\eva.exe, .\rebuilt.exe
 ```

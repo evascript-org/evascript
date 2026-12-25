@@ -1,0 +1,14 @@
+; Evaluate the suite with effects disabled. A successful formatter returns
+; [exit-code text]. Never relay arbitrary text from a failing callback.
+(fn review-execute [unused]
+  (s32 RT-PURE 1)
+  (let [result (rt-init) message (rt-nth result 1)]
+    (stdout (rt-data message) (rt-size message)) (rt-say (z "\n"))
+    (stop (rt-unpack (rt-a result)))))
+(fn main []
+  (rt-memory 0)
+  (guard-call review-execute 0)
+  (if (m32 368)
+    (rt-say (z "{\"schema\":\"evascript.review/v1\",\"status\":\"incomplete\",\"error\":{\"stage\":\"suite\",\"code\":\"execution_error\"}}\n"))
+    (rt-say (z "INCOMPLETE  Could not evaluate the review suite.\n")))
+  3)

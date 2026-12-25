@@ -1,0 +1,127 @@
+; A review suite describes three unary functions over the same finite domain.
+; The spec is independent of the implementations and owns the rule names.
+(fn expect [rule value] {:rule rule :expected value})
+(fn question [rule text] {:rule rule :question text})
+(fn label? [v] (and (= (type v) :string) (> (count v) 0) (<= (count v) 256)))
+(fn callable? [v] (= (type v) :function))
+(fn domain? [v] (or (= (type v) :vector) (= (type v) :list)))
+(fn valid-rule? [answer]
+  (and (= (type answer) :map) (= (count answer) 2) (label? (get answer :rule))
+       (or (not (= (get answer :expected :absent) :absent)) (label? (get answer :question)))))
+(fn setup-error [suite n budget]
+  (cond
+    (not (label? (get suite :name))) "invalid_name"
+    (not (label? (get suite :domain))) "invalid_domain"
+    (not (domain? (get suite :inputs))) "invalid_inputs"
+    (= n 0) "empty_domain"
+    (> n 4096) "domain_limit"
+    (not (and (callable? (get suite :baseline)) (callable? (get suite :proposal))
+              (callable? (get suite :spec)))) "invalid_callback"
+    (not (and (= (type budget) :number) (<= 1 budget 1000000) (= (% budget 1) 0))) "invalid_budget"
+    (not (= (count suite) (if (= (get suite :budget :absent) :absent) 6 7))) "unknown_option"
+    :else nil))
+
+; The oracle can require a change even when the two implementations agree.
+(fn classify [before actual expected]
+  (cond (__review-equal? actual expected) (if (__review-equal? before actual) :unchanged :intended)
+        (__review-equal? before expected) :unexpected
+        (__review-equal? before actual) :missed
+        :else :wrong))
+
+(fn result [i input before actual answer]
+  (let [row {:index i :input input :rule (get answer :rule) :before before :actual actual}]
+    (if (get answer :question)
+      (assoc row :kind :needs_decision :question (get answer :question))
+      (let [expected (get answer :expected)]
+        (assoc row :kind (classify before actual expected) :expected expected)))))
+
+(fn interrupted [i input stage code]
+  [{:stage stage :code code :index i :input input} nil])
+(fn compare-one [suite budget i input]
+  (let [target (__review-probe (get suite :spec) input budget)]
+    (cond
+      (first target) (interrupted i input "spec" (first target))
+      (not (valid-rule? (get target 1))) (interrupted i input "spec" "invalid_rule")
+      :else
+        (let [before (__review-probe (get suite :baseline) input budget)]
+          (if (first before) (interrupted i input "baseline" (first before))
+            (let [after (__review-probe (get suite :proposal) input budget)]
+              (if (first after) (interrupted i input "proposal" (first after))
+                [nil (result i input (get before 1) (get after 1) (get target 1))])))))))
+(fn step [suite budget i input]
+  (cond
+    (not (and (= (type input) :vector) (__review-data? input)))
+      (interrupted i nil "inputs" "invalid_input")
+    (__review-previous? (get suite :inputs) i)
+      (interrupted i input "inputs" "duplicate_input")
+    :else (compare-one suite budget i input)))
+
+(def empty-counts
+  {:unchanged 0 :intended 0 :unexpected 0 :missed 0 :wrong 0 :needs_decision 0})
+(fn count-kind [counts row]
+  (let [kind (get row :kind)] (assoc counts kind (+ (get counts kind) 1))))
+(fn changed? [row] (not (__review-equal? (get row :before) (get row :actual))))
+(fn report [suite n rows error]
+  (let [counts (reduce count-kind empty-counts rows)
+        done (count rows) questions (get counts :needs_decision)
+        violations (+ (get counts :unexpected) (get counts :missed) (get counts :wrong))
+        status (cond (or error (not (= done n))) :incomplete
+                     (> violations 0) :fail (> questions 0) :needs_decision :else :pass)]
+    {:schema "evascript.review/v1"
+     :name (if (label? (get suite :name)) (get suite :name) nil)
+     :domain (if (label? (get suite :domain)) (get suite :domain) nil)
+     :status status :planned n :completed done :checked (- done questions) :remaining (- n done)
+     :changed (count (filter changed? rows)) :violations violations :counts counts
+     :error error :rows rows}))
+
+(fn check [definition]
+  (let [suite (if (= (type definition) :map) definition {})
+        inputs (get suite :inputs) n (if (domain? inputs) (count inputs) 0)
+        budget (get suite :budget 100000) error (setup-error suite n budget)]
+    (if error (report suite n [] {:stage "suite" :code error})
+      (let [out (__review-rows inputs (lambda [i input] (step suite budget i input)))]
+        (report suite n (first out) (get out 1))))))
+
+; CLI and library share this presentation code. All input values below are
+; encoded as data so a newline in an order cannot forge a second verdict.
+(fn status-code [status]
+  (match status :pass 0 :fail 1 :needs_decision 2 _ 3))
+(fn title [status]
+  (match status :pass "PASS" :fail "FAIL" :needs_decision "NEEDS DECISION" _ "INCOMPLETE"))
+(fn kind-name [kind]
+  (match kind :unexpected "UNEXPECTED" :missed "MISSED" :wrong "WRONG VALUE"
+              :intended "INTENDED" :unchanged "UNCHANGED" _ "QUESTION"))
+(fn format-row [row]
+  (str "\n  " (kind-name (get row :kind)) " #" (get row :index)
+       "  input=" (json (get row :input)) "  rule=" (json (get row :rule))
+       "\n    before=" (json (get row :before))
+       "  actual=" (json (get row :actual))
+       (if (get row :question) (str "  question=" (json (get row :question)))
+           (str "  expected=" (json (get row :expected))))))
+(fn representative [rows kind]
+  (let [row (first (filter (lambda [r] (= (get r :kind) kind)) rows))]
+    (if row (format-row row) "")))
+(fn summary [out all]
+  (let [rows (get out :rows) counts (get out :counts) error (get out :error)]
+    (str (title (get out :status)) "  " (json (get out :name))
+         "\n  domain=" (json (get out :domain))
+         "\n  checked=" (get out :checked) "/" (get out :planned)
+         "  remaining=" (get out :remaining) "  changed=" (get out :changed)
+         "  violations=" (get out :violations)
+         "\n  intended=" (get counts :intended) "  unchanged=" (get counts :unchanged)
+         "  unexpected=" (get counts :unexpected) "  missed=" (get counts :missed)
+         "  wrong=" (get counts :wrong) "  questions=" (get counts :needs_decision)
+         (if error (str "\n  error=" (json error)) "")
+         (if all (apply str (map format-row rows))
+           (str (representative rows :unexpected) (representative rows :missed)
+                (representative rows :wrong) (representative rows :needs_decision)
+                (representative rows :intended))))))
+(fn export-report [out all]
+  (if all (assoc out :selection "all")
+    (assoc out :selection "changes_and_issues"
+      :rows (filter (lambda [row] (not (= (get row :kind) :unchanged))) (get out :rows)))))
+(fn command [definition machine all]
+  (let [out (check definition)]
+    [(status-code (get out :status))
+     (if machine (json (export-report out all)) (summary out all))]))
+(export expect question check summary export-report)

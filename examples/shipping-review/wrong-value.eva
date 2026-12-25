@@ -1,0 +1,3 @@
+(import "./cases.eva" :as cases)
+(import "./proposal.eva" :as proposal)
+(cases/fees "Shipping | half price instead of free" proposal/half-price)

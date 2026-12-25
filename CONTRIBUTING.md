@@ -23,6 +23,8 @@ The first command verifies the seed and compiles a fresh compiler under `bin/che
 | Change | Useful focused checks after building |
 | --- | --- |
 | Language or compiler | `node tests/aot/suite.cjs bin/check/eva.exe` |
+| Behavior review and shipping routes | `node tests/aot/review.cjs bin/check/eva.exe` |
+| Review UI and CLI evidence | `node tests/aot/review-ui.cjs bin/check` |
 | JSON | `node tests/aot/json.cjs bin/check/eva.exe` |
 | Parallel workers | `node tests/aot/workers.cjs bin/check/eva.exe` |
 | Server | `node tests/aot/server.cjs bin/check/EvaLocal.exe` |

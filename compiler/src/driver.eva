@@ -1,11 +1,12 @@
-(fn version [] (say (z "EvaScript 1.5.0+linux (self-hosted, windows-x64 + linux-x64 + wasm32)\n")))
+(fn version [] (say (z "EvaScript 1.6.0 (self-hosted, windows-x64 + linux-x64 + wasm32)\n")))
 (fn usage []
   (version)
   (say (z "  eva self -o eva.exe [--sdk directory]\n"))
   (say (z "  eva run [--tools] file.eva [-- arguments...]\n"))
+  (say (z "  eva review file.eva [--json] [--all]\n"))
   (say (z "  eva check [--tools|--kernel] [--stats] file.eva\n"))
   (say (z "  eva sdk -o new-directory\n"))
-  (say (z "  SDK modules: std/json, std/router, std/parallel, std/http and std/http/client (Windows)\n"))
+  (say (z "  SDK modules: std/review, std/json, std/router, std/parallel, std/http and std/http/client (Windows)\n"))
   (say (z "  eva --view [file.eva|folder]\n"))
   (say (z "  eva build --host trusted-desktop.eva file.eva -o window.exe\n"))
   (say (z "  eva build --linux file.eva -o app.elf (console and std/http)\n"))
@@ -25,6 +26,7 @@
   (if (>= i (arg-count)) 0
     (let [opt (arg-at i)]
       (cond
+        (and (= i 0) (same opt (z "review"))) (review-options)
         (and (= i 0) (same opt (z "run"))) (do (s32 RUN 1) (options 1))
         (and (= i 0) (same opt (z "sdk"))) (do (s32 SDK-EXPORT 1) (options 1))
         (and (= i 0) (or (same opt (z "check")) (same opt (z "--check"))))

@@ -1,0 +1,2 @@
+; Use the same native exception boundary as the HTTP and worker runtimes.
+(fn review-guard [slot] (guard-call review-one slot))

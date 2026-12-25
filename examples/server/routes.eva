@@ -1,4 +1,4 @@
-; The same handlers run on native Windows and in WebAssembly.
+; Review and production share the parser, validation and route handlers.
 (import "std/json" :as json)
 (import "std/router" :as web)
 (import "./policy.eva" :as pricing)
@@ -16,25 +16,25 @@
 
 (def invalid (web/reply 400 {:error "Expected integer amount 0..100 and boolean member"}))
 
-(fn price-order [amount member]
+(fn price-order [quote-order amount member]
   (if (and (= (type amount) :number) (<= 0 amount 100) (= (% amount 1) 0)
            (= (type member) :bool))
-    (web/reply 200 (pricing/quote-order amount member))
+    (web/reply 200 (quote-order amount member))
     invalid))
 
-(fn get-shipping [request]
+(fn get-shipping [quote-order request]
   (let [query (get request :query) member (get query "member")]
     (if (and (= (count query) 2) (or (= member "true") (= member "false")))
-      (price-order (amount-value (get query "amount" "")) (= member "true"))
+      (price-order quote-order (amount-value (get query "amount" "")) (= member "true"))
       invalid)))
 
-(fn post-shipping [request]
+(fn post-shipping [quote-order request]
   (if (not (web/content-type? request "application/json"))
     (web/reply 415 {:error "Expected application/json"})
     (let [parsed (json/parse (get request :body)) order (get parsed :value)]
       (if (and (get parsed :ok) (= (type order) :map)
                (= (count order) 2) (empty? (get request :query)))
-        (price-order (get order "amount") (get order "member"))
+        (price-order quote-order (get order "amount") (get order "member"))
         invalid))))
 
 (fn index [request]
@@ -48,12 +48,15 @@
     (if amount (web/reply 200 {:group group :freeShippingAt amount :currency "CNY"})
       (web/reply 404 {:error "Unknown customer group"}))))
 
-(def handle
+; A test seam for /shipping only. The deployed service always uses the
+; verified policy below. No HTTP parameter can replace the quote function.
+(fn routes-with [quote-order]
   (web/routes [["GET" "/" index]
                ["GET" "/health" health]
                ["GET" "/policy" policy]
                ["GET" "/policy/:group" threshold]
-               ["GET" "/shipping" get-shipping]
-               ["POST" "/shipping" post-shipping]]))
+               ["GET" "/shipping" (lambda [req] (get-shipping quote-order req))]
+               ["POST" "/shipping" (lambda [req] (post-shipping quote-order req))]]))
 
-(export handle)
+(def handle (routes-with pricing/quote-order))
+(export handle routes-with)

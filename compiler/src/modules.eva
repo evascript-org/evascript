@@ -15,6 +15,7 @@
 (def HTTP-CLIENT-NS 736)
 (def WORKER-RT 740)
 (def PARALLEL-NS 744)
+(def REVIEW-NS 748)
 (def SLOT 1)
 (def USER 2)
 (def PRIM 3)
@@ -193,6 +194,13 @@
 (fn standard-unit [name owner u]
   (let [file
     (cond
+      (same name (z "std/review"))
+        (do (s32 REVIEW-NS u)
+            (if (m32 INTENT-NS) 0 (include-intent))
+            (sdk-include (z "runtime/review.eva"))
+            (sdk-include (if (wasm) (z "runtime/review-wasm.eva") (z "runtime/review-native.eva")))
+            (primitive-file (z "runtime/review.def"))
+            (z "stdlib/review.eva"))
       (same name (z "std/json"))
         (do (s32 JSON-NS u)
             (sdk-include (z "runtime/json.eva")) (primitive-file (z "runtime/json.def"))
@@ -235,7 +243,7 @@
         (let [u (new-unit path)]
           (inc MODULE-DEPTH)
           (let [forms (import-units u
-                         (if (and owner (has-prefix path (z "std/")) (not (has-suffix path (z ".eva"))))
+                         (if (and (or owner (m32 REVIEW-MODE)) (has-prefix path (z "std/")) (not (has-suffix path (z ".eva"))))
                            (standard-unit path owner u) (parse path u)))]
             (dec MODULE-DEPTH)
             (finish-unit u forms))))))
@@ -261,6 +269,7 @@
           (cond (> solver 0) solver
                 (or (= primitive 0)
                     (and (has-prefix name (z "__intent-")) (not (= scope (m32 INTENT-NS))))
+                    (and (has-prefix name (z "__review-")) (not (= scope (m32 REVIEW-NS))))
                     (and (has-prefix name (z "__json-")) (not (= scope (m32 JSON-NS))))
                     (and (has-prefix name (z "__url-")) (not (= scope (m32 ROUTER-NS))))
                     (and (has-prefix name (z "__parallel-")) (not (= scope (m32 PARALLEL-NS))))
