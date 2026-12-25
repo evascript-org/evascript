@@ -1,0 +1,91 @@
+; Inspect output formats using EvaScript's own binary API. This verifier
+; reads the applications but never invokes them.
+(import "../stdlib/zip.eva" :as zip)
+(fn require [condition reason] (if condition true (fail reason)))
+(fn read32 [file offset] (read-u32le file offset))
+(fn terminated [data at]
+  (if (= (get data at) 0) at (terminated data (+ 1 at))))
+(fn cstring [data at] (decode-utf8 (slice data at (terminated data at))))
+(fn libraries [data pos delta seen names app]
+  (let [rva (read32 data (+ pos 12))]
+    (if (= rva 0) names
+      (let [name (cstring data (- rva delta))]
+        (if (get seen name) (libraries data (+ pos 20) delta seen names app)
+          (do
+            (require (or (= name "kernel32.dll") (= name "shell32.dll")
+                         (= name "user32.dll") (= name "gdi32.dll")
+                         (and (= app "EvaLocal.exe") (= name "ws2_32.dll"))
+                         (and (= app "EvaClient.exe") (= name "winhttp.dll"))
+                         (and (= app "EvaView.exe") (or (= name "gdiplus.dll") (= name "comdlg32.dll") (= name "ole32.dll"))))
+                     (str "Unexpected library " name))
+            (libraries data (+ pos 20) delta (assoc seen name true) (cons name names) app)))))))
+(fn inspect-icons [data opt section]
+  (let [rva (read32 data (+ opt 128)) size (read32 data (+ opt 132))
+        root (read32 data (+ section 20))]
+    (require (and (> size 0) (= rva (read32 data (+ section 12)))
+                  (<= (+ root size) (count data))) "Missing icon section")
+    (require (and (= 2 (read-u16le data (+ root 14)))
+                  (= 3 (read32 data (+ root 16))) (= 14 (read32 data (+ root 24))))
+             "Expected RT_ICON and RT_GROUP_ICON")
+    (let [images (+ root (- (read32 data (+ root 20)) 2147483648))
+          groups (+ root (- (read32 data (+ root 28)) 2147483648))
+          frames (read-u16le data (+ images 14))]
+      (require (and (= frames 10) (= (read-u16le data (+ groups 14)) 1)
+                    (= (read32 data (+ groups 16)) 1)) "Incomplete EvaView icon set")
+      (print "EvaView icon frames" frames))))
+(fn inspect-pe [path subsystem]
+  (let [data (read-bytes path) pe (read32 data 60) opt (+ pe 24)
+        section (+ opt (read-u16le data (+ pe 20)) 40)
+        delta (- (read32 data (+ section 12)) (read32 data (+ section 20)))
+        imports (- (read32 data (+ opt 120)) delta)]
+    (require (= (read-u16le data 0) 23117) "Missing DOS signature")
+    (require (= (read32 data pe) 17744) "Missing PE signature")
+    (require (= (read-u16le data (+ pe 4)) 34404) "Expected x86-64")
+    (require (= (read-u16le data opt) 523) "Expected PE32+")
+    (require (= (read-u16le data (+ opt 68)) subsystem) "Wrong PE subsystem")
+    (if (= (path-name path) "EvaView.exe") (inspect-icons data opt (+ section 40)) nil)
+    (print (path-name path) (count data) "bytes, imports"
+           (libraries data imports delta {} () (path-name path)))))
+(fn unsigned [data at scale acc]
+  (let [b (get data at) value (+ acc (* scale (% b 128)))]
+    (if (< b 128) [value (+ at 1)] (unsigned data (+ at 1) (* scale 128) value))))
+(fn leb [data at] (unsigned data at 1 0))
+(fn read-label [data at]
+  (let [len (leb data at) start (get len 1) end (+ start (first len))]
+    [(decode-utf8 (slice data start end)) end]))
+(fn wasm-section [data at id]
+  (let [size (leb data (+ at 1)) start (get size 1)]
+    (if (= (get data at) id) start (wasm-section data (+ start (first size)) id))))
+(fn wasm-imports [data at remaining names]
+  (if (= remaining 0) names
+    (let [mod (read-label data at) f (read-label data (get mod 1))
+          kind (get f 1) signature (leb data (+ kind 1)) name (first f)]
+      (require (= (first mod) "eva") (str "Unexpected host " (first mod)))
+      (require (= (get data kind) 0) "Expected function import")
+      (require (get {"write" true "stop" true "open" true "paint" true "frame" true} name)
+               (str "Unexpected import " name))
+      (wasm-imports data (get signature 1) (- remaining 1) (cons name names)))))
+(fn inspect-wasm [base]
+  (let [wasm (read-bytes (str base ".wasm"))
+        page (read-text (str base ".html"))
+        counts (leb wasm (wasm-section wasm 8 2))
+        imports (wasm-imports wasm (get counts 1) (first counts) ())]
+    (require (= (slice wasm 0 8) (bytes 0 97 115 109 1 0 0 0)) "Invalid WASM header")
+    (require (= 5 (count imports)) "Missing browser service")
+    (require (= 2 (count (split page (str "atob(\"" (base64 wasm) "\")"))))
+             "HTML must contain the exact standalone module")
+    (print (str (path-name base) ".wasm") (count wasm) "bytes, imports" imports)))
+(fn inspect-zip [base]
+  (let [original (read-bytes (str base ".zip"))
+        files (map (lambda [ext]
+                     (let [path (str base ext)] [(path-name path) (read-bytes path)]))
+                   [".exe" ".wasm" ".html"])]
+    (require (= original (zip/archive files)) "ZIP differs from current artifacts")
+    (print (str (path-name base) ".zip") (count original) "bytes, three matching entries")))
+(let [folder (get (args) 0 "bin/v1.5.0") name (get (args) 1 "FluxDrop")
+      base (path-join folder name)
+      compiler (path-join folder "eva.exe")]
+  (inspect-pe (if (file? compiler) compiler "eva.exe") 3)
+  (inspect-pe (str base ".exe") (if (or (= name "EvaLocal") (= name "EvaClient")) 3 2))
+  (if (or (= name "EvaView") (= name "EvaLocal") (= name "EvaClient")) true
+    (do (inspect-wasm base) (inspect-zip base))))

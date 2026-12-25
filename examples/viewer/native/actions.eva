@@ -1,0 +1,180 @@
+; Commands arrive from declarative buttons, the high-level shortcut
+; function, a file drop, or the native search field.
+(def DRAG 2480)
+(def DRAG-OFFSET 2484)
+(def WHEEL-REST 2488)
+(def WHEEL-X-REST 2492)
+(def DESKTOP-SCALE 2496)
+(def WINDOW-TESTED 2500)
+(def REPAINTS 2504)
+(def MOUSE-X 2508)
+(def MOUSE-Y 2512)
+(fn update-caption []
+  (let [title (text-of (m32 CONFIG) (z ":title"))]
+    (SetText (hwnd) (to-wide (join3 (m32 NAME) (z "    ·    ") title)))))
+(fn refresh-frame []
+  (if (hwnd)
+    (do (render-frame)
+        (increase REPAINTS)
+        (display-field (if (editing) 1 0))
+        (InvalidateRect (hwnd) 0 0)) 0))
+(fn after-change []
+  (if (hwnd)
+    (do (set-field (m32 QUERY)) (update-caption)) 0)
+  (refresh-frame))
+(fn copy-range [all]
+  (let [a (m32 ANCHOR) b (m32 EXTENT)
+        start (if all (doc-text (active)) (n-min a b))
+        end (if all (doc-end (active)) (n-max a b))]
+    (cond (and (not all) (not (has-selection))) (announce (z ":no-selection"))
+          (copy-utf8 start end) (announce (z ":copied"))
+          :else (report-error (z ":copy-error")))))
+(fn page-list [files amount]
+  (let [p (if files FILE-OFFSET DEF-OFFSET)
+        step (if files (m32 FILE-PAGE) (m32 DEF-PAGE))
+        count (if files (m32 FILE-COUNT) (m32 DEF-COUNT))
+        target (+ (m32 p) (* amount step))]
+    (s32 p (clamp target 0 (page-start (n-max 0 (- count 1)) step)))))
+(fn choose-file []
+  (let [path (pick-source (label (z ":pick")))]
+    (cond (= path -1) (report-error (z ":dialog-error"))
+          (> path 0) (disk-open path) :else 0)))
+(fn choose-folder []
+  (let [start (cond (tree-active) (m32 TREE-ROOT) (m32 BUILTIN) 0 :else (m32 DIRECTORY))
+        path (pick-folder (label (z ":pick-folder")) start)]
+    (cond (= path -1) (report-error (z ":folder-dialog-error"))
+          (> path 0) (open-folder path) :else 0)))
+(fn reset-marks []
+  (clear-selection) (clear-search) (s32 TRIAL 0) (s32 SELECTED -1)
+  (if (hwnd) (SetFocus (hwnd)) 0))
+(fn command [cmd arg]
+  (s32 STATUS 0) (s32 ERROR-TEXT 0)
+  (cond
+    (equal-z cmd (z ":demo"))
+      (if (show-sample false)
+        (do (switch-mode VISUAL) (if (m32 IS-DEMO) (show-trial 1) 0)) 0)
+    (equal-z cmd (z ":self")) (if (show-sample true) (switch-mode RAW) 0)
+    (equal-z cmd (z ":file")) (open-sibling arg)
+    (equal-z cmd (z ":definition")) (jump-definition arg)
+    (equal-z cmd (z ":trial")) (show-trial arg)
+    (equal-z cmd (z ":open")) (choose-file)
+    (equal-z cmd (z ":open-folder")) (choose-folder)
+    (equal-z cmd (z ":reload")) (if (tree-active) (refresh-tree) (reload-document))
+    (equal-z cmd (z ":file-next")) (page-list true 1)
+    (equal-z cmd (z ":file-prev")) (page-list true -1)
+    (m32 TREE-HOME) 0
+    (equal-z cmd (z ":eva")) (switch-mode RAW)
+    (equal-z cmd (z ":clean")) (switch-mode CLEAN)
+    (equal-z cmd (z ":visual")) (switch-mode VISUAL)
+    (equal-z cmd (z ":find")) (do (place-search) (focus-field))
+    (equal-z cmd (z ":def-next")) (page-list false 1)
+    (equal-z cmd (z ":def-prev")) (page-list false -1)
+    (equal-z cmd (z ":copy")) (copy-range true)
+    (equal-z cmd (z ":copy-selection")) (copy-range false)
+    (equal-z cmd (z ":select-all"))
+      (do (s32 ANCHOR (doc-text (active))) (s32 EXTENT (doc-end (active))))
+    (equal-z cmd (z ":previous")) (choose-hit (- (m32 HIT-AT) 1))
+    (equal-z cmd (z ":next")) (choose-hit (+ (m32 HIT-AT) 1))
+    (or (equal-z cmd (z ":clear")) (equal-z cmd (z ":escape"))) (reset-marks)
+    (equal-z cmd (z ":larger")) (zoom (+ (m32 SIZE) 1))
+    (equal-z cmd (z ":smaller")) (zoom (- (m32 SIZE) 1))
+    (equal-z cmd (z ":reset-size")) (zoom (rt-integer (cfg (z ":font-size"))))
+    (equal-z cmd (z ":home")) (scroll 0 0)
+    (equal-z cmd (z ":end")) (scroll (max-top) (m32 LEFT))
+    (equal-z cmd (z ":up")) (scroll (- (first-row) 1) (m32 LEFT))
+    (equal-z cmd (z ":down")) (scroll (+ (first-row) 1) (m32 LEFT))
+    (equal-z cmd (z ":left")) (scroll (first-row) (- (m32 LEFT) 6))
+    (equal-z cmd (z ":right")) (scroll (first-row) (+ (m32 LEFT) 6))
+    (equal-z cmd (z ":page-up")) (scroll (- (+ 1 (first-row)) (m32 PAGE)) (m32 LEFT))
+    (equal-z cmd (z ":page-down")) (scroll (+ (- (first-row) 1) (m32 PAGE)) (m32 LEFT))
+    :else 0)
+  (if (and (m32 TREE-HOME) (editing)) (SetFocus (hwnd)) 0)
+  (after-change))
+(fn key-action [vk ctrl shift in-field]
+  (let [args (rt-new-seq 3 4)]
+    (rt-set args 0 (rt-small vk)) (rt-set args 1 (rt-bool ctrl))
+    (rt-set args 2 (rt-bool shift)) (rt-set args 3 (rt-bool in-field))
+    (rt-call (m32 KEY-BINDING) args)))
+(fn route-key [vk ctrl shift in-field]
+  (let [decision (key-action vk ctrl shift in-field)]
+    (if (= decision 0) false (do (command (rt-data decision) 0) true))))
+(fn screen-point [lparam]
+  (let [p (rt-alloc 8)]
+    (s32 p (signed-short lparam)) (set-int p 1 (signed-short (shr lparam 16)))
+    (ScreenToClient (hwnd) (ptr p)) p))
+(fn wheel [wp lp horizontal]
+  (let [p (screen-point lp) x (logical-x (m32 p)) y (logical-y (int-at p 1))
+        slot (if horizontal WHEEL-X-REST WHEEL-REST)
+        delta (+ (m32 slot) (signed-short (shr wp 16))) ticks (quot delta 120)]
+    (s32 slot (% delta 120))
+    (if ticks
+      (do
+        (cond
+          (> (band wp 8) 0) (zoom (+ (m32 SIZE) ticks))
+          horizontal (scroll (first-row) (+ (m32 LEFT) (* ticks 6)))
+          (> (band wp 4) 0) (scroll (first-row) (- (m32 LEFT) (* ticks 6)))
+          (and (< x NAV-WIDTH) (>= y TOP-H)) (page-list (< y (m32 DEF-Y)) (- 0 ticks))
+          :else (scroll (- (first-row) (* ticks 3)) (m32 LEFT)))
+        (refresh-frame)) 0)))
+(fn mouse-row [y]
+  (clamp (+ (first-row) (quot (- y (m32 CODE-Y)) (line-height)))
+         (first-row) (- (last-visible) 1)))
+(fn point-at [x y]
+  (let [idx (mouse-row y) d (active)
+        col (+ (m32 LEFT) (quot (+ (- x (m32 CODE-X)) (quot (m32 CELL) 2)) (m32 CELL)))]
+    (cell-position (line-at d idx) (line-end d idx) 0 col)))
+(fn drag-thumb [point vertical]
+  (let [space (- (track-length vertical) (thumb-size vertical))
+        pos (- (- point (if vertical (m32 CODE-Y) (m32 CODE-X))) (m32 DRAG-OFFSET))
+        target (quot (+ (* pos (scroll-limit vertical)) (quot space 2)) (n-max 1 space))]
+    (if vertical (scroll target (m32 LEFT)) (scroll (first-row) target))))
+(fn begin-scroll [point vertical]
+  (let [start (thumb-start vertical) size (thumb-size vertical)]
+    (s32 DRAG (if vertical 2 3))
+    (s32 DRAG-OFFSET (if (within point start (+ start size)) (- point start) (quot size 2)))
+    (SetCapture (hwnd)) (drag-thumb point vertical) (refresh-frame)))
+(fn in-code [x y]
+  (and (not (m32 TREE-HOME)) (within x NAV-WIDTH (code-right))
+       (within y (m32 CODE-Y) (+ (m32 CODE-Y) (* (line-height) (- (last-visible) (first-row)))))))
+(fn mouse-down [x y]
+  (let [slot (hit-button x y)]
+    (s32 ERROR-TEXT 0) (s32 STATUS 0)
+    (if (and (editing) (not (and slot (equal-z (m32 slot) (z ":find"))))) (SetFocus (hwnd)) 0)
+    (cond
+      slot (command (m32 slot) (int-at slot 1))
+      (and (> (max-top) 0) (>= x (- (screen-w) 21)) (within y (m32 CODE-Y) (code-bottom)))
+        (begin-scroll y true)
+      (and (> (max-left) 0) (within y (code-bottom) (+ (code-bottom) 18)) (>= x (m32 CODE-X)))
+        (begin-scroll x false)
+      (in-code x y)
+        (do (s32 SELECTED (mouse-row y))
+            (s32 ANCHOR (point-at x y)) (s32 EXTENT (m32 ANCHOR))
+            (s32 DRAG 1) (SetCapture (hwnd)) (refresh-frame))
+      :else (refresh-frame))))
+(fn mouse-move [x y]
+  (s32 MOUSE-X x) (s32 MOUSE-Y y)
+  (cond
+    (= (m32 DRAG) 1)
+      (do
+        (cond (< y (m32 CODE-Y)) (scroll (- (first-row) 1) (m32 LEFT))
+              (>= y (code-bottom)) (scroll (+ (first-row) 1) (m32 LEFT))
+              (< x (m32 CODE-X)) (scroll (first-row) (- (m32 LEFT) 2))
+              (> x (code-right)) (scroll (first-row) (+ (m32 LEFT) 2)) :else 0)
+        (s32 EXTENT (point-at x y)) (refresh-frame))
+    (> (m32 DRAG) 1)
+      (let [vertical (= (m32 DRAG) 2)]
+        (drag-thumb (if vertical y x) vertical) (refresh-frame))
+    :else
+      (let [slot (hit-button x y)]
+        (if (not (= slot (m32 HOVER)))
+          (do (s32 HOVER slot) (refresh-frame)) 0))))
+(fn mouse-up [x y]
+  (if (> (m32 DRAG) 0)
+    (do (mouse-move x y) (s32 DRAG 0) (ReleaseCapture)) 0))
+(fn update-search []
+  (if (and (edit) (= (m32 EDIT-LOCK) 0))
+    (do (s32 STATUS 0) (s32 ERROR-TEXT 0) (set-search (field-value)) (refresh-frame)) 0))
+(fn receive-drop [handle]
+  (let [path (dropped-path handle)]
+    (if path (open-path path) (report-error (z ":unreadable")))
+    (SetFocus (hwnd)) (after-change)))

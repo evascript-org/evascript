@@ -1,0 +1,140 @@
+; Each document stores a UTF-8 buffer, a line-start index with one sentinel,
+; its measured width in cells, and one syntax class per byte. The text
+; stays untouched when a selection, a search or a projection changes.
+(def S-BODY 0)
+(def S-SYMBOL 1)
+(def S-KEYWORD 2)
+(def S-STRING 3)
+(def S-COMMENT 4)
+(def S-NUMBER 5)
+(def S-PUNCT 6)
+(def S-FORM 7)
+(fn doc-text [d] (m32 d))
+(fn doc-end [d] (int-at d 1))
+(fn lines [d] (int-at d 3))
+(fn width [d] (int-at d 4))
+(fn style-buffer [d] (int-at d 5))
+(fn line-at [d row] (int-at (int-at d 2) row))
+(fn line-end [d row] (- (line-at d (+ row 1)) 1))
+(fn row-at [d p lo hi]
+  (if (>= (+ lo 1) hi) lo
+    (let [mid (quot (+ lo hi) 2)]
+      (if (> (line-at d mid) p) (row-at d p lo mid) (row-at d p mid hi)))))
+(fn row-of [d p] (row-at d p 0 (lines d)))
+(fn origin [row]
+  (if (or (< row 0) (= (m32 MODE) RAW)) row (int-at (m32 ORIGINS) row)))
+(fn target-row [row lo hi]
+  (if (>= lo hi)
+    (if (and (< lo (lines (m32 DOC-CLEAN))) (= (int-at (m32 ORIGINS) lo) row)) lo
+      (n-max 0 (- lo 1)))
+    (let [mid (quot (+ lo hi) 2)]
+      (if (< (int-at (m32 ORIGINS) mid) row)
+        (target-row row (+ mid 1) hi) (target-row row lo mid)))))
+(fn map-row [row]
+  (if (= (m32 MODE) RAW) row (target-row row 0 (lines (active)))))
+(fn normalize-lines [src dst]
+  (let [c (m8 src)]
+    (cond
+      (= c 0) (do (s8 dst 0) dst)
+      (= c 13)
+        (let [crlf (= (m8 (+ src 1)) 10)]
+          (s32 ENDING (if crlf (z "CRLF") (z "CR")))
+          (s8 dst 10) (normalize-lines (+ src (if crlf 2 1)) (+ dst 1)))
+      :else (do (s8 dst c) (normalize-lines (+ src 1) (+ dst 1))))))
+(fn bom-length [p]
+  (if (and (= (m8 p) 239) (= (m8 (+ p 1)) 187) (= (m8 (+ p 2)) 191)) 3 0))
+(fn line-count [p n]
+  (cond (= (m8 p) 0) n
+        (= (m8 p) 10) (line-count (+ p 1) (+ n 1))
+        :else (line-count (+ p 1) n)))
+(fn rune-value [p]
+  (let [a (m8 p) b (band (m8 (+ p 1)) 63)]
+    (cond (< a 128) a
+          (< a 224) (+ (shl (band a 31) 6) b)
+          (< a 240) (+ (+ (shl (band a 15) 12) (shl b 6)) (band (m8 (+ p 2)) 63))
+          :else 65536)))
+(fn cell-span [p column]
+  (let [u (rune-value p)]
+    (cond
+      (= u 9) (- 4 (% column 4))
+      (< u 768) 1
+      (or (within u 768 880) (within u 8203 8208) (within u 65024 65040)) 0
+      (or (within u 4352 4448) (within u 11904 42192) (within u 44032 55204)
+          (within u 63744 64256) (within u 65040 65136) (within u 65281 65377)
+          (within u 65504 65511) (>= u 65536)) 2
+      :else 1)))
+(fn cell-column [p end col]
+  (if (>= p end) col
+    (cell-column (+ p (rt-rune-step p)) end (+ col (cell-span p col)))))
+(fn cell-position [p end col target]
+  (if (or (>= p end) (>= col target)) p
+    (let [next (+ col (cell-span p col))]
+      (if (> next target) p
+        (cell-position (+ p (rt-rune-step p)) end next target)))))
+(fn index-lines [p table row start widest]
+  (let [c (m8 p)]
+    (if (or (= c 0) (= c 10))
+      (let [max-col (n-max widest (cell-column start p 0))]
+        (set-int table row start)
+        (if (= c 0) (do (set-int table (+ row 1) (+ p 1)) max-col)
+          (index-lines (+ p 1) table (+ row 1) (+ p 1) max-col)))
+      (index-lines (+ p 1) table row start widest))))
+(fn opener? [c] (or (= c 40) (= c 91) (= c 123)))
+(fn closer? [c] (or (= c 41) (= c 93) (= c 125)))
+(fn wide-blank [p]
+  (let [u (rune-value p)]
+    (if (or (= u 133) (= u 160) (= u 5760) (within u 8192 8203)
+            (= u 8232) (= u 8233) (= u 8239) (= u 8287) (= u 12288))
+      (rt-rune-step p) 0)))
+(fn blank [p]
+  (let [c (m8 p)]
+    (cond (= c 0) 0 (or (<= c 32) (= c 44)) 1
+          (>= c 194) (wide-blank p) :else 0)))
+(fn atom-limit [p]
+  (let [c (m8 p)]
+    (if (or (= c 0) (> (blank p) 0) (opener? c) (closer? c)
+            (= c 34) (= c 39) (= c 59)) p
+      (atom-limit (+ p (rt-rune-step p))))))
+(fn comment-limit [p]
+  (if (or (= (m8 p) 0) (= (m8 p) 10)) p (comment-limit (+ p 1))))
+(fn string-limit [p]
+  (let [c (m8 p)]
+    (cond (= c 0) 0
+          (= c 34) (+ p 1)
+          (= c 92) (if (= (m8 (+ p 1)) 0) 0 (string-limit (+ p 2)))
+          :else (string-limit (+ p 1)))))
+(fn known-form [p end i]
+  (let [forms (m32 KEYWORDS)]
+    (cond (>= i (rt-size forms)) false
+          (range-is p end (text-at forms i)) true
+          :else (known-form p end (+ i 1)))))
+(fn atom-style [p end]
+  (let [c (m8 p)]
+    (cond
+      (= c 58) S-KEYWORD
+      (or (is-digit c) (and (or (= c 45) (= c 43)) (is-digit (m8 (+ p 1))))
+          (range-is p end (z "false")) (range-is p end (z "true"))
+          (range-is p end (z "nil"))) S-NUMBER
+      (and (<= (- end p) 12) (known-form p end 0)) S-FORM
+      :else S-SYMBOL)))
+(fn mark-lexemes [p end style-delta]
+  (if (>= p end) 0
+    (let [c (m8 p) spaces (blank p)
+          punctuation (or (opener? c) (closer? c) (= c 39))
+          stop (cond (> spaces 0) (+ p spaces) punctuation (+ p 1)
+                     (= c 59) (comment-limit (+ p 1))
+                     (= c 34) (string-limit (+ p 1))
+                     :else (atom-limit p))
+          tail (if (= stop 0) end stop)
+          style (cond (> spaces 0) S-BODY punctuation S-PUNCT
+                      (= c 59) S-COMMENT (= c 34) S-STRING :else (atom-style p tail))]
+      (mem-fill (+ p style-delta) style (- tail p))
+      (mark-lexemes tail end style-delta))))
+(fn document [start end]
+  (let [d (doc-alloc 24) rows (line-count start 1)
+        table (doc-alloc (* 4 (+ rows 1))) styles (doc-alloc (+ 1 (- end start)))]
+    (s32 d start) (set-int d 1 end) (set-int d 2 table) (set-int d 3 rows)
+    (set-int d 4 (index-lines start table 0 start 0))
+    (set-int d 5 styles)
+    (mark-lexemes start end (- styles start))
+    d))

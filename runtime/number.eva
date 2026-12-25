@@ -1,0 +1,140 @@
+; Finite binary64 arithmetic. Common small integers stay immediate.
+(fn rt-numeric [v] (or (rt-small? v) (= (rt-kind v) RT-DOUBLE)))
+(fn rt-integer [v]
+  (if (rt-small? v) (rt-unpack v) (rt-fail (z "Expected a small integer"))))
+(fn rt-double [v tmp]
+  (cond
+    (rt-small? v) (do (d-from tmp (rt-unpack v)) tmp)
+    (= (rt-kind v) RT-DOUBLE) (rt-data v)
+    :else (rt-fail (z "Expected number"))))
+(fn rt-box [p]
+  (if (= (band (m32 (+ p 4)) 2146435072) 2146435072)
+    (rt-fail (z "Non-finite number")) 0)
+  (let [v (rt-object RT-DOUBLE 8 8)]
+    (mem-copy (rt-data v) p 8) v))
+(fn rt-pack [p]
+  (if (and (d-le 536 p) (d-le p 544))
+    (let [i (d-int p)]
+      (d-from 584 i)
+      (if (d-eq 584 p) (rt-small i) (rt-box p)))
+    (rt-box p)))
+(fn rt-num-eq [x y]
+  (if (and (rt-small? x) (rt-small? y)) (= x y)
+    (d-eq (rt-double x 600) (rt-double y 608))))
+(fn rt-less [x y]
+  (if (and (rt-small? x) (rt-small? y)) (< x y)
+    (d-lt (rt-double x 600) (rt-double y 608))))
+(fn rt-mod-down [count]
+  (if (= count 0) 0
+    (do (if (d-le 632 624) (d-sub 624 624 632) 0)
+        (d-div 632 632 552)
+        (rt-mod-down (- count 1)))))
+(fn rt-mod-up [count]
+  (if (d-lt 624 632) (rt-mod-down count)
+    (do (d-mul 640 632 552)
+        (if (d-lt 624 640) (rt-mod-down (+ count 1))
+          (do (mem-copy 632 640 8) (rt-mod-up (+ count 1)))))))
+; The fraction of a finite binary64 value can be extracted without a
+; long division loop. Split into 24-bit chunks to keep both conversions
+; in range even on wasm32. Above 2^52 there is no fractional part.
+(fn rt-unit-fraction []
+  (if (>= (m32 628) 1127219200) (d-from 624 0)
+    (do (d-from 632 16777216) (d-div 640 624 632)
+        (d-from 640 (d-int 640)) (d-mul 640 640 632) (d-sub 624 624 640)
+        (d-from 640 (d-int 624)) (d-sub 624 624 640))))
+(fn rt-rem [a b]
+  (if (d-eq b 512) (rt-fail (z "Modulo by zero")) 0)
+  (let [neg (d-lt a 512)]
+    (if neg (d-neg 624 a) (mem-copy 624 a 8))
+    (if (d-lt b 512) (d-neg 632 b) (mem-copy 632 b 8))
+    (if (d-eq 632 520) (rt-unit-fraction) (rt-mod-up 0))
+    (if neg (d-neg 616 624) (mem-copy 616 624 8))))
+(fn rt-arith-float [op x y]
+  (let [a (rt-double x 600) b (rt-double y 608)]
+    (cond (= op 0) (d-add 616 a b)
+          (= op 1) (d-sub 616 a b)
+          (= op 2) (d-mul 616 a b)
+          (= op 3) (if (d-eq b 512) (rt-fail (z "Division by zero")) (d-div 616 a b))
+          :else (rt-rem a b))
+    (rt-pack 616)))
+(fn rt-arith [op x y]
+  (if (and (rt-small? x) (rt-small? y))
+    (let [a (rt-unpack x) b (rt-unpack y)]
+      (cond
+        (< op 2)
+          (let [n (if (= op 0) (+ a b) (- a b))]
+            (if (and (>= n -536870912) (<= n 536870911)) (rt-small n)
+              (rt-arith-float op x y)))
+        (and (= op 2) (> a -23170) (< a 23170) (> b -23170) (< b 23170))
+          (rt-small (* a b))
+        (and (= op 4) (not (= b 0))) (rt-small (% a b))
+        :else (rt-arith-float op x y)))
+    (rt-arith-float op x y)))
+(fn rt-math [args op i accum]
+  (if (>= i (rt-size args)) accum
+    (rt-math args op (+ i 1) (rt-arith op accum (rt-nth args i)))))
+(fn rt-compare [args i reverse inclusive]
+  (if (>= i (rt-size args)) 6
+    (let [a (rt-nth args (- i 1)) b (rt-nth args i)
+          x (if reverse b a) y (if reverse a b)]
+      (if (if inclusive (not (rt-less y x)) (rt-less x y))
+        (rt-compare args (+ i 1) reverse inclusive) 2))))
+(fn p-add [args] (rt-math args 0 0 1))
+(fn p-sub [args]
+  (if (= (rt-size args) 1) (rt-arith 1 1 (rt-a args)) (rt-math args 1 1 (rt-a args))))
+(fn p-mul [args] (rt-math args 2 0 5))
+(fn p-div [args]
+  (if (= (rt-size args) 1) (rt-arith 3 5 (rt-a args)) (rt-math args 3 1 (rt-a args))))
+(fn p-mod [args] (rt-arith 4 (rt-a args) (rt-b args)))
+; Mixed sums keep the accumulator in binary64 scratch across iterations.
+; This loop never calls user code. Check finiteness at the original step.
+(fn rt-sum-mixed [xs i]
+  (if (>= i (rt-size xs)) (rt-pack 576)
+    (do (d-add 576 576 (rt-double (rt-nth xs i) 600))
+        (if (= (band (m32 580) 2146435072) 2146435072)
+          (rt-fail (z "Non-finite number")) 0)
+        (rt-sum-mixed xs (+ i 1)))))
+(fn rt-sum-tail [xs i acc]
+  (if (>= i (rt-size xs)) acc
+    (let [p (rt-double acc 576)]
+      (if (not (= p 576)) (mem-copy 576 p 8) 0)
+      (rt-sum-mixed xs i))))
+(fn p-sum [args] (rt-fold-plus (rt-seq (rt-a args)) 1))
+(fn p-even [args] (rt-bool (= (% (rt-integer (rt-a args)) 2) 0)))
+(fn p-odd [args] (rt-bool (not (= (% (rt-integer (rt-a args)) 2) 0))))
+(fn p-lt [args] (rt-compare args 1 false false))
+(fn p-le [args] (rt-compare args 1 false true))
+(fn p-gt [args] (rt-compare args 1 true false))
+(fn p-ge [args] (rt-compare args 1 true true))
+(fn rt-pow10 [dst scale]
+  (cond
+    (= scale 0) 0
+    (< scale 0) (do (d-div dst dst 528) (rt-pow10 dst (+ scale 1)))
+    :else (do (d-mul dst dst 528) (rt-pow10 dst (- scale 1)))))
+(fn rt-digit [ch] (and (>= ch 48) (<= ch 57)))
+(fn rt-exp-rest [p n]
+  (cond (= (m8 p) 0) n
+        (or (> n 400) (not (rt-digit (m8 p)))) (rt-fail (z "Invalid exponent"))
+        :else (rt-exp-rest (+ p 1) (+ (* n 10) (- (m8 p) 48)))))
+(fn rt-exponent [p]
+  (let [c (m8 p) start (if (or (= c 43) (= c 45)) (+ p 1) p)]
+    (if (not (rt-digit (m8 start))) (rt-fail (z "Missing exponent")) 0)
+    (* (if (= c 45) -1 1) (rt-exp-rest start 0))))
+(fn rt-digits [p frac scale]
+  (let [c (m8 p)]
+    (cond
+      (= c 0) scale
+      (or (= c 101) (= c 69)) (+ scale (rt-exponent (+ p 1)))
+      (and (= c 46) (= frac 0)) (rt-digits (+ p 1) 1 scale)
+      (rt-digit c)
+        (do (d-mul 656 656 528) (d-from 664 (- c 48)) (d-add 656 656 664)
+            (rt-digits (+ p 1) frac (- scale frac)))
+      :else (rt-fail (z "Malformed number")))))
+(fn rt-parse-number [p]
+  (d-from 656 0)
+  (let [neg (= (m8 p) 45) start (if (or neg (= (m8 p) 43)) (+ p 1) p)
+        scale (rt-digits start 0 0)]
+    (if (or (< scale -4096) (> scale 4096)) (rt-fail (z "Exponent is too large")) 0)
+    (rt-pow10 656 scale)
+    (if neg (d-neg 656 656) 0)
+    (rt-pack 656)))

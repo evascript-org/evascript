@@ -1,0 +1,130 @@
+; The frame, search edit and all child resources share one OS message loop.
+; A frame is retained between paint events. Handle an input event inside a
+; saved allocation mark, including any nested dialog or focus messages.
+(callback view-proc view-event)
+(extern AppImage "user32.dll" "LoadImageW" 6)
+(extern PaintIcon "user32.dll" "DrawIconEx" 9)
+(extern ClassValue "user32.dll" "GetClassLongPtrW" 2)
+(def APP-MARK 2520)
+(fn app-icon [size] (AppImage (GetInstance 0) 1 1 size size 32768))
+(fn draw-app-mark [x y size]
+  (if (= (m64 APP-MARK) 0) (s64 APP-MARK (app-icon 128)) 0)
+  (PaintIcon (screen) (* 2 x) (* 2 y) (m64 APP-MARK) (* 2 size) (* 2 size) 0 0 3))
+(def VIEW-STYLE 47120384)
+(def MIN-WIDTH 1160)
+(def MIN-HEIGHT 720)
+(def TEST-MESSAGE 32770)
+(fn pixel-scale []
+  (let [dc (GetDC 0) dpi (GetCaps dc 88) selected (m32 CLI-SCALE)]
+    (ReleaseDC 0 dc)
+    (if selected selected (clamp (quot (+ 48 (* dpi 100)) 96) 100 250))))
+(fn register-view [instance]
+  (mem-fill WIN-CLASS 0 80)
+  (s32 WIN-CLASS 80) (s32 1204 3)
+  (s64 1208 (fn-address view-proc)) (s64 1224 instance)
+  (s64 1232 (app-icon (GetMetrics 11))) (s64 1272 (app-icon (GetMetrics 49)))
+  (if (or (= (m64 1232) 0) (= (m64 1272) 0)) (rt-fail (z "Cannot load the EvaView icons")) 0)
+  (s64 1240 (LoadCursor 0 32512))
+  (s64 1264 (win-wide (z "EvaScript.EvaView.1.3.2") WIN-CLASSNAME 128))
+  (if (= (RegisterClass (ptr WIN-CLASS)) 0) (rt-fail (z "Cannot register EvaView")) 0))
+(fn place-search []
+  (if (not (m32 TREE-HOME)) (place-edit (+ (m32 FIND-X) 10) 86 (- (m32 FIND-W) 19) 23) 0))
+(fn layout-window [w h]
+  (if (or (< w 10) (< h 10)) 0
+    (let [scale (m32 DESKTOP-SCALE)
+          lw (clamp (quot (+ (* w 100) (quot scale 2)) scale) MIN-WIDTH 3840)
+          lh (clamp (quot (+ (* h 100) (quot scale 2)) scale) MIN-HEIGHT 2160)]
+      (s32 WIN-CX w) (s32 WIN-CY h)
+      (set-canvas lw lh)
+      (set-pages) (viewport) (refresh-frame)
+      (place-search))))
+(fn open-window []
+  (let [instance (GetInstance 0) sw (GetMetrics 0) sh (GetMetrics 1)
+        scale (pixel-scale) fit (n-min scale (n-min (quot (* 100 (- sw 34)) (screen-w))
+                                                   (quot (* 100 (- sh 108)) (screen-h))))
+        client-w (quot (* (screen-w) (n-max 45 fit)) 100)
+        client-h (quot (* (screen-h) (n-max 45 fit)) 100)]
+    (s32 DESKTOP-SCALE (n-max 45 fit))
+    (register-view instance)
+    (AdjustRect (win-rect WIN-RECT 0 0 client-w client-h) VIEW-STYLE 0 0)
+    (let [w (- (m32 1328) (m32 1320)) h (- (m32 1332) (m32 1324))
+          title (text-of (m32 CONFIG) (z ":title"))
+          window (CreateWindow 0 (ptr WIN-CLASSNAME) (to-wide title) VIEW-STYLE
+                   (n-max 0 (quot (- sw w) 2)) (n-max 0 (quot (- (- sh 44) h) 2))
+                   w h 0 0 instance 0)]
+      (if (= window 0) (rt-fail (z "Cannot create EvaView window")) 0)
+      (s64 WIN-HWND window)
+      ; Expose the same shared images to shell clients that use WM_GETICON.
+      (SendMessage window 128 1 (ClassValue window -14))
+      (SendMessage window 128 0 (ClassValue window -34))
+      (create-edit 1024)
+      (set-field (m32 QUERY)) (update-caption)
+      (AcceptDrop window 1)
+      (layout-window client-w client-h)
+      (s32 WIN-READY 1))))
+(fn window-paint [window]
+  (let [dc (BeginPaint window (ptr WIN-PAINT))]
+    (if (and (m32 FRAME-READY) (screen)) (win-blit dc (m32 WIN-CX) (m32 WIN-CY)) 0)
+    (EndPaint window (ptr WIN-PAINT)) 0))
+(fn field-event [wp]
+  (let [action (band (shr wp 16) 65535)]
+    (cond (= action 768) (update-search)
+          (= action 512) (do (display-field 0) (refresh-frame))
+          :else 0)))
+(fn cursor-shape []
+  (let [p (rt-alloc 8)]
+    (MousePoint (ptr p)) (ScreenToClient (hwnd) (ptr p))
+    (let [x (logical-x (m32 p)) y (logical-y (int-at p 1))
+          shape (cond (hit-button x y) 32649 (in-code x y) 32513 :else 32512)]
+      (SetCursor (LoadCursor 0 shape)) 1)))
+(fn mouse-event [msg lp]
+  (let [x (logical-x (signed-short lp)) y (logical-y (signed-short (shr lp 16)))]
+    (cond (= msg 513) (mouse-down x y) (= msg 514) (mouse-up x y) :else (mouse-move x y))))
+(fn window-action [window msg wp lp]
+  (cond
+    (= msg 2) (do (s32 WIN-READY 0) (PostQuit 0) 0)
+    (= msg 20) 1
+    (= msg 15) (window-paint window)
+    (= msg 36)
+      (do (s32 (+ (offset lp) 24) (n-min 948 (n-max 500 (- (GetMetrics 0) 20))))
+          (s32 (+ (offset lp) 28) (n-min 616 (n-max 350 (- (GetMetrics 1) 80)))) 0)
+    (= msg 307) (edit-colors wp)
+    (not (m32 WIN-READY)) (DefProc window msg wp lp)
+    (and (= msg TEST-MESSAGE) (m32 CLI-TEST))
+      (do (run-window-check) (PostMessage window 16 0 0) 0)
+    (= msg 5)
+      (do (if (= wp 1) 0 (layout-window (band lp 65535) (band (shr lp 16) 65535))) 0)
+    (and (= msg 32) (= (band lp 65535) 1)) (cursor-shape)
+    (= msg 273) (do (if (= lp (edit)) (field-event wp) 0) 0)
+    (= msg 563) (do (receive-drop wp) 0)
+    (= msg 256) (do (route-key wp (key-down 17) (key-down 16) (editing)) 0)
+    (within msg 512 515) (do (mouse-event msg lp) 0)
+    (or (= msg 522) (= msg 526)) (do (wheel wp lp (= msg 526)) 0)
+    (= msg 533) (do (s32 DRAG 0) 0)
+    :else (DefProc window msg wp lp)))
+(fn view-event [window msg wp lp]
+  (let [mark (m32 RT-HEAP) result (window-action window msg wp lp)]
+    (s32 RT-HEAP mark) result))
+(fn window-key []
+  (let [mark (m32 RT-HEAP) handled (route-key (m64 1456) (key-down 17) (key-down 16) (editing))]
+    (s32 RT-HEAP mark) handled))
+(fn window-loop []
+  (let [rc (band (GetMessage (ptr WIN-MSG) 0 0 0) -1)]
+    (cond (= rc -1) (rt-fail (z "Failed to read the Windows message queue"))
+          (= rc 0) 0
+          :else
+            (do
+              (if (and (= (m32 1448) 256)
+                       (or (= (m64 WIN-MSG) (edit)) (= (m64 WIN-MSG) (hwnd)))
+                       (window-key)) 0
+                (do (TranslateMessage (ptr WIN-MSG)) (DispatchMessage (ptr WIN-MSG))))
+              (window-loop)))))
+(fn run-desktop []
+  (open-window)
+  (if (m32 CLI-TEST)
+    (PostMessage (hwnd) TEST-MESSAGE 0 0)
+    (do (ShowWindow (hwnd) 5) (UpdateWindow (hwnd))))
+  (s32 RT-HEAP (m32 SCRATCH-START))
+  (window-loop)
+  (if (m64 EDIT-FONT) (DeleteObject (m64 EDIT-FONT)) 0)
+  (if (and (m32 CLI-TEST) (not (m32 WINDOW-TESTED))) (stop 1) 0))

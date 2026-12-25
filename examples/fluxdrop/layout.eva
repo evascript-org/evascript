@@ -1,0 +1,120 @@
+(import "../../evaui/ui.eva" :as ui)
+(import "./game.eva" :as game)
+(import "./zh-CN.eva" :as msg)
+
+(def ink "#0C1122")
+(def panel "#19223B")
+(def well "#10182D")
+(def key "#273455")
+(def accent "#59F1CA")
+(def white "#F1F5FF")
+(def quiet "#A1B3D2")
+(def colors ["#52EBCB" "#FF936A" "#6FA8FF" "#C18DFF"
+             "#FFCF66" "#8B82FF" "#FF759A" "#46CEEC"])
+
+(fn text [id value size color]
+  (ui/label id value size color :left))
+(fn strong [id value size color]
+  (assoc (text id value size color) :bold true))
+(fn button [id caption bg fg]
+  (assoc (ui/button id caption id) :bg bg :fg fg :size 15 :bold true :radius 10))
+(fn tile [id]
+  (assoc (ui/label id "" 17 accent :center) :bg "#1C2740" :radius 6))
+(fn tracks [items] (map (lambda [n] 0) items))
+
+(fn board []
+  (ui/panel "#2C3C60" 20 2
+    (ui/panel well 18 10
+      (ui/column (tracks game/rows) 3
+        (map (lambda [y]
+               (ui/row (tracks game/cols) 3
+                 (map (lambda [x] (tile (game/address x y))) game/cols)))
+             game/rows)))))
+
+(fn logo []
+  (ui/grid [0 0 0] [0 0 0] 3
+    [(ui/panel accent 3 0 nil) nil (ui/panel "#FFCF66" 3 0 nil)
+     (ui/panel accent 3 0 nil) (ui/panel accent 3 0 nil) (ui/panel accent 3 0 nil)
+     nil (ui/panel "#8B82FF" 3 0 nil) nil]))
+
+(fn header []
+  (ui/row [42 175 0 104] 13
+    [(logo) (strong "brand" "FLUX DROP" 29 white)
+     (strong "subtitle" msg/subtitle 17 quiet)
+     (assoc (ui/label "phase" "" 15 accent :center)
+            :bg "#183D40" :radius 18 :bold true)]))
+
+(fn counter [key label]
+  (ui/column [18 0] 1
+    [(text (str key "-key") label 13 quiet) (strong key "0" 22 white)]))
+
+(fn scores []
+  (ui/panel panel 17 [17 11]
+    (ui/column [19 40 1 0] 3
+      [(text "score-key" msg/score 14 quiet)
+       (strong "score" "0" 36 accent)
+       (ui/panel "#354460" 0 0 nil)
+       (ui/row [0 0 91] 10
+         [(counter "level" msg/level) (counter "lines" msg/lines)
+          (counter "best" msg/best)])])))
+
+(def small [0 1 2])
+(fn preview [id label]
+  (ui/panel panel 16 [10 9]
+    (ui/column [23 0] 5
+      [(assoc (ui/label (str id "-key") label 15 quiet :center) :bold true)
+       (ui/row [0 72 0] 0
+         [nil (ui/column [0 0 0] 3
+           (map (lambda [y]
+                  (ui/row [0 0 0] 3
+                    (map (lambda [x]
+                           (assoc (tile (str id x y)) :bg panel :radius 5)) small)))
+                small)) nil])])))
+
+(fn meter []
+  (ui/panel panel 16 [16 10]
+    (ui/column [26 7 0] 7
+      [(ui/row [0 46] 5
+         [(strong "pulse-label" msg/pulse 16 white)
+          (ui/label "charge" "0 / 3" 14 accent :right)])
+       (ui/row [0 0 0] 5
+         (map (lambda [n] (assoc (tile (str "pip" n)) :bg "#364363" :radius 3)) small))
+       (button "pulse" msg/pulse-hint key quiet)])))
+
+(fn buttons []
+  (ui/column [0 0 0] 7
+    [(ui/row [0 0 0] 7 [(button "left" "←" key white)
+                          (button "turn" msg/turn key white)
+                          (button "right" "→" key white)])
+     (ui/row [0 0] 7 [(button "store" msg/store key white)
+                       (button "down" msg/down key white)])
+     (button "drop" msg/drop "#5748BE" white)]))
+
+(fn side []
+  (ui/column [136 118 96 0 49] 12
+    [(scores)
+     (ui/row [0 0] 10 [(preview "n" msg/next) (preview "h" msg/reserve)])
+     (meter) (buttons)
+     (ui/row [0 91] 9 [(button "toggle" msg/start accent ink)
+                        (button "reset" msg/reset key white)])]))
+
+(def keys {"Blur" "blur" "Repeat+Space" "ignore" "Repeat+ " "ignore"
+           "Repeat+Enter" "ignore" "Repeat+p" "ignore" "Repeat+r" "ignore"
+           "Repeat+Escape" "ignore" "Repeat+c" "ignore" "Repeat+x" "ignore"
+           "Left" "left" "Right" "right" "Down" "down" "Up" "turn"
+           "ArrowLeft" "left" "ArrowRight" "right" "ArrowDown" "down" "ArrowUp" "turn"
+           "a" "left" "d" "right" "s" "down" "w" "turn" "z" "back"
+           "Space" "drop" " " "drop" "Enter" "toggle" "p" "toggle"
+           "Escape" "toggle" "r" "reset" "c" "store" "x" "pulse"})
+
+(fn window [state]
+  {:title msg/title :width 685 :height 741 :keys keys
+   :body (ui/panel ink 0 [22 20]
+     (ui/column [42 597 0] 17
+       [(header)
+        (ui/row [345 0] 18 [(board) (side)])
+        (ui/row [0 157] 5
+          [(text "tip" msg/first-tip 14 quiet)
+           (ui/label "engine" "EvaScript   /   1.3" 14 quiet :right)])]))})
+
+(export window colors ink accent white quiet panel key)

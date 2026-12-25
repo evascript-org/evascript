@@ -1,0 +1,60 @@
+; Native IFileOpenDialog in folder mode. COM objects stay on the UI thread.
+; Only a filesystem path crosses back to the application, encoded as UTF-8.
+(include "./input.eva")
+(extern ComInit "ole32.dll" "CoInitializeEx" 2)
+(extern ComEnd "ole32.dll" "CoUninitialize" 0)
+(extern ComGuid "ole32.dll" "CLSIDFromString" 2)
+(extern ComCreate "ole32.dll" "CoCreateInstance" 5)
+(extern ComFree "ole32.dll" "CoTaskMemFree" 1)
+(extern ShellItemFromPath "shell32.dll" "SHCreateItemFromParsingName" 4)
+(def DIALOG-CANCELLED -2147023673)
+(def FOLDER-FLAGS 33556584)
+(def FILESYSTEM-PATH -2147123200)
+(fn com-ok [hr] (>= (band hr -1) 0))
+(fn com-method [object slot]
+  (let [table (m64 (offset object))]
+    (m64 (+ (offset table) (* slot 8)))))
+(fn com-release [object] (win-call (com-method object 2) object))
+(fn class-id [text]
+  (let [p (rt-alloc 16)]
+    (if (com-ok (ComGuid (to-wide text) (ptr p))) (ptr p) 0)))
+(fn shell-item [path]
+  (let [iid (class-id (z "{43826D1E-E718-42EE-BC55-A1E261C37BFE}"))
+        slot (rt-alloc 8)]
+    (if (and iid (com-ok (ShellItemFromPath (to-wide path) 0 iid (ptr slot))))
+      (m64 slot) 0)))
+(fn shell-name [item]
+  (let [slot (rt-alloc 8)]
+    (if (com-ok (win-call (com-method item 5) item FILESYSTEM-PATH (ptr slot)))
+      (let [value (to-utf8 (m64 slot))]
+        (ComFree (m64 slot)) (if (m8 value) value -1))
+      -1)))
+(fn folder-result [pane]
+  (let [slot (rt-alloc 8)]
+    (if (com-ok (win-call (com-method pane 20) pane (ptr slot)))
+      (let [item (m64 slot) path (shell-name item)]
+        (com-release item) path)
+      -1)))
+(fn folder-options [pane title start]
+  (let [flags (rt-alloc 8)]
+    (if (and start (m8 start))
+      (let [item (shell-item start)]
+        (if item (do (win-call (com-method pane 12) pane item) (com-release item)) 0)) 0)
+    (and (com-ok (win-call (com-method pane 10) pane (ptr flags)))
+         (com-ok (win-call (com-method pane 9) pane (bor FOLDER-FLAGS (m32 flags))))
+         (com-ok (win-call (com-method pane 17) pane (to-wide title))))))
+(fn new-folder-pane []
+  (let [clsid (class-id (z "{DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7}"))
+        iid (class-id (z "{D57C7288-D4AD-4768-BE02-9D969532D960}"))
+        out (rt-alloc 8)]
+    (if (and clsid iid (com-ok (ComCreate clsid 0 1 iid (ptr out)))) (m64 out) 0)))
+(fn show-folder-pane [pane title start]
+  (if (folder-options pane title start)
+    (let [hr (band (win-call (com-method pane 3) pane (hwnd)) -1)]
+      (cond (= hr DIALOG-CANCELLED) 0 (com-ok hr) (folder-result pane) :else -1))
+    -1))
+(fn pick-folder [title start]
+  (if (not (com-ok (ComInit 0 6))) -1
+    (let [pane (new-folder-pane) path (if pane (show-folder-pane pane title start) -1)]
+      (if pane (com-release pane) 0)
+      (ComEnd) path)))

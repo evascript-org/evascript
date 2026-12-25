@@ -1,0 +1,187 @@
+; The decoder is target-independent. Cursor, end, diagnostic, offset and
+; node count belong to one parse. Invalid documents roll back allocations.
+(def JSON-MAX-BYTES 1048576)
+(def JSON-MAX-DEPTH 64)
+(def JSON-MAX-NODES 65536)
+(def JSON-MAX-KEYS 4096)
+(fn j-end [s] (m32 (+ s 4)))
+(fn j-error [s p reason]
+  (s32 (+ s 8) reason) (s32 (+ s 12) p) -1)
+(fn j-at [s] (if (< (m32 s) (j-end s)) (m8 (m32 s)) -1))
+(fn j-space [c] (or (= c 32) (= c 9) (= c 13) (= c 10)))
+(fn j-skip [p end]
+  (if (and (< p end) (j-space (m8 p))) (j-skip (+ p 1) end) p))
+(fn j-move [s p] (s32 s (j-skip p (j-end s))))
+(fn j-hex [c]
+  (cond (rt-digit c) (- c 48)
+        (and (>= c 65) (<= c 70)) (- c 55)
+        (and (>= c 97) (<= c 102)) (- c 87)
+        :else -1))
+(fn j-hex4 [p end]
+  (if (> (+ p 4) end) -1
+    (let [a (j-hex (m8 p)) b (j-hex (m8 (+ p 1)))
+          c (j-hex (m8 (+ p 2))) d (j-hex (m8 (+ p 3)))]
+      (if (or (< a 0) (< b 0) (< c 0) (< d 0)) -1
+        (+ (+ (* a 4096) (* b 256)) (+ (* c 16) d))))))
+(fn j-cont [p n] (s8 p (+ 128 (band n 63))))
+(fn j-write-rune [p n]
+  (cond (< n 128) (do (s8 p n) (+ p 1))
+        (< n 2048) (do (s8 p (+ 192 (shr n 6))) (j-cont (+ p 1) n) (+ p 2))
+        (< n 65536) (do (s8 p (+ 224 (shr n 12))) (j-cont (+ p 1) (shr n 6))
+                        (j-cont (+ p 2) n) (+ p 3))
+        :else (do (s8 p (+ 240 (shr n 18))) (j-cont (+ p 1) (shr n 12))
+                  (j-cont (+ p 2) (shr n 6)) (j-cont (+ p 3) n) (+ p 4))))
+(fn j-escape [c]
+  (cond (or (= c 34) (= c 92) (= c 47)) c
+        (= c 98) 8 (= c 102) 12 (= c 110) 10 (= c 114) 13 (= c 116) 9
+        :else -1))
+(fn j-string-end [p end]
+  (cond (>= p end) end
+        (or (= (m8 p) 34) (< (m8 p) 32)) p
+        (= (m8 p) 92) (j-string-end (+ p 2) end)
+        :else (j-string-end (+ p 1) end)))
+(fn j-unescape [s p end out]
+  (cond
+    (>= p end) out
+    (not (= (m8 p) 92)) (do (s8 out (m8 p)) (j-unescape s (+ p 1) end (+ out 1)))
+    (= (m8 (+ p 1)) 117)
+      (let [word (j-hex4 (+ p 2) end)]
+        (cond
+          (< word 0) (j-error s p (z "Invalid Unicode escape"))
+          (and (>= word 55296) (< word 56320))
+            (let [low (if (and (<= (+ p 12) end) (= (m8 (+ p 6)) 92) (= (m8 (+ p 7)) 117))
+                         (j-hex4 (+ p 8) end) -1)]
+              (if (or (< low 56320) (> low 57343)) (j-error s p (z "Unpaired high surrogate"))
+                (let [code (+ 65536 (+ (shl (- word 55296) 10) (- low 56320)))]
+                  (j-unescape s (+ p 12) end (j-write-rune out code)))))
+          (and (>= word 56320) (< word 57344)) (j-error s p (z "Unpaired low surrogate"))
+          :else (j-unescape s (+ p 6) end (j-write-rune out word))))
+    :else
+      (let [code (j-escape (m8 (+ p 1)))]
+        (if (< code 0) (j-error s p (z "Invalid escape"))
+          (do (s8 out code) (j-unescape s (+ p 2) end (+ out 1)))))))
+(fn j-string [s]
+  (let [start (+ (m32 s) 1) end (j-string-end start (j-end s))]
+    (cond (>= end (j-end s)) (j-error s end (z "Unterminated string"))
+          (not (= (m8 end) 34)) (j-error s end (z "Unescaped control character"))
+          :else
+            (let [value (rt-blob RT-STRING (- end start)) out (rt-data value)
+                  last (j-unescape s start end out)]
+              (if (< last 0) -1
+                (do (s32 (+ value 4) (- last out)) (s8 last 0) (s32 s (+ end 1)) value))))))
+(fn j-literal [s word len value]
+  (let [p (m32 s)]
+    (if (and (<= (+ p len) (j-end s)) (rt-eq-bytes p word len))
+      (do (s32 s (+ p len)) value) (j-error s p (z "Invalid literal")))))
+(fn j-number-end [p end]
+  (cond (>= p end) end
+        (or (j-space (m8 p)) (= (m8 p) 44) (= (m8 p) 93) (= (m8 p) 125)) p
+        :else (j-number-end (+ p 1) end)))
+(fn j-number [s]
+  (let [p (m32 s) end (j-number-end p (j-end s)) v (jn-number p end)]
+    (if (= v -1) (j-error s p (z "Invalid or out-of-range number")) (do (s32 s end) v))))
+(fn j-grow [v capacity]
+  (let [n (rt-size v) copy (rt-new-seq (rt-kind v) capacity)]
+    (mem-copy (rt-data copy) (rt-data v) (* 4 n)) (s32 (+ copy 4) n) copy))
+; Keep the linear scan for small objects. At 17 or more keys a transient
+; open-addressed index detects duplicates without scanning every earlier key.
+(fn j-key-hash [p end h]
+  (if (>= p end) h (j-key-hash (+ p 1) end (band (+ (* h 31) (m8 p)) 16383))))
+(fn j-key-slot [table mask key i]
+  (let [p (+ table (* i 4)) other (m32 p)]
+    (cond (= other 0) (do (s32 p key) false)
+          (rt-eq key other) true
+          :else (j-key-slot table mask key (band (+ i 1) mask)))))
+(fn j-seen [table size key]
+  (let [p (rt-data key) mask (- size 1)]
+    (j-key-slot table mask key (band (j-key-hash p (+ p (rt-size key)) 0) mask))))
+(fn j-index-entries [table size v i]
+  (if (>= i (rt-size v)) table
+    (do (j-seen table size (rt-nth v i)) (j-index-entries table size v (+ i 2)))))
+(fn j-index [v capacity]
+  (if (or (not (= (rt-kind v) RT-MAP)) (< capacity 64)) 0
+    (let [bytes (* capacity 4) table (rt-alloc bytes)]
+      (mem-fill table 0 bytes) (j-index-entries table capacity v 0))))
+(fn j-member [s obj index capacity]
+  (if (not (= (j-at s) 34)) (j-error s (m32 s) (z "Expected a string key"))
+    (let [start (m32 s) key (j-string s)]
+      (cond
+        (= key -1) -1
+        (if index (j-seen index capacity key) (>= (rt-find obj key 0) 0)) (j-error s start (z "Duplicate object key"))
+        :else
+          (do (j-move s (m32 s))
+              (if (not (= (j-at s) 58)) (j-error s (m32 s) (z "Expected colon"))
+                (do (j-move s (+ (m32 s) 1)) key)))))))
+(fn j-items [s depth obj close v capacity index]
+  (let [i (rt-size v) key (if obj (j-member s v index capacity) 0)]
+    (cond
+      (= key -1) -1
+      (and obj (>= i (* JSON-MAX-KEYS 2))) (j-error s (m32 s) (z "Too many object keys"))
+      :else
+        (let [item (j-value s depth)]
+          (if (= item -1) -1
+            (do
+              (if obj (rt-set v i key) 0)
+              (rt-set v (+ i obj) item) (s32 (+ v 4) (+ (+ i obj) 1))
+              (j-move s (m32 s))
+              (cond
+                (= (j-at s) close) (do (s32 s (+ (m32 s) 1)) v)
+                (not (= (j-at s) 44)) (j-error s (m32 s) (z "Expected comma or closing delimiter"))
+                :else
+                  (do (j-move s (+ (m32 s) 1))
+                      (if (= (rt-size v) capacity)
+                        (let [size (* 2 capacity)]
+                          (j-items s depth obj close (j-grow v size) size (j-index v size)))
+                        (j-items s depth obj close v capacity index))))))))))
+(fn j-container [s depth obj]
+  (if (>= depth JSON-MAX-DEPTH) (j-error s (m32 s) (z "JSON nesting limit"))
+    (let [v (rt-new-seq (if obj RT-MAP RT-VEC) 4) close (if obj 125 93)]
+      (s32 (+ v 4) 0) (j-move s (+ (m32 s) 1))
+      (if (= (j-at s) close) (do (s32 s (+ (m32 s) 1)) v)
+        (j-items s (+ depth 1) obj close v 4 0)))))
+(fn j-value [s depth]
+  (let [p (m32 s) c (j-at s) n (+ 1 (m32 (+ s 16)))]
+    (s32 (+ s 16) n)
+    (cond (> n JSON-MAX-NODES) (j-error s p (z "Too many JSON values"))
+          (= c 34) (j-string s)
+          (= c 123) (j-container s depth 1)
+          (= c 91) (j-container s depth 0)
+          (= c 116) (j-literal s (z "true") 4 6)
+          (= c 102) (j-literal s (z "false") 5 2)
+          (= c 110) (j-literal s (z "null") 4 0)
+          (or (= c 45) (rt-digit c)) (j-number s)
+          :else (j-error s p (z "Expected a JSON value")))))
+(fn j-error-result [reason offset]
+  (let [m (rt-new-seq RT-MAP 6)]
+    (rt-set m 0 (rt-key (z ":ok"))) (rt-set m 1 2)
+    (rt-set m 2 (rt-key (z ":error"))) (rt-set m 3 (rt-str reason))
+    (rt-set m 4 (rt-key (z ":offset"))) (rt-set m 5 (rt-small offset))))
+(fn j-result [v]
+  (let [m (rt-new-seq RT-MAP 4)]
+    (rt-set m 0 (rt-key (z ":ok"))) (rt-set m 1 6)
+    (rt-set m 2 (rt-key (z ":value"))) (rt-set m 3 v)))
+(fn j-parse [p end]
+  (let [mark (m32 RT-HEAP) s (rt-alloc 24)]
+    (s32 (+ s 4) end) (s32 (+ s 16) 0) (j-move s p)
+    (let [v (j-value s 0)]
+      (cond (= v -1)
+              (let [reason (m32 (+ s 8)) at (- (m32 (+ s 12)) p)]
+                (s32 RT-HEAP mark) (j-error-result reason at))
+            :else
+              (let [tail (j-skip (m32 s) end)]
+                (if (= tail end) (j-result v)
+                  (do (s32 RT-HEAP mark) (j-error-result (z "Trailing input") (- tail p)))))))))
+(fn j-utf8-error [p end]
+  (if (>= p end) end
+    (let [next (+ p (rt-rune-step p))]
+      (if (or (> next end) (not (rt-valid-utf8 p next))) p (j-utf8-error next end)))))
+(fn p-json-parse [args]
+  (let [v (rt-a args) kind (rt-kind v)]
+    (cond
+      (not (or (= kind RT-STRING) (= kind RT-BYTES))) (j-error-result (z "Expected UTF-8 text or bytes") 0)
+      (> (rt-size v) JSON-MAX-BYTES) (j-error-result (z "JSON input exceeds 1 MiB") 0)
+      :else
+        (let [p (rt-data v) end (+ p (rt-size v))]
+          (if (and (= kind RT-BYTES) (not (rt-valid-utf8 p end)))
+            (j-error-result (z "Invalid UTF-8") (- (j-utf8-error p end) p))
+            (j-parse p end))))))

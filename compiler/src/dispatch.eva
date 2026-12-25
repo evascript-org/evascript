@@ -1,0 +1,130 @@
+; Static text is interned by kind and all bytes. Values below the start
+; of the runtime arena can be compared directly with a static text handle.
+; Heap text still needs content equality, including embedded zero bytes.
+(def TEXT-TESTS 664)
+(def VALUE-BASE 2097152)
+(fn text-address [n]
+  (inc TEXT-TESTS)
+  (static-text (if (= (tag n) STRING) 1 2) (token n) (at n 28)))
+(fn x-text-flags [addr]
+  ; Both paths end with ZF set exactly on equality. A branch can consume
+  ; the flags without materializing, tagging and testing a Boolean.
+  (hex (z "58 3d")) (dword VALUE-BASE)
+  (let [interned (x-branch 140)]
+    (byte 80) (c-int addr) (call-name (z "rt-match-text")) (hex (z "58 83f801"))
+    (let [done (x-jump)]
+      (x-here interned) (byte 61) (dword addr) (x-here done))))
+(fn literal-test [n]
+  (let [addr (text-address n)]
+    (if (wasm)
+      (let [tmp (take-local)]
+        (save-local tmp) (load-local tmp) (c-int VALUE-BASE) (byte 72)
+        (let [mark (begin-if)]
+          (load-local tmp) (c-int addr) (byte 70)
+          (let [skip (otherwise mark)]
+            (load-local tmp) (c-int addr) (call-name (z "rt-match-text")) (end-if skip)))
+        (s32 LOCAL-TOP tmp))
+      (do (x-text-flags addr) (hex (z "0f94c0 0fb6c0 50"))))))
+(fn literal-pair? [args]
+  (or (field-key args) (field-key (next args))))
+(fn literal-pair [args piped]
+  (if (field-key args)
+    (do (argument-value (next args) piped) (literal-test args))
+    (do (high-expr args false) (literal-test (next args)))))
+(fn x-text-branch [n]
+  (x-text-flags (text-address n)) (inc RAW-DEPTH) (x-branch 133))
+(fn x-word-branch [value other]
+  (high-expr other false) (hex (z "58 3d"))
+  (dword (+ 1 (shl (atoi (token (constant-source value))) 2)))
+  (inc RAW-DEPTH) (x-branch 133))
+(fn begin-condition [n]
+  (let [args (second n)
+        eq (and (not (wasm)) (= (tag n) LIST) (= (loop-op n) OP-EQ) (= (length args) 2))
+        local (if (and (not (wasm)) (= (tag n) SYMBOL)) (get-local (token n)) 0)]
+    (cond (and eq (field-key args))
+            (do (high-expr (next args) false) (x-text-branch args))
+          (and eq (field-key (next args)))
+            (do (high-expr args false) (x-text-branch (next args)))
+          (and eq (> (constant-source args) 0)) (x-word-branch args (next args))
+          (and eq (> (constant-source (next args)) 0)) (x-word-branch (next args) args)
+          (> local 0)
+            (do (x-frame 247 5 (at local 4)) (dword -3) (inc RAW-DEPTH) (x-branch 132))
+          :else (do (high-test n) (begin-if)))))
+(fn begin-pattern [n tmp]
+  (if (not (scalar-pattern n)) (problem n (z "Expected literal pattern") 0) 0)
+  (load-local tmp)
+  (cond (and (not (wasm)) (field-key n)) (x-text-branch n)
+        :else
+          (do (if (field-key n) (literal-test n)
+                (if (immediate-kind (high-expr n false)) (word-equality) (call-name (z "rt-eq"))))
+              (begin-if))))
+(def FAST-LOOKUPS 668)
+(fn word-equality []
+  (if (wasm) (byte 70) (hex (z "59 58 39c8 0f94c0 0fb6c0 50"))))
+; Keep all three arguments on the evaluation stack until the guards pass.
+; Both fields and indexes have to evaluate an explicit default eagerly.
+(fn x-handle-guard [known]
+  (if known 0
+    (do (hex (z "85c0")) (let [bad (x-branch 142)]
+      (hex (z "a803")) (let [ok (x-branch 132)] (x-here bad)
+        (let [miss (x-jump)] (x-here ok) miss))))))
+(fn x-sequence-op [op kind]
+  (hex (z "8b0424"))
+  (let [seq (or (= kind T-VECTOR) (= kind T-LIST)) invalid (x-handle-guard seq)]
+    (hex (z "4c01f8"))
+    (let [wrong (if seq 0 (do (hex (z "8b10 83ea03 83fa01")) (x-branch 135)))]
+      (if (= op OP-FIRST)
+        (do (hex (z "31d2 83780400"))
+            (let [empty (x-branch 132)]
+              (hex (z "48635008")) (x-here empty)))
+        (hex (z "8b5004")))
+      (hex (z "58 52"))
+      (if seq 0
+        (let [done (x-jump)]
+          (x-here invalid) (x-here wrong)
+          (if (= op OP-FIRST)
+            (do (call-name (z "rt-seq")) (c-int 0) (c-int 0) (call-name (z "rt-item")))
+            (call-name (z "rt-count")))
+          (x-here done))))))
+(fn x-indexed [key container]
+  (inc FAST-LOOKUPS)
+  (hex (z "8b442410 8b4c2408"))
+  (let [seq (or (= container T-VECTOR) (= container T-LIST))
+        invalid (x-handle-guard seq) other (x-guard-int (= key T-SMALL) true)]
+    (hex (z "4c01f8"))
+    (let [wrong (if seq 0
+                  (do (hex (z "8b10 83ea03 83fa01")) (x-branch 135)))]
+      ; Logical shift also moves negative indexes above all possible lengths.
+      (hex (z "c1e902 3b4804"))
+      (let [outside (x-branch 131)]
+        (hex (z "4863548808 48891424"))
+        (x-here outside)
+        (hex (z "5a 4883c410 52"))
+        (if (or (> invalid 0) (> other 0) (> wrong 0))
+          (let [done (x-jump)]
+            (x-here invalid) (x-here other) (x-here wrong)
+            (call-name (z "rt-get")) (x-here done)) 0)))))
+(fn x-field [cache known]
+  (inc FAST-LOOKUPS)
+  (hex (z "8b442410 8b4c2408"))
+  (let [invalid (x-handle-guard known)]
+    (hex (z "4c01f8"))
+    (let [wrong (if known 0 (do (hex (z "833805")) (x-branch 133)))]
+      (hex (z "418b97")) (dword cache)
+      (hex (z "3b5004"))
+      (let [outside (x-branch 131)]
+        (hex (z "394c9008"))
+        (let [miss (x-branch 133)]
+          (hex (z "486344900c 4883c418 50"))
+          (let [done (x-jump)]
+            (x-here invalid) (x-here wrong) (x-here outside) (x-here miss)
+            (c-int cache) (call-name (z "rt-field")) (x-here done)))))))
+; Size is statically bounded by fixed-collection. Check the active arena
+; limit even in UI code, where the active semispace switches between events.
+(fn x-fixed-allocation [size]
+  (hex (z "418b8700010000 8d90")) (dword (align size 8))
+  (hex (z "413b9704010000"))
+  (let [miss (x-branch 135)]
+    (hex (z "41899700010000 50"))
+    (let [done (x-jump)]
+      (x-here miss) (c-int size) (call-name (z "rt-alloc")) (x-here done))))

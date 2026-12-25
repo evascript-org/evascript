@@ -1,0 +1,18 @@
+; For + and -, use a percentage of the left operand. For * and /, use the ratio.
+(fn calculate [left operator right percent]
+  (let [ratio (if percent (/ right 100) right)
+        operand (if (and percent (or (= operator "+") (= operator "-")))
+                  (* left ratio)
+                  ratio)
+        valid (not (and (= operator "/") (= operand 0)))
+        result (cond
+                 (not valid) nil
+                 :else (match operator
+                         "+" (+ left operand)
+                         "-" (- left operand)
+                         "*" (* left operand)
+                         "/" (/ left operand)
+                         _ operand))]
+    {:ratio ratio :operand operand :valid valid :result result}))
+
+(export calculate)

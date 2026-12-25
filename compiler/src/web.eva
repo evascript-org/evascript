@@ -1,0 +1,24 @@
+; Package a directly compiled WebAssembly module as one offline page.
+(fn base64-digit [value]
+  (m8 (+ (z "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/") (band value 63))))
+(fn base64-emit [p end]
+  (if (>= p end) 0
+    (let [count (- end p) a (m8 p)
+          b (if (> count 1) (m8 (+ p 1)) 0)
+          c (if (> count 2) (m8 (+ p 2)) 0)]
+      (byte (base64-digit (shr a 2)))
+      (byte (base64-digit (bor (shl a 4) (shr b 4))))
+      (byte (if (> count 1) (base64-digit (bor (shl b 2) (shr c 6))) 61))
+      (byte (if (> count 2) (base64-digit c) 61))
+      (base64-emit (+ p 3) end))))
+(fn web-marker [p]
+  (cond (= (m8 p) 0) (die (z "Web template marker missing") 0)
+        (has-prefix p (z "@@EVA_WASM@@")) p
+        :else (web-marker (+ p 1))))
+(fn web-page [size]
+  (let [template (sdk-source (z "runtime/web.html")) marker (web-marker template)]
+    (seek IMAGE)
+    (emit-data template (- marker template))
+    (base64-emit CODE (+ CODE size))
+    (emit-text (+ marker (z-len (z "@@EVA_WASM@@"))))
+    (- (pos) IMAGE)))

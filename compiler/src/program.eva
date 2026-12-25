@@ -1,0 +1,313 @@
+; Ordinary EvaScript uses tagged values. The same stack emitter handles
+; both profiles, including tail jumps, lexical slots and structured branches.
+(fn high-atom [n quoted]
+  (let [s (token n) first (m8 s) len (at n 28)]
+    (cond
+      (= (tag n) STRING) (do (c-int (static-text 1 s len)) T-STRING)
+      (= first 58) (do (c-int (static-text 2 s len)) T-KEYWORD)
+      (same s (z "nil")) (do (c-int 0) T-NIL)
+      (same s (z "false")) (do (c-int 2) T-BOOL)
+      (same s (z "true")) (do (c-int 6) T-BOOL)
+      (is-integer s) (number-literal s len)
+      quoted (do (c-int (static-text 9 s len)) T-ANY)
+      :else (load-binding n))))
+(fn integer-text [p]
+  (cond (= (m8 p) 0) true
+        (or (digit (m8 p)) (number-sign (m8 p))) (integer-text (+ p 1))
+        :else false))
+(fn high-items [n index quoted]
+  (if (= n 0) 0
+    (do (c-int index) (if quoted (high-data n) (high-expr n false))
+        (call-name (z "rt-set")) (high-items (next n) (+ index 1) quoted))))
+(fn high-collection [kind n quoted]
+  (let [count (length n)]
+    (cond (and (<= count 128) (< (m32 DATA-END) 1048576) (constant-items n quoted))
+            (static-collection kind n count)
+          (<= count 128) (fixed-collection kind n count quoted)
+          :else
+            (do (c-int kind) (c-int count) (call-name (z "rt-new-seq"))
+                (high-items n 0 quoted))))
+  ; Literal key types and uniqueness were already checked in validate-tree.
+  (cond (= kind 5) T-MAP (= kind 3) T-VECTOR :else T-LIST))
+(fn high-data [n]
+  (cond
+    (= (tag n) LIST) (high-collection 4 (child n) true)
+    (= (tag n) VECTOR) (high-collection 3 (child n) true)
+    (= (tag n) MAP) (high-collection 5 (child n) true)
+    :else (high-atom n true)))
+(fn high-seq [n tail]
+  (cond (= n 0) (do (c-int 0) T-NIL)
+        (= (next n) 0) (high-expr n tail)
+        :else (do (high-expr n false) (discard) (high-seq (next n) tail))))
+(fn high-bind [n after]
+  (if (= n 0) 0
+    (let [name (check-name n)]
+      (if (= (next n) 0) (problem n (z "Missing binding value for") name) 0)
+      (let [expr (next n) rest (next expr)
+            key (if (and (= rest 0) (not (= (projectable expr) 0)))
+                  (projection-use name after) 0)]
+        (save-binding name expr key)
+        (high-bind rest after)))))
+(fn high-let [args tail]
+  (let [locals (m32 LOCALS) top (m32 LOCAL-TOP)]
+    (if (or (not (= (tag args) VECTOR)) (= (next args) 0))
+      (problem args (z "Expected bindings and a body") 0) 0)
+    (high-bind (child args) (next args))
+    (let [kind (high-seq (next args) tail)]
+      (s32 LOCALS locals) (s32 LOCAL-TOP top) kind)))
+(fn high-if [args tail]
+  (if (or (< (length args) 2) (> (length args) 3))
+    (problem args (z "Expected if test, then and optional else") 0) 0)
+  (let [mark (begin-condition args) a (high-expr (next args) tail) skip (otherwise mark)
+        b (high-expr (next (next args)) tail)]
+    (end-if skip) (type-join a b)))
+(fn high-logic [n all tail]
+  (cond (= n 0) (do (c-int (if all 6 2)) T-BOOL)
+        (= (next n) 0) (high-expr n tail)
+        :else
+          (let [tmp (take-local) kind (high-expr n false)]
+            (save-local tmp) (load-local tmp) (truth-test kind)
+            (let [mark (begin-if)]
+              (if all (high-logic (next n) all tail) (load-local tmp))
+              (let [skip (otherwise mark)]
+                (if all (load-local tmp) (high-logic (next n) all tail))
+                (end-if skip)))
+            (s32 LOCAL-TOP tmp) T-ANY)))
+(fn scalar-pattern [n]
+  (let [s (token n)]
+    (or (= (tag n) STRING) (and (= (tag n) SYMBOL)
+        (or (= (m8 s) 58) (is-integer s) (same s (z "nil"))
+            (same s (z "true")) (same s (z "false")))))))
+(fn high-branches [n tmp tail]
+  (let [pattern (>= tmp 0)]
+    (cond
+      (= n 0) (do (c-int 0) T-NIL)
+      (= (next n) 0) (problem n (z "Missing branch result") 0)
+      (word-is n (if pattern (z "_") (z ":else")))
+        (do (if (> (next (next n)) 0) (problem n (z "Default must be last") 0) 0)
+            (high-expr (next n) tail))
+      :else
+        (let [mark (if pattern (begin-pattern n tmp) (begin-condition n))
+              a (high-expr (next n) tail) skip (otherwise mark)
+              b (high-branches (next (next n)) tmp tail)]
+          (end-if skip) (type-join a b)))))
+(fn high-match [n tail]
+  (if (= (next n) 0) (problem n (z "Expected match branches") 0) 0)
+  (let [tmp (take-local)]
+    (high-expr n false) (save-local tmp)
+    (let [kind (high-branches (next n) tmp tail)]
+      (s32 LOCAL-TOP tmp) kind)))
+(fn capture-count [p count]
+  (if (= p 0) count (capture-count (at p 8) (+ count 1))))
+(fn capture-items [p i]
+  (if (= p 0) 0
+    (do (c-int i) (load-local (at p 4)) (call-name (z "rt-set"))
+        (capture-items (at p 8) (+ i 1)))))
+(fn captured-bindings [p body]
+  ; Include references in nested lambdas. A mention under a shadow or
+  ; quote can retain an extra slot but can never drop a required one.
+  (cond (= p 0) 0
+        (and (= (get-local (m32 p)) p) (mentions body (m32 p)))
+          (let [copy (alloc 24)]
+            (mem-copy copy p 24) (put copy 8 (captured-bindings (at p 8) body)) copy)
+        :else (do (inc OMITTED-CAPTURES) (captured-bindings (at p 8) body))))
+(fn high-lambda [n]
+  (let [b (at n 28) f (at b 4) env (captured-bindings (m32 LOCALS) (third n))]
+    (put f 40 env) (c-int (at b 8))
+    ; A fresh closure must keep its identity even with no live captures.
+    (if (= (m32 LOCALS) 0) 0
+      (do (if (= env 0) (c-int 0)
+            (do (c-int 3) (c-int (capture-count env 0)) (call-name (z "rt-new-seq"))
+                (capture-items env 0)))
+          (call-name (z "rt-capture"))))))
+(fn high-arguments [args piped]
+  (let [n (length args) count (+ n (if (< piped 0) 0 1))]
+    (cond
+      (<= count 32) (borrowed-arguments args piped count)
+      (< piped 0) (high-collection 3 args false)
+      :else
+        (do (c-int 3) (c-int count) (call-name (z "rt-new-seq"))
+            (high-items args 0 false) (c-int n) (load-local piped) (call-name (z "rt-set"))))))
+(fn direct-arguments [args piped]
+  (if (= args 0)
+    (if (>= piped 0) (load-local piped) 0)
+    (do (high-expr args false) (direct-arguments (next args) piped))))
+(fn known-call [b args tail piped]
+  (let [f (at b 4)]
+    (if (= (at b 24) ABI-DIRECT)
+      (do (inc DIRECT-SITES) (direct-arguments args piped))
+      (do (if (= (m32 b) USER) (c-int (at b 8)) 0)
+          (high-arguments args piped)))
+    (if (and tail (= (m32 CURRENT) f)) (restart-fn (at f 12)) (call-fn f))
+    T-ANY))
+(fn high-call [n tail piped]
+  (let [op (child n) args (next op)
+        b (known-binding op)]
+    (if (or (= b 0) (= (m32 b) SLOT))
+      (let [arity (+ (length args) (if (< piped 0) 0 1))]
+        (cond (and (not (wasm)) (<= arity 32)) (x-indirect-call op args piped arity)
+              (or (= arity 1) (= arity 2)) (w-indirect-call op args piped arity)
+              :else (do (high-expr op false) (high-arguments args piped) (call-name (z "rt-call")) T-ANY)))
+      (let [argc (+ (length args) (if (< piped 0) 0 1)) op-id (intrinsic b)]
+        (if (or (< argc (at b 12)) (and (>= (at b 16) 0) (> argc (at b 16))))
+          (problem n (z "Wrong argument count for") (token op)) 0)
+        (cond
+          (and (= (m32 b) USER) (or (= argc 1) (= argc 2)) (> (callback-op b argc) 0))
+            (inline-scalar (callback-op b argc) args piped argc)
+          (and (= argc 2) (foldable-pair op-id args piped)) (fold-pair op-id args)
+          (and (>= op-id OP-ADD) (<= op-id OP-DIV) (>= argc 3) (<= argc 8))
+            (numeric-many op-id args piped argc)
+          (fast-eligible op-id argc)
+            (do (inc DIRECT-SITES) (direct-primitive op-id args piped argc))
+          (= op-id OP-SUM) (high-sum args piped)
+          (and (= op-id OP-ASSOC) (< piped 0) (<= argc 31) (= (% argc 2) 1)
+               (< (m32 DATA-END) 1048576) (literal-fields (next args)))
+            (do (inc RECORD-UPDATES) (high-arguments args piped)
+                (c-int (static (* 2 (- argc 1)))) (call-name (z "rt-assoc-cached")) T-MAP)
+          (and (= op-id OP-REDUCE) (additive-callback args)) (high-sum-reduce args piped)
+          (and (>= op-id OP-MAP) (<= op-id OP-REDUCE))
+            (let [callback (callback-binding args)]
+              (high-each op-id args piped
+                (if (supported-callback callback (if (= op-id OP-REDUCE) 2 1)) callback 0)))
+          :else (known-call b args tail piped))))))
+(fn high-steps [n tail tmp]
+  (if (or (not (= (tag n) LIST)) (= (child n) 0))
+    (problem n (z "Expected a pipeline call") 0) 0)
+  (save-local tmp)
+  (let [kind (high-call n (and tail (= (next n) 0)) tmp)]
+    (if (> (next n) 0) (high-steps (next n) tail tmp) kind)))
+(fn high-pipe [n tail]
+  (if (= (next n) 0) (problem n (z "Expected a pipeline value and a call") 0) 0)
+  (let [tmp (take-local)]
+    (high-expr n false)
+    (let [kind (high-steps (next n) tail tmp)] (s32 LOCAL-TOP tmp) kind)))
+(fn high-expr [n tail]
+  (let [kind (tag n) op (child n) args (next op)]
+    (cond
+      (= n 0) (do (c-int 0) T-NIL)
+      (= kind VECTOR) (high-collection 3 op false)
+      (= kind MAP) (high-collection 5 op false)
+      (not (= kind LIST)) (high-atom n false)
+      (= op 0) (high-collection 4 0 false)
+      (word-is op (z "->")) (high-pipe args tail)
+      (word-is op (z "let")) (high-let args tail)
+      (word-is op (z "if")) (high-if args tail)
+      (word-is op (z "do")) (high-seq args tail)
+      (word-is op (z "and")) (high-logic args true tail)
+      (word-is op (z "or")) (high-logic args false tail)
+      (word-is op (z "match")) (high-match args tail)
+      (word-is op (z "cond"))
+        (if (= args 0) (problem n (z "Empty cond") 0) (high-branches args -1 tail))
+      (word-is op (z "lambda")) (do (high-lambda n) T-FUNCTION)
+      (word-is op (z "quote")) (do (arity-check n 1) (high-data args))
+      :else (high-call n tail -1))))
+(fn high-env [p i]
+  (if (= p 0) 0
+    (do (high-env (at p 8) (+ i 1))
+        (load-local 0)
+        (if (wasm)
+          (do (triple 40 2 20) (pair 40 2) (uleb (+ 8 (* i 4))))
+          (do (hex (z "58 418b440714 49638407")) (dword (+ 8 (* i 4))) (byte 80)))
+        (save-local (bind-typed (m32 p) (at p 12))))))
+(fn high-params [n i names abi]
+  (if (= n 0) 0
+    (let [name (check-name n)]
+      (if (> (lookup names name) 0) (problem n (z "Duplicate parameter") name) 0)
+      (bind-name names name 1)
+      (if (= abi ABI-VECTOR)
+        (do (load-local 1) (c-int i) (call-name (z "rt-nth"))
+            (save-local (new-local name)))
+        (enter-local name (+ i (if (= abi ABI-CLOSURE) 1 0))))
+      (high-params (next n) (+ 1 i) names abi))))
+(fn high-body [f]
+  (if (> (m32 INTENT-NS) 0) (do (call-name (z "rt-query-step")) (discard)) 0)
+  (let [n (at f 8) params (if (form-is n (z "fn")) (third n) (second n))]
+    (high-env (at f 40) 0) (high-params (child params) 0 (table 16) (at (at f 36) 24))
+    (optimized-loop (at f 12))
+    (high-seq (next params) true)))
+(fn high-init-form [n]
+  (cond
+    (or (form-is n (z "export")) (form-is n (z "fn"))) (c-int 0)
+    (form-is n (z "def"))
+      (let [b (resolve-binding (second n))]
+        (c-int (at b 4)) (high-expr (third n) false) (memory-store 54))
+    :else (high-expr n false)))
+(fn high-init-forms [n]
+  (if (= n 0) (do (c-int 0) T-NIL)
+    (do (high-init-form n)
+        (if (= (next n) 0) 0 (do (discard) (high-init-forms (next n)))))))
+(fn high-init [u]
+  (high-init-forms (at u 12))
+  (if (= (at u 16) 0) 0 (do (discard) (high-init (at u 16)))))
+(fn unpack-arguments [i count]
+  (if (>= i count) 0
+    (do (load-local 1) (c-int (+ 8 (* 4 i))) (emit-binary 106) (memory-load 40)
+        (unpack-arguments (+ 1 i) count))))
+(fn dispatch-tree [lo end]
+  (if (= end (+ lo 1))
+    (let [b (nth (m32 DISPATCH) lo)]
+      (if (and (= (m32 b) USER) (not (= (at b 24) ABI-DIRECT))) (load-local 0) 0)
+      (if (= (at b 24) ABI-VECTOR) (load-local 1) (unpack-arguments 0 (at b 12)))
+      (call-fn (at b 4)))
+    (let [mid (quot (+ lo end) 2)]
+      (load-local 2) (c-int mid) (emit-binary 72)
+      (let [mark (begin-if)]
+        (dispatch-tree lo mid)
+        (let [skip (otherwise mark)] (dispatch-tree mid end) (end-if skip))))))
+(fn program-body [f]
+  (cond
+    (= (at f 32) BODY-USER) (high-body f)
+    (= (at f 32) BODY-SUM) (emit-sum)
+    (= (at f 32) BODY-FP) (x-fp-body (at f 36))
+    (= (at f 32) BODY-INIT) (high-init (m32 INIT-FIRST))
+    (= (at f 32) BODY-INVOKE)
+      (cond (= (m32 FUNCTION-IDS) 0) (c-int 0)
+            (wasm) (dispatch-tree 0 (m32 FUNCTION-IDS))
+            :else (x-dispatch (m32 FUNCTION-IDS)))
+    :else (die (z "Unknown generated function") (at f 4))))
+(fn program-key [pairs key]
+  (cond (= pairs 0) false
+        (word-is pairs key) true
+        :else (program-key (next (next pairs)) key)))
+(fn program-ui [n]
+  (and (= (tag n) MAP) (program-key (child n) (z ":view"))
+       (program-key (child n) (z ":bind")) (program-key (child n) (z ":update"))))
+(fn setup-program [src]
+  (s32 INBOUND (array 33))
+  (s32 MODULES (table 256)) (s32 PRIMITIVES (table 256))
+  (s32 DISPATCH (array 8192)) (s32 ROOT-TOP 40960) (s32 TEXT-POOL (table 1024))
+  (if (wasm) (sdk-include (z "runtime/wasm.eva")) 0)
+  (sdk-include (z "runtime/values.eva"))
+  (sdk-include (z "runtime/number.eva"))
+  (sdk-include (z "runtime/json-number.eva"))
+  (sdk-include (z "runtime/collections.eva"))
+  (sdk-include (z "runtime/text.eva"))
+  (sdk-include (z "runtime/strings.eva"))
+  (primitive-file (z "runtime/core.def"))
+  (sdk-include (z "runtime/utf8.eva"))
+  (sdk-include (z "runtime/binary.eva"))
+  (primitive-file (z "runtime/binary.def"))
+  (if (= (m32 FILE-TOOLS) 1)
+    (do (if (wasm) (die (z "Disk tools require --windows") 0) 0)
+        (sdk-include (z "runtime/process.eva"))
+        (sdk-include (z "runtime/files.eva"))
+        (primitive-file (z "runtime/files.def"))) 0)
+  (generated (z "rt-init") 0 0 BODY-INIT)
+  (generated (z "rt-fold-plus") 0 2 BODY-SUM)
+  (if (wasm) 0 (fp-declarations OP-ADD))
+  (generated (z "rt-dispatch") 0 3 BODY-INVOKE)
+  (if (> (m32 DESKTOP-HOST) 0) (load-desktop-host) 0)
+  (s32 APP-ENTRY (load-unit (canonical src) 0))
+  (if (program-ui (last-node (at (m32 APP-ENTRY) 12))) (s32 GUI 1) 0)
+  (if (and (linux) (m32 GUI)) (die (z "Linux target supports console programs only") 0) 0)
+  (if (and (m32 PARALLEL-NS) (m32 GUI)) (die (z "std/parallel requires a Windows console application") 0) 0)
+  (if (and (or (m32 HTTP-NS) (m32 HTTP-CLIENT-NS)) (m32 GUI)) (die (z "std/http requires a Windows console application") 0) 0)
+  (if (and (> (m32 GUI) 0) (> (m32 DESKTOP-HOST) 0))
+    (die (z "Choose either a desktop host or the standard UI entry") 0) 0)
+  (if (= (m32 GUI) 1)
+    (do (sdk-include (z "runtime/layout.eva"))
+        (sdk-include (z "runtime/ui.eva"))
+        (if (wasm) (sdk-include (z "runtime/ui-wasm.eva"))
+          (do (sdk-include (z "runtime/win-api.eva"))
+              (sdk-include (z "runtime/gdi.eva")) (sdk-include (z "runtime/ui-windows.eva")))))
+    (sdk-include (z "runtime/console.eva"))))

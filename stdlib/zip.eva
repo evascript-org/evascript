@@ -1,0 +1,38 @@
+; A deterministic ZIP32 writer. UTF-8 filenames, stored payloads, DOS epoch.
+; Files are [archive-path byte-sequence]. Nothing is evaluated on extraction.
+(fn valid-name? [name]
+  (and (not (empty? name)) (not (starts? name "/"))
+       (= name (replace (replace name "\\" "/") ":" ""))
+       (= name (path-join name)) (not (= name "..")) (not (starts? name "../"))
+       (<= (count (utf8 name)) 65535)))
+
+(fn parts [file offset]
+  (let [name (first file) data (get file 1) key (utf8 name) size (count data)
+        fields (bytes (u16le 20) (u16le 2048) (u16le 0) (u16le 0) (u16le 33)
+                      (u32le (crc32 data)) (u32le size) (u32le size)
+                      (u16le (count key)) (u16le 0))
+        local (bytes (u32le 67324752) fields key)
+        central (bytes (u32le 33639248) (u16le 20) fields
+                       (u16le 0) (u16le 0) (u16le 0) (u32le 0) (u32le offset) key)]
+    {:body [local data] :index central :size (+ (count local) size)}))
+
+(fn append-file [state file]
+  (let [name (first file) names (get state :names) offset (get state :offset)]
+    (cond
+      (not (valid-name? name)) (fail (str "Invalid ZIP entry " name))
+      (get names name) (fail (str "Duplicate ZIP entry " name))
+      :else
+        (let [item (parts file offset)]
+          {:names (assoc names name true)
+           :body (cons (get item :body) (get state :body))
+           :index (cons (get item :index) (get state :index))
+           :offset (+ offset (get item :size))}))))
+(fn reverse [items] (reduce (lambda [out item] (cons item out)) () items))
+(fn archive [files]
+  (let [n (count files)
+        entries (reduce append-file {:body () :index () :names {} :offset 0} files)
+        index (bytes (reverse (get entries :index)))
+        end (bytes (u32le 101010256) (u16le 0) (u16le 0) (u16le n) (u16le n)
+                   (u32le (count index)) (u32le (get entries :offset)) (u16le 0))]
+    (bytes (reverse (get entries :body)) index end)))
+(export archive)

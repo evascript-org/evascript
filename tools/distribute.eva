@@ -1,0 +1,46 @@
+; Build a portable SDK without copying unrelated workspace files.
+(import "../stdlib/zip.eva" :as zip)
+(import "./viewer-files.eva" :as viewer)
+(fn manifest [file]
+  (filter (lambda [path] (not (empty? path)))
+          (split (replace (read-text file) "\r" "") "\n")))
+(fn entry [file] [file (read-bytes file)])
+(fn entries [names] (map entry names))
+(def samples
+  ["examples/parallel.eva" "examples/hello.eva" "examples/closures.eva" "examples/quote.eva"
+   "examples/intent.eva" "examples/shipping-rule.eva" "examples/triage.eva" "examples/photo_plan.eva"
+   "examples/orders.eva" "examples/callbacks.eva" "examples/tail_sum.eva"
+   "examples/modules/main.eva" "examples/modules/cart.eva" "examples/modules/shipping/express.eva"
+   "examples/systems/kernel.eva" "examples/ui/counter.eva" "examples/ui/zh-CN.eva"
+   "examples/server/main.eva" "examples/server/check.eva" "examples/server/policy.eva"
+   "examples/server/client.eva" "examples/server/routes.eva" "examples/server/README.md"
+   "evaui/ui.eva"
+   "examples/fluxdrop/main.eva" "examples/fluxdrop/layout.eva" "examples/fluxdrop/zh-CN.eva"
+   "examples/fluxdrop/game.eva" "examples/fluxdrop/README.md" "examples/fluxdrop/web_test.cjs"
+   "examples/calculator/README.md" "examples/calculator/eva06.eva" "examples/calculator/arithmetic.eva"
+   "examples/calculator/model.eva" "examples/calculator/number.eva" "examples/calculator/zh-CN.eva"
+   "examples/calculator/panels.eva" "examples/calculator/session.eva"])
+(def project
+  ["LICENSE" "eva.exe" "EvaView.exe" "docs/native.md" "tools/distribute.eva" "tools/portable.md"
+   "compiler/sources.txt" "compiler/sdk.txt"
+   "tests/aot/binary.eva" "tests/aot/files.eva" "tests/aot/fluxdrop.eva"
+   "tests/aot/intents.eva" "tests/aot/sequence.eva" "tests/aot/serialization.eva"
+   "tests/aot/game.cjs" "tests/aot/suite.cjs" "tests/aot/isolated.ps1" "tests/aot/timing.ps1"
+   "tests/aot/optimizer.eva" "tests/aot/differential.cjs" "tests/aot/viewer.cjs"
+   "tests/aot/json.eva" "tests/aot/json.cjs" "tests/aot/router.eva"
+   "tests/aot/http.eva" "tests/aot/http-client.eva" "tests/aot/http.cjs"
+   "tests/aot/parallel.eva" "tests/aot/workers.eva" "tests/aot/workers.cjs" "docs/parallel.md"
+   "tests/aot/server.cjs" "tests/aot/server-memory.ps1" "docs/http.md"
+   "bin/v1.5.0/EvaLocal.exe" "bin/v1.5.0/EvaClient.exe" "bin/v1.5.0/server-check.wasm"
+   "tests/aot/viewer-dialog.ps1"])
+(fn outputs [name]
+  (map (lambda [ext] (str "bin/v1.5.0/" name "." ext)) ["exe" "html" "wasm" "zip"]))
+(fn prepend [out file] (cons file out))
+(fn files [groups]
+  (reduce (lambda [out group] (reduce prepend out group)) () groups))
+(let [sources (files [project (manifest "compiler/sources.txt") (manifest "compiler/sdk.txt")
+                      samples viewer/sources (outputs "FluxDrop") (outputs "EvaCalc")])
+      all (cons ["README.md" (read-bytes "tools/portable.md")] (entries sources))
+      archive (zip/archive all)
+      path (get (args) 0 "bin/v1.5.0/EvaScript-1.5.0-windows-x64.zip")]
+  (print "Packaged" (count all) "files" path (write-bytes path archive) "bytes"))

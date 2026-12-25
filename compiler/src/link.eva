@@ -1,0 +1,77 @@
+; Link only reachable runtime code. Calls in user code can pass a builtin
+; by value, so mark references as well as direct calls before assigning IDs.
+(fn mark-function [f]
+  (if (or (= f 0) (= (at f 44) 1)) 0
+    (do (put f 44 1)
+        (if (= (m32 f) FUNC)
+          (cond
+            (= (at f 32) 0) (mark-raw (next (third (at f 8))))
+            (= (at f 32) BODY-SUM) (mark-name (z "rt-sum-tail"))
+            (or (= (at f 32) 4) (= (at f 32) 7)) (mark-function (find-symbol (token (third (at f 8)))))
+            :else 0) 0))))
+(fn mark-raw [n]
+  (if (= n 0) 0
+    (do (if (= (tag n) SYMBOL) (mark-function (find-symbol (token n))) 0)
+        (if (> (child n) 0) (mark-raw (child n)) 0)
+        (mark-raw (next n)))))
+(fn mark-name [s]
+  (let [f (find-symbol s)]
+    (if (= f 0) (die (z "Missing runtime symbol") s) 0)
+    (mark-function f)))
+(fn mark-user [n]
+  (if (= n 0) 0
+    (do (if (= (tag n) SYMBOL)
+          (let [b (lookup (m32 PRIMITIVES) (token n))]
+            (if (> b 0) (mark-function (at b 4)) 0)
+            (if (and (not (wasm)) (>= (intrinsic b) OP-ADD) (<= (intrinsic b) OP-MOD))
+              (mark-name (fp-name (intrinsic b))) 0)
+            (if (and (not (wasm)) (>= (intrinsic b) OP-LT) (<= (intrinsic b) OP-GE))
+              (mark-name (fp-name OP-LT)) 0)
+            (if (= (intrinsic b) OP-REDUCE) (mark-name (z "rt-fold-plus")) 0)
+            (if (= (intrinsic b) OP-ASSOC) (mark-name (z "rt-assoc-cached")) 0)
+            (if (= (intrinsic b) OP-GET)
+              (do (mark-name (z "rt-keyed")) (mark-name (z "rt-indexed"))
+                  (mark-name (z "rt-field"))) 0)
+            (if (and (is-integer (token n)) (or (>= (at n 28) 9) (not (integer-text (token n)))))
+              (mark-name (z "rt-parse-number")) 0)) 0)
+        (if (> (child n) 0) (mark-user (child n)) 0)
+        (mark-user (next n)))))
+(fn mark-units [u]
+  (if (= u 0) 0 (do (mark-user (at u 12)) (mark-units (at u 16)))))
+(fn link-callables [i count dst]
+  (if (>= i count) (s32 FUNCTION-IDS dst)
+    (let [b (nth (m32 DISPATCH) i) f (at b 4)]
+      (if (or (= (m32 b) USER) (= (at f 44) 1))
+        (do (mark-function f) (update-slot (m32 DISPATCH) dst b)
+            (put b 20 dst) (put (+ DATA (at b 8)) 8 dst)
+            (link-callables (+ i 1) count (+ dst 1)))
+        (link-callables (+ i 1) count dst)))))
+(fn unlink-dead [p previous]
+  (cond (= p 0) (s32 previous 0)
+        (= (at p 44) 0) (unlink-dead (at p 24) previous)
+        :else (do (s32 previous p) (unlink-dead (at p 24) (+ p 24)))))
+(fn count-functions [p n]
+  (if (= p 0) n (count-functions (at p 24) (+ n 1))))
+(fn link-program []
+  (mark-name (z "main"))
+  (if (> (m32 INTENT-NS) 0) (mark-name (z "rt-query-step")) 0)
+  (if (= (m32 TARGET) 1) (mark-name (z "ExitProcess")) 0)
+  (mark-name (z "rt-init")) (mark-name (z "rt-dispatch"))
+  (mark-name (z "rt-truth")) (mark-name (z "rt-new-seq"))
+  (mark-name (z "rt-alloc")) (mark-name (z "rt-nth")) (mark-name (z "rt-set"))
+  (mark-name (z "rt-eq")) (mark-name (z "rt-call"))
+  (mark-name (z "rt-match-text"))
+  (mark-name (z "rt-capture")) (mark-name (z "rt-captured"))
+  (if (= (m32 GUI) 1)
+    (do (mark-name (z "eva-key")) (mark-name (z "eva-click"))
+        (mark-name (z "eva-input")) (mark-name (z "eva-tick")) (mark-name (z "eva-heap"))) 0)
+  (mark-units (m32 INIT-FIRST))
+  (link-callables 0 (m32 FUNCTION-IDS) 0)
+  (make-call-kinds)
+  ; Only programs that index text need a one-byte literal lookup table.
+  (if (= (at (find-symbol (z "rt-rune-get")) 44) 1)
+    (do (s32 ASCII-TABLE (static 512))
+        (put (find-symbol (z "RT-ASCII")) 16 (m32 ASCII-TABLE))) 0)
+  (unlink-dead (m32 FIRST-FN) FIRST-FN)
+  (unlink-dead (m32 IMPORTS) IMPORTS)
+  (s32 WASM-IMPORTS (count-functions (m32 IMPORTS) 0)))

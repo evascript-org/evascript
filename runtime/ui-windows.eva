@@ -1,0 +1,121 @@
+; Standard EvaUI message loop.
+(callback win-proc win-event)
+(fn win-register [instance]
+  (s32 WIN-CLASS 80) (s32 1204 3)
+  (s64 1208 (fn-address win-proc)) (s64 1224 instance)
+  (s64 1240 (LoadCursor 0 32512))
+  (s64 1264 (win-wide (z "EvaScript.Window.1.3") WIN-CLASSNAME 128))
+  (if (= (RegisterClass (ptr WIN-CLASS)) 0) (rt-fail (z "Cannot register window class")) 0))
+(fn win-create [title w h]
+  (let [instance (GetInstance 0) style 13238272
+        sw (GetMetrics 0) sh (GetMetrics 1)
+        scale (win-min 100 (win-min (quot (* 100 (- sw 36)) w) (quot (* 100 (- sh 110)) h)))
+        cx (quot (* w scale) 100) cy (quot (* h scale) 100)]
+    (win-register instance)
+    (s32 WIN-CX cx) (s32 WIN-CY cy)
+    (AdjustRect (win-rect WIN-RECT 0 0 cx cy) style 0 0)
+    (let [width (- (m32 1328) (m32 1320)) height (- (m32 1332) (m32 1324))
+          hwnd (CreateWindow 0 (ptr WIN-CLASSNAME) (win-wide title 1572864 32768) style
+                 (quot (- sw width) 2) (win-max 0 (quot (- (- sh 48) height) 2))
+                 width height 0 0 instance 0)]
+      (if (= hwnd 0) (rt-fail (z "Cannot create desktop window")) 0)
+      (s64 WIN-HWND hwnd))))
+(fn win-argument [i s]
+  (let [p (arg-at i) n (rt-zlen s)]
+    (and (> p 0) (= n (rt-zlen p)) (rt-eq-bytes s p n))))
+(fn platform-open [title w h]
+  (s32 WIN-W w) (s32 WIN-H h)
+  (if (or (> w 4096) (> h 4096)) (rt-fail (z "Desktop surface too large")) 0)
+  (s32 WIN-TEST (cond (win-argument 0 (z "--snapshot")) 1
+                      (win-argument 0 (z "--window-test")) 3
+                      (win-argument 0 (z "--inspect")) 2 :else 0))
+  (SetDpiAware)
+  (win-backing w h)
+  (if (or (= (m32 WIN-TEST) 0) (= (m32 WIN-TEST) 3)) (win-create title w h) 0)
+  0)
+(fn win-timer [hwnd delay keep]
+  (if (not keep)
+    (do (if (> (m32 WIN-TIMER) 0) (KillTimer hwnd 1) 0)
+        (s32 WIN-TIMER 0)
+        (if (> delay 0)
+          (do (SetTimer hwnd 1 delay 0) (s32 WIN-TIMER 1)) 0)) 0))
+(fn win-echo [n] (rt-say (rt-data (rt-int-text n))))
+(fn platform-frame [events changes delay keep copy]
+  (win-flush)
+  (s32 WIN-READY 1)
+  (if (not (= (m64 WIN-HWND) 0))
+    (let [hwnd (m64 WIN-HWND)]
+      (InvalidateRect hwnd 0 0)
+      (win-timer hwnd delay keep)
+      (if (= (m32 WIN-TEST) 3) (UpdateWindow hwnd) 0)) 0)
+  (if (> (m32 WIN-TEST) 0)
+    (do (rt-say (z "events=")) (win-echo events) (rt-say (z " changed=")) (win-echo changes)
+        (rt-say (z " delay=")) (win-echo delay) (rt-say (z " keep=")) (win-echo keep)
+        (rt-say (z " copy=")) (rt-say copy) (rt-say (z "\n"))) 0)
+  0)
+(fn win-key-name [vk]
+  (cond
+    (= vk 8) (z "Backspace") (= vk 13) (z "Enter") (= vk 27) (z "Escape")
+    (= vk 32) (z "Space") (= vk 37) (z "Left") (= vk 38) (z "Up")
+    (= vk 39) (z "Right") (= vk 40) (z "Down") (= vk 46) (z "Delete")
+    (= vk 106) (z "*") (= vk 107) (z "+") (= vk 109) (z "-") (= vk 110) (z ".")
+    (= vk 111) (z "/") (= vk 187) (if (> (band (GetKeyState 16) 32768) 0) (z "+") (z "="))
+    (= vk 189) (z "-") (= vk 190) (z ".") (= vk 191) (z "/")
+    (and (>= vk 65) (<= vk 90)) (do (s8 UI-INPUT (+ vk 32)) (s8 3073 0) UI-INPUT)
+    (and (>= vk 96) (<= vk 105)) (do (s8 UI-INPUT (- vk 48)) (s8 3073 0) UI-INPUT)
+    (and (>= vk 48) (<= vk 57))
+      (cond (and (= vk 53) (> (band (GetKeyState 16) 32768) 0)) (z "%")
+            (and (= vk 56) (> (band (GetKeyState 16) 32768) 0)) (z "*")
+            :else (do (s8 UI-INPUT vk) (s8 3073 0) UI-INPUT))
+    :else 0))
+(fn win-hit [x y i]
+  (if (< i 0) 0
+    (let [node (ui-node i) left (ui-coordinate node 1) top (ui-coordinate node 2)]
+      (if (and (= (ui-coordinate node 5) 2) (>= x left) (>= y top)
+               (< x (+ left (ui-coordinate node 3))) (< y (+ top (ui-coordinate node 4))))
+        (eva-click i) (win-hit x y (- i 1))))))
+(fn win-event [hwnd msg wparam lparam]
+  (cond
+    (= msg 2) (do (s32 WIN-READY 0) (PostQuit 0) 0)
+    (= msg 20) 1
+    (= msg 15)
+      (let [dc (BeginPaint hwnd (ptr WIN-PAINT))]
+        (if (= (m32 WIN-READY) 1) (win-blit dc (m32 WIN-CX) (m32 WIN-CY)) 0)
+        (EndPaint hwnd (ptr WIN-PAINT)) 0)
+    (= (m32 WIN-READY) 0) (DefProc hwnd msg wparam lparam)
+    (= msg 8) (do (ui-key (rt-str (z "Blur")) false) 0)
+    (and (= msg 275) (= wparam 2) (= (m32 WIN-TEST) 3))
+      (do (PostMessage hwnd 16 0 0) 0)
+    (= msg 275)
+      (do (if (= (m32 WIN-TIMER) 1) (eva-tick) 0) 0)
+    (= msg 256)
+      (let [key (win-key-name wparam)]
+        (if (> key 0) (ui-key (rt-str key) (> (band lparam 1073741824) 0)) 0) 0)
+    (= msg 514)
+      (do (win-hit (quot (* (band lparam 65535) (m32 WIN-W)) (m32 WIN-CX))
+                   (quot (* (shr lparam 16) (m32 WIN-H)) (m32 WIN-CY)) (- (m32 UI-LENGTH) 1))
+          0)
+    :else (DefProc hwnd msg wparam lparam)))
+(fn win-loop []
+  (let [result (GetMessage (ptr WIN-MSG) 0 0 0)]
+    (if (or (= result 0) (= (band result -1) -1)) 0
+      (do (TranslateMessage (ptr WIN-MSG)) (DispatchMessage (ptr WIN-MSG)) (win-loop)))))
+(fn win-replay [i]
+  (if (>= i (arg-count)) 0
+    (do (if (win-argument i (z "@tick")) (eva-tick) (ui-key (rt-str (arg-at i)) false))
+        (win-replay (+ i 1)))))
+(fn win-test-keys [i]
+  (if (>= i (arg-count)) 0
+    (let [vk (rt-integer (rt-parse-number (arg-at i)))]
+      (PostMessage (m64 WIN-HWND) 256 (ui-limit vk 1 255) 1)
+      (win-test-keys (+ i 1)))))
+(fn platform-run []
+  (cond
+    (= (m32 WIN-TEST) 1)
+      (do (if (< (arg-count) 2) (rt-fail (z "Expected --snapshot output.bmp [keys...]")) 0)
+          (win-replay 2) (win-snapshot (arg-at 1)))
+    (= (m32 WIN-TEST) 2) (win-replay 1)
+    (= (m32 WIN-TEST) 3)
+      (do (win-test-keys 1) (SetTimer (m64 WIN-HWND) 2 1050 0) (win-loop))
+    :else (do (ShowWindow (m64 WIN-HWND) 5) (UpdateWindow (m64 WIN-HWND)) (win-loop)))
+  (DeleteDC (m64 WIN-DC)) (DeleteObject (m64 WIN-BITMAP)) 0)

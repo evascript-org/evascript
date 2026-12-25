@@ -1,0 +1,155 @@
+; Direct code generation for the systems subset shared with the bootstrap.
+(fn arity-check [n expected]
+  (if (= (length (second n)) expected) 0
+    (problem n (z "Wrong number of arguments to") (head n))))
+(fn raw-seq [n tail]
+  (cond (= n 0) (c-int 0)
+        (= (next n) 0) (raw-expr n tail)
+        :else (do (raw-expr n false) (discard) (raw-seq (next n) tail))))
+(fn raw-args [n]
+  (if (= n 0) 0 (do (raw-expr n false) (raw-args (next n)))))
+(fn raw-atom [n]
+  (let [s (token n) local (get-local s) f (find-symbol s)]
+    (cond (> local 0) (load-local (at local 4))
+          (is-integer s) (c-int (atoi s))
+          (same s (z "true")) (c-int 1)
+          (or (same s (z "false")) (same s (z "nil"))) (c-int 0)
+          (and (> f 0) (= (m32 f) CONST)) (c-int (at f 16))
+          :else (problem n (z "Unknown value") s))))
+(fn raw-bindings [n]
+  (if (= n 0) 0
+    (do
+      (if (or (= (next n) 0) (not (= (tag n) SYMBOL)))
+        (problem n (z "Invalid let binding") (token n)) 0)
+      (raw-expr (next n) false)
+      (save-local (new-local (token n)))
+      (raw-bindings (next (next n))))))
+(fn raw-let [args tail]
+  (let [locals (m32 LOCALS) top (m32 LOCAL-TOP)]
+    (if (not (= (tag args) VECTOR)) (problem args (z "Expected let bindings") 0) 0)
+    (raw-bindings (child args))
+    (raw-seq (next args) tail)
+    (s32 LOCALS locals) (s32 LOCAL-TOP top)))
+(fn raw-if [args tail]
+  (raw-expr args false)
+  (let [mark (begin-if)]
+    (raw-expr (next args) tail)
+    (let [skip (otherwise mark)]
+      (raw-expr (next (next args)) tail)
+      (end-if skip))))
+(fn raw-cond [args tail]
+  (cond
+    (= args 0) (c-int 0)
+    (= (next args) 0) (problem args (z "Missing cond branch") 0)
+    (same (token args) (z ":else")) (raw-expr (next args) tail)
+    :else
+      (do (raw-expr args false)
+          (let [mark (begin-if)]
+            (raw-expr (next args) tail)
+            (let [skip (otherwise mark)]
+              (raw-cond (next (next args)) tail)
+              (end-if skip))))))
+(fn raw-logic [args all tail]
+  (cond
+    (= args 0) (c-int (if all 1 0))
+    (= (next args) 0) (raw-expr args tail)
+    :else
+      (do (raw-expr args false)
+          (let [mark (begin-if)]
+            (if all (raw-logic (next args) all tail) (c-int 1))
+            (let [skip (otherwise mark)]
+              (if all (c-int 0) (raw-logic (next args) all tail))
+              (end-if skip))))))
+(fn raw-op [n op]
+  (arity-check n (op-arity op))
+  (let [args (second n)]
+    (if (and (wasm) (or (and (>= op 203) (<= op 209)) (= op 220)))
+      (problem n (z "Native-only operation") (head n)) 0)
+    (cond
+      (= op 207)
+        (let [f (find-symbol (token args))]
+          (if (or (= f 0) (not (= (m32 f) FUNC)))
+            (problem args (z "Unknown function") (token args)) 0)
+          (hex (z "488d05")) (link-call f) (byte 80))
+      (= op 220) (pe-guard n args)
+      (>= op 210) (double-op op args)
+      :else
+        (do
+          (raw-args args)
+          (cond
+            (= op 69) (emit-not)
+            (or (= op 45) (= op 40) (= op 205)) (memory-load op)
+            (or (= op 58) (= op 54) (= op 206)) (memory-store op)
+            (or (= op 201) (= op 202)) (bulk op)
+            (= op 203) (hex (z "58 4c01f8 50"))
+            (= op 204) (hex (z "58 4c29f8 50"))
+            ; Locked 32-bit read-modify-write, returning the previous word.
+            (= op 208) (hex (z "59 58 f0410fc10c07 4863c9 51"))
+            (= op 209) (hex (z "59 58 5a f0410fb10c17 4898 50"))
+            :else (emit-binary op))))))
+(fn raw-call [n tail]
+  (let [f (find-symbol (head n))]
+    (if (or (= f 0) (= (m32 f) CONST))
+      (problem n (z "Unknown function") (head n)) 0)
+    (arity-check n (at f 12))
+    (raw-args (second n))
+    (cond (and tail (= f (m32 CURRENT))) (restart-fn (at f 12))
+          (and (= (m32 f) FOREIGN) (not (wasm))) (host-call f)
+          :else (call-fn f))))
+(fn raw-expr [n tail]
+  (cond
+    (= (tag n) SYMBOL) (raw-atom n)
+    (or (not (= (tag n) LIST)) (not (= (tag (child n)) SYMBOL)))
+      (problem n (z "Expected systems expression") (token n))
+    :else
+      (let [name (head n) args (second n) op (lookup (m32 OPS) name)]
+        (cond (> op 0) (raw-op n op)
+              (same name (z "z"))
+                (do (arity-check n 1)
+                    (if (or (not (= (tag args) STRING)) (not (= (z-len (token args)) (at args 28))))
+                      (problem n (z "Expected NUL-free string") 0) 0)
+                    (c-int (literal-address (token args))))
+              (same name (z "win-call"))
+                (let [argc (- (length args) 1)]
+                  (if (or (wasm) (< argc 0) (> argc 32))
+                    (problem n (z "win-call requires a Windows function address and up to 32 arguments") 0) 0)
+                  (raw-args args) (windows-call 0 argc))
+              (same name (z "if")) (do (arity-check n 3) (raw-if args tail))
+              (same name (z "let")) (raw-let args tail)
+              (same name (z "do")) (raw-seq args tail)
+              (same name (z "cond")) (raw-cond args tail)
+              (same name (z "and")) (raw-logic args true tail)
+              (same name (z "or")) (raw-logic args false tail)
+              :else (raw-call n tail)))))
+(fn raw-params [args i]
+  (cond (= args 0) 0
+        (or (not (= (tag args) SYMBOL)) (> (get-local (token args)) 0))
+          (problem args (z "Invalid or duplicate parameter") (token args))
+        :else (do (enter-local (token args) i) (raw-params (next args) (+ i 1)))))
+(fn prologue []
+  (if (wasm)
+    (do (if (> (m32 WIDE-LOCALS) 0)
+          (do (byte 2) (uleb (m32 WIDE-LOCALS)) (byte 126)) (byte 1))
+        (let [slot (begin-size)] (triple 127 3 127) slot))
+    (do (hex (z "55 4889e5 4881ec")) (reserve 4))))
+(fn raw-function [f]
+  (let [decl (at f 8) params (third decl) arity (at f 12)]
+    (s32 CURRENT f) (s32 LOCALS 0) (s32 RAW-DEPTH 0)
+    (prepare-loop f)
+    (s32 LOCAL-TOP (+ (+ arity 1) (m32 WIDE-LOCALS))) (s32 LOCAL-COUNT (m32 LOCAL-TOP))
+    (if (= (at f 32) 0) (raw-params (child params) 0) 0)
+    (put f 20 (pos))
+    (if (and (m32 WORKER-RT) (same (at f 4) (z "rt-fail"))) (pe-raise) 0)
+    (let [start (if (wasm) (begin-size) 0) patch (prologue)]
+      (s32 FN-START (pos))
+      (if (= (at f 32) 0) (raw-seq (next params) true) (program-body f))
+      (let [locals (- (m32 LOCAL-COUNT) (+ arity (m32 WIDE-LOCALS)))]
+        (if (wasm)
+          (do (pair 11 11) (set-size patch locals) (end-size start))
+          (do (hex (z "58 c9 c3")) (s32 patch (* 8 locals))))))))
+(fn emit-functions [f]
+  (if (= f 0) 0
+    (do (cond (= (at f 32) 4) (pe-callback f)
+              (= (at f 32) 7) (pe-worker f)
+              :else (raw-function f))
+        (emit-functions (at f 24)))))

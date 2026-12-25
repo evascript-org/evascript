@@ -1,0 +1,127 @@
+; Clean and Visual rows are emitted together. Both indices point to the
+; original file even when an expression covers several physical lines.
+(def CLEAN-BASE 2364)
+(def VISUAL-BASE 2368)
+(fn start-row [base pos indent]
+  (begin-format (m32 base) (m32 pos))
+  (if (m32 ROW-COUNT) (out-char 10) 0)
+  (out-pad indent))
+(fn add-row [source level clean kind left right]
+  (let [i (m32 ROW-COUNT)]
+    (cond
+      (m32 FALLBACK) 0
+      (>= i MAX-ROWS) (do (s32 FALLBACK (label (z ":too-complex"))) (s32 ERROR-ROW -1))
+      :else
+        (do
+          (set-int (m32 ORIGINS) i source) (set-int (m32 KINDS) i kind)
+          (set-int (m32 DEPTHS) i level)
+          (start-row CLEAN-BASE CLEAN-OUT (* level 2))
+          (out-text clean) (s32 CLEAN-OUT (m32 FORMAT-POS))
+          (start-row VISUAL-BASE VISUAL-OUT (+ 1 (* level 3)))
+          (out-text kind) (out-pad (n-max 2 (- 9 (rt-zlen kind)))) (out-text left)
+          (if (and right (m8 right))
+            (do (out-pad (n-max 1 (- 12 (rt-zlen left)))) (out-text (z "→  ")) (out-text right)) 0)
+          (s32 VISUAL-OUT (m32 FORMAT-POS)) (increase ROW-COUNT)))))
+(fn note-binding [name line]
+  (let [slot (cond (word? name (z "ratio")) 0 (word? name (z "operand")) 1
+                   (word? name (z "valid")) 2 :else -1)]
+    (if (>= slot 0) (set-int (m32 TRIAL-ROWS) slot line) 0)))
+(fn note-branch [op value]
+  (let [slot (cond (word? op (z "\"+\"")) 4 (word? op (z "\"-\"")) 5
+                   (word? op (z "\"*\"")) 6 (word? op (z "\"/\"")) 7
+                   (word? value (z "nil")) 3 :else -1)]
+    (if (>= slot 0) (set-int (m32 TRIAL-ROWS) slot (row op)) 0)))
+(fn project-forms [n depth body]
+  (if (or (= n 0) (m32 FALLBACK)) 0
+    (do
+      (project-node n depth 0 (if (and body (= (after n) 0)) (z "return ") (z "")) (row n))
+      (project-forms (after n) depth body))))
+(fn project-bindings [pair level]
+  (if (or (= pair 0) (m32 FALLBACK)) 0
+    (let [name (readable pair) value (after pair)]
+      (note-binding pair (row value))
+      (project-node value level name (join2 name (z " = ")) (row value))
+      (project-bindings (after value) level))))
+(fn project-let [n level binding prefix source]
+  (let [depth (if binding (+ 1 level) level)]
+    (if binding (add-row source level (join2 prefix (z "let")) (z "LET") binding 0) 0)
+    (project-bindings (first-of (second-of n)) depth)
+    (project-forms (third-of n) depth true)))
+(fn project-arms [pair depth match]
+  (if (or (= pair 0) (m32 FALLBACK)) 0
+    (let [value (after pair) rest (after value)
+          default (word? pair (if match (z "_") (z ":else")))
+          key (if default (z "else") (readable pair))
+          kind (cond default (z "ELSE") match (z "CASE") :else (z "WHEN"))
+          lead (join2 key (z " => "))]
+      (note-branch pair value)
+      (if (structured value)
+        (project-node value depth key lead (row pair))
+        (let [result (readable value)]
+          (add-row (row pair) depth (join2 lead result) kind key result)))
+      (if (and (= rest 0) (not default))
+        (add-row (row value) depth (z "else => nil") (z "ELSE") (z "else") (z "nil")) 0)
+      (project-arms rest depth match))))
+(fn project-choice [n level binding prefix source]
+  (let [match (form? n (z "match")) subject (if match (readable (second-of n)) (z ""))
+        header (if match (join2 (z "match ") subject) (z "cond"))]
+    (add-row source level (join2 prefix header) (if match (z "MATCH") (z "COND"))
+      (if binding binding subject) (if binding subject 0))
+    (project-arms (if match (third-of n) (second-of n)) (+ level 1) match)))
+(fn project-side [node level yes source]
+  (let [name (if yes (z "then") (z "else")) lead (join2 name (z " "))]
+    (if (structured node)
+      (project-node node level name lead source)
+      (let [value (readable node)]
+        (add-row source level (join2 lead value) (if yes (z "THEN") (z "ELSE")) value 0)))))
+(fn project-if [n level binding prefix source]
+  (let [test (readable (second-of n)) yes (third-of n) no (after yes)]
+    (add-row source level (join3 prefix (z "if ") test) (z "IF")
+             (if binding binding test) (if binding test 0))
+    (project-side yes (+ level 1) true (row yes))
+    (project-side no (+ level 1) false (if no (row no) (row yes)))))
+(fn project-node [n level binding prefix source]
+  (let [a (second-of n) b (third-of n)]
+    (cond
+      (m32 FALLBACK) 0
+      (form? n (z "fn"))
+        (let [name (readable a) params (list-text (first-of b) (z ", "))]
+          (add-row source level (join3 (join3 (z "fn ") name (z "(")) params (z ")"))
+                   (z "FN") name params)
+          (project-forms (after b) (+ level 1) true))
+      (form? n (z "def"))
+        (let [name (readable a)]
+          (project-node b level name (join3 (z "def ") name (z " = ")) source))
+      (form? n (z "let")) (project-let n level binding prefix source)
+      (or (form? n (z "import")) (form? n (z "export")))
+        (let [details (list-text a (z " ")) importing (form? n (z "import"))]
+          (add-row source level (join2 (if importing (z "import ") (z "export ")) details)
+                   (if importing (z "IMPORT") (z "EXPORT")) details 0))
+      (or (form? n (z "match")) (form? n (z "cond")))
+        (project-choice n level binding prefix source)
+      (and (form? n (z "if")) (structured n)) (project-if n level binding prefix source)
+      :else
+        (let [value (readable n)
+              kind (cond binding (z "SET") (equal-z prefix (z "return ")) (z "RETURN")
+                         :else (z "STEP"))]
+          (add-row source level (join2 prefix value) kind
+            (if binding binding value) (if binding value 0))))))
+
+(fn projection-buffer [] (doc-alloc (+ MAX-PROJECTION 8)))
+(fn project-source []
+  (s32 DOC-CLEAN 0) (s32 DOC-VISUAL 0) (s32 ROW-COUNT 0)
+  (s32 TRIAL-ROWS (doc-alloc 32)) (mem-fill (m32 TRIAL-ROWS) 255 32)
+  (if (m32 FALLBACK) 0
+    (let [mark (m32 RT-HEAP)]
+      (s32 FORMAT-BASE (projection-buffer))
+      (s32 CLEAN-BASE (projection-buffer)) (s32 CLEAN-OUT (m32 CLEAN-BASE))
+      (s32 VISUAL-BASE (projection-buffer)) (s32 VISUAL-OUT (m32 VISUAL-BASE))
+      (s32 ORIGINS (doc-alloc (* 4 MAX-ROWS)))
+      (s32 KINDS (doc-alloc (* 4 MAX-ROWS)))
+      (s32 DEPTHS (doc-alloc (* 4 MAX-ROWS)))
+      (project-forms (m32 FORMS) 0 false)
+      (s32 RT-HEAP mark)
+      (if (m32 FALLBACK) 0
+        (do (s8 (m32 CLEAN-OUT) 0) (s8 (m32 VISUAL-OUT) 0)
+            (s32 DOC-CLEAN (document (m32 CLEAN-BASE) (m32 CLEAN-OUT)))
+            (s32 DOC-VISUAL (document (m32 VISUAL-BASE) (m32 VISUAL-OUT))))))))

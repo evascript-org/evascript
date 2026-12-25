@@ -1,0 +1,105 @@
+; EvaUI shared layout. Geometry is calculated once in logical pixels.
+; A flat paint list keeps stable control indexes across all updates.
+(def UI-APP 2048)
+(def UI-STATE 2052)
+(def UI-WINDOW 2056)
+(def UI-NODES 2060)
+(def UI-BINDING 2064)
+(def UI-TIMER 2068)
+(def UI-INDEX 2072)
+(def UI-EMPTY 2076)
+(def UI-IDS 2080)
+(def UI-MARK 308)
+(def UI-METRICS 312)
+(def UI-EVENTS 288)
+(def UI-LENGTH 292)
+(def UI-CHANGES 296)
+(def UI-DELAY 300)
+(def UI-COUNT 304)
+(def UI-COMMAND 2560)
+(def UI-INPUT 3072)
+(fn ui-is [s raw]
+  (and (rt-key? s) (= (rt-size s) (rt-zlen raw)) (rt-eq-bytes (rt-data s) raw (rt-size s))))
+(fn ui-field-at [m raw i]
+  (cond (>= i (rt-size m)) 0
+        (ui-is (rt-nth m i) raw) (rt-nth m (+ i 1))
+        :else (ui-field-at m raw (+ i 2))))
+(fn ui-field [m raw]
+  (if (= (rt-kind m) RT-MAP) (ui-field-at m raw 0) 0))
+(fn ui-fallback [v default] (if (= v 0) default v))
+(fn ui-int [v default] (if (= v 0) default (rt-integer v)))
+(fn ui-string [v] (if (= v 0) (z "") (rt-data (rt-text v))))
+(fn ui-name [v] (if (rt-key? v) (rt-data v) (z "")))
+(fn ui-required-map [v] (rt-require v RT-MAP (z "EvaUI expected a map")))
+(fn ui-limit [n min max]
+  (if (or (< n min) (> n max)) (rt-fail (z "EvaUI property out of range")) n))
+(fn ui-padding [v i]
+  (if (or (= v 0) (rt-small? v)) (ui-limit (ui-int v 0) 0 8192)
+    (if (= (rt-size (rt-seq v)) 2) (ui-limit (rt-integer (rt-nth v i)) 0 8192)
+      (rt-fail (z "Expected :pad number or pair")))))
+(fn ui-split-tracks [sizes i pos gap rest auto dst]
+  (if (= i (rt-size sizes)) dst
+    (let [n (rt-integer (rt-nth sizes i)) free (= n 0) length (if free (quot rest auto) n)]
+      (rt-set dst (* i 2) (rt-small pos))
+      (rt-set dst (+ (* i 2) 1) (rt-small length))
+      (ui-split-tracks sizes (+ i 1) (+ (+ pos length) gap) gap
+        (if free (- rest length) rest) (if free (- auto 1) auto) dst))))
+(fn ui-measure [sizes i start gap space auto]
+  (if (= i (rt-size sizes))
+    (if (< space auto) (rt-fail (z "Grid tracks exceed available space"))
+      (ui-split-tracks sizes 0 start gap space auto (rt-new-seq RT-VEC (* 2 i))))
+    (let [n (ui-limit (rt-integer (rt-nth sizes i)) 0 8192)]
+      (ui-measure sizes (+ 1 i) start gap (- space n) (if (= n 0) (+ auto 1) auto)))))
+(fn ui-tracks [sizes start span gap]
+  (if (<= span 0) (rt-fail (z "Grid padding too large")) 0)
+  (if (= sizes 0) (rt-two (rt-small start) (rt-small span))
+    (let [n (ui-limit (rt-size (rt-seq sizes)) 1 1024)]
+      (ui-measure sizes 0 start gap (- span (* gap (- n 1))) 0))))
+(fn ui-cells [children cols rows width i]
+  (if (>= i (rt-size children)) 0
+    (let [child (rt-nth children i) col (* 2 (% i width)) row (* 2 (quot i width))]
+      (if (>= row (rt-size rows)) (rt-fail (z "Too many grid items")) 0)
+      (if (= child 0) 0
+        (ui-layout (ui-required-map child) (rt-unpack (rt-nth cols col)) (rt-unpack (rt-nth rows row))
+          (rt-unpack (rt-nth cols (+ col 1))) (rt-unpack (rt-nth rows (+ row 1)))))
+      (ui-cells children cols rows width (+ i 1)))))
+(fn ui-grid [m x y w h]
+  (let [gap (ui-limit (ui-int (ui-field m (z ":gap")) 0) 0 1024)
+        pad (ui-field m (z ":pad")) dx (ui-padding pad 0) dy (ui-padding pad 1)
+        cols (ui-tracks (ui-field m (z ":cols")) (+ x dx) (- w (* 2 dx)) gap)
+        rows (ui-tracks (ui-field m (z ":rows")) (+ y dy) (- h (* 2 dy)) gap)
+        children (rt-seq (ui-field m (z ":items")))]
+    (ui-cells children cols rows (quot (rt-size cols) 2) 0)))
+(fn ui-kind [name]
+  (cond (ui-is name (z ":grid")) 0
+        (ui-is name (z ":text")) 1
+        (ui-is name (z ":button")) 2
+        (ui-is name (z ":box")) 3
+        :else (rt-fail (z "Unsupported EvaUI control"))))
+(fn ui-node [i] (rt-nth (m32 UI-NODES) i))
+(fn ui-coordinate [node i] (rt-unpack (rt-nth node i)))
+(fn ui-layout [m x y w h]
+  (let [kind (ui-kind (ui-field m (z ":kind"))) id (ui-field m (z ":id"))
+        i (m32 UI-LENGTH) node (rt-new-seq RT-VEC 9)]
+    (if (>= i 4096) (rt-fail (z "EvaUI control limit exceeded")) 0)
+    (if (> id 0)
+      (do (rt-text id)
+          (if (>= (rt-find (m32 UI-INDEX) id 0) 0) (rt-fail (z "Duplicate control ID")) 0)
+          (rt-map-put (m32 UI-INDEX) id (rt-small i)))
+      (if (> kind 0) (rt-fail (z "Missing control ID")) 0))
+    (rt-set node 0 m) (rt-set node 1 (rt-small x)) (rt-set node 2 (rt-small y))
+    (rt-set node 3 (rt-small w)) (rt-set node 4 (rt-small h)) (rt-set node 5 (rt-small kind))
+    (rt-set node 6 0) (rt-set node 7 id) (rt-set node 8 2)
+    (if (> (ui-field m (z ":metric")) 0) (s32 UI-METRICS 1) 0)
+    (rt-set (m32 UI-NODES) i node)
+    (s32 UI-LENGTH (+ i 1))
+    (if (and (> kind 0) (= (ui-field m (z ":metric")) 0)) (s32 UI-COUNT (+ (m32 UI-COUNT) 1)) 0)
+    (if (= kind 0) (ui-grid m x y w h) 0)))
+(fn ui-mount [window]
+  (let [w (ui-limit (rt-integer (ui-field window (z ":width"))) 64 8192)
+        h (ui-limit (rt-integer (ui-field window (z ":height"))) 64 8192)]
+    (s32 UI-NODES (rt-new-seq RT-VEC 4096)) (s32 UI-LENGTH 0)
+    (s32 UI-INDEX (rt-new-seq RT-MAP 8192)) (s32 (+ (m32 UI-INDEX) 4) 0)
+    (ui-layout (ui-required-map (ui-field window (z ":body"))) 0 0 w h)
+    (s32 (+ (m32 UI-NODES) 4) (m32 UI-LENGTH))
+    (platform-open (ui-string (ui-field window (z ":title"))) w h)))

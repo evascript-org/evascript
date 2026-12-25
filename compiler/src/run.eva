@@ -1,0 +1,28 @@
+; Compile before creating the temporary directory. Run the generated image
+; directly, relay its exit code and remove only the files owned by this run.
+(def RUN 484)
+(def RUN-ARGS 488)
+(fn run-directory [base attempt]
+  (if (= attempt 64) (die (z "Could not create temporary directory") base)
+    (let [name (cat3 base (z "-") (itoa attempt))]
+      (if (= (WDir (win-path name) 0) 0)
+        (run-directory base (+ attempt 1)) name))))
+(fn run-root []
+  (let [n (WTempPath 32768 (ptr 1572864)) path (alloc 131072)]
+    (if (or (= n 0) (>= n 32768) (= (win-utf8 (ptr 1572864) path 131072) 0))
+      (die (z "No temporary directory") 0) 0)
+    (run-directory (cat3 path (z "eva-") (itoa (WProcessId))) 0)))
+(fn run-args [p i n]
+  (if (>= i n) 0
+    (do (update-slot p i (arg-at (+ i (m32 RUN-ARGS)))) (run-args p (+ i 1) n))))
+(fn run-image [size]
+  (let [n (- (arg-count) (m32 RUN-ARGS)) args (array n) command (alloc 131072)]
+    (run-args args 0 n)
+    (let [root (run-root) exe (cat root (z "/program.exe"))]
+      (if (not (= (save-file exe IMAGE size) size))
+        (do (WRemoveDir (win-path root)) (die (z "Cannot write program") exe)) 0)
+      (if (= (m32 FILE-TOOLS) 1) (win-child-env) 0)
+      (let [status (win-launch exe args n command)]
+        (if (= (WRemoveTemp (win-path exe)) 0) (say (z "Warning: temporary program is in use\n")) 0)
+        (WRemoveDir (win-path root))
+        (if (= status -1) (die (z "Cannot launch program") 0) status)))))

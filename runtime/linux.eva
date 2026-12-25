@@ -1,0 +1,15 @@
+; Linux x86-64 console boundary. No libc, loader or managed host.
+(extern LxWrite "linux" "1" 3)
+(extern LxExit "linux" "231" 1)
+(fn stop [status] (LxExit status) 0)
+(fn stdout [p len]
+  (if (<= len 0) 0
+    (let [n (LxWrite 1 (ptr p) len)]
+      (cond (= n -4) (stdout p len)
+            (and (> n 0) (< n len)) (stdout (+ p n) (- len n))
+            :else n))))
+(fn lx-stack [] (offset (m64 1024)))
+(fn arg-count [] (- (m64 (lx-stack)) 1))
+(fn arg-at [i]
+  (if (or (< i 0) (>= i (arg-count))) 0
+    (offset (m64 (+ (lx-stack) (* (+ i 2) 8))))))

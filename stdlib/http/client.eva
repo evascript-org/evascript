@@ -1,0 +1,5 @@
+(fn request [options] (__client-request options))
+(fn get [url] (request {:url url}))
+(fn post-json [url value]
+  (request {:url url :method "POST" :headers {"Content-Type" "application/json"} :body (json value)}))
+(export request get post-json)

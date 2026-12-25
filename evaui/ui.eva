@@ -1,0 +1,18 @@
+; EvaUI 0.6. Grid tracks are in logical pixels. Zero shares free space.
+(fn grid [cols rows gap children]
+  {:kind :grid :cols cols :rows rows :gap gap :items children})
+(fn row [tracks gap children] (grid tracks [0] gap children))
+(fn column [tracks gap children] (grid [0] tracks gap children))
+(fn panel [color radius padding child]
+  {:kind :grid :bg color :radius radius :pad padding :items [child]})
+(fn label [id text size color align]
+  {:kind :text :id id :text text :size size :fg color :align align})
+(fn button [id caption action]
+  {:kind :button :id id :text caption :action action :radius 10})
+(fn metric [id source]
+  {:kind :text :id id :metric source :size 14})
+(fn input [id hint size]
+  {:kind :input :id id :name hint :size size})
+(fn document [id size]
+  {:kind :document :id id :size size})
+(export grid row column panel label button metric input document)

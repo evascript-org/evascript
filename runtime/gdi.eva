@@ -1,0 +1,60 @@
+; EvaUI retained controls on the shared Windows canvas.
+(fn win-cmd [off] (m32 (+ UI-COMMAND off)))
+(fn win-label [dc left top right bottom flags]
+  (let [size (win-cmd 40) inset (* (win-cmd 56) 2)
+        align (band flags 3) style (+ 2048 (+ align (if (= (band flags 32) 0) 36 16)))
+        fg (win-color (win-cmd 32) 3552536)
+        dim (and (> (band flags 8) 0) (= (band flags 64) 0))
+        bg (win-color (win-cmd 36) 0)
+        color (if dim (+ (shr (band fg 16711422) 1) (shr (band bg 16711422) 1)) fg)]
+    (SelectObject dc (win-font size (> (band flags 4) 0)))
+    (SetTextColor dc color)
+    (win-rect WIN-RECT (+ left inset) top (- right inset) bottom)
+    (DrawText dc (win-wide (win-cmd 28) 1572864 32768) -1 (ptr WIN-RECT) style)))
+(fn win-draw [dc]
+  (let [flags (win-cmd 48) bg (win-cmd 36) text (win-cmd 28)
+        x (* 2 (win-cmd 8)) y (* 2 (win-cmd 12))
+        r (+ x (* 2 (win-cmd 16))) b (+ y (* 2 (win-cmd 20)))
+        radius (* 4 (win-cmd 44))]
+    (if (= (band flags 16) 0)
+      (do
+        (if (> (m8 bg) 0)
+          (do (SetDCBrushColor dc (win-color bg 0))
+              (if (= radius 0) (Rectangle dc x y r b)
+                (RoundRect dc x y r b radius radius))) 0)
+        (if (> (m8 text) 0) (win-label dc x y r b flags) 0)
+        (if (> (band flags 128) 0)
+          (do (SetDCBrushColor dc 8960020)
+              (RoundRect dc (- r 16) (+ y 4) (- r 4) (+ y 16) 12 12)) 0)) 0)))
+(fn platform-paint [p]
+  (let [x (win-cmd 8) y (win-cmd 12)]
+    (win-rect WIN-CLIP (win-min x (m32 WIN-CLIP)) (win-min y (m32 1564))
+      (win-max (+ x (win-cmd 16)) (m32 1568)) (win-max (+ y (win-cmd 20)) (m32 1572))))
+  0)
+(fn win-redraw [dc i]
+  (if (>= i (m32 UI-LENGTH)) 0
+    (let [node (ui-node i) x (ui-coordinate node 1) y (ui-coordinate node 2)]
+      (if (and (< x (m32 1568)) (< y (m32 1572))
+               (> (+ x (ui-coordinate node 3)) (m32 WIN-CLIP))
+               (> (+ y (ui-coordinate node 4)) (m32 1564)))
+        (do (ui-command i node) (win-draw dc)) 0)
+      (win-redraw dc (+ i 1)))))
+(fn win-flush []
+  (let [dc (m64 WIN-DC)]
+    (if (> (m32 1568) (m32 WIN-CLIP))
+      (do (SaveDC dc)
+          (IntersectClipRect dc (* 2 (m32 WIN-CLIP)) (* 2 (m32 1564))
+            (* 2 (m32 1568)) (* 2 (m32 1572)))
+          (win-redraw dc 0)
+          (RestoreDC dc -1)) 0)
+    (win-rect WIN-CLIP (m32 WIN-W) (m32 WIN-H) 0 0)))
+(fn win-snapshot [path]
+  (let [dc (CreateCompatibleDC (m64 WIN-DC)) w (m32 WIN-W) h (m32 WIN-H)
+        n (* 4 (* w h)) bmp (win-dib dc w h)
+        out (rt-alloc (+ n 54))]
+    (win-blit dc w h) (GdiFlush)
+    (s8 out 66) (s8 (+ out 1) 77) (s32 (+ out 2) (+ n 54)) (s32 (+ out 6) 0)
+    (s32 (+ out 10) 54) (mem-copy (+ out 14) WIN-INFO 40)
+    (mem-copy (+ out 54) (offset (m64 WIN-PIXELS)) n)
+    (DeleteDC dc) (DeleteObject bmp)
+    (if (= (save-file path out (+ n 54)) (+ n 54)) 0 (rt-fail (z "Snapshot write failed")))))

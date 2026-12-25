@@ -1,0 +1,42 @@
+; Static position-independent ELF64 for the Linux x86-64 kernel ABI.
+; The Eva stack ABI and relative code/data references are shared with PE.
+; Only trusted runtime declarations may select system calls.
+(fn linux-call [f]
+  (let [lib (third (at f 8)) n (at f 12) code (token (next lib))]
+    (if (or (not (same (token lib) (z "linux"))) (< n 0) (> n 6) (not (is-integer code)))
+      (problem lib (z "Invalid Linux syscall") (at f 4)) 0)
+    (if (>= n 6) (hex (z "4159")) 0)
+    (if (>= n 5) (hex (z "4158")) 0)
+    (if (>= n 4) (hex (z "415a")) 0)
+    (if (>= n 3) (byte 90) 0)
+    (if (>= n 2) (byte 94) 0)
+    (if (>= n 1) (byte 95) 0)
+    (byte 184) (dword (atoi code)) (hex (z "0f05 50"))))
+(fn elf-segment [kind flags start file memory alignment]
+  (dword kind) (dword flags)
+  (qword start) (qword start) (qword 0)
+  (qword file) (qword memory) (qword alignment))
+(fn elf-module []
+  (seek CODE)
+  (pe-load-base)
+  ; Preserve the initial argc/argv stack for Linux console arguments.
+  (hex (z "4989a7")) (dword 1024)
+  (call-name (z "main"))
+  (hex (z "5f b8e7000000 0f05 0f0b"))
+  (x-target-table)
+  (emit-functions (m32 FIRST-FN))
+  (patch-calls (m32 PATCHES))
+  (let [size (- (pos) CODE) aligned (align size 4096)
+        base (+ 4096 aligned) data-size (m32 DATA-END)]
+    (pe-patch-bases (m32 PE-BASES) (+ CODE aligned))
+    (seek IMAGE)
+    (hex (z "7f454c46 02010100")) (zero 8)
+    (word 3) (word 62) (dword 1)
+    (qword 4096) (qword 64) (qword 0) (dword 0)
+    (word 64) (word 56) (word 3) (word 0) (word 0) (word 0)
+    (elf-segment 1 5 0 base base 4096)
+    (elf-segment 1 6 base data-size 134217728 4096)
+    (elf-segment 1685382481 6 0 0 0 16)
+    (pad 4096) (emit-data CODE size) (pad 4096)
+    (emit-data DATA data-size)
+    (- (pos) IMAGE)))

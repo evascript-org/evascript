@@ -1,0 +1,5 @@
+(import "std/http" :as http)
+(import "./routes.eva" :as api)
+
+; Keep the total connection limit independent of the worker count.
+(http/serve (assoc (http/options 8787) :max-clients 128) api/handle)

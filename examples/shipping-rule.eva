@@ -1,0 +1,12 @@
+(fn fee [amount threshold] (if (>= amount threshold) 0 8))
+
+(intent shipping
+  (input [amount member] [[39 true] [40 true] [40 false] [50 false]])
+  (candidates plan [[39 50] [40 50] [40 40]])
+  (predict (fee amount (get plan (if member 0 1))))
+  (example [39 true] 8)
+  (example [40 true] 0)
+  (preserve :regular-unchanged (not member) (fee amount 50)))
+
+(print (solve shipping))
+(print (get (counterexample shipping [40 40]) :input))

@@ -1,0 +1,70 @@
+; A desktop host is a trusted systems unit, explicitly named on the command
+; line. Ordinary imports cannot load one. Only exposed primitives are visible
+; to the application, and the normal reachability pass removes unused code.
+(def DESKTOP-HOST 704)
+(def HOST-UNITS 708)
+(fn host-file [n arg suffix]
+  (let [name (token arg)]
+    (if (or (not (= (tag arg) STRING)) (= (m8 name) 0)
+            (separator (m8 name)) (= (m8 (+ name 1)) 58)
+            (not (= (z-len name) (at arg 28))) (not (has-suffix name suffix)))
+      (problem n (cat3 (z "Expected relative ") suffix (z " path")) name) 0)
+    (canonical (cat (dirname (node-src n)) name))))
+(fn host-path [n arg] (host-file n arg (z ".eva")))
+(fn host-expose [n]
+  (arity-check n 3)
+  (let [name (check-name (second n)) impl (third n) f (find-symbol (token impl))
+        a (next impl) argc (atoi (token a))]
+    (if (or (not (= (tag impl) SYMBOL)) (not (= (tag a) SYMBOL))
+            (not (is-integer (token a))) (< argc 0) (> argc 32) (= f 0)
+            (not (= (m32 f) FUNC)) (not (= (at f 12) 1)) (not (= (at f 32) 0)))
+      (problem n (z "Expected (expose name unary-kernel-function arity)") name) 0)
+    (if (> (lookup (m32 PRIMITIVES) name) 0)
+      (problem n (z "Duplicate host primitive") name) 0)
+    (bind-name (m32 PRIMITIVES) name (callable PRIM f argc argc))))
+(fn host-items [n depth]
+  (if (= n 0) 0
+    (do
+      (cond
+        (form-is n (z "include"))
+          (do (arity-check n 1) (host-unit (host-path n (second n)) (+ 1 depth)))
+        (form-is n (z "app-icon"))
+          (do (arity-check n 1) (load-icon (host-file n (second n) (z ".ico"))))
+        (form-is n (z "embed"))
+          (do (arity-check n 2)
+              (let [id (record CONST (check-name (second n)) n 0)
+                    src (load-text (host-path n (third n)))]
+                (put id 16 (literal-address src))))
+        (form-is n (z "expose")) (host-expose n)
+        :else (declare n))
+      (host-items (next n) depth))))
+(fn host-unit [path depth]
+  (let [seen (lookup (m32 HOST-UNITS) path)]
+    (cond
+      (= seen 2) 0
+      (= seen 1) (die (z "Circular host include") path)
+      (> depth 64) (die (z "Too many host includes") path)
+      :else (do (bind-name (m32 HOST-UNITS) path 1)
+                (host-items (parse path 0) depth)
+                (bind-name (m32 HOST-UNITS) path 2)))))
+(fn load-desktop-host []
+  (s32 HOST-UNITS (table 128))
+  (host-unit (canonical (m32 DESKTOP-HOST)) 0))
+
+; Resolve a sibling executable, never the shell or the current directory.
+; Pass a source name as one literal argument, even if it starts with '-'.
+(fn open-viewer []
+  (let [self (exe-path) n (arg-count) path (arg-at 1)]
+    (if (or (= self 0) (> n 2)) (die (z "Usage: eva --view [file.eva|folder]") 0) 0)
+    (let [app (cat (dirname self) (z "EvaView.exe")) argv (array 2)
+          cmd (alloc 131072) limit (+ cmd 131070)]
+      (if (= (win-attributes app) -1) (die (z "Missing viewer next to compiler:") app) 0)
+      (s8 cmd 34) (update-slot argv 0 (z "--")) (update-slot argv 1 path)
+      (if (= 0 (win-command argv (if (> n 1) 2 0) (win-quote app (+ cmd 1) limit 0) limit))
+        (die (z "Viewer path is too long") 0) 0)
+      (let [command (win-wide cmd 1966080 32768) exe (win-path app)]
+        (mem-fill 1600 0 144) (s32 1600 104)
+        (if (or (= command 0) (= exe 0)
+                (= (WLaunch exe command 0 0 0 0 0 0 (ptr 1600) (ptr 1712)) 0))
+          (die (z "Cannot start") app) 0)
+        (WClose (m64 1720)) (WClose (m64 1712)) 0))))

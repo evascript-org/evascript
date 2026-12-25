@@ -1,0 +1,8 @@
+; parse returns a result, so JSON null is distinguishable from an error.
+(fn parse [input] (__json-parse input))
+(fn decode [input]
+  (let [result (parse input)]
+    (if (get result :ok) (get result :value)
+      (fail (str "Invalid JSON at byte " (get result :offset) " - " (get result :error))))))
+(fn encode [value] (json value))
+(export parse decode encode)

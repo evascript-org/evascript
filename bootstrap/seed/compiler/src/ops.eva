@@ -1,0 +1,122 @@
+; Integer and memory primitives have the same operand order on both targets.
+(def OPS 408)
+(fn opcode [name id] (bind-name (m32 OPS) name id))
+(fn init-ops []
+  (s32 OPS (table 256))
+  (opcode (z "+") 106) (opcode (z "-") 107) (opcode (z "*") 108)
+  (opcode (z "quot") 109) (opcode (z "%") 111)
+  (opcode (z "band") 113) (opcode (z "bor") 114) (opcode (z "bxor") 115)
+  (opcode (z "shl") 116) (opcode (z "shr") 118)
+  (opcode (z "=") 70) (opcode (z "<") 72) (opcode (z ">") 74)
+  (opcode (z "<=") 76) (opcode (z ">=") 78)
+  (opcode (z "not") 69) (opcode (z "m8") 45) (opcode (z "m32") 40)
+  (opcode (z "s8") 58) (opcode (z "s32") 54)
+  (opcode (z "mem-copy") 201) (opcode (z "mem-fill") 202)
+  (opcode (z "ptr") 203) (opcode (z "offset") 204)
+  (opcode (z "m64") 205) (opcode (z "s64") 206)
+  (opcode (z "fn-address") 207)
+  (opcode (z "d-from") 210) (opcode (z "d-int") 211)
+  (opcode (z "d-add") 212) (opcode (z "d-sub") 213)
+  (opcode (z "d-mul") 214) (opcode (z "d-div") 215)
+  (opcode (z "d-eq") 216) (opcode (z "d-lt") 217)
+  (opcode (z "d-le") 218) (opcode (z "d-neg") 219))
+(fn op-arity [op]
+  (cond
+    (or (= op 45) (= op 40) (= op 69) (and (>= op 203) (<= op 205))
+        (= op 207) (= op 211)) 1
+    (or (= op 201) (= op 202) (and (>= op 212) (<= op 215))) 3
+    :else 2))
+(fn native-rel [op]
+  (cond (= op 70) 148 (= op 72) 156 (= op 74) 159 (= op 76) 158
+        (= op 78) 157 :else (die (z "Bad comparison") (itoa op))))
+(fn native-binary [op]
+  (pair 89 88)
+  (cond
+    (= op 106) (hex (z "4801c8"))
+    (= op 107) (hex (z "4829c8"))
+    (= op 108) (hex (z "480fafc1"))
+    (= op 109) (hex (z "4899 48f7f9"))
+    (= op 111) (hex (z "4899 48f7f9 4889d0"))
+    (= op 113) (hex (z "21c8 4898"))
+    (= op 114) (hex (z "09c8 4898"))
+    (= op 115) (hex (z "31c8 4898"))
+    (= op 116) (hex (z "d3e0 4898"))
+    (= op 118) (hex (z "d3e8"))
+    :else (do (hex (z "4839c8 0f")) (pair (native-rel op) 192) (hex (z "0fb6c0"))))
+  (byte 80))
+(fn emit-binary [op] (if (wasm) (byte op) (native-binary op)))
+(fn emit-not [] (if (wasm) (byte 69) (hex (z "58 4885c0 0f94c0 0fb6c0 50"))))
+(fn memory-load [op]
+  (if (wasm)
+    (triple op (if (= op 40) 2 0) 0)
+    (cond
+      (= op 45) (hex (z "58 410fb60407 50"))
+      (= op 40) (hex (z "58 49630407 50"))
+      :else (hex (z "58 498b0407 50")))))
+(fn memory-store [op]
+  (if (wasm)
+    (let [scratch (at (m32 CURRENT) 12)]
+      (byte 34) (uleb scratch)
+      (triple op (if (= op 54) 2 0) 0)
+      (load-local scratch))
+    (cond
+      (= op 58) (hex (z "59 58 41880c07 51"))
+      (= op 54) (hex (z "59 58 41890c07 51"))
+      :else (hex (z "59 58 49890c07 51")))))
+(fn bulk [op]
+  (if (wasm)
+    (if (= op 201) (hex (z "fc0a0000")) (hex (z "fc0b00")))
+    (if (= op 201)
+      (hex (z "59 5a 58 57 56 498d3c07 498d3417 f3a4 5e 5f"))
+      (hex (z "59 58 5a 57 498d3c17 f3aa 5f"))))
+  (c-int 0))
+
+; Host calls use the Windows x64 ABI, including shadow space and stack args.
+(fn host-args [i count]
+  (if (>= i count) 0
+    (do (cond (= i 0) (hex (z "498b8b"))
+              (= i 1) (hex (z "498b93"))
+              (= i 2) (hex (z "4d8b83"))
+              (= i 3) (hex (z "4d8b8b"))
+              :else (hex (z "498b83")))
+        (dword (* 8 (- (- count 1) i)))
+        (if (>= i 4) (do (hex (z "48898424")) (dword (* i 8))) 0)
+        (host-args (+ i 1) count))))
+(fn host-call [f]
+  (let [count (at f 12) restore (* (hi 4 count) 8) size (align (+ restore 8) 16)]
+    (hex (z "4989e3 4883e4f0 4881ec")) (dword size)
+    (hex (z "4c899c24")) (dword restore)
+    (host-args 0 count)
+    (hex (z "41ff97")) (dword (at f 28))
+    (hex (z "488ba424")) (dword restore)
+    (if (> count 0) (do (hex (z "4881c4")) (dword (* count 8))) 0)
+    (byte 80)))
+(fn double-op [op args]
+  (if (wasm)
+    (cond
+      (= op 210) (do (raw-args args) (hex (z "b7 390300")) (c-int 0))
+      (= op 211) (do (raw-args args) (hex (z "2b0300 aa")))
+      (= op 219) (do (raw-args args) (hex (z "2b0300 9a 390300")) (c-int 0))
+      :else
+        (let [binary (< op 216) operands (if binary (next args) args)]
+          (if binary (raw-expr args false) 0)
+          (raw-expr operands false) (hex (z "2b0300"))
+          (raw-expr (next operands) false) (hex (z "2b0300"))
+          (if binary
+            (do (byte (+ 160 (- op 212))) (hex (z "390300")) (c-int 0))
+            (byte (if (= op 216) 97 (if (= op 217) 99 101))))))
+    (do
+      (raw-args args)
+      (cond
+        (= op 210) (hex (z "59 58 f2480f2ac1 f2410f110407 6a00"))
+        (= op 211) (hex (z "58 f2490f2c0407 50"))
+        (= op 219) (hex (z "59 58 498b140f 480fbafa3f 49891407 6a00"))
+        :else (do
+          (hex (z "59 58 f2410f100407"))
+          (if (< op 216)
+            (do (hex (z "f2410f"))
+                (byte (cond (= op 212) 88 (= op 213) 92 (= op 214) 89 :else 94))
+                (hex (z "040f 58 f2410f110407 6a00")))
+            (do (hex (z "66410f2e040f 0f"))
+                (byte (cond (= op 216) 148 (= op 217) 146 :else 150))
+                (hex (z "c0 0fb6c0 50")))))))))

@@ -1,0 +1,17 @@
+; An order contains the unit price in yuan, quantity and payment status.
+(def orders
+  [{:price 12 :qty 2 :paid true}
+   {:price 50 :qty 1 :paid false}
+   {:price  8 :qty 4 :paid true}])
+
+(fn subtotal [order]
+  (* (get order :price) (get order :qty)))
+
+; The -> operator passes each result as the last argument of the next call.
+(def revenue
+  (-> orders
+      (filter (lambda [order] (get order :paid)))
+      (map subtotal)
+      (sum)))
+
+(print "Paid" revenue "CNY")

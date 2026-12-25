@@ -1,0 +1,12 @@
+(import "std/http/client" :as http)
+(import "std/json" :as json)
+
+(def base "http://127.0.0.1:8787")
+(fn show [response]
+  (if (get response :ok)
+    (let [data (json/decode (get response :body))]
+      (print (get response :status) (json/encode data)))
+    (fail (str (get response :error) " (" (get response :code) ")"))))
+
+(show (http/get (str base "/shipping?amount=42&member=true")))
+(show (http/post-json (str base "/shipping") {:amount 42 :member false}))

@@ -1,0 +1,32 @@
+; Public APIs only. This fixture enables --tools to exercise argument
+; inheritance and failed file reads inside a guarded HTTP callback.
+(import "std/parallel" :as par)
+(import "std/http" :as http)
+(import "std/router" :as web)
+
+(fn double-text [s levels]
+  (if (<= levels 0) s (double-text (str s s) (- levels 1))))
+(def block (double-text "x" 16))
+(fn identity [n] n)
+(fn serve [req]
+  (match (get req :target)
+    "/fail" (fail "this diagnostic must stay on the server")
+    "/divide" (/ 1 0)
+    "/group" (par/map 1 identity [1])
+    "/file" (read-text "missing.eva")
+    "/large" (web/text 200 block)
+    "/overflow" (double-text "x" 24)
+    _ (web/reply 200 {:worker (par/worker-id) :width (par/worker-count)
+                      :thread (par/thread-id) :args (args)})))
+
+(let [tasks (par/try-all 1 [(lambda [] (args)) (lambda [] (read-text "missing.eva"))
+                            (lambda [] (http/serve {:port 0 :idle-seconds 1} serve))
+                            (lambda [] true)])]
+  (if (= [false false false true] (map (lambda [task] (get task :ok)) tasks))
+    true (fail "Bad parallel effect guard")))
+(def config (assoc (http/options 0) :max-clients 37 :request-timeout-ms 2000))
+(def before (par/thread-id))
+(def requests (http/serve config serve))
+(if (and (= before (par/thread-id)) (= 1 (par/worker-count))
+         (= [2 3] (par/map 2 identity [2 3])))
+  (print "Joined" requests) (fail "Main thread not restored"))

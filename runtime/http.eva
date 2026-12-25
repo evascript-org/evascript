@@ -1,0 +1,254 @@
+; Bounded HTTP/1.1 framing for the server. A slot owns the request bytes
+; until the handler returns. Only integers and offsets survive a partial read.
+(def HEAD-LIMIT 8192)
+(def BODY-LIMIT 65536)
+(def WIRE-LIMIT 81920)
+(def FIELD-LIMIT 64)
+(def REUSE-LIMIT 1024)
+(def HANDLER 2048)
+(def IP-AUTHORITY 2052)
+(def DNS-AUTHORITY 2056)
+(def REQUESTS 2060)
+(def MAX-REQUESTS 2064)
+(def HIGH-WATER 2068)
+(def TOTAL-KIB 2072)
+(def REMAINDER 2116)
+
+; fd, received, sent, reply size, close, clock, count. Then head end,
+; expected bytes, method end, target end, HEAD flag, field count, chunk
+; cursor, decoded end, and up to 64 field spans. Reuse RX storage for TX.
+(fn net-data [slot] (+ slot 1120))
+(fn field-at [slot i] (+ (+ slot 96) (* i 16)))
+(fn out-len [slot] (m32 (+ slot 16)))
+(fn close-after [slot] (m32 (+ slot 20)))
+; A single atomic ticket is needed only when a global request limit is set.
+; The coordinator owns these counters. The no-limit path is thread-local.
+(def NET-TICKETS 2432)
+(def HANDLER-ERRORS 2436)
+(fn limit-hit []
+  (and (m32 MAX-REQUESTS) (>= (m32 (+ (w-root) NET-TICKETS)) (m32 MAX-REQUESTS))))
+(fn claim-request []
+  (let [max (m32 MAX-REQUESTS)]
+    (if (= max 0) true
+      (let [p (+ (w-root) NET-TICKETS) n (m32 p)]
+        (cond (>= n max) false
+              (= (atomic-cas32 p n (+ n 1)) n) true
+              :else (claim-request))))))
+(fn end-head [p end]
+  (cond (> (+ p 4) end) 0
+        (= (m32 p) 168626701) (+ p 4) ; CR LF CR LF
+        :else (end-head (+ p 1) end)))
+(fn authority-ok [p end]
+  (or (equals-lower p end (m32 IP-AUTHORITY)) (equals-lower p end (m32 DNS-AUTHORITY))
+      (equals-lower p end (z "127.0.0.1")) (equals-lower p end (z "localhost"))))
+(fn token-space [p end]
+  (cond (>= p end) 0
+        (= (m8 p) 32) p
+        (or (< (m8 p) 33) (> (m8 p) 126)) 0
+        :else (token-space (+ p 1) end)))
+
+(fn http-size [p end radix n]
+  (cond (= p end) n
+        (> n BODY-LIMIT) (+ BODY-LIMIT 1)
+        :else
+          (let [c (ascii-lower (m8 p))
+                d (cond (and (>= c 48) (<= c 57)) (- c 48)
+                        (and (>= c 97) (<= c 102)) (- c 87)
+                        :else 16)]
+            (if (>= d radix) -1 (http-size (+ p 1) end radix (+ (* n radix) d))))))
+; No allocations while a frame is incomplete. A negative body size denotes
+; chunked input. Content-Length and Transfer-Encoding are mutually exclusive.
+(fn check-headers [slot p end host length i]
+  (cond
+    (= p (- end 2))
+      (cond (not host) 400
+            (> length BODY-LIMIT) 413
+            :else
+              (do (s32 (+ slot 52) i)
+                  (s32 (+ slot 36) (if (= length -2) 0 length)) 0))
+    (> p (- end 2)) 400
+    (>= i FIELD-LIMIT) 431
+    :else
+      (let [eol (line-end-http p end) sep (header-colon p eol)]
+        (if (<= sep p) 400
+          (let [a (header-value-start (+ sep 1) eol) b (header-value-end eol a)
+                next (+ eol 2) span (field-at slot i) j (+ 1 i)]
+            (s32 span p) (s32 (+ span 4) sep) (s32 (+ span 8) a) (s32 (+ span 12) b)
+            (cond
+              (equals-lower p sep (z "host"))
+                (if (or host (not (authority-ok a b))) 400 (check-headers slot next end 1 length j))
+              (equals-lower p sep (z "content-length"))
+                (if (or (not (= length -2)) (= a b)) 400
+                  (let [n (http-size a b 10 0)]
+                    (if (< n 0) 400 (check-headers slot next end host n j))))
+              (equals-lower p sep (z "transfer-encoding"))
+                (if (or (not (= length -2)) (not (equals-lower a b (z "chunked")))) 400
+                  (check-headers slot next end host -1 j))
+              (or (equals-lower p sep (z "upgrade")) (equals-lower p sep (z "trailer"))) 400
+              (equals-lower p sep (z "expect")) 417
+              :else
+                (do (if (and (equals-lower p sep (z "connection"))
+                             (not (equals-lower a b (z "keep-alive")))) (s32 (+ slot 20) 1) 0)
+                    (check-headers slot next end host length j))))))))
+(fn frame-head [slot end]
+  (let [p (net-data slot) eol (line-end-http p end)
+        method-end (token-space p eol) target (+ method-end 1)
+        target-end (token-space target eol) version (+ target-end 1)]
+    (cond
+      (or (<= method-end p) (> (- method-end p) 16) (not (valid-token p method-end))
+          (<= target-end target) (not (= (m8 target) 47)) (not (= (- eol version) 8))
+          (not (rt-eq-bytes version (z "HTTP/1.1") 8))) 400
+      (> (- target-end target) 1024) 414
+      :else
+        (let [head (and (= (- method-end p) 4) (rt-eq-bytes p (z "HEAD") 4))
+              get (and (= (- method-end p) 3) (rt-eq-bytes p (z "GET") 3))
+              err (check-headers slot (+ eol 2) end 0 -2 0)]
+          (s32 (+ slot 32) end) (s32 (+ slot 40) method-end)
+          (s32 (+ slot 44) target-end) (s32 (+ slot 48) head)
+          (s32 (+ slot 56) end) (s32 (+ slot 60) end)
+          (cond err err
+                (and (or head get) (not (= (m32 (+ slot 36)) 0))) 400
+                :else 0)))))
+; Decode complete chunks in place. The source cursor always stays ahead of
+; the contiguous payload. Unfinished data stays in the slot for the next recv.
+(fn chunk-line [p end remaining]
+  (cond (>= p end) 0
+        (= (m8 p) 13) (cond (>= (+ p 1) end) 0 (= (m8 (+ p 1)) 10) p :else -1)
+        (or (<= remaining 0) (= (m8 p) 10)) -1
+        :else (chunk-line (+ p 1) end (- remaining 1))))
+(fn read-chunks [slot end]
+  (let [p (m32 (+ slot 56)) out (m32 (+ slot 60)) eol (chunk-line p end 16)
+        start (m32 (+ slot 32))]
+    (cond
+      (= eol 0) -1
+      (<= eol p) 400
+      :else
+        (let [n (http-size p eol 16 0) data (+ eol 2) tail (+ data n) next (+ tail 2)]
+          (cond
+            (< n 0) 400
+            (> (+ (- out start) n) BODY-LIMIT) 413
+            (> next end) -1
+            (or (not (= (m8 tail) 13)) (not (= (m8 (+ tail 1)) 10))) 400
+            (= n 0) (if (= next end) (do (s32 (+ slot 36) (- out start)) 0) 400)
+            :else (do (mem-copy out data n)
+                      (s32 (+ slot 56) next) (s32 (+ slot 60) (+ out n))
+                      (read-chunks slot end)))))))
+; -1: incomplete. 0: complete. Positive: final error status.
+(fn frame-body [slot end]
+  (let [n (m32 (+ slot 36)) have (- end (m32 (+ slot 32)))]
+    (cond (= n -1) (read-chunks slot end)
+          (> have n) 400
+          (< have n) -1
+          :else 0)))
+(fn read-frame [slot old size]
+  (let [buf (net-data slot) end (+ buf size)]
+    (if (m32 (+ slot 32)) (frame-body slot end)
+      (let [head (end-head (+ buf (if (> old 3) (- old 3) 0)) end)]
+        (cond
+          head (let [err (frame-head slot head)] (if err err (frame-body slot end)))
+          (>= size HEAD-LIMIT) 431
+          :else -1)))))
+
+(fn request-fields [slot fields i]
+  (if (>= i (m32 (+ slot 52))) fields
+    (let [span (field-at slot i) p (m32 span) sep (m32 (+ span 4))
+          a (m32 (+ span 8)) b (m32 (+ span 12)) k (* i 2)]
+      (lower-name p sep)
+      (let [name (rt-copy RT-STRING p (- sep p))]
+        (if (>= (rt-find fields name 0) 0) 0
+          (do (rt-set fields k name) (rt-set fields (+ k 1) (rt-copy RT-STRING a (- b a)))
+              (s32 (+ fields 4) (+ k 2)) (request-fields slot fields (+ i 1))))))))
+(fn http-request [slot fields]
+  (let [m (rt-new-seq RT-MAP 8) p (net-data slot) sep (m32 (+ slot 40))
+        target (+ sep 1) end (m32 (+ slot 44))]
+    (http-pair m 0 (z ":method") (rt-copy RT-STRING p (- sep p)))
+    (http-pair m 2 (z ":target") (rt-copy RT-STRING target (- end target)))
+    (http-pair m 4 (z ":headers") fields)
+    (http-pair m 6 (z ":body") (rt-copy RT-BYTES (m32 (+ slot 32)) (m32 (+ slot 36))))))
+(fn http-status [code]
+  (cond (= code 200) (z "OK")
+        (= code 201) (z "Created")
+        (= code 202) (z "Accepted")
+        (= code 204) (z "No Content")
+        (= code 301) (z "Moved Permanently")
+        (= code 302) (z "Found")
+        (= code 304) (z "Not Modified")
+        (= code 400) (z "Bad Request")
+        (= code 401) (z "Unauthorized")
+        (= code 403) (z "Forbidden")
+        (= code 404) (z "Not Found")
+        (= code 405) (z "Method Not Allowed")
+        (= code 409) (z "Conflict")
+        (= code 413) (z "Content Too Large")
+        (= code 414) (z "URI Too Long")
+        (= code 415) (z "Unsupported Media Type")
+        (= code 417) (z "Expectation Failed")
+        (= code 422) (z "Unprocessable Content")
+        (= code 429) (z "Too Many Requests")
+        (= code 431) (z "Request Header Fields Too Large")
+        (= code 500) (z "Internal Server Error")
+        (= code 503) (z "Service Unavailable")
+        :else (z "Response")))
+(fn http-content-type [format]
+  (cond (= format 1) (z "text/plain; charset=utf-8")
+        (= format 2) (z "application/octet-stream")
+        :else (z "application/json; charset=utf-8")))
+(fn empty-status [code] (or (= code 204) (= code 304)))
+(fn http-write [slot code body close format headers]
+  (let [buf (net-data slot) n (rt-size body)
+        stop (or close (limit-hit) (>= (m32 (+ slot 28)) REUSE-LIMIT))
+        prefix (put-http (put-http buf (z "HTTP/1.1 ")) (rt-data (rt-int-text code)))
+        status (put-http (put-http prefix (z " ")) (http-status code))
+        first (put-http status (z "\r\nCache-Control: no-store\r\n"))
+        fields (http-fields first (- (+ buf HEAD-LIMIT) 160) headers 0 false)]
+    (if (or (= fields 0) (> n BODY-LIMIT)) false
+      (let [content (if (empty-status code) fields
+                      (let [mime (put-http (put-http fields (z "Content-Type: ")) (http-content-type format))
+                            size (put-http (put-http mime (z "\r\nContent-Length: ")) (rt-data (rt-int-text n)))]
+                        (put-http size (z "\r\n"))))
+            dst (put-http content (if stop (z "Connection: close\r\n\r\n") (z "Connection: keep-alive\r\n\r\n")))
+            sent (if (or (empty-status code) (m32 (+ slot 48))) 0 n)]
+        (mem-copy dst (rt-data body) sent)
+        (s32 (+ slot 12) 0) (s32 (+ slot 16) (+ (- dst buf) sent)) (s32 (+ slot 20) stop) true))))
+(fn http-error [slot code]
+  (http-write slot code (rt-wrap (z "{\"error\":\"") (rt-str (http-status code)) (z "\"}")) true 0 0))
+(fn http-response [slot result]
+  (if (not (= (rt-kind result) RT-MAP)) false
+    (let [status (http-get result (z ":status") 0)
+          code (if (rt-small? status) (rt-unpack status) 0)
+          body (http-get result (z ":body") 0)
+          format (http-get result (z ":format") 0)
+          kind (cond (= format 0) 0
+                     (not (= (rt-kind format) RT-KEY)) -1
+                     (rt-text-eq (rt-json-key format) (z "text")) 1
+                     (rt-text-eq (rt-json-key format) (z "bytes")) 2
+                     (rt-text-eq (rt-json-key format) (z "json")) 0
+                     :else -1)]
+      (if (or (< code 200) (> code 599) (< kind 0)
+              (and (= kind 1) (not (= (rt-kind body) RT-STRING)))
+              (and (= kind 2) (not (= (rt-kind body) RT-BYTES)))) false
+        (http-write slot code (if (= kind 0) (rt-json body) body)
+                    (close-after slot) kind (http-get result (z ":headers") 0))))))
+(fn handle-frame [slot]
+  (let [fields (rt-new-seq RT-MAP (* 2 (m32 (+ slot 52))))]
+    (s32 (+ fields 4) 0)
+    (if (not (request-fields slot fields 0)) (http-error slot 400)
+      (let [result (rt-call (m32 HANDLER) (rt-one (http-request slot fields)))]
+        (if (http-response slot result) true (http-error slot 500))))))
+(fn http-reclaim [mark]
+  (let [used (- (m32 RT-HEAP) mark) bytes (+ used (m32 REMAINDER))]
+    (if (> used (m32 HIGH-WATER)) (s32 HIGH-WATER used) 0)
+    (s32 TOTAL-KIB (+ (m32 TOTAL-KIB) (quot bytes 1024)))
+    (s32 REMAINDER (% bytes 1024)))
+  (s32 RT-HEAP mark))
+(fn dispatch-frame [slot error]
+  (let [mark (m32 RT-HEAP)]
+    (s32 REQUESTS (+ 1 (m32 REQUESTS)))
+    (s32 (+ slot 28) (+ 1 (m32 (+ slot 28))))
+    (cond error (http-error slot error)
+          (guard-call handle-frame slot)
+            (do (s32 HANDLER-ERRORS (+ 1 (m32 HANDLER-ERRORS)))
+                (s32 RT-PROBE 0) (s32 RT-BUDGET 0) (http-reclaim mark)
+                (http-error slot 500))
+          :else 0)
+    (http-reclaim mark)))

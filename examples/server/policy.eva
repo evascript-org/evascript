@@ -1,0 +1,31 @@
+; The supported domain is deliberately finite. Prices are whole CNY.
+(fn domain [n rows]
+  (if (< n 0) rows
+    (domain (- n 1) (cons [n false] (cons [n true] rows)))))
+
+(def orders (domain 100 ()))
+(fn fee [amount threshold] (if (>= amount threshold) 0 8))
+
+(intent shipping
+  (input [amount member] orders)
+  (candidates thresholds [[39 50] [40 50] [41 50] [40 40]])
+  (predict (fee amount (get thresholds (if member 0 1))))
+  (example [39 true] 8)
+  (example [40 true] 0)
+  (preserve :regular-unchanged (not member) (fee amount 50))
+  (constraint :no-surcharge [cost] (<= cost (fee amount 50))))
+
+; Only a unique, verified rule may reach the request loop.
+(def options (solve shipping))
+(def plan (if (= (count options) 1) (first options) (fail "Ambiguous shipping policy")))
+(def verified (if (verify shipping plan) true (fail "Invalid shipping policy")))
+(def policy
+  {:thresholds {:member (get plan 0) :regular (get plan 1)}
+   :verified verified :checkedOrders (count orders)
+   :rejected [40 40] :counterexample (counterexample shipping [40 40])})
+
+(fn quote-order [amount member]
+  (let [cost (predict shipping plan [amount member])]
+    {:amount amount :member member :shipping cost :total (+ amount cost) :currency "CNY"}))
+
+(export policy quote-order)

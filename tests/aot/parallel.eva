@@ -1,0 +1,76 @@
+; Ordinary programs, with no file or network primitives required.
+(import "std/parallel" :as par)
+(fn check [expected actual]
+  (if (= expected actual) true (fail (str "Expected " expected " but got " actual))))
+(fn same [x] x)
+(fn add [a] (lambda [b] (+ a b)))
+(fn job [n]
+  (let [key (str "item-" n) pair [key (+ n 0.5) (* 536870912 n)]
+        obj {:key key :values (list (utf8 key) pair) :flag (even? n) :empty nil}]
+    [obj obj pair (bytes 0 128 255) -536870912 536870911]))
+(fn id [x] (par/thread-id))
+(fn index [x] (par/worker-id))
+(fn width [x] (par/worker-count))
+(def xs [1 2 3 4 5 6 7 8 9 10])
+(check true (>= (par/cpu-count) 1))
+(check 1 (par/worker-count))
+(check 0 (par/worker-id))
+(check [] (par/map 4 same []))
+(check [] (par/all 0 ()))
+(check [nil true false] (par/map 0 same (list nil true false)))
+(check [0 1 2 0 1 2 0 1 2 0] (par/map 3 index xs))
+(check [2 2] (par/map 32 width [1 2]))
+(let [n (par/cpu-count) width0 (if (> n 8) 8 n)]
+  (check (map (lambda [x] width0) xs) (par/map 0 width xs)))
+(let [ids (par/map 4 id [1 2 3 4 5 6 7 8]) main (par/thread-id)]
+  (check (slice ids 0 4) (slice ids 4))
+  (check [] (filter (lambda [i] (= i main)) ids))
+  (check [2 2 2 2] (map (lambda [i] (count (filter (lambda [j] (= i j)) ids))) (slice ids 0 4))))
+(check (map job xs) (par/map 3 job xs))
+(let [from-parent (job 21) project (lambda [x] [from-parent (job x) from-parent])]
+  (check (map project xs) (par/map 4 project xs)))
+(check [41 42 43] (par/map 2 (add 40) [1 2 3]))
+(check [41 42 43] (map (lambda [f] (f 40)) (par/map 2 add [1 2 3])))
+(check [11 12 13] (par/map 3 (lambda [f] (f 10)) (par/map 2 add [1 2 3])))
+(check [5 :second nil false]
+       (par/all 2 [(lambda [] (+ 2 3)) (lambda [] :second) (lambda [] nil) (lambda [] false)]))
+(check [{:ok true :value 5} {:ok false :error "Division by zero"} {:ok true :value 10}]
+       (par/try-map 1 (lambda [n] (/ 10 n)) [2 0 1]))
+(check [{:ok false :error "order-42"} {:ok true :value false} {:ok true :value nil}]
+       (par/try-all 1 [(lambda [] (fail (str "order-" 42))) (lambda [] false) (lambda [] nil)]))
+(let [bad (par/try-all 1 [(lambda [] (print "forbidden"))
+                           (lambda [] (par/map 1 same [1]))
+                           (lambda [] (get nil 1)) (lambda [] (job 9))])]
+  (check "Effects are disabled in a parallel task" (get (first bad) :error))
+  (check [false false false true] (map (lambda [r] (get r :ok)) bad))
+  (check (job 9) (get (get bad 3) :value)))
+(fn plan [min-price]
+  (intent (input [price] [[10] [8]]) (predict (- price discount))
+          (candidates discount [2 3]) (example [10] 8)
+          (constraint :minimum [actual] (>= actual min-price))))
+(check [[2] [] [2]] (map solve (par/map 2 plan [6 7 5])))
+(check [[2] [] [2]] (par/map 2 solve (par/map 2 plan [6 7 5])))
+(def diagnostic (intent (input [x] [[1]]) (candidates c [1 2])
+                        (example [1] 1) (predict (par/thread-id))))
+(let [checked (par/try-all 1 [(lambda [] (solve diagnostic)) par/worker-count])]
+  (check "Effects are disabled during an intent query" (get (first checked) :error))
+  (check {:ok true :value 1} (get checked 1)))
+
+; Both the per-task scratch space and the compacted result area are bounded.
+; A failed copy must leave the following task's result slot intact.
+(fn repeat-text [s n]
+  (if (<= n 0) s (repeat-text (str s s) (- n 1))))
+(let [out (par/try-map 1 (lambda [n] (if (= n 0) 42 (repeat-text "x" n)))
+                       [24 20 20 20 20 20 20 20 20 0])]
+  (check false (get (get out 0) :ok))
+  (check 1048576 (count (get (get out 1) :value)))
+  (check 1048576 (count (get (get out 7) :value)))
+  (check false (get (get out 8) :ok))
+  (check {:ok true :value 42} (get out 9)))
+
+(fn rounds [n]
+  (if (= n 0) true
+    (do (check (map job xs) (par/map 4 job xs)) (rounds (- n 1)))))
+(rounds 25)
+(check 1 (par/worker-count))
+(print "Parallel checks passed")

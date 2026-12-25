@@ -1,0 +1,207 @@
+; Windows x64 connection admission and worker supervision for std/http.
+(extern NetStart "ws2_32.dll" "WSAStartup" 2)
+(extern NetStop "ws2_32.dll" "WSACleanup" 0)
+(extern NetSocket "ws2_32.dll" "socket" 3)
+(extern NetOption "ws2_32.dll" "setsockopt" 5)
+(extern NetControl "ws2_32.dll" "ioctlsocket" 3)
+(extern NetBind "ws2_32.dll" "bind" 3)
+(extern NetName "ws2_32.dll" "getsockname" 3)
+(extern NetListen "ws2_32.dll" "listen" 2)
+(extern NetAccept "ws2_32.dll" "accept" 3)
+(extern NetPoll "ws2_32.dll" "WSAPoll" 3)
+(extern NetWrite "ws2_32.dll" "send" 4)
+(extern NetClose "ws2_32.dll" "closesocket" 1)
+(extern NetError "ws2_32.dll" "WSAGetLastError" 0)
+(extern NetTime "kernel32.dll" "GetTickCount" 0)
+(def CLIENT-CAP 2120)
+(def SLOT-SIZE 83104)
+(def CLIENT-MS 2124)
+(def NET-ONE 2076)
+(def N-CLIENTS 2080)
+(def MAX-CLIENTS 2084)
+(def SLOTS 2088)
+(def IDLE-MS 2096)
+(def ACTIVE-AT 2100)
+(def ACCEPTED 2104)
+(def EXPIRED 2108)
+(def ARENA-START 2112)
+(def IN-READY 256)
+(def WOULD-BLOCK 10035)
+(def PEER-RESET 10054)
+(def FIONBIO -2147195266)
+
+(fn value-at [p value]
+  (let [c (m8 p)]
+    (cond (= c 0) value
+          (or (> value 1000000) (< c 48) (> c 57)) -1
+          :else (value-at (+ p 1) (+ (* value 10) (- c 48))))))
+(fn number-option [i fallback]
+  (let [p (arg-at i)] (cond (= p 0) fallback (= (m8 p) 0) -1 :else (value-at p 0))))
+(fn log-number [title n]
+  (rt-say title) (rt-say (rt-data (rt-int-text n))))
+(fn net-fail [action]
+  (let [err (NetError)]
+    (rt-say action) (log-number (z " Winsock error ") err) (rt-say (z "\n")) (stop 1)))
+(fn nonblocking [fd] (= (NetControl fd FIONBIO (ptr NET-ONE)) 0))
+(fn start-listener [port]
+  (let [info (rt-alloc 512) addr (rt-alloc 16) n (rt-alloc 8)]
+    (s32 NET-ONE 1)
+    (if (not (= (NetStart 514 (ptr info)) 0)) (rt-fail (z "Cannot initialize Winsock")) 0)
+    (let [fd (NetSocket 2 1 6)]
+      (if (= fd -1) (net-fail (z "socket")) 0)
+      (if (not (= (NetOption fd 65535 -5 (ptr NET-ONE) 4) 0)) (net-fail (z "exclusive bind")) 0)
+      (if (not (nonblocking fd)) (net-fail (z "nonblocking listener")) 0)
+      (mem-fill addr 0 16)
+      (s32 addr 2) (s8 (+ addr 2) (shr port 8)) (s8 (+ addr 3) (band port 255))
+      (s32 (+ addr 4) 16777343) ; 127.0.0.1 in network byte order
+      (if (not (= (NetBind fd (ptr addr) 16) 0)) (net-fail (z "bind")) 0)
+      (if (not (= (NetListen fd 256) 0)) (net-fail (z "listen")) 0)
+      (s32 n 16)
+      (if (not (= (NetName fd (ptr addr) (ptr n)) 0)) (net-fail (z "getsockname")) 0)
+      (let [actual (+ (shl (m8 (+ addr 2)) 8) (m8 (+ addr 3))) text (rt-int-text actual)]
+        (s32 IP-AUTHORITY (rt-data (rt-cat (rt-str (z "127.0.0.1:")) text)))
+        (s32 DNS-AUTHORITY (rt-data (rt-cat (rt-str (z "localhost:")) text))))
+      fd)))
+(fn expired [now since limit] (>= (band (- now since) 2147483647) limit))
+
+; Only the coordinator accepts connections. Each record occupies two cache
+; lines, with the number of reserved connections, capacity and port handle.
+(extern NetPause "kernel32.dll" "Sleep" 1)
+(def NEXT-WORKER 2500)
+(def BUSY-WORKERS 2504)
+(fn net-record [i] (+ (m32 NET-RECORDS) (* 128 i)))
+(fn net-ports [i count cap]
+  (if (>= i count) 0
+    (let [p (net-record i) port (IoBind -1 0 0 1)]
+      (if (= port 0) (rt-fail (z "Cannot create completion port")) 0)
+      (s32 p 0) (s32 (+ p 4) (+ (quot cap count) (if (< i (% cap count)) 1 0)))
+      (s64 (+ p 8) port)
+      (net-ports (+ i 1) count cap))))
+(fn net-choose [count index todo selected low]
+  (if (= todo 0) selected
+    (let [p (net-record index) used (m32 p) next (% (+ index 1) count)]
+      (cond
+        (= used 0) index
+        (and (< used low) (< used (m32 (+ p 4))))
+          (net-choose count next (- todo 1) index used)
+        :else (net-choose count next (- todo 1) selected low)))))
+(fn net-handoff [fd count index]
+  (let [record (net-record index) clients (+ 1 (atomic-add32 NET-ACTIVE 1))]
+    (s32 NEXT-WORKER (% (+ index 1) count))
+    (atomic-add32 record 1)
+    (if (> clients (m32 MAX-CLIENTS)) (s32 MAX-CLIENTS clients) 0)
+    (s32 ACTIVE-AT (NetTime)) (s32 ACCEPTED (+ (m32 ACCEPTED) 1))
+    (if (not (IoPost (m64 (+ record 8)) 0 fd 0))
+      (do (atomic-add32 record -1) (atomic-add32 NET-ACTIVE -1)
+          (NetClose fd) (rt-fail (z "Worker handoff failed"))) 0)))
+(fn at-request-limit []
+  (and (m32 MAX-REQUESTS) (>= (m32 NET-TICKETS) (m32 MAX-REQUESTS))))
+(fn net-accept [listener count]
+  (if (or (at-request-limit) (>= (m32 NET-ACTIVE) (m32 CLIENT-CAP))) 0
+    (let [index (net-choose count (m32 NEXT-WORKER) count -1 257)]
+      (if (< index 0) 0
+        (let [fd (NetAccept listener 0 0)]
+          (cond
+            (= fd -1)
+              (let [err (NetError)]
+                (if (or (= err WOULD-BLOCK) (= err PEER-RESET)) 0 (net-fail (z "accept"))))
+            (not (nonblocking fd)) (NetClose fd)
+            :else
+              (do (NetOption fd 6 1 (ptr NET-ONE) 4)
+                  (net-handoff fd count index) (net-accept listener count))))))))
+(fn net-loop [listener poll count]
+  (if (or (at-request-limit)
+          (and (m32 IDLE-MS) (= (m32 NET-ACTIVE) 0)
+               (expired (NetTime) (m32 ACTIVE-AT) (m32 IDLE-MS)))) 0
+    (do
+      (s32 (+ poll 8) IN-READY)
+      (let [result (band (NetPoll (ptr poll) 1 32) -1)]
+        (cond (< result 0) (net-fail (z "WSAPoll"))
+              (= result 0) 0
+              (>= (m32 NET-ACTIVE) (m32 CLIENT-CAP)) (NetPause 1)
+              (band (shr (m32 (+ poll 8)) 16) IN-READY) (net-accept listener count)
+              :else (net-fail (z "listener event"))))
+      (net-loop listener poll count))))
+(fn net-stop-workers [i]
+  (if (< i 0) 0
+    (do (if (not (IoPost (m64 (+ (net-record i) 8)) 1 0 0))
+          (rt-fail (z "Cannot stop HTTP worker")) 0)
+        (net-stop-workers (- i 1)))))
+(fn net-sum [base key] (s32 key (+ (m32 key) (m32 (+ base key)))))
+(fn net-results [pool count i]
+  (if (>= i count) 0
+    (let [base (w-base pool i) peak (m32 (+ base HIGH-WATER))]
+      (WClose (m64 (+ (net-record i) 8)))
+      (if (m32 (+ base REQUESTS)) (s32 BUSY-WORKERS (+ 1 (m32 BUSY-WORKERS))) 0)
+      (net-sum base REQUESTS) (net-sum base EXPIRED)
+      (net-sum base HANDLER-ERRORS) (net-sum base ARENA-START)
+      (net-sum base TOTAL-KIB) (net-sum base REMAINDER)
+      (if (> peak (m32 HIGH-WATER)) (s32 HIGH-WATER peak) 0)
+      (net-results pool count (+ i 1)))))
+(fn net-report [count]
+  (log-number (z "STOP requests=") (m32 REQUESTS))
+  (log-number (z " connections=") (m32 ACCEPTED))
+  (log-number (z " peakClients=") (m32 MAX-CLIENTS))
+  (log-number (z " expired=") (m32 EXPIRED))
+  (log-number (z " arenaGrowth=") (m32 ARENA-START))
+  (log-number (z " peakScratch=") (m32 HIGH-WATER))
+  (log-number (z " reclaimedKiB=") (+ (m32 TOTAL-KIB) (quot (m32 REMAINDER) 1024)))
+  (log-number (z " workers=") count)
+  (log-number (z " busyWorkers=") (m32 BUSY-WORKERS))
+  (log-number (z " handlerErrors=") (m32 HANDLER-ERRORS))
+  (rt-say (z "\n")))
+
+(fn http-check-options [port limit idle]
+  (if (or (< port 0) (> port 65535) (< limit 0) (> limit 1000000) (< idle 0) (> idle 86400))
+    (rt-fail (z "Usage: server [port 0..65535] [requests 0..1000000] [idle seconds 0..86400] [workers 0..32]")) 0))
+(fn p-http-options [args]
+  (rt-effect)
+  (let [port (number-option 0 (rt-integer (rt-a args))) limit (number-option 1 0)
+        idle (number-option 2 60) workers (number-option 3 0)
+        options (rt-new-seq RT-MAP 8)]
+    (http-check-options (if (> (arg-count) 4) -1 port) limit idle)
+    (w-width workers)
+    (http-pair options 0 (z ":port") (rt-small port))
+    (http-pair options 2 (z ":max-requests") (rt-small limit))
+    (http-pair options 4 (z ":idle-seconds") (rt-small idle))
+    (http-pair options 6 (z ":workers") (rt-small workers))))
+(fn p-http-serve [args]
+  (w-check-main)
+  (if (m32 HANDLER) (rt-fail (z "Cannot start a server inside a request handler")) 0)
+  (let [options (rt-require (rt-a args) RT-MAP (z "Expected server options"))
+        handler (rt-b args) before (m32 RT-HEAP)
+        port (rt-integer (http-get options (z ":port") (rt-small 8787)))
+        limit (rt-integer (http-get options (z ":max-requests") (rt-small 0)))
+        idle (rt-integer (http-get options (z ":idle-seconds") (rt-small 0)))
+        capacity (rt-integer (http-get options (z ":max-clients") (rt-small 32)))
+        requested (w-width (rt-integer (http-get options (z ":workers") (rt-small 0))))
+        width (if (< capacity requested) capacity requested)
+        timeout (rt-integer (http-get options (z ":request-timeout-ms") (rt-small 3000)))]
+    (http-check-options port limit idle)
+    (rt-call-id handler 1)
+    (if (or (< capacity 1) (> capacity 256) (< timeout 100) (> timeout 60000))
+      (rt-fail (z "Expected 1..256 clients and a 100..60000 ms timeout")) 0)
+    (mem-fill HANDLER 0 80)
+    (s32 CLIENT-CAP capacity) (s32 CLIENT-MS timeout)
+    (s32 HANDLER handler)
+    (s32 MAX-REQUESTS limit) (s32 IDLE-MS (* idle 1000))
+    (s32 NET-ACTIVE 0) (s32 NET-TICKETS 0) (s32 HANDLER-ERRORS 0)
+    (s32 NEXT-WORKER 0) (s32 BUSY-WORKERS 0)
+    (s32 NET-RECORDS (rt-alloc (* width 128)))
+    (let [listener (start-listener port) poll (rt-alloc 16)
+          slots (quot (+ capacity (- width 1)) width)
+          pool (w-pool width (+ 8454144 (* slots SLOT-SIZE)))]
+      (s64 poll listener)
+      (net-ports 0 width capacity)
+      (let [gate (w-launch pool width (fn-address HttpEntry))]
+        (s32 ACTIVE-AT (NetTime))
+        (rt-say (z "LISTEN ")) (rt-say (m32 IP-AUTHORITY)) (rt-say (z "\n"))
+        (net-loop listener poll width)
+        (NetClose listener) (net-stop-workers (- width 1))
+        (w-join pool width gate))
+      (net-results pool width 0)
+      (w-release pool width) (NetStop)
+      (net-report width))
+    (s32 HANDLER 0)
+    (s32 RT-HEAP before)
+    (rt-small (m32 REQUESTS))))

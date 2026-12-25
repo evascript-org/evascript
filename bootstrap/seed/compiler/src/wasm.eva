@@ -1,0 +1,41 @@
+; WebAssembly 1.0 with bulk memory. Each function lowers to an i32 signature.
+(fn section [kind] (byte kind) (begin-size))
+(fn wasm-types [i]
+  (if (> i 32) 0
+    (do (byte 96) (uleb i) (mem-fill (reserve i) 127 i)
+        (pair 1 127) (wasm-types (+ i 1)))))
+(fn wasm-signature [f]
+  (if (> (at f 12) 32) (problem (at f 8) (z "At most 32 parameters") (at f 4)) 0)
+  (uleb (at f 12)))
+(fn wasm-imports [f]
+  (if (= f 0) 0
+    (let [lib (third (at f 8))]
+      (wasm-text (token lib)) (wasm-text (token (next lib)))
+      (byte 0) (wasm-signature f) (wasm-imports (at f 24)))))
+(fn wasm-functions [f]
+  (if (= f 0) 0 (do (wasm-signature f) (wasm-functions (at f 24)))))
+(fn wasm-exports [f]
+  (if (= f 0) 0
+    (do (wasm-text (at f 4)) (byte 0) (uleb (at f 16))
+        (wasm-exports (at f 24)))))
+(fn wasm-module []
+  (seek CODE)
+  (hex (z "0061736d 01000000"))
+  (let [types (section 1)]
+    (uleb 33) (wasm-types 0) (end-size types))
+  (let [imports (section 2)]
+    (uleb (m32 WASM-IMPORTS)) (wasm-imports (m32 IMPORTS)) (end-size imports))
+  (let [n (- (m32 ID-COUNT) (m32 WASM-IMPORTS)) f (m32 FIRST-FN)
+        funcs (section 3)]
+    (uleb n) (wasm-functions f) (end-size funcs)
+    (let [mem (section 5)]
+      (pair 1 0) (uleb 2048) (end-size mem))
+    (let [exports (section 7)]
+      (uleb (+ n 1)) (wasm-text (z "memory")) (pair 2 0)
+      (wasm-exports f) (end-size exports))
+    (let [code (section 10)]
+      (uleb n) (emit-functions f) (end-size code))
+    (let [data (section 11) size (- (m32 DATA-END) LITERALS)]
+      (triple 1 0 65) (sleb LITERALS) (byte 11) (uleb size)
+      (emit-data (+ DATA LITERALS) size) (end-size data))
+    (- (pos) CODE)))

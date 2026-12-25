@@ -1,0 +1,50 @@
+(fn version [] (say (z "EvaScript 1.0.0 (self-hosted, windows-x64 + wasm32)\n")))
+(fn usage []
+  (version)
+  (say (z "  eva self [-o eva.exe] [--sdk directory]\n"))
+  (say (z "  eva build --kernel [--windows|--wasm] file.eva -o output\n"))
+  0)
+(fn option-value [i option]
+  (if (>= (+ 1 i) (arg-count)) (die (z "Missing value for") option)
+    (arg-at (+ 1 i))))
+(fn options [i]
+  (if (>= i (arg-count)) 0
+    (let [opt (arg-at i)]
+      (cond
+        (same opt (z "-o")) (do (s32 OUTPUT (option-value i opt)) (options (+ i 2)))
+        (same opt (z "--sdk")) (do (s32 SDK-ROOT (option-value i opt)) (options (+ i 2)))
+        (same opt (z "--kernel")) (do (s32 SYSTEMS 1) (options (+ i 1)))
+        (same opt (z "--wasm")) (do (s32 TARGET 2) (options (+ i 1)))
+        (same opt (z "--windows")) (do (s32 TARGET 1) (options (+ i 1)))
+        (same opt (z "--self")) (do (s32 SELF 1) (options (+ i 1)))
+        (or (and (= i 0) (same opt (z "self"))) (and (= i 0) (same opt (z "build"))))
+          (do (if (same opt (z "self")) (s32 SELF 1) 0) (options (+ i 1)))
+        (= (m8 opt) 45) (die (z "Unknown option") opt)
+        (> (m32 INPUT) 0) (die (z "Unexpected argument") opt)
+        :else (do (s32 INPUT opt) (options (+ i 1)))))))
+(fn build [src dst]
+  (init-ops)
+  (if (wasm) 0 (sdk-include (z "runtime/windows.eva")))
+  (cond (= (m32 SELF) 1)
+          (do (if (wasm) (die (z "Compiler host must be Windows x64") 0) 0)
+              (include-self))
+        (= src 0) (die (z "Missing source file") 0)
+        (= (m32 SYSTEMS) 1) (declarations (parse src 0))
+        :else (die (z "Specify --kernel for systems sources") src))
+  (prepare-symbols)
+  (let [entry (find-symbol (z "main"))]
+    (if (or (= entry 0) (not (= (m32 entry) FUNC)) (not (= (at entry 12) 0)))
+      (die (z "Expected (fn main [] ...) in") src) 0))
+  (if (wasm)
+    (save dst CODE (wasm-module))
+    (save dst IMAGE (pe-module))))
+(fn main []
+  (fresh-arena)
+  (s32 TARGET 1)
+  (cond
+    (or (= (arg-count) 0) (same (arg-at 0) (z "--help"))) (usage)
+    (same (arg-at 0) (z "--version")) (do (version) 0)
+    :else
+      (do (options 0)
+          (if (= (m32 OUTPUT) 0) (die (z "Specify -o output") 0) 0)
+          (build (m32 INPUT) (m32 OUTPUT)) 0)))

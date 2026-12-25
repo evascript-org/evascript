@@ -1,0 +1,160 @@
+; Coordinates for selection and search are byte offsets into one immutable
+; document. Projection anchors always use source row numbers.
+(extern LowerWide "user32.dll" "CharLowerBuffW" 2)
+(def QUERY-RUNES 2380)
+(def NAV-WIDTH 246)
+(def TOP-H 68)
+(def BAR-H 58)
+(def FOOT-H 36)
+(fn first-row [] (m32 TOP))
+(fn last-visible [] (n-min (lines (active)) (+ (first-row) (m32 PAGE))))
+(fn max-top [] (n-max 0 (- (lines (active)) (m32 PAGE))))
+(fn max-left [] (n-max 0 (- (width (active)) (m32 COLUMNS))))
+(fn scroll [top left]
+  (s32 TOP (clamp top 0 (max-top))) (s32 LEFT (clamp left 0 (max-left))))
+(fn page-start [i count] (* (quot i count) count))
+(fn set-pages []
+  (let [space (- (m32 WIN-H) (+ TOP-H FOOT-H)) demo (m32 IS-DEMO)
+        rows (n-max 1 (quot (- space (if demo 340 108)) 31))
+        files (if demo rows (quot (+ rows 1) 2))]
+    (s32 FILE-PAGE (if (m32 TREE-HOME) (clamp (+ rows 1) 2 56) (clamp files 2 (if demo 12 18))))
+    (s32 DEF-PAGE (n-max 1 (- rows (m32 FILE-PAGE))))
+    (s32 FILE-OFFSET (page-start (n-max 0 (m32 SELECTED-FILE)) (m32 FILE-PAGE)))
+    (s32 DEF-OFFSET 0)))
+(fn viewport []
+  (let [size (m32 SIZE) visual (= (m32 MODE) VISUAL)
+        cell (n-max 7 (quot (+ (* size 6) 5) 10))
+        height (if visual (+ size 24) (+ size 8))
+        gutter (if (> (lines (m32 DOC-RAW)) 9999) 83 67)
+        w (- (- (m32 WIN-W) NAV-WIDTH) (+ gutter 25))
+        h (- (m32 WIN-H) (+ (+ TOP-H BAR-H) (+ FOOT-H 24)))]
+    (s32 CELL cell) (s32 LINE-H height)
+    (s32 CODE-X (+ NAV-WIDTH gutter)) (s32 CODE-Y (+ (+ TOP-H BAR-H) 6))
+    (s32 CODE-W w) (s32 CODE-H h)
+    (s32 PAGE (n-max 1 (quot h height)))
+    (s32 COLUMNS (n-max 1 (quot w cell)))
+    (scroll (m32 TOP) (m32 LEFT))))
+(fn clear-selection []
+  (s32 ANCHOR 0) (s32 EXTENT 0))
+(fn has-selection []
+  (and (>= (m32 ANCHOR) (doc-text (active))) (>= (m32 EXTENT) (doc-text (active)))
+       (not (= (m32 ANCHOR) (m32 EXTENT)))))
+(fn select-document []
+  (s32 TRIAL 0) (s32 SELECTED -1) (s32 TOP 0) (s32 LEFT 0)
+  (clear-selection) (s8 (m32 QUERY) 0) (s32 HIT-COUNT 0) (s32 HIT-AT 0)
+  (if (m32 FALLBACK) (s32 MODE RAW) 0)
+  (s32 DOC (mode-doc (m32 MODE))) (set-pages) (viewport))
+(fn reveal [requested col]
+  (let [item (clamp requested 0 (- (lines (active)) 1))
+        x (if (>= col (- (m32 COLUMNS) 3)) (- col 12) 0)]
+    (s32 SELECTED item)
+    (scroll (- item (n-min 3 (quot (m32 PAGE) 3))) x)))
+(fn zoom [size]
+  (s32 SIZE (clamp size 12 28)) (viewport)
+  (if (and (>= (m32 SELECTED) (m32 TOP)) (>= (m32 SELECTED) (last-visible)))
+    (reveal (m32 SELECTED) 0) 0))
+
+; KMP operates on case-folded UTF-16 units. Only the match offsets are
+; retained. Mapping them back to UTF-8 is linear even for dense files.
+(fn wide-unit [p index] (band (m32 (+ p (* index 2))) 65535))
+(fn kmp-step [query table index ch]
+  (cond (= (wide-unit query index) ch) (+ index 1)
+        (= index 0) 0
+        :else (kmp-step query table (int-at table (- index 1)) ch)))
+(fn kmp-table [query table n pos index]
+  (if (>= pos n) 0
+    (let [next (kmp-step query table index (wide-unit query pos))]
+      (set-int table pos next) (kmp-table query table n (+ pos 1) next))))
+(fn kmp-find [query table n text length pos index]
+  (if (>= pos length) 0
+    (let [step (kmp-step query table index (wide-unit text pos)) found (= step n)]
+      (if found
+        (do (set-int (m32 HITS) (m32 HIT-COUNT) (- (+ pos 1) n)) (increase HIT-COUNT)) 0)
+      (kmp-find query table n text length (+ pos 1) (if found 0 step)))))
+(fn hit [i] (int-at (m32 HITS) i))
+(fn offsets-to-bytes [p units idx]
+  (cond (>= idx (m32 HIT-COUNT)) 0
+        (>= p (doc-end (active))) (s32 HIT-COUNT idx)
+        (>= units (hit idx)) (do (set-int (m32 HITS) idx p) (offsets-to-bytes p units (+ idx 1)))
+        :else (offsets-to-bytes (+ p (rt-rune-step p)) (+ units (if (>= (m8 p) 240) 2 1)) idx)))
+(fn search-buffer []
+  (s32 HIT-COUNT 0) (s32 HIT-AT 0)
+  (if (or (= (m8 (m32 QUERY)) 0) (= (doc-text (active)) (doc-end (active)))) 0
+    (let [mark (m32 RT-HEAP) p (doc-text (active)) len (- (doc-end (active)) p)
+          q (m32 QUERY) bytes (rt-zlen q) query (utf16-buffer q bytes)
+          text (utf16-buffer p len) table (rt-alloc (* bytes 4))
+          n (quot (- (win-wide-end query) query) 2)
+          units (quot (- (win-wide-end text) text) 2)]
+      (s32 QUERY-RUNES (rt-runes q (+ q bytes) 0))
+      (if (and (> n 0) (<= n units))
+        (do (LowerWide (ptr query) n) (LowerWide (ptr text) units)
+            (s32 table 0) (kmp-table query table n 1 0)
+            (kmp-find query table n text units 0 0)
+            (offsets-to-bytes p 0 0)) 0)
+      (s32 RT-HEAP mark))))
+(fn first-hit [p lo hi]
+  (if (>= lo hi) lo
+    (let [mid (quot (+ lo hi) 2)]
+      (if (< (hit mid) p) (first-hit p (+ mid 1) hi) (first-hit p lo mid)))))
+(fn choose-hit [requested]
+  (let [count (m32 HIT-COUNT)]
+    (if (> count 0)
+      (let [i (% (+ count requested) count) p (hit i) item (row-of (active) p)]
+        (s32 HIT-AT i) (clear-selection)
+        (reveal item (cell-column (line-at (active) item) p 0))) 0)))
+(fn set-search [value]
+  (let [query (m32 QUERY) n (rt-zlen value)]
+    (if (and (not (= value query)) (<= n MAX-QUERY)) (text-copy query value n) 0)
+    (clear-selection) (s32 TRIAL 0) (s32 SELECTED -1)
+    (search-buffer) (choose-hit 0)))
+(fn clear-search []
+  (s8 (m32 QUERY) 0) (s32 HIT-COUNT 0) (s32 HIT-AT 0))
+(fn switch-mode [next]
+  (if (or (= next (m32 MODE)) (m32 FALLBACK)) 0
+    (let [old (m32 MODE) selected (m32 SELECTED)
+          visible (within selected (first-row) (last-visible))
+          anchor (if visible selected (first-row)) original (origin anchor)]
+      (s32 MODE next) (s32 DOC (mode-doc next))
+      (clear-selection) (viewport)
+      (let [index (if (and (> old 0) (> next 0)) anchor (map-row original))]
+        (if visible (reveal index 0) (do (s32 SELECTED -1) (scroll index 0)))
+        (search-buffer)
+        (if (> (m32 HIT-COUNT) 0)
+          (choose-hit (first-hit (line-at (active) index) 0 (m32 HIT-COUNT))) 0)))))
+(fn return-line [trial]
+  (let [op (text-at trial 1)
+        slot (cond (not (rt-truth (rt-nth trial 2))) 3
+                   (= (m8 op) 43) 4 (= (m8 op) 45) 5 (= (m8 op) 42) 6 :else 7)]
+    (int-at (m32 TRIAL-ROWS) slot)))
+(fn show-trial [i]
+  (if (and (m32 IS-DEMO) (not (m32 FALLBACK)) (within i 1 (+ 1 (rt-size (m32 TRIALS)))))
+    (do (clear-selection) (clear-search) (s32 TRIAL i)
+        (reveal (map-row (return-line (active-trial))) 0) true)
+    (report-error (z ":trial-unavailable"))))
+(fn trace-value [line]
+  (if (= (m32 TRIAL) 0) 0
+    (let [rows (m32 TRIAL-ROWS) trial (active-trial)]
+      (cond
+        (= line (int-at rows 0)) (text-at trial 3)
+        (= line (int-at rows 1)) (text-at trial 4)
+        (= line (int-at rows 2)) (text-at trial 5)
+        (= line (return-line trial)) (text-at trial 6)
+        :else 0))))
+(fn jump-definition [i]
+  (if (within i 0 (m32 DEF-COUNT))
+    (do (clear-search) (clear-selection) (s32 TRIAL 0)
+        (reveal (map-row (row (int-at (m32 DEFS) i))) 0)) 0))
+(fn reload-document []
+  (let [top (origin (m32 TOP)) chosen (origin (m32 SELECTED))
+        pre (m32 TRIAL) query (piece (m32 QUERY) (rt-zlen (m32 QUERY)))]
+    (if (m32 BUILTIN)
+      (show-sample (= (m32 BUILTIN) 2))
+      (if (read-disk (current-file) (tree-active))
+        (do (scroll (map-row (n-min top (- (lines (m32 DOC-RAW)) 1))) 0)
+            (if (>= chosen 0)
+              (s32 SELECTED (map-row (n-min chosen (- (lines (m32 DOC-RAW)) 1)))) 0)
+            (cond (and pre (m32 IS-DEMO)) (show-trial pre)
+                  pre (announce (z ":changed"))
+                  (m8 query) (set-search query)
+                  :else 0)
+            true) false))))

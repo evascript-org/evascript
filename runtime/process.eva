@@ -1,0 +1,45 @@
+; Direct process execution for the compiler and trusted build tools only.
+; argv is an array of UTF-8 pointers. Never construct a shell command.
+(fn win-child-env []
+  (let [name (win-wide (z "EVASCRIPT_COMPILER") 1760 64)]
+    (if (= (WGetModule 0 (ptr 1572864) 32768) 0) 0 (WEnvSet name (ptr 1572864)))))
+(fn win-compiler-path []
+  (let [key (win-wide (z "EVASCRIPT_COMPILER") 1760 64)
+        n (WEnvRead key (ptr 1572864) 32768)]
+    (if (or (= n 0) (>= n 32768) (= (win-utf8 (ptr 1572864) 1638400 65536) 0)) 0 1638400)))
+(fn win-quote [src dst limit slash]
+  (let [c (m8 src)]
+    (cond
+      (> (+ dst (+ 3 (* 2 slash))) limit) 0
+      (= c 92) (win-quote (+ src 1) dst limit (+ slash 1))
+      (or (= c 0) (= c 34))
+        (let [n (+ (* 2 slash) (if (= c 34) 1 0))]
+          (mem-fill dst 92 n) (s8 (+ dst n) 34)
+          (if (= c 0) (+ (+ dst n) 1)
+            (win-quote (+ src 1) (+ (+ dst n) 1) limit 0)))
+      :else
+        (do (mem-fill dst 92 slash) (s8 (+ dst slash) c)
+            (win-quote (+ src 1) (+ (+ dst slash) 1) limit 0)))))
+(fn win-command [argv n dst limit]
+  (cond (or (= dst 0) (>= (+ dst 2) limit)) 0
+        (= n 0) (do (s8 dst 0) 1)
+        :else
+          (do (s8 dst 32) (s8 (+ dst 1) 34)
+              (win-command (+ argv 4) (- n 1)
+                (win-quote (m32 argv) (+ dst 2) limit 0) limit))))
+(fn win-launch [exe args n cmd]
+  (let [limit (+ cmd 131070)]
+    (s8 cmd 34)
+    (if (= 0 (win-command args n (win-quote exe (+ cmd 1) limit 0) limit)) -1
+      (let [command (win-wide cmd 1966080 32768) app (win-path exe)]
+        (mem-fill 1600 0 144) (s32 1600 104)
+        (s32 1660 256)
+        (s64 1680 (WGetStd -10)) (s64 1688 (WGetStd -11)) (s64 1696 (WGetStd -12))
+        (if (or (= command 0) (= app 0)
+                (= (WLaunch app command 0 0 1 0 0 0 (ptr 1600) (ptr 1712)) 0)) -1
+          (let [process (m64 1712)]
+            (WClose (m64 1720))
+            (WWait process -1)
+            (let [ok (WStatus process (ptr 1744))]
+              (WClose process)
+              (if (= ok 0) -1 (m32 1744)))))))))

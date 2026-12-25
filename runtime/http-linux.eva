@@ -1,0 +1,278 @@
+; Native Linux HTTP/1.1 service. A pre-fork group shares a nonblocking
+; listener and a single page of admission counters. Each worker polls
+; its own bounded sockets. The parser, handlers and encoder are shared
+; with the Windows target in runtime/http.eva.
+(extern LxRead "linux" "0" 3)
+(extern LxClose "linux" "3" 1)
+(extern LxPoll "linux" "7" 3)
+(extern LxMap "linux" "9" 6)
+(extern LxUnmap "linux" "11" 2)
+(extern LxSocket "linux" "41" 3)
+(extern LxConnect "linux" "42" 3)
+(extern LxSend "linux" "44" 6)
+(extern LxBind "linux" "49" 3)
+(extern LxListen "linux" "50" 2)
+(extern LxName "linux" "51" 3)
+(extern LxOption "linux" "54" 5)
+(extern LxFork "linux" "57" 0)
+(extern LxWait "linux" "61" 4)
+(extern LxClock "linux" "228" 2)
+(extern LxAccept "linux" "288" 4)
+
+(def LX-ROOT 2520)
+(def LX-CLOCK 2528)
+(def LX-ONE 2544)
+(def LX-CAP 2548)
+(def LX-SLOTS 2552)
+(def LX-POLLS 2556)
+(def LX-COUNT 2560)
+(def LX-TIMEOUT 2564)
+(def LX-IDLE 2568)
+(def LX-SLOT-SIZE 83040)
+; Offsets within MAP_SHARED, including NET-TICKETS used by claim-request.
+(def LX-STOP 2440)
+(def LX-LIVE 2444)
+(def LX-ACTIVE 2448)
+(def LX-TOTAL 2452)
+(def LX-EXPIRED 2456)
+(def LX-ERRORS 2460)
+(def LX-CONNECTIONS 2464)
+(def LX-BUSY 2468)
+(def LX-READY 2472)
+
+(fn w-root [] (offset (m64 LX-ROOT)))
+(fn lx-shared [k] (+ (w-root) k))
+(fn lx-time []
+  (LxClock 1 (ptr LX-CLOCK))
+  (band (+ (* (m64 LX-CLOCK) 1000) (quot (m64 (+ LX-CLOCK 8)) 1000000)) 2147483647))
+(fn lx-expired [now then ms] (>= (band (- now then) 2147483647) ms))
+(fn value-at [p value]
+  (let [c (m8 p)]
+    (cond (= c 0) value
+          (or (> value 1000000) (< c 48) (> c 57)) -1
+          :else (value-at (+ p 1) (+ (* value 10) (- c 48))))))
+(fn number-option [i fallback]
+  (let [p (arg-at i)] (cond (= p 0) fallback (= (m8 p) 0) -1 :else (value-at p 0))))
+(fn log-number [title n]
+  (rt-say title) (rt-say (rt-data (rt-int-text n))))
+
+(fn lx-port [addr value]
+  (mem-fill addr 0 16) (s32 addr 2)
+  (s8 (+ addr 2) (shr value 8)) (s8 (+ addr 3) (band value 255)))
+(fn lx-listen [port public]
+  (let [fd (LxSocket 2 526337 6) addr (rt-alloc 16) len (rt-alloc 8)]
+    (if (< fd 0) (rt-fail (z "Cannot create TCP socket")) 0)
+    (s32 LX-ONE 1)
+    (LxOption fd 1 2 (ptr LX-ONE) 4)
+    (lx-port addr port)
+    (if (not public) (s32 (+ addr 4) 16777343) 0)
+    (if (or (LxBind fd (ptr addr) 16) (LxListen fd 256))
+      (rt-fail (z "Cannot bind HTTP listener")) 0)
+    (s32 len 16)
+    (if (LxName fd (ptr addr) (ptr len)) (rt-fail (z "Cannot read HTTP port")) 0)
+    (let [assigned (+ (shl (m8 (+ addr 2)) 8) (m8 (+ addr 3))) text (rt-int-text assigned)]
+      (s32 IP-AUTHORITY (rt-data (rt-cat (rt-str (z "127.0.0.1:")) text)))
+      (s32 DNS-AUTHORITY (rt-data (rt-cat (rt-str (z "localhost:")) text))))
+    fd))
+
+(fn lx-slot [i] (+ (m32 LX-SLOTS) (* i LX-SLOT-SIZE)))
+(fn lx-watch [i] (+ (m32 LX-POLLS) (* (+ 1 i) 8)))
+(fn lx-events [i] (shr (m32 (+ (lx-watch i) 4)) 16))
+(fn lx-init [i]
+  (if (< i (m32 LX-CAP))
+    (do (s32 (lx-slot i) -1) (s32 (lx-watch i) -1) (s32 (+ (lx-watch i) 4) 0)
+        (lx-init (+ 1 i))) 0))
+(fn lx-free [i]
+  (cond (>= i (m32 LX-CAP)) -1
+        (< (m32 (lx-slot i)) 0) i
+        :else (lx-free (+ i 1))))
+(fn lx-close [i slot now]
+  (LxClose (m32 slot))
+  (s32 slot -1) (s32 (lx-watch i) -1) (s32 (+ (lx-watch i) 4) 0)
+  (s32 LX-COUNT (- (m32 LX-COUNT) 1))
+  (s32 (lx-shared LX-ACTIVE) now) (atomic-add32 (lx-shared LX-LIVE) -1))
+(fn lx-stopping [] (or (m32 (lx-shared LX-STOP)) (limit-hit)))
+(fn lx-admit [listener now]
+  (let [i (lx-free 0)]
+    (if (< i 0) 0
+      (let [fd (LxAccept listener 0 0 526336)]
+        (if (< fd 0)
+          (if (or (= fd -11) (= fd -4) (= fd -103)) 0 (rt-fail (z "TCP accept failed")))
+          (let [slot (lx-slot i) watch (lx-watch i)]
+            (LxOption fd 6 1 (ptr LX-ONE) 4)
+            (mem-fill slot 0 96) (s32 slot fd) (s32 (+ slot 24) now)
+            (s32 watch fd) (s32 (+ watch 4) 1)
+            (s32 LX-COUNT (+ (m32 LX-COUNT) 1))
+            (atomic-add32 (lx-shared LX-LIVE) 1)
+            (atomic-add32 (lx-shared LX-CONNECTIONS) 1)))))))
+
+; A partial write retains its offset. MSG_NOSIGNAL makes a disconnected
+; client an ordinary per-socket error.
+(fn lx-send [i slot now]
+  (let [old (m32 (+ slot 12)) size (out-len slot)
+        sent (LxSend (m32 slot) (ptr (+ (net-data slot) old)) (- size old) 16384 0 0)]
+    (cond
+      (or (= sent -11) (= sent -4)) (s32 (+ (lx-watch i) 4) 4)
+      (<= sent 0) (lx-close i slot now)
+      (< (+ old sent) size)
+        (do (s32 (+ slot 12) (+ old sent)) (s32 (+ (lx-watch i) 4) 4))
+      (or (close-after slot) (lx-stopping)) (lx-close i slot now)
+      :else
+        (do (mem-fill (+ slot 8) 0 16) (mem-fill (+ slot 32) 0 32)
+            (s32 (+ slot 24) now) (s32 (+ (lx-watch i) 4) 1)))))
+(fn lx-read [i slot now]
+  (let [old (m32 (+ slot 8)) body (m32 (+ slot 32)) need (m32 (+ slot 36))
+        cap (cond (= body 0) HEAD-LIMIT (= need -1) WIRE-LIMIT
+                  :else (+ (- body (net-data slot)) need))
+        n (LxRead (m32 slot) (ptr (+ (net-data slot) old)) (- cap old))]
+    (cond (or (= n -11) (= n -4)) 0
+          (<= n 0) (lx-close i slot now)
+          :else
+            (let [size (+ n old) status (read-frame slot old size)]
+              (s32 (+ slot 8) size)
+              (cond (and (= status -1) (< size WIRE-LIMIT)) 0
+                    (not (claim-request)) (lx-close i slot now)
+                    :else
+                      (do (dispatch-frame slot (if (= status -1) 413 status))
+                          (s32 (+ slot 24) now) (lx-send i slot now)))))))
+(fn lx-process [i now]
+  (if (>= i (m32 LX-CAP)) 0
+    (let [slot (lx-slot i) flags (lx-events i)]
+      (if (>= (m32 slot) 0)
+        (cond (lx-expired now (m32 (+ slot 24)) (m32 LX-TIMEOUT))
+                (do (atomic-add32 (lx-shared LX-EXPIRED) 1) (lx-close i slot now))
+              (and (lx-stopping) (= (out-len slot) 0)) (lx-close i slot now)
+              (and flags (out-len slot)) (lx-send i slot now)
+              (band flags 1) (lx-read i slot now)
+              flags (lx-close i slot now)
+              :else 0) 0)
+      (lx-process (+ i 1) now))))
+(fn lx-loop [listener]
+  (if (and (lx-stopping) (= (m32 LX-COUNT) 0)) 0
+    (let [poll (m32 LX-POLLS)]
+      (s32 poll (if (or (lx-stopping) (>= (m32 LX-COUNT) (m32 LX-CAP))) -1 listener))
+      (s32 (+ poll 4) 1)
+      (let [r (LxPoll (ptr poll) (+ (m32 LX-CAP) 1) 100) now (lx-time)]
+        (cond (= r -4) 0
+              (< r 0) (rt-fail (z "TCP poll failed"))
+              :else
+                (do (lx-process 0 now)
+                    (if (and (band (lx-events -1) 1) (not (lx-stopping))) (lx-admit listener now) 0)
+                    (if (and (m32 LX-IDLE) (= (m32 (lx-shared LX-LIVE)) 0)
+                             (lx-expired (lx-time) (m32 (lx-shared LX-ACTIVE)) (m32 LX-IDLE)))
+                      (s32 (lx-shared LX-STOP) 1) 0))))
+      (lx-loop listener))))
+
+; Only the parent returns to the user program. Children inherit the verified
+; routing table by copy-on-write. Wait for every fork before serving.
+(fn lx-gate []
+  (if (or (m32 (lx-shared LX-READY)) (lx-stopping)) 0
+    (do (LxPoll 0 0 2) (lx-gate))))
+(fn lx-worker [fd cap]
+  (s32 LX-CAP cap) (s32 LX-COUNT 0)
+  (s32 LX-POLLS (rt-alloc (* 8 (+ 1 cap))))
+  (s32 LX-SLOTS (rt-alloc (* cap LX-SLOT-SIZE)))
+  (lx-init 0)
+  (lx-gate)
+  (lx-loop fd)
+  (LxClose fd)
+  (if (> (m32 REQUESTS) 0) (atomic-add32 (lx-shared LX-BUSY) 1) 0)
+  (atomic-add32 (lx-shared LX-TOTAL) (m32 REQUESTS))
+  (atomic-add32 (lx-shared LX-ERRORS) (m32 HANDLER-ERRORS))
+  (stop 0))
+(fn lx-start [fd count capacity i]
+  (if (= i count) i
+    (let [pid (LxFork)]
+      (cond (< pid 0) i
+            (= pid 0) (lx-worker fd (+ (quot capacity count) (if (< i (% capacity count)) 1 0)))
+            :else (lx-start fd count capacity (+ 1 i))))))
+(fn lx-wait [n status bad]
+  (if (= n 0) bad
+    (let [rc (LxWait -1 (ptr status) 0 0)]
+      (cond (= rc -4) (lx-wait n status bad)
+            (< rc 0) (rt-fail (z "Cannot wait for service workers"))
+            (m32 status) (do (s32 (lx-shared LX-STOP) 1) (lx-wait (- n 1) status 1))
+            :else (lx-wait (- n 1) status bad)))))
+(fn lx-run [port public width capacity]
+  (let [root (LxMap 0 4096 3 33 -1 0) status (rt-alloc 8)]
+    (if (< root 0) (rt-fail (z "Cannot map HTTP counters")) 0)
+    (s64 LX-ROOT root)
+    (let [fd (lx-listen port public) started (lx-start fd width capacity 0)]
+      (LxClose fd)
+      (if (not (= started width))
+        (do (s32 (lx-shared LX-STOP) 1) (lx-wait started status 1)
+            (rt-fail (z "Cannot start HTTP worker group"))) 0)
+      (s32 (lx-shared LX-ACTIVE) (lx-time))
+      (s32 (lx-shared LX-READY) 1)
+      (rt-say (z "LISTEN "))
+      (if public
+        (do (rt-say (z "0.0.0.0")) (rt-say (+ (m32 IP-AUTHORITY) 9)))
+        (rt-say (m32 IP-AUTHORITY)))
+      (rt-say (z "\n"))
+      (log-number (z "Linux x86-64 workers=") width)
+      (log-number (z " maxClients=") capacity) (rt-say (z "\n"))
+      (if (lx-wait started status 0) (rt-fail (z "HTTP worker terminated")) 0))
+    (let [result (m32 (lx-shared LX-TOTAL))]
+      (log-number (z "STOP requests=") result)
+      (log-number (z " connections=") (m32 (lx-shared LX-CONNECTIONS)))
+      (log-number (z " busyWorkers=") (m32 (lx-shared LX-BUSY)))
+      (log-number (z " expired=") (m32 (lx-shared LX-EXPIRED)))
+      (log-number (z " handlerErrors=") (m32 (lx-shared LX-ERRORS)))
+      (rt-say (z "\n"))
+      (LxUnmap root 4096) (s64 LX-ROOT 0)
+      (rt-small result))))
+
+; An optional container health check. Use an actual HTTP transaction so
+; a live process with an unresponsive handler will fail the probe.
+(fn lx-probe-status [fd buf used]
+  (if (>= used 13) (rt-eq-bytes buf (z "HTTP/1.1 200 ") 13)
+    (let [n (LxRead fd (ptr (+ buf used)) (- 13 used))]
+      (if (> n 0) (lx-probe-status fd buf (+ used n)) false))))
+(fn lx-probe [port]
+  (let [fd (LxSocket 2 524289 6) addr (rt-alloc 16) buf (rt-alloc 16)
+        request (z "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        n (rt-zlen request)]
+    (lx-port addr port) (s32 (+ addr 4) 16777343)
+    (let [ok (and (>= fd 0) (> port 0) (<= port 65535)
+                  (= (LxConnect fd (ptr addr) 16) 0)
+                  (= (LxSend fd (ptr request) n 16384 0 0) n)
+                  (lx-probe-status fd buf 0))]
+      (LxClose fd) (stop (if ok 0 1)))))
+(fn lx-arg-is [i text]
+  (let [p (arg-at i) n (rt-zlen text)]
+    (and p (= (rt-zlen p) n) (rt-eq-bytes p text n))))
+(fn p-http-options [args]
+  (rt-effect)
+  (if (lx-arg-is 0 (z "--probe")) (lx-probe (number-option 1 (rt-integer (rt-a args)))) 0)
+  (let [port (number-option 0 (rt-integer (rt-a args))) limit (number-option 1 0)
+        idle (number-option 2 60) workers (number-option 3 0)
+        public (lx-arg-is 4 (z "--container")) options (rt-new-seq RT-MAP 10)]
+    (if (or (> (arg-count) 5) (and (= (arg-count) 5) (not public)))
+      (rt-fail (z "Usage: service [port] [max-requests] [idle-seconds] [workers] [--container]")) 0)
+    (http-pair options 0 (z ":port") (rt-small port))
+    (http-pair options 2 (z ":max-requests") (rt-small limit))
+    (http-pair options 4 (z ":idle-seconds") (rt-small idle))
+    (http-pair options 6 (z ":workers") (rt-small workers))
+    (http-pair options 8 (z ":container") (rt-bool public))))
+(fn p-http-serve [args]
+  (rt-effect)
+  (if (m32 HANDLER) (rt-fail (z "Cannot start a nested server")) 0)
+  (let [options (rt-require (rt-a args) RT-MAP (z "Expected server options"))
+        handler (rt-b args) before (m32 RT-HEAP)
+        port (rt-integer (http-get options (z ":port") (rt-small 8787)))
+        limit (rt-integer (http-get options (z ":max-requests") (rt-small 0)))
+        idle (rt-integer (http-get options (z ":idle-seconds") (rt-small 0)))
+        capacity (rt-integer (http-get options (z ":max-clients") (rt-small 32)))
+        workers (rt-integer (http-get options (z ":workers") (rt-small 0)))
+        requested (if workers workers 8) width (if (< capacity requested) capacity requested)
+        public (= (http-get options (z ":container") 2) 6)
+        timeout (rt-integer (http-get options (z ":request-timeout-ms") (rt-small 3000)))]
+    (if (or (< port 0) (> port 65535) (< limit 0) (> limit 1000000) (< idle 0) (> idle 86400)
+            (< workers 0) (> workers 32) (< capacity 1) (> capacity 256) (< timeout 100) (> timeout 60000))
+      (rt-fail (z "Invalid HTTP listener options")) 0)
+    (rt-call-id handler 1)
+    (mem-fill HANDLER 0 80)
+    (s32 HANDLER handler) (s32 HANDLER-ERRORS 0) (s32 MAX-REQUESTS limit)
+    (s32 LX-IDLE (* idle 1000)) (s32 LX-TIMEOUT timeout)
+    (let [result (lx-run port public width capacity)]
+      (s32 HANDLER 0) (s32 RT-HEAP before) result)))

@@ -1,0 +1,110 @@
+; The GUI and the inspection commands share the same document and state.
+; Flags are parsed before any file access. The literal separator is used
+; by eva --view so a file name can never become a viewer control option.
+(def CLI-HELP 2384)
+(fn print-pair [key value]
+  (write-z key) (write-z (z "=")) (write-z value) (write-z (z "\n")))
+(fn print-number [key value] (print-pair key (digits value)))
+(fn inspect-view []
+  (print-pair (z "file") (if (m32 TREE-HOME) (z "") (m32 NAME)))
+  (print-pair (z "path") (m32 PATH))
+  (print-pair (z "view") (mode-name (m32 MODE)))
+  (print-number (z "source-lines") (if (m32 TREE-HOME) 0 (lines (m32 DOC-RAW))))
+  (print-number (z "rows") (if (m32 TREE-HOME) 0 (lines (active))))
+  (if (tree-active)
+    (let [dirs (folder-total 0 0)]
+      (print-pair (z "folder") (m32 TREE-ROOT))
+      (print-number (z "folders") dirs)
+      (print-number (z "files") (- (m32 FILE-COUNT) dirs))
+      (print-number (z "folder-home") (m32 TREE-HOME))
+      (print-number (z "clipped") (m32 SHORT-LIST)))
+    (print-number (z "files") (m32 FILE-COUNT)))
+  (print-number (z "definitions") (m32 DEF-COUNT))
+  (print-number (z "demo") (m32 IS-DEMO))
+  (print-number (z "builtin") (m32 BUILTIN))
+  (print-number (z "trial") (m32 TRIAL))
+  (if (m32 TRIAL)
+    (do (print-pair (z "result") (text-at (active-trial) 6))
+        (print-pair (z "ratio") (text-at (active-trial) 3))
+        (print-pair (z "operand") (text-at (active-trial) 4))
+        (print-pair (z "valid") (text-at (active-trial) 5))) 0)
+  (if (m32 FALLBACK)
+    (do (print-pair (z "fallback") (m32 FALLBACK))
+        (print-number (z "error-line") (+ 1 (m32 ERROR-ROW)))) 0)
+  (print-pair (z "ending") (m32 ENDING))
+  (print-number (z "hits") (m32 HIT-COUNT))
+  (print-number (z "first-row") (if (m32 TREE-HOME) 0 (+ 1 (m32 TOP))))
+  (print-number (z "source-line") (+ 1 (origin (m32 SELECTED))))
+  (print-number (z "selected-row") (+ 1 (m32 SELECTED)))
+  (print-number (z "font-size") (m32 SIZE)))
+(fn set-file-arg [arg]
+  (if (or (m32 CLI-FILE) (= arg 0) (= (m8 arg) 0)) false
+    (do (s32 CLI-FILE arg) true)))
+(fn parse-scale [arg]
+  (cond (or (equal-z arg (z "1")) (equal-z arg (z "1.0"))) 100
+        (equal-z arg (z "1.25")) 125 (equal-z arg (z "1.5")) 150
+        (equal-z arg (z "1.75")) 175 (or (equal-z arg (z "2")) (equal-z arg (z "2.0"))) 200
+        :else 0))
+(fn option-pair [name value]
+  (cond
+    (= value 0) false
+    (equal-z name (z "folder")) (and (set-file-arg value) (s32 CLI-FOLDER 1))
+    (equal-z name (z "view"))
+      (cond (equal-z value (z "eva")) (do (s32 CLI-VIEW RAW) true)
+            (equal-z value (z "clean")) (do (s32 CLI-VIEW CLEAN) true)
+            (equal-z value (z "visual")) (do (s32 CLI-VIEW VISUAL) true)
+            :else false)
+    (equal-z name (z "trial"))
+      (within (s32 CLI-TRIAL (number-argument value)) 0 6)
+    (equal-z name (z "find"))
+      (and (<= (rt-zlen value) MAX-QUERY) (s32 CLI-FIND value))
+    (equal-z name (z "scale")) (s32 CLI-SCALE (parse-scale value))
+    (equal-z name (z "line")) (> (s32 CLI-LINE (number-argument value)) 0)
+    (equal-z name (z "snapshot"))
+      (and (or (ends-with value (z ".png")) (ends-with value (z ".PNG"))) (s32 CLI-SNAPSHOT value))
+    :else false))
+(fn parse-options [i]
+  (if (>= i (arg-count)) (<= (+ (m32 CLI-DEMO) (+ (m32 CLI-SELF) (if (m32 CLI-FILE) 1 0))) 1)
+    (let [arg (arg-at i) option (= (m8 arg) 45)
+          name (+ arg (if (and option (= (m8 (+ arg 1)) 45)) 2 1))]
+      (cond
+        (not option) (and (set-file-arg arg) (parse-options (+ i 1)))
+        (equal-z arg (z "--"))
+          (and (= (+ i 2) (arg-count)) (set-file-arg (arg-at (+ i 1))) (parse-options (+ i 2)))
+        (equal-z name (z "demo")) (do (s32 CLI-DEMO 1) (parse-options (+ i 1)))
+        (equal-z name (z "self")) (do (s32 CLI-SELF 1) (parse-options (+ i 1)))
+        (equal-z name (z "inspect")) (do (s32 CLI-INSPECT 1) (parse-options (+ i 1)))
+        (equal-z name (z "dump")) (do (s32 CLI-DUMP 1) (parse-options (+ i 1)))
+        (equal-z name (z "window-test")) (do (s32 CLI-TEST 1) (parse-options (+ i 1)))
+        (equal-z name (z "help")) (do (s32 CLI-HELP 1) true)
+        (option-pair name (arg-at (+ i 1))) (parse-options (+ i 2))
+        :else false))))
+(fn prepare-view []
+  (let [demo (not (or (m32 CLI-FILE) (m32 CLI-SELF)))
+        mode (if (>= (m32 CLI-VIEW) 0) (m32 CLI-VIEW) (if demo VISUAL RAW))]
+    (s32 MODE mode)
+    (if (cond (m32 CLI-FOLDER) (open-folder (m32 CLI-FILE))
+              (m32 CLI-FILE) (open-path (m32 CLI-FILE))
+              :else (show-sample (m32 CLI-SELF)))
+      (do
+        (cond (> (m32 CLI-TRIAL) 0) (show-trial (m32 CLI-TRIAL))
+              (and demo (m32 IS-DEMO) (= mode VISUAL) (= (m32 CLI-TRIAL) -1)
+                   (= (m32 CLI-LINE) 0) (= (m32 CLI-FIND) 0))
+                (show-trial 1)
+              :else 0)
+        (if (m32 CLI-FIND) (set-search (m32 CLI-FIND)) 0)
+        (if (m32 CLI-LINE)
+          (reveal (map-row (clamp (- (m32 CLI-LINE) 1) 0 (- (lines (m32 DOC-RAW)) 1))) 0) 0)
+        (= (m32 ERROR-TEXT) 0))
+      false)))
+(fn viewer-usage []
+  (write-z (z "EvaView 1.3.2 | EvaScript source viewer\n"))
+  (write-z (z "  EvaView [file.eva | folder | --folder path | --demo | --self] [--view eva|clean|visual]\n"))
+  (write-z (z "          [--trial 0..5] [--find text] [--line n] [--scale 1|1.25|1.5|1.75|2]\n"))
+  (write-z (z "          [--snapshot preview.png] [--dump | --inspect | --window-test]\n")))
+(fn startup-failure [reason status]
+  (write-z reason) (write-z (z "\n"))
+  (if (or (m32 CLI-INSPECT) (m32 CLI-DUMP) (m32 CLI-SNAPSHOT) (m32 CLI-TEST)
+          (= status 2)) 0
+    (MessageBox 0 (to-wide reason) (to-wide (text-of (m32 CONFIG) (z ":title"))) 48))
+  (stop status))

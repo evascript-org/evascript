@@ -1,0 +1,46 @@
+; Run on the Windows host to exercise the published port and the Linux server.
+(import "std/http/client" :as http)
+(import "std/json" :as json)
+
+(def base "http://127.0.0.1:8787")
+(def shipping (str base "/shipping"))
+
+(fn expect [response status]
+  (if (not (get response :ok))
+    (fail (str (get response :error) " (" (get response :code) ")"))
+    (if (= (get response :status) status)
+      (json/decode (get response :body))
+      (fail (str "Expected HTTP " status ", received " (get response :status)
+                 " with body " (get response :body))))))
+
+(fn check-order [amount member]
+  (let [fee (if (>= amount (if member 40 50)) 0 8)
+        expected {"amount" amount "member" member "shipping" fee
+                  "total" (+ amount fee) "currency" "CNY"}
+        query (str shipping "?amount=" amount "&member=" member)
+        from-get (expect (http/get query) 200)
+        from-post (expect (http/post-json shipping {:amount amount :member member}) 200)]
+    (if (and (= expected from-get) (= expected from-post))
+      true (fail (str "Incorrect quote for " query)))))
+
+(fn check-all [amount]
+  (if (> amount 100) true
+    (do (check-order amount false) (check-order amount true)
+        (check-all (+ amount 1)))))
+
+(fn check-value [path key expected]
+  (let [response (expect (http/get (str base path)) 200)]
+    (if (= (get response key) expected) true
+      (fail (str "Unexpected " key " at " path)))))
+
+(check-value "/health" "status" "ok")
+(check-value "/policy/member" "freeShippingAt" 40)
+(check-value "/policy/regular" "freeShippingAt" 50)
+(check-all 0)
+(expect (http/get (str shipping "?amount=101&member=true")) 400)
+(expect (http/post-json shipping {:amount "42" :member false}) 400)
+(expect (http/get (str base "/unknown")) 404)
+(expect (http/post-json (str base "/health") {}) 405)
+(expect (http/request {:url shipping :method "POST" :body "{}"
+                       :headers {"Content-Type" "text/plain"}}) 415)
+(print "Docker API passed: 202 GET quotes, 202 POST quotes, health, policies and 5 error cases")

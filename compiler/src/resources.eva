@@ -1,0 +1,80 @@
+; Windows icon resources for explicitly trusted desktop hosts. The ICO
+; directory is validated before allocating a PE resource tree. Preserve
+; the image payloads verbatim, including 32-bit alpha and PNG frames.
+(def ICON-INPUT 712)
+(def RSRC-START 716)
+(def RSRC-SIZE 720)
+(fn ico-u16 [p] (+ (m8 p) (shl (m8 (+ p 1)) 8)))
+(fn ico-entry [ico i] (+ (+ ico 6) (* i 16)))
+(fn ico-dimension [c] (if (= c 0) 256 c))
+(fn ico-bad [path] (die (z "Invalid Windows icon") path))
+(fn check-icon-frames [ico path bytes count i]
+  (if (>= i count) 0
+    (let [entry (ico-entry ico i) n (at entry 8) start (at entry 12)
+          image (+ ico start) w (ico-dimension (m8 entry)) h (ico-dimension (m8 (+ entry 1)))]
+      (if (or (< n 40) (< start (+ 6 (* count 16))) (> start bytes)
+              (> n (- bytes start)) (not (= (m8 (+ entry 3)) 0)))
+        (ico-bad path) 0)
+      (if (= (m8 image) 137)
+        (if (and (ico-png image)
+                 (= (at image 16) (ico-png-size w)) (= (at image 20) (ico-png-size h))) 0
+          (ico-bad path))
+        (if (or (< (m32 image) 40) (> (m32 image) n)
+                (not (= (at image 4) w)) (not (= (at image 8) (* h 2))))
+          (ico-bad path) 0))
+      (check-icon-frames ico path bytes count (+ 1 i)))))
+(fn ico-png-size [n] (if (= n 256) 65536 (shl n 24)))
+(fn ico-png [p]
+  (and (= (m32 p) 1196314761) (= (at p 4) 169478669) (= (at p 12) 1380206665)))
+(fn load-icon [path]
+  (if (m32 ICON-INPUT) (die (z "Choose one app-icon per desktop host") path) 0)
+  (let [bytes (file-length path)]
+    (if (or (< bytes 22) (> bytes 2097152)) (ico-bad path) 0)
+    (let [ico (alloc bytes)]
+      (if (not (= (load-file path ico bytes) bytes)) (ico-bad path) 0)
+      (let [count (ico-u16 (+ ico 4))]
+        (if (or (not (= (m32 ico) 65536)) (< count 1) (> count 64)
+                (> (+ 6 (* 16 count)) bytes)) (ico-bad path) 0)
+        (check-icon-frames ico path bytes count 0)
+        (s32 ICON-INPUT ico)))))
+(fn resource-dir [offset count]
+  (put (m32 RSRC-START) (+ offset 12) (shl count 16)))
+(fn resource-id [dir i id target]
+  (let [p (+ (m32 RSRC-START) (+ (+ dir 16) (* i 8)))]
+    (s32 p id) (put p 4 target)))
+(fn resource-child [dir i id child]
+  (resource-id dir i id (bor -2147483648 child)))
+(fn resource-leaf [rva language data payload size]
+  (resource-dir language 1)
+  (resource-id language 0 0 data)
+  (let [p (+ (m32 RSRC-START) data)]
+    (s32 p (+ rva payload)) (put p 4 size)))
+(fn ico-bytes [ico i n size]
+  (if (= i n) size
+    (let [next-size (+ size (align (at (ico-entry ico i) 8) 4))]
+      (if (> next-size 2097152) (die (z "Icon images exceed 2 MiB") 0) 0)
+      (ico-bytes ico (+ 1 i) n next-size))))
+(fn resource-images [ico n i rva lang data group pos]
+  (if (>= i n) 0
+    (let [entry (ico-entry ico i) bytes (at entry 8)
+          item (+ (m32 RSRC-START) (+ group (+ 6 (* i 14))))]
+      (resource-child 32 i (+ i 1) lang)
+      (resource-leaf rva lang data pos bytes)
+      (mem-copy item entry 12) (s8 (+ item 12) (+ 1 i))
+      (mem-copy (+ (m32 RSRC-START) pos) (+ ico (at entry 12)) bytes)
+      (resource-images ico n (+ i 1) rva (+ lang 24) (+ data 16) group
+                       (+ pos (align bytes 4))))))
+(fn make-resources [rva]
+  (let [ico (m32 ICON-INPUT)]
+    (if (= ico 0) 0
+      (let [n (ico-u16 (+ ico 4)) groups (+ 48 (* n 8)) lang (+ groups 24)
+            data (+ lang (* (+ n 1) 24)) group (+ data (* (+ n 1) 16))
+            group-size (+ 6 (* 14 n)) first (align (+ group group-size) 4)
+            size (ico-bytes ico 0 n first) start (alloc size)]
+        (mem-fill start 0 size) (s32 RSRC-START start) (s32 RSRC-SIZE size)
+        (resource-dir 0 2) (resource-child 0 0 3 32) (resource-child 0 1 14 groups)
+        (resource-dir 32 n) (resource-dir groups 1)
+        (resource-child groups 0 1 (+ lang (* n 24)))
+        (resource-leaf rva (+ lang (* n 24)) (+ data (* n 16)) group group-size)
+        (mem-copy (+ start group) ico 6)
+        (resource-images ico n 0 rva lang data group first)))))

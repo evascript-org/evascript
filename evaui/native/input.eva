@@ -1,0 +1,93 @@
+; Native EDIT keeps Windows IME, selection and ordinary text editing.
+; Local paths and clipboard data cross the platform boundary as UTF-16.
+(include "./canvas.eva")
+(extern OpenDialog "comdlg32.dll" "GetOpenFileNameW" 1)
+(extern DialogError "comdlg32.dll" "CommDlgExtendedError" 0)
+(extern AcceptDrop "shell32.dll" "DragAcceptFiles" 2)
+(extern DropQuery "shell32.dll" "DragQueryFileW" 4)
+(extern EndDrop "shell32.dll" "DragFinish" 1)
+(extern OpenClip "user32.dll" "OpenClipboard" 1)
+(extern EmptyClip "user32.dll" "EmptyClipboard" 0)
+(extern SetClip "user32.dll" "SetClipboardData" 2)
+(extern CloseClip "user32.dll" "CloseClipboard" 0)
+(extern GlobalNew "kernel32.dll" "GlobalAlloc" 2)
+(extern GlobalAcquire "kernel32.dll" "GlobalLock" 1)
+(extern GlobalRelease "kernel32.dll" "GlobalUnlock" 1)
+(extern GlobalDelete "kernel32.dll" "GlobalFree" 1)
+(extern SetFocus "user32.dll" "SetFocus" 1)
+(extern GetFocus "user32.dll" "GetFocus" 0)
+(extern SetCapture "user32.dll" "SetCapture" 1)
+(extern ReleaseCapture "user32.dll" "ReleaseCapture" 0)
+(extern SetCursor "user32.dll" "SetCursor" 1)
+(extern SetText "user32.dll" "SetWindowTextW" 2)
+(extern GetText "user32.dll" "GetWindowTextW" 3)
+(extern SendMessage "user32.dll" "SendMessageW" 4)
+(extern MoveWindow "user32.dll" "MoveWindow" 6)
+(extern SetBkColor "gdi32.dll" "SetBkColor" 2)
+(extern MessageBox "user32.dll" "MessageBoxW" 4)
+(extern GetCaps "gdi32.dll" "GetDeviceCaps" 2)
+(extern MousePoint "user32.dll" "GetCursorPos" 1)
+(extern ScreenToClient "user32.dll" "ScreenToClient" 2)
+(def EDIT-HANDLE 1840)
+(def EDIT-FONT 1848)
+(def EDIT-LOCK 1856)
+(def EDIT-DISPLAY 1860)
+(def EDIT-HEIGHT 1864)
+(fn edit [] (m64 EDIT-HANDLE))
+(fn editing [] (and (edit) (= (GetFocus) (edit))))
+(fn create-edit [limit]
+  (let [control (CreateWindow 0 (to-wide (z "EDIT")) 0 1073807488
+                  0 0 1 1 (hwnd) 101 (GetInstance 0) 0)]
+    (if (= control 0) (rt-fail (z "Cannot create a search field")) 0)
+    (s64 EDIT-HANDLE control) (SendMessage control 197 limit 0)))
+(fn place-edit [x y w h]
+  (if (= (edit) 0) 0
+    (let [size (n-max 11 (pixel-y 15)) prev (m64 EDIT-FONT)]
+      (if (not (= size (m32 EDIT-HEIGHT)))
+        (do (s32 EDIT-HEIGHT size)
+            (s64 EDIT-FONT (CreateFont (- 0 size) 0 0 0 400 0 0 0 1 0 0 4 0
+                            (to-wide (z "Microsoft YaHei UI"))))
+            (SendMessage (edit) 48 (m64 EDIT-FONT) 1)
+            (if prev (DeleteObject prev) 0)) 0)
+      (MoveWindow (edit) (pixel-x x) (pixel-y y) (pixel-x w) (pixel-y h) 1))))
+(fn field-value []
+  (let [buffer (rt-alloc 2056)]
+    (s32 buffer 0) (GetText (edit) (ptr buffer) 1025) (to-utf8 (ptr buffer))))
+(fn set-field [text]
+  (if (and (edit) (not (equal-z text (field-value))))
+    (do (s32 EDIT-LOCK 1)
+        (SetText (edit) (to-wide text))
+        (s32 EDIT-LOCK 0)) 0))
+(fn display-field [show]
+  (if (and (edit) (not (= show (m32 EDIT-DISPLAY))))
+    (do (s32 EDIT-DISPLAY show) (ShowWindow (edit) (if show 5 0))) 0))
+(fn focus-field []
+  (display-field 1) (SetFocus (edit)) (SendMessage (edit) 177 0 -1))
+(fn edit-colors [dc]
+  (SetTextColor dc (color (z "#203E45"))) (SetBkColor dc 16777215) (GetStockObject 0))
+(fn pick-source [title]
+  (let [options (rt-alloc 152) name (rt-alloc 65536) filter (rt-alloc 160)]
+    (mem-fill options 0 152) (mem-fill filter 0 160) (s32 name 0)
+    (win-wide (z "EvaScript (*.eva)") filter 64)
+    (win-wide (z "*.eva") (+ (win-wide-end filter) 2) 12)
+    (s32 options 152) (s64 (+ options 8) (hwnd)) (s64 (+ options 24) (ptr filter))
+    (s32 (+ options 44) 1) (s64 (+ options 48) (ptr name))
+    (s32 (+ options 56) 32768) (s64 (+ options 88) (to-wide title))
+    (s32 (+ options 96) 34084876) (s64 (+ options 104) (to-wide (z "eva")))
+    (cond (OpenDialog (ptr options)) (to-utf8 (ptr name))
+          (= (DialogError) 0) 0 :else -1)))
+(fn dropped-path [handle]
+  (let [name (rt-alloc 65536) count (DropQuery handle 0 (ptr name) 32768)]
+    (EndDrop handle)
+    (if (within count 1 32768) (to-utf8 (ptr name)) 0)))
+(fn deliver-clipboard [handle]
+  (if (= (OpenClip (hwnd)) 0) false
+    (let [ok (and (EmptyClip) (SetClip 13 handle))]
+      (CloseClip) ok)))
+(fn copy-utf8 [start end]
+  (let [bytes (- end start) wide (utf16-buffer start bytes)
+        length (+ (- (win-wide-end wide) wide) 2)
+        buffer (GlobalNew 66 length) dst (if buffer (GlobalAcquire buffer) 0)]
+    (if dst (do (mem-copy (offset dst) wide length) (GlobalRelease buffer)) 0)
+    (if (and dst (deliver-clipboard buffer)) true
+      (do (if buffer (GlobalDelete buffer) 0) false))))

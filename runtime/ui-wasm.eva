@@ -1,0 +1,4 @@
+(extern platform-open "eva" "open" 3)
+(extern platform-paint "eva" "paint" 1)
+(extern platform-frame "eva" "frame" 5)
+(fn platform-run [] 0)

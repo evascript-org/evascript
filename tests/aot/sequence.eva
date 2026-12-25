@@ -1,0 +1,9 @@
+(import "../../examples/fluxdrop/game.eva" :as game)
+; A deterministic trace exercises large PRNG products and changing bags.
+(fn rounds [i state]
+  (if (= i 0) true
+    (let [s (reduce game/update state ["left" "drop" "store" "right" "turn" "drop" "drop"])
+          next (game/update s "reset")]
+      (print i (get s :seed) (get s :next) (get s :score) (count (get s :cells)) (get s :bag))
+      (rounds (- i 1) next))))
+(rounds 100 game/initial)

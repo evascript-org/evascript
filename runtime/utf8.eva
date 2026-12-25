@@ -1,0 +1,15 @@
+; Shared source and binary UTF-8 validation.
+(fn rt-follow [p] (= (band (m8 p) 192) 128))
+(fn rt-valid-utf8 [p end]
+  (if (>= p end) true
+    (let [c (m8 p) n (- end p) b (m8 (+ p 1))]
+      (cond
+        (< c 128) (rt-valid-utf8 (+ p 1) end)
+        (or (< c 194) (> c 244) (< n 2) (not (rt-follow (+ p 1)))) false
+        (< c 224) (rt-valid-utf8 (+ p 2) end)
+        (or (< n 3) (not (rt-follow (+ p 2)))
+            (and (= c 224) (< b 160)) (and (= c 237) (> b 159))) false
+        (< c 240) (rt-valid-utf8 (+ p 3) end)
+        (or (< n 4) (not (rt-follow (+ p 3)))
+            (and (= c 240) (< b 144)) (and (= c 244) (> b 143))) false
+        :else (rt-valid-utf8 (+ p 4) end)))))

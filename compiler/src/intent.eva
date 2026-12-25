@@ -1,0 +1,101 @@
+; Lower declarative intents to lexical closures and checked, ordered clauses.
+; The solver is an ordinary EvaScript module bundled into the compiler.
+(def INTENT-NS 492)
+(fn synthetic [source kind s items]
+  (let [n (node kind s items (node-line source))]
+    (put n 20 (node-src source)) (put n 24 (node-module source)) n))
+(fn symbol-at [n name] (synthetic n SYMBOL name 0))
+(fn only [n]
+  (if (= n 0) 0
+    (let [copy (alloc 32)]
+      (mem-copy copy n 32) (put copy 12 0) copy)))
+(fn clone-items [n]
+  (if (= n 0) 0 (let [out (only n)] (put out 12 (clone-items (next n))) out)))
+(fn followed [a b] (put a 12 b) a)
+(fn vector-at [n items] (synthetic n VECTOR 0 items))
+(fn lambda-at [n args expr]
+  (synthetic n LIST 0
+    (followed (symbol-at n (z "lambda")) (followed (vector-at n args) (only expr)))))
+(fn collect-clauses [n table]
+  (if (= n 0) 0
+    (let [name (head n) a (second n)]
+      (if (not (= (tag n) LIST)) (problem n (z "Expected intent clause") 0) 0)
+      (cond
+        (or (same name (z "candidates")) (same name (z "input")) (same name (z "predict")))
+          (do (arity-check n (if (same name (z "predict")) 1 2))
+              (if (> (lookup table name) 0) (problem n (z "Duplicate clause") name) 0)
+              (bind-name table name n))
+        (same name (z "example")) (arity-check n 2)
+        (same name (z "examples")) (arity-check n 1)
+        (or (same name (z "constraint")) (same name (z "preserve")))
+          (do (arity-check n 3)
+              (if (or (not (= (tag a) SYMBOL)) (not (= (m8 (token a)) 58)))
+                (problem n (z "Expected rule label keyword") 0) 0)
+              (if (> (lookup table (token a)) 0) (problem n (z "Duplicate rule") (token a)) 0)
+              (bind-name table (token a) n))
+        :else (problem n (z "Unknown intent clause") name))
+      (collect-clauses (next n) table))))
+(fn clause-items [n params]
+  (let [name (head n) a (second n) b (third n) c (next b)]
+    (cond
+      (or (same name (z "candidates")) (same name (z "input"))) (only b)
+      (same name (z "predict")) (lambda-at n (clone-items params) a)
+      (same name (z "example"))
+        (do (if (and (= (tag a) VECTOR) (not (= (length (child a)) (- (length params) 1))))
+              (problem n (z "Incorrect example tuple length") 0) 0)
+            (vector-at n (followed (only a) (only b))))
+      (same name (z "examples")) (only a)
+      (same name (z "constraint"))
+        (do (if (or (not (= (tag b) VECTOR)) (not (= (length (child b)) 1)))
+              (problem n (z "Constraint needs one result name") 0) 0)
+            (followed (only a) (lambda-at n (append-chain (clone-items params) (only (child b))) c)))
+      :else
+        (followed (only a) (followed (lambda-at n (clone-items params) b)
+          (lambda-at n (clone-items params) c))))))
+(fn transform-clauses [n params]
+  (if (= n 0) 0
+    (let [key (symbol-at n (cat (z ":") (head n)))
+          v (vector-at n (followed key (clause-items n params)))]
+      (followed v (transform-clauses (next n) params)))))
+(fn transform-intent [n top]
+  (let [name (if (= (tag (second n)) SYMBOL) (second n) 0)
+        clauses (if (> name 0) (third n) (second n)) table (table 16)]
+    (if (and (> name 0) (not top)) (problem n (z "Named intent must be top-level") 0) 0)
+    (collect-clauses clauses table)
+    (let [c (lookup table (z "candidates")) i (lookup table (z "input"))
+          predict (lookup table (z "predict")) params (second i)]
+      (if (or (= c 0) (= i 0) (= predict 0) (not (= (tag params) VECTOR)))
+        (problem n (z "Expected candidates, input parameters and predict") 0) 0)
+      (check-name (second c))
+      (let [arity (symbol-at n (itoa (length (child params))))
+            all (followed (only (second c)) (clone-items (child params)))
+            data (vector-at n (transform-clauses clauses all))
+            call (followed (symbol-at n (z "intent constructor")) (followed arity data))]
+        (if (= name 0) (put n 8 call)
+          (put n 8 (followed (symbol-at n (z "def")) (followed (only name) (synthetic n LIST 0 call)))))))))
+(fn expand-intents [n top]
+  (if (= n 0) 0
+    (do (if (form-is n (z "intent")) (transform-intent n top) 0)
+        (if (and (> (child n) 0) (not (form-is n (z "quote"))))
+          (expand-intents (child n) false) 0)
+        (expand-intents (next n) top))))
+(fn intent-usage [n]
+  (cond
+    (= n 0) false
+    (or (word-is n (z "intent")) (word-is n (z "solve")) (word-is n (z "ask"))
+        (word-is n (z "observe")) (word-is n (z "counterexample")) (word-is n (z "verify"))
+        (word-is n (z "predict")) (word-is n (z "diff"))) true
+    (and (> (child n) 0) (intent-usage (child n))) true
+    :else (intent-usage (next n))))
+(fn include-intent []
+  (let [name (z "stdlib/intent.eva") u (new-unit name)]
+    (s32 INTENT-NS u)
+    (sdk-include (z "runtime/intent.eva"))
+    (primitive-file (z "runtime/intent.def"))
+    (finish-unit u (parse-memory name u (sdk-source name)))))
+(fn intent-built-in [n name]
+  (let [u (m32 INTENT-NS)]
+    (cond
+      (= u 0) 0
+      (same name (z "intent constructor")) (lookup (m32 u) (z "intent-create"))
+      :else (lookup (at u 8) name))))

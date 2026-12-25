@@ -1,0 +1,10 @@
+(import "./cart.eva" :as cart)
+(import "./shipping/express.eva" :as express)
+
+; Both modules export total. Change the second quantity to 4 to see the shipping fee change.
+(def items [{:price 12 :qty 2}
+            {:price  8 :qty 3}])
+(def goods (cart/total items))
+(def fee (express/total items))
+
+(print (str "Items " goods " CNY, shipping " fee " CNY, total " (+ goods fee) " CNY."))

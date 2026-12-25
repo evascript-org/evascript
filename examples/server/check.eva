@@ -1,0 +1,33 @@
+; The exact same route table can be tested without a socket.
+(import "std/json" :as json)
+(import "./routes.eva" :as api)
+(fn check [condition] (if condition true (fail "Shipping check failed")))
+(fn read-route [target] (api/handle {:method "GET" :target target}))
+(fn submit [body]
+  (api/handle {:method "POST" :target "/shipping"
+               :headers {"content-type" "application/json; charset=utf-8"}
+               :body (utf8 body)}))
+(fn verify-order [amount member]
+  (let [target (str "/shipping?amount=" amount "&member=" member)
+        from-get (read-route target)
+        from-post (submit (json/encode {:amount amount :member member}))
+        fee (if (>= amount (if member 40 50)) 0 8)]
+    (check (= from-post from-get))
+    (check (= (get from-post :status) 200))
+    (check (= (get from-post :body)
+              {:amount amount :member member :shipping fee :total (+ amount fee) :currency "CNY"}))))
+(fn verify-orders [amount]
+  (if (> amount 100) true
+    (do (verify-order amount false) (verify-order amount true)
+        (verify-orders (+ amount 1)))))
+(verify-orders 0)
+(check (= (get (read-route "/shipping?amount=101&member=true") :status) 400))
+(check (= (get (submit "{") :status) 400))
+(check (= (get (submit "{\"amount\":\"42\",\"member\":false}") :status) 400))
+(check (= (get (api/handle {:method "PUT" :target "/shipping"}) :status) 405))
+(check (= (get (read-route "/unknown") :status) 404))
+(check (= (get (get (read-route "/policy/member") :body) :freeShippingAt) 40))
+(print (json/encode (get (read-route "/policy") :body)))
+(print (json/encode (get (read-route "/shipping?amount=42&member=true") :body)))
+(print (json/encode (get (submit "{\"member\":false,\"amount\":42}") :body)))
+(print "202 GET and 202 POST orders and route checks passed")

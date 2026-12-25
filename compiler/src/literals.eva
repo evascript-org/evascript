@@ -1,0 +1,116 @@
+; Immutable flat constants can live in the program's data segment. Only
+; pool values that cannot reference a dynamic object, variable or closure.
+(def STATIC-SEQUENCES 584)
+(fn constant-item [n quoted]
+  (let [kind (tag n) s (token n)]
+    (cond (= kind STRING) true
+          (not (= kind SYMBOL)) false
+          (is-integer s) (small-literal s (at n 28))
+          :else (or quoted (scalar-pattern n)))))
+(fn constant-items [n quoted]
+  (if (= n 0) true
+    (if (constant-item n quoted) (constant-items (next n) quoted) false)))
+(fn constant-word [n]
+  (let [s (token n) len (at n 28)]
+    (cond (= (tag n) STRING) (static-text 1 s len)
+          (= (m8 s) 58) (static-text 2 s len)
+          (same s (z "nil")) 0
+          (same s (z "true")) 6
+          (same s (z "false")) 2
+          (is-integer s) (+ (shl (atoi s) 2) 1)
+          :else (static-text 9 s len))))
+(fn static-items [n p]
+  (if (= n 0) 0
+    (do (s32 p (constant-word n)) (static-items (next n) (+ p 4)))))
+(fn static-collection [kind n count]
+  (let [v (data-object (+ 8 (* 4 count))) p (+ DATA v)]
+    (inc STATIC-SEQUENCES)
+    (s32 p kind) (put p 4 count) (static-items n (+ p 8)) (c-int v)))
+
+; Fixed-size dynamic literals still need storage. Allocate once through
+; the checked arena and use the known offsets without rt-set dispatch.
+; Every child is evaluated in order, after allocating the parent.
+(fn literal-stores [n quoted parent offset]
+  (if (= n 0) 0
+    (do (if (wasm) (load-local parent) 0)
+        (if quoted (high-data n) (high-expr n false))
+        (cond (wasm) (do (pair 54 2) (uleb offset))
+              (< offset 128) (do (hex (z "59 488b0424 41894c07")) (byte offset))
+              :else (do (hex (z "59 488b0424 41898c07")) (dword offset)))
+        (literal-stores (next n) quoted parent (+ offset 4)))))
+(fn fixed-collection [kind n count quoted]
+  (let [size (+ 8 (* count 4))]
+    (if (wasm) (do (c-int size) (call-name (z "rt-alloc"))) (x-fixed-allocation size)))
+  (if (wasm)
+    (let [parent (take-local)]
+      (save-local parent)
+      (load-local parent) (c-int kind) (triple 54 2 0)
+      (load-local parent) (c-int count) (triple 54 2 4)
+      (literal-stores n quoted parent 8)
+      (load-local parent) (s32 LOCAL-TOP parent))
+    (do (hex (z "488b0424 41c70407")) (dword kind)
+        (hex (z "41c7440704")) (dword count)
+        (literal-stores n quoted 0 8))))
+
+; Accumulate integer literals once as signed 64-bit integers before a
+; single conversion to binary64. This avoids repeated rounding near 2^53.
+(fn no-greater [a b]
+  (cond (= (m8 a) 0) true
+        (< (m8 a) (m8 b)) true
+        (> (m8 a) (m8 b)) false
+        :else (no-greater (+ a 1) (+ b 1))))
+(fn exact-integer-literal [s]
+  (let [digits (after-sign s) count (z-len digits)]
+    (and (<= count 19) (integer-text s)
+         (or (< count 19)
+             (no-greater digits (if (= (m8 s) 45)
+                                  (z "9223372036854775808") (z "9223372036854775807")))))))
+(fn decimal-digits [p frac scale]
+  (let [c (m8 p)]
+    (cond
+      (= c 0) scale
+      (= c 46) (decimal-digits (+ p 1) 1 scale)
+      (or (= c 101) (= c 69))
+        (if (> (z-len (+ p 1)) 4) 1024 (+ scale (atoi (+ p 1))))
+      :else
+        (do (d-mul 624 624 616) (d-from 608 (- c 48)) (d-add 624 624 608)
+            (decimal-digits (+ p 1) frac (- scale frac))))))
+(fn decimal-scale [scale]
+  (cond (= scale 0) 0
+        (> scale 0) (do (d-mul 624 624 616) (decimal-scale (- scale 1)))
+        :else (do (d-div 624 624 616) (decimal-scale (+ scale 1)))))
+(fn parsed-at-runtime [s]
+  (c-int (literal-address s)) (call-name (z "rt-parse-number")) T-NUMBER)
+; A long decimal ending in an exact binary fraction can round twice
+; while accumulating digits. Cancel the factors of five first. At most
+; 18 digits fit unconditionally in a signed compiler word.
+(fn binary-scale [value places divisor]
+  (cond (= places 0)
+          (do (d-from 624 value) (d-from 616 divisor) (d-div 624 624 616) true)
+        (not (= 0 (% value 5))) false
+        :else (binary-scale (quot value 5) (- places 1) (* divisor 2))))
+(fn binary-digits [p value places]
+  (let [c (m8 p)]
+    (cond (= c 0) (and (>= places 0) (binary-scale value places 1))
+          (= c 46) (binary-digits (+ p 1) value 0)
+          (digit c) (binary-digits (+ p 1) (+ (* value 10) (- c 48))
+                      (if (< places 0) -1 (+ places 1)))
+          :else false)))
+(fn number-literal [s len]
+  (cond
+    (small-literal s len) (do (c-int (+ (shl (atoi s) 2) 1)) T-SMALL)
+    (exact-integer-literal s) (do (d-from 624 (atoi s)) (static-number 624))
+    (or (> len 32) (> (m32 DATA-END) 1048576)) (parsed-at-runtime s)
+    (and (>= len 16) (<= (z-len (after-sign s)) 19) (not (integer-text s))
+         (binary-digits (after-sign s) 0 -1))
+      (do (if (= (m8 s) 45) (d-neg 624 624) 0) (static-number 624))
+    :else
+      (do (d-from 624 0) (d-from 616 10)
+          (let [scale (decimal-digits (after-sign s) 0 0)]
+            ; Cover finite binary64 exponents with the same decimal steps as
+            ; rt-pow10. Unsupported or overflowing literals must stay lazy.
+            (if (or (> scale 350) (< scale -350)) (parsed-at-runtime s)
+              (do (decimal-scale scale)
+                  (if (= (m8 s) 45) (d-neg 624 624) 0)
+                  (if (= (band (m32 628) 2146435072) 2146435072)
+                    (parsed-at-runtime s) (static-number 624))))))))

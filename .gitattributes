@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.eva text eol=lf
+*.def text eol=lf
+*.txt text eol=lf
+*.ps1 text eol=lf
+*.cjs text eol=lf
+*.exe binary
+*.ico binary
+bootstrap/seed/** linguist-vendored

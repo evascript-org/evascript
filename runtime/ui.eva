@@ -1,0 +1,123 @@
+; One retained control tree and reducer for the desktop and web hosts.
+(fn ui-style [node key]
+  (ui-fallback (ui-field (rt-nth node 6) key) (ui-field (rt-a node) key)))
+(fn ui-flag [node key bit]
+  (if (rt-truth (ui-style node key)) bit 0))
+(fn ui-flags [node kind]
+  (let [align (ui-style node (z ":align"))
+        position (cond
+                   (or (ui-is align (z ":center")) (ui-is align (z "center"))) 1
+                   (or (ui-is align (z ":right")) (ui-is align (z "right"))) 2
+                   (and (= align 0) (= kind 2)) 1
+                   :else 0)]
+    (+ (+ (+ position (ui-flag node (z ":bold") 4))
+          (+ (ui-flag node (z ":disabled") 8) (ui-flag node (z ":hidden") 16)))
+       (+ (ui-flag node (z ":wrap") 32) (if (= (ui-style node (z ":dim")) 2) 64 0)))))
+(fn ui-metric [name]
+  (cond (ui-is name (z ":count")) (rt-int-text (m32 UI-COUNT))
+        (ui-is name (z ":changes")) (m32 UI-IDS)
+        :else (rt-cat (rt-int-text (m32 UI-CHANGES))
+                (rt-cat (rt-str (z " / ")) (rt-int-text (m32 UI-COUNT))))))
+(fn ui-cmd [off value] (s32 (+ UI-COMMAND off) value))
+(fn ui-command [i node]
+  (let [kind (ui-coordinate node 5) metric (ui-field (rt-a node) (z ":metric"))
+        text (if (= metric 0) (ui-style node (z ":text")) (ui-metric metric))]
+    (ui-cmd 0 i) (ui-cmd 4 kind)
+    (ui-cmd 8 (ui-coordinate node 1)) (ui-cmd 12 (ui-coordinate node 2))
+    (ui-cmd 16 (ui-coordinate node 3)) (ui-cmd 20 (ui-coordinate node 4))
+    (ui-cmd 24 (ui-string (rt-nth node 7))) (ui-cmd 28 (ui-string text))
+    (ui-cmd 32 (ui-string (ui-style node (z ":fg"))))
+    (ui-cmd 36 (ui-string (ui-style node (z ":bg"))))
+    (ui-cmd 40 (ui-limit (ui-int (ui-style node (z ":size")) 15) 6 256))
+    (ui-cmd 44 (ui-limit (ui-int (ui-style node (z ":radius")) 0) 0 256))
+    (ui-cmd 48 (+ (ui-flags node kind) (if (= (rt-nth node 8) 6) 128 0)))
+    (ui-cmd 52 (ui-string (ui-style node (z ":action"))))
+    (ui-cmd 56 (ui-limit (ui-int (ui-style node (z ":inset")) 0) 0 1024))
+    UI-COMMAND))
+(fn ui-verify [patches i]
+  (if (>= i (rt-size patches)) 0
+    (do (if (< (rt-find (m32 UI-INDEX) (rt-nth patches i) 0) 0)
+          (rt-fail (z "Unknown control ID in :nodes")) 0)
+        (ui-required-map (rt-nth patches (+ i 1)))
+        (ui-verify patches (+ i 2)))))
+(fn ui-record-change [id fresh]
+  (s32 UI-CHANGES (+ (m32 UI-CHANGES) 1))
+  (if (and (= (m32 UI-METRICS) 1) (not fresh))
+    (let [names (m32 UI-IDS) len (rt-size names)]
+      (cond (= len 0) (s32 UI-IDS id)
+            (<= (+ len (rt-size id)) 38) (s32 UI-IDS (rt-cat names (rt-cat (rt-str (z ", ")) id)))
+            :else 0)) 0))
+(fn ui-change [patches i fresh]
+  (if (>= i (m32 UI-LENGTH)) 0
+    (let [node (ui-node i) id (rt-nth node 7)
+          patch (if (= id 0) 0 (rt-lookup patches id 0))
+          changed (or fresh (not (rt-eq (rt-nth node 6) patch)))
+          old-mark (rt-nth node 8)
+          new-mark (rt-bool (and changed (not fresh) (= (m32 UI-MARK) 1)
+                             (> (ui-coordinate node 5) 0)))]
+      (if (or changed (not (= old-mark new-mark)))
+        (do (rt-set node 6 patch) (rt-set node 8 new-mark)
+            (if (= (ui-field (rt-a node) (z ":metric")) 0)
+              (do (if (and changed (> (ui-coordinate node 5) 0)) (ui-record-change id fresh) 0)
+                  (platform-paint (ui-command i node))) 0)) 0)
+      (ui-change patches (+ i 1) fresh))))
+(fn ui-metrics [i]
+  (if (>= i (m32 UI-LENGTH)) 0
+    (let [node (ui-node i)]
+      (if (> (ui-field (rt-a node) (z ":metric")) 0) (platform-paint (ui-command i node)) 0)
+      (ui-metrics (+ i 1)))))
+(fn ui-render [fresh timer-event]
+  (let [bind (ui-field (m32 UI-APP) (z ":bind"))
+        result (ui-required-map (rt-call bind (rt-one (m32 UI-STATE))))
+        patches (ui-required-map (ui-fallback (ui-field result (z ":nodes")) (m32 UI-EMPTY)))
+        next (ui-field result (z ":next"))
+        delay (if (or (= next 0) (= (rt-size (rt-text next)) 0)) 0
+                (ui-limit (ui-int (ui-field result (z ":delay")) 1000) 1 3600000))
+        keep (and (not timer-event) (not fresh) (> delay 0)
+                  (rt-truth (ui-field result (z ":keep-timer")))
+                  (= delay (m32 UI-DELAY)) (rt-eq next (m32 UI-TIMER)))]
+    (s32 UI-BINDING result) (s32 UI-TIMER next) (s32 UI-DELAY delay)
+    (s32 UI-CHANGES 0)
+    (s32 UI-MARK (rt-truth (ui-field result (z ":mark"))))
+    (s32 UI-IDS (rt-str (z "")))
+    (ui-verify patches 0) (ui-change patches 0 fresh) (ui-metrics 0)
+    (platform-frame (m32 UI-EVENTS) (m32 UI-CHANGES) delay keep
+      (ui-string (ui-field result (z ":copy"))))
+    (rt-collect-if-needed)
+    1))
+(fn ui-dispatch [action timer]
+  (if (or (= action 0) (= (rt-size (rt-text action)) 0)) 0
+    (let [update (ui-field (m32 UI-APP) (z ":update"))]
+      (s32 UI-STATE (rt-call update (rt-two (m32 UI-STATE) action)))
+      (s32 UI-EVENTS (+ (m32 UI-EVENTS) 1))
+      (ui-render false timer))))
+(fn eva-tick []
+  (if (> (m32 UI-DELAY) 0) (ui-dispatch (m32 UI-TIMER) true) 0))
+(fn eva-click [i]
+  (if (or (< i 0) (>= i (m32 UI-LENGTH))) 0
+    (let [node (ui-node i)]
+      (if (or (not (= (ui-coordinate node 5) 2))
+              (rt-truth (ui-style node (z ":disabled")))
+              (rt-truth (ui-style node (z ":hidden")))) 0
+        (ui-dispatch (ui-style node (z ":action")) false)))))
+(fn ui-key [key repeat]
+  (let [keys (ui-field (m32 UI-WINDOW) (z ":keys"))]
+    (if (= (rt-kind keys) RT-MAP)
+      (let [special (if repeat (rt-lookup keys (rt-cat (rt-str (z "Repeat+")) key) 0) 0)
+            action (ui-fallback special (rt-lookup keys key 0))]
+        (if (= action 0) (do (rt-collect-if-needed) 0) (ui-dispatch action false))) 0)))
+(fn eva-key [size repeat]
+  (if (or (< size 1) (> size 1023)) 0 (ui-key (rt-copy 1 UI-INPUT size) repeat)))
+(fn eva-input [] UI-INPUT)
+(fn eva-heap [] (- (m32 RT-HEAP) (m32 RT-BASE)))
+(fn main []
+  (rt-memory 1)
+  (s32 UI-EMPTY (rt-new-seq RT-MAP 0))
+  (s32 UI-APP (ui-required-map (rt-init)))
+  (s32 UI-STATE (ui-field (m32 UI-APP) (z ":state")))
+  (s32 UI-WINDOW (ui-required-map
+    (rt-call (ui-field (m32 UI-APP) (z ":view")) (rt-one (m32 UI-STATE)))))
+  (ui-mount (m32 UI-WINDOW))
+  (ui-render true false)
+  (platform-run)
+  0)

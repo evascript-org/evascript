@@ -1,0 +1,196 @@
+; The application supplies control lists. Save hit rectangles as we draw,
+; so mouse targets stay aligned after a resize or a page change.
+(def BUTTONS 2400)
+(def BUTTON-COUNT 2404)
+(def FIND-X 2408)
+(def FIND-W 2412)
+(def DEF-Y 2416)
+(def TRIAL-Y 2420)
+(def HOVER 2424)
+(def FRAME-READY 2428)
+(def HOVER-ID 2432)
+(fn button-slot [i] (+ (m32 BUTTONS) (* i 24)))
+(fn button [cmd arg x y w h]
+  (let [i (m32 BUTTON-COUNT) slot (button-slot i)]
+    (if (>= i 128) (rt-fail (z "Too many toolbar controls")) 0)
+    (set-int slot 0 cmd) (set-int slot 1 arg) (set-int slot 2 x) (set-int slot 3 y)
+    (set-int slot 4 (+ x w)) (set-int slot 5 (+ y h))
+    (increase BUTTON-COUNT)
+    (= slot (m32 HOVER))))
+(fn button-at [x y i]
+  (if (< i 0) 0
+    (let [p (button-slot i)]
+      (if (and (within x (int-at p 2) (int-at p 4)) (within y (int-at p 3) (int-at p 5))) p
+        (button-at x y (- i 1))))))
+(fn hit-button [x y] (button-at x y (- (m32 BUTTON-COUNT) 1)))
+(fn group-width [group i gap]
+  (if (>= i (rt-size group)) 0
+    (+ (+ (small-at (rt-nth group i) 2) (if i gap 0)) (group-width group (+ i 1) gap))))
+(fn folder-glyph [x y color]
+  (box x y 7 5 2 color)
+  (box x (+ y 2) 16 11 2 color))
+(fn nav-button [command text x w]
+  (let [projection (or (equal-z command (z ":clean")) (equal-z command (z ":visual")))
+        locked (or (and (m32 FALLBACK) projection)
+                   (and (m32 TREE-HOME) (or projection (equal-z command (z ":eva")))))
+        selected (equal-z command (mode-key (m32 MODE)))
+        primary (equal-z command (z ":open-folder"))
+        hot (if locked false (button command 0 x 14 w 40))
+        fg (cond locked (z "#79928F") (or primary selected) (z "#083F37") :else (z "#E6F3F0"))
+        bg (cond locked (z "#244A47") (or primary selected) (if hot (z "#95F6D6") (z "#7CE6C0"))
+                 hot (z "#38655F") :else (z "#29534F"))]
+    (box x 14 w 40 8 bg)
+    (if primary (folder-glyph (+ x 9) 27 fg) 0)
+    (caption text (+ x (if primary 30 2)) 14 (- w (if primary 34 4)) 40 14 true ALIGN-CENTER fg)))
+(fn tool-button [command text x w]
+  (let [copy (equal-z command (z ":copy"))
+        disabled (or (and (or (equal-z command (z ":previous")) (equal-z command (z ":next")))
+                          (= (m32 HIT-COUNT) 0))
+                     (and (equal-z command (z ":smaller")) (<= (m32 SIZE) 12))
+                     (and (equal-z command (z ":larger")) (>= (m32 SIZE) 28)))
+        hot (button command 0 x 79 w 36)
+        name (if (and copy (not (= (m32 MODE) RAW))) (label (z ":copy-view")) text)]
+    (box x 79 w 36 7 (if (and hot (not disabled)) (z "#D8EFE8") (z "#EFF5F3")))
+    (caption name x 79 w 36 (if (< w 36) 17 14) copy ALIGN-CENTER
+      (cond disabled (z "#9AAEAC") copy (z "#006553") :else (z "#315551")))))
+(fn paint-group [items i x gap tools]
+  (if (>= i (rt-size items)) 0
+    (let [b (rt-nth items i) command (rt-data (rt-nth b 0))
+          text (text-at b 1) w (small-at b 2)]
+      (if tools (tool-button command text x w) (nav-button command text x w))
+      (paint-group items (+ i 1) (+ x (+ w gap)) gap tools))))
+(fn toolbar []
+  (let [tabs (cfg (z ":tabs")) actions (cfg (z ":actions"))]
+    (box 0 0 (screen-w) TOP-H 0 (z "#123A37"))
+    (draw-app-mark 13 10 48)
+    (caption (z "EvaView") 68 0 112 TOP-H 22 true ALIGN-LEFT (z "#FFFFFF"))
+    (caption (z "1.3.2") 167 3 48 TOP-H 12 false ALIGN-LEFT (z "#A8CEC5"))
+    (paint-group tabs 0 218 6 false)
+    (paint-group actions 0 (- (- (screen-w) 20) (group-width actions 0 8)) 8 false)))
+(fn search-count []
+  (cond (= (m8 (m32 QUERY)) 0) (z "")
+        (= (m32 HIT-COUNT) 0) (label (z ":no-hits"))
+        :else (join3 (digits (+ (m32 HIT-AT) 1)) (z " / ") (digits (m32 HIT-COUNT)))))
+(fn command-bar []
+  (let [items (cfg (z ":tools")) tools-x (- (- (screen-w) 18) (group-width items 0 6))
+        search-width (clamp (- tools-x 712) 174 376)
+        search-x (- (- tools-x 92) search-width)
+        badge (- search-x 150) x (+ NAV-WIDTH 19) focus (editing)]
+    (box NAV-WIDTH TOP-H (- (screen-w) NAV-WIDTH) BAR-H 0 (z "#FFFFFF"))
+    (caption (m32 NAME) x TOP-H (- (- badge x) 12) BAR-H 19 true ALIGN-LEFT (z "#1C393B"))
+    (box badge 80 54 34 9 (z "#E5F5EF"))
+    (caption (label (z ":readonly")) badge 80 54 34 13 true ALIGN-CENTER (z "#006751"))
+    (caption (label (z ":search")) (- search-x 86) TOP-H 80 BAR-H 13 false ALIGN-CENTER (z "#56726E"))
+    (s32 FIND-X search-x) (s32 FIND-W search-width)
+    (let [hot (button (z ":find") 0 search-x 78 search-width 38)]
+      (box search-x 78 search-width 38 8
+        (cond focus (z "#16977A") hot (z "#88B7AB") :else (z "#DCE8E5")))
+      (box (+ search-x 2) 80 (- search-width 4) 34 7 (z "#FFFFFF")))
+    (if (not focus)
+      (caption (if (m8 (m32 QUERY)) (m32 QUERY) (label (z ":placeholder")))
+        (+ search-x 11) 78 (- search-width 21) 38 14 false ALIGN-LEFT
+        (if (m8 (m32 QUERY)) (z "#274445") (z "#859C99"))) 0)
+    (caption (search-count) (- tools-x 91) 78 91 38 12 false ALIGN-CENTER (z "#47716B"))
+    (paint-group items 0 tools-x 6 true)
+    (box NAV-WIDTH (- (+ TOP-H BAR-H) 1) (- (screen-w) NAV-WIDTH) 1 0 (z "#E1EBE8"))))
+(fn side-page-button [cmd x y right enabled]
+  (let [hot (button cmd 0 x y 27 28)]
+    (box x y 27 28 7 (if (and enabled hot) (z "#D2E7E2") (z "#E5EFEB")))
+    (caption (if right (z "›") (z "‹")) x (- y 1) 27 28 20 false ALIGN-CENTER
+       (if enabled (z "#27574F") (z "#9AAFAA")))))
+(fn side-title [text y offset size total files]
+  (let [right (- NAV-WIDTH 14)]
+    (caption (join3 text (z "   ·   ") (digits total)) 22 y 146 45 14 true ALIGN-LEFT (z "#53716B"))
+    (side-page-button (if files (z ":file-prev") (z ":def-prev")) (- right 60) (+ y 9) false (> offset 0))
+    (side-page-button (if files (z ":file-next") (z ":def-next")) (- right 27) (+ y 9) true
+                      (< (+ offset size) total))))
+(fn side-row [cmd i name y active? size]
+  (let [w (- NAV-WIDTH 24) hot (button cmd i 12 y w 30)]
+    (if (or active? hot) (box 12 y w 30 7 (if active? (z "#CEEEE2") (z "#E5F0EC"))) 0)
+    (caption name 24 y (- w 22) 30 size active? ALIGN-LEFT
+      (if active? (z "#006653") (z "#34534F")))))
+(fn tree-line [i y]
+  (let [node (tree-row i) dir (tree-dir node) opened (tree-open node)
+        selected (= i (m32 SELECTED-FILE)) x (+ 18 (* 13 (n-min 7 (tree-depth node))))
+        w (- NAV-WIDTH 24) hot (button (z ":file") i 12 y w 30)
+        fg (if selected (z "#006653") (z "#294D47"))]
+    (if (or selected hot) (box 12 y w 30 7 (if selected (z "#CEEEE2") (z "#E1EDE9"))) 0)
+    (if dir
+      (do (caption (if opened (z "⌄") (z "›")) x (if opened (- y 3) (- y 1)) 13 30 18 false ALIGN-CENTER fg)
+          (folder-glyph (+ x 17) (+ y 8) (if opened (z "#168D74") (z "#73AC9E"))))
+      (let [edge (if selected (z "#078669") (z "#80A49D"))]
+        (box (+ x 19) (+ y 7) 12 16 2 edge)
+        (box (+ x 20) (+ y 8) 10 14 1 (if selected (z "#E9FFF7") (z "#F9FFFD")))
+        (box (+ x 22) (+ y 12) 6 1 0 edge)
+        (box (+ x 22) (+ y 15) 5 1 0 edge)))
+    (caption (tree-name node) (+ x 40) y (- NAV-WIDTH (+ x 58)) 30 14 (or selected dir) ALIGN-LEFT fg)))
+(fn folder-rows [i limit y]
+  (if (>= i limit) 0
+    (do (if (tree-active) (tree-line i y)
+          (side-row (z ":file") i (file-index i) y (= i (m32 SELECTED-FILE)) 14))
+        (folder-rows (+ i 1) limit (+ y 31)))))
+(fn definition-rows [i limit y]
+  (if (>= i limit) 0
+    (let [node (int-at (m32 DEFS) i) name (second-of node)
+          head (first-of node)
+          title (join3 (piece (start-of head) (- (end-of head) (start-of head))) (z "   ")
+                       (piece (start-of name) (- (end-of name) (start-of name))))
+          active? (= (row node) (origin (m32 SELECTED)))]
+      (side-row (z ":definition") i (join3 title (z "    ·   ") (digits (+ (row node) 1))) y active? 13)
+      (definition-rows (+ i 1) limit (+ y 31)))))
+(fn trial-entries [i y]
+  (if (>= i (rt-size (m32 TRIALS))) 0
+    (do (side-row (z ":trial") (+ i 1) (trial-label i) y (= (+ i 1) (m32 TRIAL)) 15)
+        (trial-entries (+ i 1) (+ y 33)))))
+(fn side-name [i] (text-at (rt-nth (cfg (z ":sidebar")) i) 1))
+(fn sidebar []
+  (let [w NAV-WIDTH end (- (screen-h) FOOT-H)
+        a (m32 FILE-OFFSET) count (m32 FILE-COUNT) size (m32 FILE-PAGE)
+        b (m32 DEF-OFFSET) defs (m32 DEF-COUNT) rows (m32 DEF-PAGE)
+        split (+ TOP-H (+ 54 (* size 31))) trial (- end 207)]
+    (s32 DEF-Y split) (s32 TRIAL-Y trial)
+    (box 0 TOP-H w (- end TOP-H) 0 (z "#F1F6F4"))
+    (box (- w 1) TOP-H 1 (- end TOP-H) 0 (z "#D8E6E1"))
+    (side-title (m32 FOLDER) TOP-H a size count true)
+    (folder-rows a (n-min count (+ a size)) (+ TOP-H 45))
+    (if (not (m32 TREE-HOME))
+      (do (box 14 split (- w 28) 1 0 (z "#D5E3DF"))
+          (side-title (side-name 1) (+ split 5) b rows defs false)
+          (if defs (definition-rows b (n-min defs (+ b rows)) (+ split 50))
+            (caption (label (z ":no-defs")) 23 (+ split 50) 200 30 13 false ALIGN-LEFT (z "#819C96")))) 0)
+    (if (m32 IS-DEMO)
+      (do (box 14 trial (- w 28) 1 0 (z "#D5E3DF"))
+          (caption (side-name 2) 22 (+ trial 1) 195 36 13 true ALIGN-LEFT (z "#52726A"))
+          (trial-entries 0 (+ trial 37))) 0)))
+(fn path-status []
+  (cond
+    (m32 ERROR-TEXT) (m32 ERROR-TEXT)
+    (m32 STATUS) (m32 STATUS)
+    (and (m32 HOVER) (equal-z (m32 (m32 HOVER)) (z ":open-folder"))) (label (z ":folder-hint"))
+    (and (tree-active) (m32 HOVER) (equal-z (m32 (m32 HOVER)) (z ":file"))
+         (within (int-at (m32 HOVER) 1) 0 (m32 FILE-COUNT))) (tree-path (int-at (m32 HOVER) 1))
+    (m32 FALLBACK)
+      (join3 (label (z ":fallback")) (if (>= (m32 ERROR-ROW) 0)
+               (join3 (z "   ·   L") (digits (+ (m32 ERROR-ROW) 1)) (z "   ")) (z "   "))
+             (m32 FALLBACK))
+    (m32 TRIAL)
+      (join3 (label (z ":trial")) (z "      ")
+             (join2 (trial-label (- (m32 TRIAL) 1)) (z "       ·       Esc")))
+    (m32 SHORT-LIST) (label (z ":truncated"))
+    (m32 BUILTIN) (label (z ":builtin-only"))
+    (= (m32 MODE) VISUAL) (join3 (label (z ":hint")) (z "    ·    ") (m32 NAME))
+    :else (current-file)))
+(fn status-bar []
+  (let [y (- (screen-h) FOOT-H) w (screen-w) warning (or (m32 FALLBACK) (m32 ERROR-TEXT))
+        current (if (>= (m32 SELECTED) 0) (m32 SELECTED) (m32 TOP))
+        range (join3 (digits (+ 1 (first-row))) (z "–") (digits (last-visible)))
+        total (join3 range (z " / ") (digits (lines (active))))
+        row-info (join3 (label (z ":line")) (z " ") (digits (+ 1 (origin current))))
+        info (join3 row-info (z "     ·     ") (join3 total (z " ") (label (z ":rows"))))
+        encoding (join3 (z "UTF-8  ") (m32 ENDING) (z "      "))]
+    (box 0 y w FOOT-H 0 (if warning (z "#FFF2D9") (z "#E3EFEB")))
+    (caption (path-status) 21 y (- w 490) FOOT-H 13 false ALIGN-LEFT
+      (if warning (z "#975520") (z "#3D6762")))
+    (caption (if (m32 TREE-HOME) (label (z ":folder-hint"))
+               (join3 info (z "      ") (join3 encoding (digits (m32 SIZE)) (z " px"))))
+      (- w 465) y 444 FOOT-H 13 false ALIGN-RIGHT (z "#436966"))))

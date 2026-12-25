@@ -1,0 +1,134 @@
+(import "./number.eva" :as num)
+(import "./arithmetic.eva" :as math)
+(import "./zh-CN.eva" :as msg)
+
+(def initial
+  {:display "0" :value 0 :mode :fresh :left nil :operator ""
+   :expression "" :repeat-op "" :repeat-value 0
+   :action msg/ready :reason msg/prompt :step "0" :entry nil})
+(def symbols {"+" "+" "-" "−" "*" "×" "/" "÷"})
+
+(fn symbol [key] (get symbols key key))
+
+(fn prefix [left key] (str (num/format left) " " (symbol key)))
+
+(fn fail [reason expression]
+  (assoc initial :display reason :mode :error :expression expression
+    :action msg/stopped :reason reason :step msg/restart))
+
+(fn enter-digit [original key]
+  (let [state (if (= (get original :mode) :done) initial original)
+        previous (if (= (get state :mode) :typing) (get state :display) "0")
+        text (num/append-digit previous key)]
+    (assoc state :mode :typing :value (num/parse text) :display text
+      :percent-expression nil :action msg/enter-number
+      :reason (if (and (= text previous) (not (= previous "0")))
+              (if (= key ".") msg/one-decimal msg/digit-limit)
+              (if (= (get state :operator) "") msg/edit-left msg/edit-right))
+      :step (if (= (get state :operator) "") text
+              (str (get state :expression) " " text)))))
+
+(fn select-op [state key value]
+  (assoc state :left value :operator key :mode :pending :expression (prefix value key)
+    :repeat-op "" :percent-expression nil :action msg/choose-op
+    :reason msg/wait-right :step (prefix value key)))
+
+(fn evaluate [state next-op]
+  (let [pending? (not (= (get state :operator) ""))
+        key (if pending? (get state :operator) (get state :repeat-op))
+        left (if pending? (get state :left) (get state :value))
+        right (if pending? (get state :value) (get state :repeat-value))
+        calculation (math/calculate left key right false)
+        expression (str (prefix left key) " " (num/format right))]
+    (if (= key "")
+      (assoc state :mode :done :action msg/confirm
+        :expression (str (get state :display) " =")
+        :reason msg/no-op :step (get state :display))
+      (if (not (get calculation :valid)) (fail msg/division-by-zero expression)
+        (let [value (num/normalize (get calculation :result))
+              text (num/format value)
+              entry (str expression " = " text)
+              next (assoc initial :value value :display text :mode :done
+                     :expression (str (or (get state :percent-expression)
+                                          expression) " =")
+                     :repeat-op key :repeat-value right :entry entry :step entry
+                     :action msg/calculate
+                     :reason (if (get state :percent-expression)
+                       (str msg/percent-prefix (num/format right)
+                            msg/apply-prefix (symbol key) msg/equals-prefix
+                            text msg/period)
+                       (str (num/format left) " " (symbol key) " "
+                            (num/format right) msg/result-prefix text msg/period)))]
+          (if (= next-op "") next
+            (assoc (select-op next next-op value) :step entry
+              :action msg/chain :reason msg/chain-hint)))))))
+
+(fn unary [state key]
+  (let [value (get state :value)
+        left (get state :left)
+        operator (get state :operator)
+        text (num/format value)
+        relative? (and (= key "%") (or (= operator "+") (= operator "-")))
+        expression (if (= key "%")
+                     (if relative? (str (num/format left) " × " text "%")
+                       (str text " ÷ 100"))
+                   (if (= key "sqrt") (str "√(" text ")")
+                   (if (= key "square") (str "(" text ")²")
+                   (if (= key "inv") (str "1 ÷ " text) (str "−(" text ")")))))]
+    (if (and (= key "sqrt") (< value 0)) (fail msg/negative-root expression)
+      (if (and (= key "inv") (= value 0)) (fail msg/division-by-zero expression)
+        (let [next (if (= key "%")
+                      (get (math/calculate (or left 0) operator value true) :operand)
+                  (if (= key "sqrt") (num/sqrt value)
+                  (if (= key "square") (* value value)
+                  (if (= key "inv") (/ 1 value) (- value)))))
+              result (num/format next)]
+          (assoc state :mode (if (= operator "") :done :replace)
+             :value (num/normalize next) :display result :repeat-op ""
+             :percent-expression (if (and (= key "%") (not (= operator "")))
+                                   (str (prefix left operator) " " text "%") nil)
+             :expression (if (= operator "") expression (prefix left operator))
+             :action (if (= key "%") msg/percentage msg/unary)
+             :step (str expression " = " result)
+             :reason (if relative? msg/relative-percent
+                       (str expression msg/result-prefix result msg/period))))))))
+
+(fn edit [state key]
+  (let [text (get state :display)
+        next (if (= key "back") (num/backspace text)
+            (if (= (get text 0) "-") (slice text 1) (str "-" text)))]
+    (assoc state :display next :value (num/parse next) :mode :typing :action msg/edit
+       :reason (if (= key "back") msg/backspace-hint msg/sign-hint)
+       :step (str text " → " next))))
+
+(fn handle [state key]
+  (let [mode (get state :mode)
+        pending? (not (= (get state :operator) ""))]
+    (cond
+      (= key "C") initial
+      (= key "CE")
+        (assoc state :display "0" :value 0 :mode :typing :repeat-op ""
+          :percent-expression nil :action msg/clear-entry
+          :reason msg/keep-op
+          :expression (if pending? (get state :expression) "") :step "0")
+      (or (num/digit? key) (= key ".")) (enter-digit state key)
+      (= key "back") (if (= mode :typing) (edit state key) state)
+      (= key "=") (evaluate state "")
+      (get symbols key)
+        (if (and pending? (not (= mode :pending)))
+          (evaluate state key)
+          (select-op state key (get state :value)))
+      (and (= key "sign") (or (= mode :typing) (= mode :pending) (= mode :fresh)))
+        (edit (if (= mode :pending) (assoc state :display "0") state) key)
+      (get {"%" true "sqrt" true "square" true "inv" true "sign" true} key)
+        (unary state key)
+      :else state)))
+
+(fn press [previous key]
+  (let [state (if (= (get previous :mode) :error) initial (assoc previous :entry nil))
+        result (handle state key)
+        magnitude (num/abs (get result :value))]
+    (if (or (> magnitude 1e99) (and (> magnitude 0) (< magnitude 1e-99)))
+      (fail msg/out-of-range (get result :step)) result)))
+
+(export initial press symbol)

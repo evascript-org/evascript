@@ -1,0 +1,112 @@
+; Expressions are formatted into a bounded scratch buffer. The reader has
+; already checked maps, choice pairs and special form arities. A quoted
+; expression stays data, even when it happens to look like a conditional.
+(def FORMAT-BASE 2340)
+(def FORMAT-POS 2344)
+(def FORMAT-LIMIT 2348)
+(def CLEAN-OUT 2352)
+(def VISUAL-OUT 2356)
+(def ROW-COUNT 2360)
+
+(fn output-room [n]
+  (if (or (< n 0) (> (+ (m32 FORMAT-POS) n) (m32 FORMAT-LIMIT)))
+    (do (s32 FALLBACK (label (z ":too-complex"))) (s32 ERROR-ROW -1) false) true))
+(fn out-char [c]
+  (if (output-room 1) (do (s8 (m32 FORMAT-POS) c) (increase FORMAT-POS)) 0))
+(fn out-span [p n]
+  (if (output-room n) (do (mem-copy (m32 FORMAT-POS) p n) (advance FORMAT-POS n)) 0))
+(fn out-text [p] (if p (out-span p (rt-zlen p)) 0))
+(fn out-pad [n]
+  (if (and (> n 0) (output-room n))
+    (do (mem-fill (m32 FORMAT-POS) 32 n) (advance FORMAT-POS n)) 0))
+(fn out-token [node]
+  (out-span (start-of node) (- (end-of node) (start-of node))))
+(fn out-literal [p end]
+  (if (>= p end) 0
+    (do (cond (= (m8 p) 10) (out-text (z "\\n"))
+              (= (m8 p) 9) (out-text (z "\\t"))
+              :else (out-char (m8 p)))
+        (out-literal (+ p 1) end))))
+(fn begin-format [base pos]
+  (s32 FORMAT-POS pos) (s32 FORMAT-LIMIT (+ base MAX-PROJECTION)))
+(fn format-result []
+  (let [start (m32 FORMAT-BASE)] (piece start (- (m32 FORMAT-POS) start))))
+(fn precedence [op]
+  (cond (word? op (z "or")) 1 (word? op (z "and")) 2
+        (or (word? op (z "=")) (word? op (z ">")) (word? op (z "<"))
+            (word? op (z "<=")) (word? op (z ">="))) 3
+        (or (word? op (z "+")) (word? op (z "-"))) 4
+        (or (word? op (z "*")) (word? op (z "/")) (word? op (z "%"))) 5 :else 0))
+(fn emit-sequence [node sep]
+  (if (= node 0) 0
+    (do (emit-expression node 0) (if (after node) (out-text sep) 0)
+        (emit-sequence (after node) sep))))
+(fn emit-infix [node op prec]
+  (emit-expression node prec)
+  (if (after node)
+    (do (out-char 32) (out-token op) (if (word? op (z "=")) (out-char 61) 0)
+        (out-char 32) (emit-infix (after node) op prec)) 0))
+(fn emit-fields [k]
+  (if (= k 0) 0
+    (let [v (after k) n (- (end-of v) (start-of v))]
+      (if (and (= (initial k) 58) (name? v) (= (- (end-of k) (start-of k)) (+ n 1))
+               (rt-eq-bytes (+ (start-of k) 1) (start-of v) n))
+        (emit-expression v 0)
+        (do (emit-expression k 0) (out-char 32) (emit-expression v 0)))
+      (if (after v) (out-text (z ", ")) 0)
+      (emit-fields (after v)))))
+(fn emit-quoted-items [node]
+  (if (= node 0) 0
+    (do (emit-quoted node) (if (after node) (out-char 32) 0)
+        (emit-quoted-items (after node)))))
+(fn emit-quoted [node]
+  (let [c (initial node)]
+    (cond (opener? c) (do (out-char c) (emit-quoted-items (first-of node)) (out-char (closing c)))
+          (= c 39) (do (out-char 39) (emit-quoted (first-of node)))
+          (= c 34) (out-literal (start-of node) (end-of node))
+          :else (out-token node))))
+(fn emit-call [node outer]
+  (let [op (first-of node) a (second-of node) b (third-of node)
+        count (children node) prec (precedence op)]
+    (cond
+      (= count 0) (out-text (z "()"))
+      (and prec (or (= count 3) (and (<= prec 2) (> count 3))))
+        (do (if (<= prec outer) (out-char 40) 0)
+            (emit-infix a op prec)
+            (if (<= prec outer) (out-char 41) 0))
+      (and (word? op (z "not")) (= count 2))
+        (do (out-text (z "not ")) (emit-expression a 6))
+      (word? op (z "if"))
+        (do (if outer (out-char 40) 0)
+            (out-text (z "if ")) (emit-expression a 0)
+            (out-text (z " then ")) (emit-expression b 0)
+            (out-text (z " else ")) (emit-expression (after b) 0)
+            (if outer (out-char 41) 0))
+      (word? op (z "->"))
+        (do (if outer (out-char 40) 0) (emit-sequence a (z " |> ")) (if outer (out-char 41) 0))
+      (word? op (z "quote")) (do (out-char 39) (emit-quoted a))
+      :else
+        (do (emit-expression op 6) (out-char 40) (emit-sequence a (z ", ")) (out-char 41)))))
+(fn emit-expression [node outer]
+  (let [c (initial node)]
+    (cond (= node 0) (out-text (z "nil"))
+          (= c 40) (emit-call node outer)
+          (= c 91) (do (out-char 91) (emit-sequence (first-of node) (z ", ")) (out-char 93))
+          (= c 123) (do (out-char 123) (emit-fields (first-of node)) (out-char 125))
+          (or (= c 34) (= c 39)) (emit-quoted node)
+          :else (out-token node))))
+(fn readable [n]
+  (begin-format (m32 FORMAT-BASE) (m32 FORMAT-BASE))
+  (emit-expression n 0) (format-result))
+(fn list-text [n sep]
+  (begin-format (m32 FORMAT-BASE) (m32 FORMAT-BASE))
+  (emit-sequence n sep) (format-result))
+(fn optional-branch [node]
+  (or (form? node (z "let")) (form? node (z "if"))
+      (form? node (z "cond")) (form? node (z "match"))))
+(fn structured [node]
+  (cond (or (form? node (z "let")) (form? node (z "cond")) (form? node (z "match"))) true
+        (form? node (z "if"))
+          (or (optional-branch (third-of node)) (optional-branch (after (third-of node)))
+              (> (rt-zlen (readable node)) 54))
+        :else false))

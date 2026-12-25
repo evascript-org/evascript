@@ -1,0 +1,83 @@
+# Windows x64. The quick path builds entirely offline.
+[CmdletBinding()]
+param([switch]$Full)
+
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+
+function Invoke-EvaCheck {
+    param([string]$Program, [string[]]$Options)
+    & $Program @Options
+    if ($LASTEXITCODE -ne 0) { throw "$Program exited with code $LASTEXITCODE ($Options)" }
+}
+
+function Assert-EvaHash {
+    param([string]$Path, [string]$Expected)
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash
+    if ($hash -ne $Expected) { throw "SHA-256 mismatch for $Path" }
+    Write-Host "Verified $Path $hash"
+}
+
+Push-Location -LiteralPath $root
+try {
+    if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitOperatingSystem) {
+        throw 'The bootstrap executable needs Windows x64.'
+    }
+    $seed = '.\bootstrap\eva-1.0-windows-x64.exe'
+    $pin = '0E6E985761E63465FEAFDF31B05064E825ED2D836447D83AF8C6746A788E19B2'
+    Assert-EvaHash $seed $pin
+    [IO.Directory]::CreateDirectory((Join-Path $root 'bin/check')) | Out-Null
+    Invoke-EvaCheck $seed @('self', '--sdk', 'bootstrap/seed', '-o', 'bin/seed-proof.exe')
+    Assert-EvaHash 'bin/seed-proof.exe' $pin
+
+    # Avoid accidentally exercising an older installed compiler.
+    $eva = '.\bin\check\eva.exe'
+    Invoke-EvaCheck $seed @('self', '--sdk', '.', '-o', $eva)
+    Invoke-EvaCheck $eva @('self', '-o', 'bin/check/proof.exe')
+    Assert-EvaHash 'bin/check/proof.exe' (Get-FileHash -LiteralPath $eva).Hash
+    Invoke-EvaCheck $eva @('--version')
+    $readme = Get-Content -Raw -Encoding UTF8 -LiteralPath README.md
+    $sample = Get-Content -Raw -Encoding UTF8 -LiteralPath examples/shipping-rule.eva
+    if (-not $readme.Replace([string][char]13, '').Contains($sample.Trim().Replace([string][char]13, ''))) {
+        throw 'Update the README and its shipping-rule example together.'
+    }
+    $output = & $eva run examples/shipping-rule.eva
+    if ($LASTEXITCODE -ne 0 -or ($output -join '|') -cne '[[40 50]]|[40 false]') {
+        throw 'The first example no longer matches the README.'
+    }
+    foreach ($script in 'examples/hello.eva', 'examples/intent.eva', 'examples/modules/main.eva',
+             'examples/server/check.eva', 'tests/aot/binary.eva', 'tests/aot/serialization.eva',
+             'tests/aot/sequence.eva', 'tests/aot/json.eva', 'tests/aot/router.eva',
+             'tests/aot/intents.eva', 'tests/aot/optimizer.eva', 'tests/aot/parallel.eva') {
+        Invoke-EvaCheck $eva @('run', $script)
+    }
+    Invoke-EvaCheck $eva @('build', '--wasm', 'examples/server/check.eva', '-o', 'bin/check/orders.wasm')
+    Invoke-EvaCheck $eva @('build', '--linux', 'examples/server/check.eva', '-o', 'bin/check/orders.elf')
+    Invoke-EvaCheck $eva @('build', '--linux', 'examples/server/main.eva', '-o', 'bin/check/shipping.elf')
+    $elf = [IO.File]::ReadAllBytes((Join-Path $root 'bin/check/shipping.elf'))
+    if ([BitConverter]::ToString($elf,0,6) -ne '7F-45-4C-46-02-01' -or
+        [BitConverter]::ToUInt16($elf,18) -ne 62) { throw 'Expected an x86-64 ELF file.' }
+    Invoke-EvaCheck $eva @('run', '--tools', 'tools/build-server.eva', '--', 'bin/check')
+    Invoke-EvaCheck $eva @('run', '--tools', 'tools/build-viewer.eva', '--', 'bin/check/EvaView')
+    foreach ($sample in 'examples/fluxdrop/main.eva', 'examples/calculator/eva06.eva') {
+        $name = if ($sample -like '*fluxdrop*') { 'FluxDrop' } else { 'EvaCalc' }
+        Invoke-EvaCheck $eva @('run', '--tools', 'tools/build.eva', '--', $sample, "bin/check/$name")
+    }
+    foreach ($app in 'EvaLocal', 'EvaClient', 'EvaView', 'FluxDrop', 'EvaCalc') {
+        Invoke-EvaCheck $eva @('run', '--tools', 'tools/verify.eva', '--', 'bin/check', $app)
+    }
+
+    if ($Full) {
+        # Node runs independent test hosts. It is never part of an EvaScript application.
+        $node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+        foreach ($test in 'suite', 'json', 'http', 'workers') {
+            Invoke-EvaCheck $node @("tests/aot/$test.cjs", $eva)
+        }
+        Invoke-EvaCheck $node @('tests/aot/server.cjs', 'bin/check/EvaLocal.exe')
+        & .\tests\aot\isolated.ps1 -Release bin/check
+    }
+    Write-Host 'EvaScript verification passed.'
+}
+finally {
+    Pop-Location
+}

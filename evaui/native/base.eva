@@ -1,0 +1,53 @@
+; Small shared Win32 helpers for trusted desktop hosts. Application strings
+; are UTF-8. External handles and pointers are always full-width.
+(include "../../runtime/win-api.eva")
+
+(fn n-min [x y] (if (< x y) x y))
+(fn n-max [x y] (if (> x y) x y))
+(fn clamp [n low high] (n-max low (n-min n high)))
+(fn within [n low high] (and (>= n low) (< n high)))
+(fn int-at [p i] (m32 (+ p (* i 4))))
+(fn set-int [p i x] (s32 (+ p (* i 4)) x))
+(fn increase [p] (s32 p (+ (m32 p) 1)))
+(fn advance [p n] (s32 p (+ (m32 p) n)))
+(fn field [config name] (rt-lookup config (rt-key name) 0))
+(fn text-at [v i] (rt-data (rt-text (rt-nth v i))))
+(fn small-at [v i] (rt-integer (rt-nth v i)))
+(fn text-of [obj key] (rt-data (rt-text (field obj key))))
+(fn digits [n] (rt-data (rt-int-text n)))
+(fn text-copy [dst src n]
+  (mem-copy dst src n) (s8 (+ dst n) 0) dst)
+(fn piece [p n] (text-copy (rt-alloc (+ n 1)) p n))
+(fn join2 [a b]
+  (let [n (rt-zlen a) m (rt-zlen b) dst (rt-alloc (+ n (+ m 1)))]
+    (mem-copy dst a n) (mem-copy (+ dst n) b (+ m 1)) dst))
+(fn join3 [a b c] (join2 (join2 a b) c))
+(fn ends-with [p s]
+  (let [n (rt-zlen s) m (rt-zlen p)] (and (>= m n) (rt-eq-bytes (+ p (- m n)) s n))))
+(fn equal-z [a b]
+  (cond (= a b) true
+        (or (= a 0) (= b 0) (not (= (m8 a) (m8 b)))) false
+        (= (m8 a) 0) true
+        :else (equal-z (+ a 1) (+ b 1))))
+(fn range-is [p end s]
+  (and (= (- end p) (rt-zlen s)) (rt-eq-bytes p s (- end p))))
+(fn write-z [p] (stdout p (rt-zlen p)))
+(fn lower-byte [c] (if (within c 65 91) (+ c 32) c))
+(fn utf16-buffer [p bytes]
+  (let [dst (rt-alloc (+ 4 (* 2 bytes)))
+        n (if (= bytes 0) 0 (WDecode 65001 8 (ptr p) bytes (ptr dst) bytes))]
+    (s32 (+ dst (* 2 n)) 0) dst))
+(fn to-wide [p] (ptr (utf16-buffer p (rt-zlen p))))
+(fn to-utf8 [p]
+  (let [bytes (WEncode 65001 0 p -1 0 0 0 0)]
+    (if (= bytes 0) (z "")
+      (let [dst (rt-alloc bytes)]
+        (if (= (win-utf8 p dst bytes) 0) (z "") dst)))))
+(fn is-digit [c] (within c 48 58))
+(fn unsigned-decimal [p n]
+  (cond (= (m8 p) 0) n
+        (or (not (is-digit (m8 p))) (> n 1000000)) -1
+        :else (unsigned-decimal (+ p 1) (+ (* n 10) (- (m8 p) 48)))))
+(fn number-argument [p] (if (or (= p 0) (= (m8 p) 0)) -1 (unsigned-decimal p 0)))
+(fn key-down [vk] (> (band (GetKeyState vk) 32768) 0))
+(fn signed-short [x] (- (band (+ x 32768) 65535) 32768))

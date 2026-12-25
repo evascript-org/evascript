@@ -1,0 +1,199 @@
+; A numeric tail region is a two-way branch whose back edge computes
+; simultaneous assignments from integer expressions. Only primitive
+; arithmetic may occur in the region. Other paths retain normal semantics.
+(def ACTIVE-LOOP 544)
+(def WIDE-LOCALS 548)
+(def LOOP-MATH 552)
+(fn loop-atom [n]
+  (and (= (tag n) SYMBOL)
+       (or (> (get-local (token n)) 0)
+           (and (is-integer (token n)) (small-literal (token n) (at n 28))))))
+(fn loop-pair [n]
+  (and (= (tag n) LIST) (= (length (second n)) 2)
+       (loop-atom (second n)) (loop-atom (third n))))
+(fn loop-binding [n]
+  (if (and (= (tag (child n)) SYMBOL) (not (reserved-name (head n))))
+    (known-binding (child n)) 0))
+(fn loop-op [n] (intrinsic (loop-binding n)))
+(fn loop-updates [n]
+  (cond
+    (= n 0) (> (m32 LOOP-MATH) 0)
+    (loop-atom n) (loop-updates (next n))
+    (loop-pair n)
+      (let [op (loop-op n)]
+        (if (and (>= op OP-ADD) (<= op OP-MUL))
+          (do (inc LOOP-MATH) (loop-updates (next n))) false))
+    :else false))
+(fn loop-tail [f tail]
+  (and (= (tag tail) LIST) (= (length (second tail)) (at f 12))
+       (= (loop-binding tail) (at f 36))
+       (loop-updates (second tail))))
+(fn loop-match [f n]
+  (if (and (form-is n (z "if")) (= (length (second n)) 3)
+           (= (next n) 0) (loop-pair (second n)))
+    (let [test (second n) op (loop-op test) a (third n) b (next a)
+          inverted (loop-atom b) done (if inverted b a) again (if inverted a b)]
+      (s32 LOOP-MATH 0)
+      (if (and (>= op OP-EQ) (<= op OP-GE) (loop-atom done) (loop-tail f again))
+        (let [info (alloc 24)]
+          (s32 info (comparison op)) (put info 4 (second test)) (put info 8 (third test))
+          (put info 12 done) (put info 16 (second again)) (put info 20 inverted) info)
+        0))
+    0))
+(fn trial-params [n i]
+  (cond (= n 0) true
+        (or (not (= (tag n) SYMBOL)) (> (get-local (token n)) 0)) false
+        :else (do (enter-local (token n) i) (trial-params (next n) (+ i 1)))))
+(fn prepare-loop [f]
+  (s32 ACTIVE-LOOP 0) (s32 WIDE-LOCALS (if (and (wasm) (= (at f 32) BODY-SUM)) 1 0))
+  ; Queries count every user call, so keep their normal entry points.
+  (if (and (= (at f 32) BODY-USER) (= (m32 INTENT-NS) 0)
+           (= (at (at f 36) 24) ABI-DIRECT)
+           (> (at f 12) 0) (<= (at f 12) 4))
+    (let [params (third (at f 8))]
+      (if (trial-params (child params) 0)
+        (s32 ACTIVE-LOOP (loop-match f (next params))) 0)
+      (s32 LOCALS 0)
+      (if (and (wasm) (> (m32 ACTIVE-LOOP) 0))
+        (s32 WIDE-LOCALS (* 2 (at f 12))) 0))
+    0))
+
+; x64 keeps current unboxed state in r8..r11. Pending values are committed
+; in parallel only after every result has passed its exactness guard.
+(fn x-loop-load [n]
+  (let [p (get-local (token n))]
+    (if (= p 0)
+      (do (hex (z "48c7c0")) (dword (atoi (token n))))
+      (triple 76 137 (+ 192 (* 8 (at p 4)))))))
+(fn x-loop-right [n op]
+  (let [p (get-local (token n))]
+    (if (= p 0)
+      (do (cond (= op OP-ADD) (pair 72 5)
+                (= op OP-SUB) (pair 72 45)
+                (= op OP-MUL) (triple 72 105 192)
+                :else (pair 72 61))
+          (dword (atoi (token n))))
+      (let [i (at p 4)]
+        (if (= op OP-MUL)
+          (do (triple 73 15 175) (byte (+ 192 i)))
+          (triple 76 (cond (= op OP-ADD) 1 (= op OP-SUB) 41 :else 57)
+                  (+ 192 (* 8 i))))))))
+(fn x-loop-guard [i count failures]
+  (if (< i count)
+    (do (triple 76 139 (+ 133 (* i 8))) (dword (local-disp i))
+        (triple 65 246 (+ 192 i)) (byte 1)
+        (update-slot failures i (x-branch 132))
+        (triple 73 193 (+ 248 i)) (byte 2)
+        (x-loop-guard (+ i 1) count failures)) 0))
+(fn x-patch-guards [failures i]
+  (if (= i 0) 0
+    (do (x-here (nth failures (- i 1))) (x-patch-guards failures (- i 1)))))
+(fn x-loop-next [n i failures]
+  (if (= n 0) 0
+    (do
+      (if (= (tag n) LIST)
+        (let [op (loop-op n)]
+          (x-loop-load (second n)) (x-loop-right (third n) op)
+          (if (= op OP-MUL) (put failures 4 (x-branch 128)) 0)
+          ; Every integer in [-2^53, 2^53) has an exact binary64 value.
+          ; Test the unsigned interval after biasing by 2^53 in rcx.
+          (hex (z "488d1408 48c1ea36"))
+          (s32 failures (x-branch 133)))
+        (x-loop-load n))
+      (byte 80)
+      (x-loop-next (next n) (+ i 1) (+ failures 8)))))
+(fn x-loop-commit [count]
+  (if (= count 0) 0
+    (do (pair 65 (+ 87 count)) (x-loop-commit (- count 1)))))
+(fn x-loop-unwind [p i]
+  (do (x-here (m32 p)) (x-here (at p 4))
+      (if (= i 0) 0 (do (byte 88) (x-loop-unwind (- p 8) (- i 1))))))
+(fn x-loop-pack []
+  (hex (z "f2480f2ac0 f2410f1187")) (dword 576)
+  (c-int 576) (call-name (z "rt-pack")))
+(fn x-loop-save [count]
+  (if (= count 0) 0
+    (do (pair 65 (+ 79 count)) (x-loop-save (- count 1)))))
+(fn x-loop-restore [i count]
+  (if (= i count) 0
+    (do (byte 88) (x-loop-pack) (save-local i) (x-loop-restore (+ i 1) count))))
+(fn x-loop [info count]
+  (let [guards (array count) failures (alloc (* 8 count))]
+    (mem-fill failures 0 (* 8 count))
+    (x-loop-guard 0 count guards)
+    (hex (z "48b9 0000000000002000"))
+    (let [start (pos)]
+      (x-loop-load (at info 4)) (x-loop-right (at info 8) 0)
+      (let [done (x-branch (bxor (- (native-rel (m32 info)) 16) (at info 20)))]
+        (x-loop-next (at info 16) 0 failures)
+        (x-loop-commit count)
+        (relative (x-jump) start)
+        (x-here done)
+        (x-loop-load (at info 12)) (x-loop-pack) (hex (z "58 c9 c3"))))
+    ; On overflow resume the original loop with the pre-step values.
+    (x-loop-unwind (+ failures (* (- count 1) 8)) (- count 1))
+    (x-loop-save count) (x-loop-restore 0 count)
+    (x-patch-guards guards count)))
+; WASM uses two groups of i64 locals for the current and pending values.
+(fn w-loop-atom [n count]
+  (let [local (get-local (token n))]
+    (if (= local 0)
+      (do (byte 66) (sleb (atoi (token n))))
+      (load-local (+ count (at local 4))))))
+(fn w-int32-guard [n count]
+  ; With two signed i32 operands the product always fits a signed i64.
+  (if (> (get-local (token n)) 0)
+    (do (w-loop-atom n count) (w-loop-atom n count)
+        (hex (z "a7 ac 52 0d01"))) 0))
+(fn w-int-power [bits]
+  (hex (z "4201 42")) (sleb bits) (byte 134))
+(fn w-loop-step [n i count]
+  (if (= n 0) 0
+    (let [index (+ (* count 2) i)]
+      (if (= (tag n) LIST)
+        (let [op (loop-op n)]
+          (if (= op OP-MUL)
+            (do (w-int32-guard (second n) count) (w-int32-guard (third n) count)) 0)
+          (w-loop-atom (second n) count) (w-loop-atom (third n) count)
+          (byte (+ 123 op)) (save-local index)
+          (load-local index) (w-int-power 53) (byte 124)
+          (w-int-power 54) (hex (z "5a 0d01")))
+        (do (w-loop-atom n count) (save-local index)))
+      (w-loop-step (next n) (+ 1 i) count))))
+(fn w-loop-init [i count]
+  (if (= i count) 0
+    (do (w-signed i) (byte 172) (save-local (+ count i))
+        (w-loop-init (+ i 1) count))))
+(fn w-loop-commit [i count]
+  (if (= i count) 0
+    (do (load-local (+ (* 2 count) i)) (save-local (+ count i))
+        (w-loop-commit (+ i 1) count))))
+(fn w-loop-pack []
+  (hex (z "b9 390300")) (c-int 576) (call-name (z "rt-pack")))
+(fn w-loop-restore [i count]
+  (if (= i count) 0
+    (do (c-int 576) (load-local (+ count i)) (w-loop-pack) (save-local i)
+        (w-loop-restore (+ i 1) count))))
+(fn w-loop-guard [i count]
+  (if (= i count) 0
+    (do (load-local i) (byte 113) (w-loop-guard (+ i 1) count))))
+(fn w-loop [info count]
+  (c-int 1) (w-loop-guard 0 count) (hex (z "0440"))
+  (w-loop-init 0 count)
+  (hex (z "0240 0340"))
+  (w-loop-atom (at info 4) count) (w-loop-atom (at info 8) count)
+  (byte (+ 11 (m32 info)))
+  (if (at info 20) (emit-not) 0)
+  (hex (z "0440"))
+  (c-int 576) (w-loop-atom (at info 12) count) (w-loop-pack)
+  (hex (z "0f 0b"))
+  (w-loop-step (at info 16) 0 count)
+  (w-loop-commit 0 count)
+  (hex (z "0c00 0b 0b"))
+  (w-loop-restore 0 count)
+  (byte 11))
+(fn optimized-loop [arity]
+  (let [info (m32 ACTIVE-LOOP)]
+    (if (> info 0)
+      (do (inc NUMERIC-BODIES)
+          (if (wasm) (w-loop info arity) (x-loop info arity))) 0)))

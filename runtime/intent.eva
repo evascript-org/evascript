@@ -1,0 +1,25 @@
+; The public policy and search functions live in stdlib/intent.eva.
+; These primitives provide an opaque value and an effect-free query region.
+(fn rt-intent-items [v i depth]
+  (if (>= i (rt-size v)) v
+    (do (rt-intent-answer (rt-nth v i) (+ depth 1))
+        (rt-intent-items v (+ i 1) depth))))
+(fn rt-intent-answer [v depth]
+  (let [kind (rt-kind v)]
+    (cond (> depth 256) (rt-fail (z "Answer nesting exceeds 256"))
+          (or (= kind RT-FN) (= kind RT-INTENT)) (rt-fail (z "Intent answers must be data"))
+          (and (>= kind RT-VEC) (<= kind RT-MAP)) (rt-intent-items v 0 depth)
+          :else v)))
+(fn p-intent-answer [args] (rt-intent-answer (rt-a args) 0))
+(fn p-intent-wrap [args] (rt-set (rt-new-seq RT-INTENT 1) 0 (rt-a args)))
+(fn p-intent-fields [args] (rt-a (rt-require (rt-a args) RT-INTENT (z "Expected intent"))))
+(fn rt-query-step []
+  (if (> (m32 RT-PROBE) 0)
+    (if (<= (m32 RT-BUDGET) 0) (rt-fail (z "Intent query budget exceeded"))
+      (s32 RT-BUDGET (- (m32 RT-BUDGET) 1))) 0))
+(fn p-intent-query [args]
+  (let [depth (m32 RT-PROBE)]
+    (if (= depth 0) (s32 RT-BUDGET 1000000) 0)
+    (s32 RT-PROBE (+ depth 1))
+    (let [result (rt-call (rt-a args) (rt-new-seq RT-VEC 0))]
+      (s32 RT-PROBE depth) result)))

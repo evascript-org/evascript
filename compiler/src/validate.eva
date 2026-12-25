@@ -1,0 +1,84 @@
+; Diagnostics are issued against source nodes before either backend emits code.
+(fn reserved-name [s]
+  (or (same s (z "def")) (same s (z "fn")) (same s (z "lambda"))
+      (same s (z "let")) (same s (z "do")) (same s (z "if"))
+      (same s (z "and")) (same s (z "or")) (same s (z "cond"))
+      (same s (z "match")) (same s (z "quote")) (same s (z "->"))
+      (same s (z "intent")) (same s (z "import")) (same s (z "export"))))
+(fn number-sign [c] (or (= c 43) (= c 45)))
+(fn after-sign [p] (if (number-sign (m8 p)) (+ p 1) p))
+(fn after-digits [p] (if (digit (m8 p)) (after-digits (+ p 1)) p))
+(fn digit-section [n p]
+  (if (digit (m8 p)) (after-digits p) (problem n (z "Expected decimal digits in") (token n))))
+(fn decimal-end [n p]
+  (let [end (digit-section n p)]
+    (if (= (m8 end) 46) (digit-section n (+ end 1)) end)))
+(fn numeric-end [n p]
+  (if (or (= (m8 p) 101) (= (m8 p) 69))
+    (digit-section n (after-sign (+ p 1))) p))
+(fn validate-number [n]
+  (let [s (token n) p (decimal-end n (after-sign s)) end (numeric-end n p)]
+    (if (not (= (m8 end) 0)) (problem n (z "Invalid number") s) p)))
+(fn zero-prefix [start end]
+  (if (and (< start end) (= (m8 start) 48)) (zero-prefix (+ start 1) end) start))
+(fn zero-suffix [end min]
+  (if (and (> end min) (= (m8 (- end 1)) 48)) (zero-suffix (- end 1) min) end))
+; Normalize decimal spelling so, for example, 1, 1.0 and +10e-1 select
+; the same match branch. Nothing here rounds through a host decimal parser.
+(fn number-key [n]
+  (let [s (token n) start (after-sign s) dot (after-digits start)
+        end (validate-number n) frac (if (= dot end) 0 (- (- end dot) 1))
+        exp-part (if (= (m8 end) 0) end (+ end 1))
+        exp (if (> (z-len exp-part) 6) (problem n (z "Exponent too long") s) (atoi exp-part))
+        before (- dot start) buffer (alloc (+ (+ before frac) 1))]
+    (mem-copy buffer start before)
+    (if (> frac 0) (mem-copy (+ buffer before) (+ dot 1) frac) 0)
+    (let [limit (+ buffer (+ before frac)) left (zero-prefix buffer limit)
+          right (zero-suffix limit left) power (+ (- exp frac) (- limit right))]
+      (s8 right 0)
+      (if (= left limit) (z "number0")
+        (cat3 (if (= (m8 s) 45) (z "number-") (z "number+")) left (cat (z "e") (itoa power)))))))
+(fn literal-key [n]
+  (let [s (token n)]
+    (cond (= (tag n) STRING) (cat (z "text:") (text-key s (at n 28)))
+          (is-integer s) (number-key n)
+          :else (cat (z "atom:") s))))
+(fn text-key [p len]
+  (if (= len (z-len p)) (cat (z "s") p)
+    (let [encoded (alloc (+ 2 (* len 2)))]
+      (s8 encoded 110) (text-hex p len (+ encoded 1)) encoded)))
+(fn text-hex [p n dst]
+  (if (= n 0) (s8 dst 0)
+    (do (s8 dst (+ 65 (shr (m8 p) 4))) (s8 (+ dst 1) (+ 65 (band (m8 p) 15)))
+        (text-hex (+ p 1) (- n 1) (+ dst 2)))))
+(fn unique-literals [pairs keys map-mode]
+  (if (= pairs 0) 0
+    (let [s (token pairs)]
+      (if (= (next pairs) 0) (problem pairs (z "Expected key and value") 0) 0)
+      (if map-mode
+        (if (not (or (= (tag pairs) STRING) (and (= (tag pairs) SYMBOL) (= (m8 s) 58))))
+          (problem pairs (z "Map keys must be literal keywords or strings") s) 0)
+        (if (not (or (scalar-pattern pairs) (word-is pairs (z "_"))))
+          (problem pairs (z "Expected a literal pattern") s) 0))
+      (let [key (literal-key pairs)]
+        (if (> (lookup keys key) 0)
+          (problem pairs (if map-mode (z "Duplicate map key") (z "Duplicate match pattern")) s) 0)
+        (bind-name keys key pairs))
+      (unique-literals (next (next pairs)) keys map-mode))))
+(fn validate-tree [n quoted]
+  (if (= n 0) 0
+    (do
+      (cond
+        (= (tag n) SYMBOL)
+          (cond (is-integer (token n)) (validate-number n)
+                (same (token n) (z ":")) (problem n (z "Missing keyword name") 0)
+                :else 0)
+        (= (tag n) MAP) (unique-literals (child n) (table 16) true)
+        (and (not quoted) (form-is n (z "match")))
+          (do (if (> (length (third n)) 512) (problem n (z "Too many match branches") 0) 0)
+              (unique-literals (third n) (table 16) false))
+        (and (not quoted) (form-is n (z "cond")) (> (length (second n)) 512))
+          (problem n (z "Too many cond branches") 0)
+        :else 0)
+      (if (> (child n) 0) (validate-tree (child n) (or quoted (form-is n (z "quote")))) 0)
+      (validate-tree (next n) quoted))))

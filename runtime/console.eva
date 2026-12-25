@@ -1,0 +1,4 @@
+(fn main []
+  (rt-memory 0)
+  (rt-init)
+  0)

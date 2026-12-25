@@ -1,0 +1,194 @@
+; Facts describe values on every normal exit of an expression. Unknown
+; includes dynamic calls, globals (possibly not initialized yet), and
+; parameters at the public, tagged entry point of a function.
+(def T-ANY 0)
+(def T-SMALL 1)
+(def T-NUMBER 2)
+(def T-BOOL 3)
+(def T-NIL 4)
+(def T-STRING 5)
+(def T-KEYWORD 6)
+(def T-VECTOR 7)
+(def T-LIST 8)
+(def T-MAP 9)
+(def T-FUNCTION 10)
+(def STATS 512)
+(def DIRECT-SITES 516)
+(def BINARY-SITES 520)
+(def KNOWN-SMALL 524)
+(def KNOWN-LET 528)
+(def NUMERIC-BODIES 532)
+(def COLLECTION-LOOPS 536)
+(def PROJECTIONS 540)
+(fn report-count [label address] (say label) (say (itoa (m32 address))))
+(fn optimization-report []
+  (say (z "Optimized ordinary script"))
+  (report-count (z " direct-calls=") DIRECT-SITES)
+  (report-count (z " typed-bindings=") KNOWN-LET)
+  (report-count (z " binary-sites=") BINARY-SITES)
+  (report-count (z " proven-int-operands=") KNOWN-SMALL)
+  (report-count (z " unboxed-functions=") NUMERIC-BODIES)
+  (report-count (z " collection-loops=") COLLECTION-LOOPS)
+  (report-count (z " scalar-projections=") PROJECTIONS)
+  (report-count (z " folded-constants=") FOLDED-CONSTANTS)
+  (report-count (z " borrowed-args=") BORROWED-SITES)
+  (report-count (z " inline-lambdas=") INLINE-LAMBDAS)
+  (report-count (z " inline-named=") INLINE-NAMED)
+  (report-count (z " static-sequences=") STATIC-SEQUENCES)
+  (report-count (z " cached-fields=") CACHED-FIELDS)
+  (report-count (z " text-tests=") TEXT-TESTS)
+  (report-count (z " fast-lookups=") FAST-LOOKUPS)
+  (report-count (z " dynamic-loops=") DYNAMIC-LOOPS)
+  (report-count (z " indirect-sites=") INDIRECT-SITES)
+  (report-count (z " omitted-captures=") OMITTED-CAPTURES)
+  (report-count (z " record-updates=") RECORD-UPDATES)
+  (nl))
+(fn numeric-type [kind] (or (= kind T-SMALL) (= kind T-NUMBER)))
+(fn type-join [a b]
+  (cond (= a b) a
+        (and (numeric-type a) (numeric-type b)) T-NUMBER
+        :else T-ANY))
+(fn bind-typed [name kind]
+  (let [index (new-local name)]
+    (put (m32 LOCALS) 12 kind)
+    (if (> kind T-ANY) (inc KNOWN-LET) 0)
+    index))
+(fn small-literal [s len]
+  (and (<= len 10) (integer-text s)
+       (let [value (atoi s)] (and (>= value -536870912) (<= value 536870911)))))
+(fn load-binding [n]
+  (let [local (get-local (token n))]
+    (if (> local 0)
+      (do (load-local (at local 4)) (at local 12))
+      (let [b (resolve-binding n)]
+        (if (= (m32 b) SLOT)
+          (do (c-int (at b 4)) (memory-load 40) T-ANY)
+          (do (c-int (at b 8)) T-FUNCTION))))))
+(fn known-binding [op]
+  (if (and (= (tag op) SYMBOL) (= (get-local (token op)) 0) (not (scalar-pattern op)))
+    (resolve-binding op) 0))
+(fn truth-test [kind]
+  ; Exactly nil (0) and false (2) become zero after clearing bit 1.
+  (cond
+    (and (not (wasm)) (or (= kind T-BOOL) (= kind T-ANY))) (hex (z "58 83e0fd 50"))
+    (= kind T-BOOL) (do (c-int 2) (emit-binary 107))
+    (= kind T-ANY) (do (c-int -3) (emit-binary 113))
+    (= kind T-NIL) 0
+    :else (do (discard) (c-int 1))))
+; In test position and/or only need truthiness. Keep lazy evaluation but
+; avoid storing and reloading a tagged operand on every branch.
+(fn logical-test [n all]
+  (cond (= n 0) (c-int (if all 1 0))
+        (= (next n) 0) (high-test n)
+        :else
+          (let [mark (begin-condition n)]
+            (if all (logical-test (next n) true) (c-int 1))
+            (let [skip (otherwise mark)]
+              (if all (c-int 0) (logical-test (next n) false))
+              (end-if skip)))))
+(fn high-test [n]
+  (cond
+    (not (= (tag n) LIST)) (truth-test (high-expr n false))
+    (form-is n (z "and")) (logical-test (second n) true)
+    (form-is n (z "or")) (logical-test (second n) false)
+    :else
+      (let [op (loop-op n) args (second n)]
+        (cond
+          (and (= op OP-EQ) (= (length args) 2) (literal-pair? args))
+            (literal-pair args -1)
+          (and (= op OP-EQ) (= (length args) 2)
+               (or (> (constant-source args) 0) (> (constant-source (next args)) 0)))
+            (do (high-expr args false) (high-expr (next args) false) (word-equality))
+          (and (= op OP-NOT) (= (length args) 1))
+            (do (high-test args) (emit-not))
+          (and (or (= op OP-ODD) (= op OP-EVEN)) (= (length args) 1))
+            (do (parity-test (high-expr args false))
+                (if (= op OP-EVEN) (emit-not) 0))
+          :else (truth-test (high-expr n false))))))
+(fn parity-test [kind]
+  (if (= kind T-SMALL)
+    (do (c-int 4) (emit-binary 113))
+    (do (parity-integer) (c-int 1) (emit-binary 113))))
+
+; Identify intrinsics by resolved runtime function, never by user spelling.
+(def OP-ADD 1)
+(def OP-SUB 2)
+(def OP-MUL 3)
+(def OP-DIV 4)
+(def OP-MOD 5)
+(def OP-EQ 6)
+(def OP-LT 7)
+(def OP-LE 8)
+(def OP-GT 9)
+(def OP-GE 10)
+(def OP-ODD 11)
+(def OP-EVEN 12)
+(def OP-NOT 13)
+(def OP-COUNT 14)
+(def OP-EMPTY 15)
+(def OP-GET 16)
+(def OP-FIRST 17)
+(def OP-APPLY 18)
+(def OP-SUM 19)
+(def OP-MAP 20)
+(def OP-FILTER 21)
+(def OP-REDUCE 22)
+(def OP-ASSOC 23)
+(def RECORD-UPDATES 692)
+(fn primitive-op [s]
+  (cond
+    (same s (z "p-add")) OP-ADD
+    (same s (z "p-sub")) OP-SUB
+    (same s (z "p-mul")) OP-MUL
+    (same s (z "p-div")) OP-DIV
+    (same s (z "p-mod")) OP-MOD
+    (same s (z "p-eq")) OP-EQ
+    (same s (z "p-lt")) OP-LT
+    (same s (z "p-le")) OP-LE
+    (same s (z "p-gt")) OP-GT
+    (same s (z "p-ge")) OP-GE
+    (same s (z "p-odd")) OP-ODD
+    (same s (z "p-even")) OP-EVEN
+    (same s (z "p-not")) OP-NOT
+    (same s (z "p-count")) OP-COUNT
+    (same s (z "p-empty")) OP-EMPTY
+    (same s (z "p-get")) OP-GET
+    (same s (z "p-first")) OP-FIRST
+    (same s (z "p-apply")) OP-APPLY
+    (same s (z "p-sum")) OP-SUM
+    (same s (z "p-map")) OP-MAP
+    (same s (z "p-filter")) OP-FILTER
+    (same s (z "p-reduce")) OP-REDUCE
+    (same s (z "p-assoc")) OP-ASSOC
+    :else 0))
+(fn intrinsic [b] (if (and (> b 0) (= (m32 b) PRIM)) (at b 28) 0))
+; Only exact, immutable integer inputs qualify for compile-time arithmetic.
+; Use the same binary64 operations as the runtime for non-small results.
+; Division by zero must still be diagnosed at the point of evaluation.
+(fn foldable-pair [op args piped]
+  (and (< piped 0) (>= op OP-ADD) (<= op OP-MOD)
+       (> (constant-source args) 0) (> (constant-source (next args)) 0)
+       (or (< op OP-DIV) (not (= (atoi (token (constant-source (next args)))) 0)))))
+(fn static-number [p]
+  (d-from 640 -536870912) (d-from 648 536870911)
+  (if (and (d-le 640 p) (d-le p 648))
+    (let [value (d-int p)]
+      (d-from 656 value)
+      (if (d-eq 656 p)
+        (do (c-int (+ (shl value 2) 1)) T-SMALL)
+        (static-double p)))
+    (static-double p)))
+(fn static-double [p]
+  (let [addr (data-object 16) dest (+ DATA addr)]
+    (s32 dest 7) (put dest 4 8) (mem-copy (+ dest 8) p 8)
+    (c-int addr) T-NUMBER))
+(fn fold-pair [op args]
+  (let [x (atoi (token (constant-source args))) y (atoi (token (constant-source (next args))))]
+    (inc FOLDED-CONSTANTS)
+    (d-from 608 x) (d-from 616 y)
+    (cond (= op OP-ADD) (d-add 624 608 616)
+          (= op OP-SUB) (d-sub 624 608 616)
+          (= op OP-MUL) (d-mul 624 608 616)
+          (= op OP-DIV) (d-div 624 608 616)
+          :else (d-from 624 (% x y)))
+    (static-number 624)))

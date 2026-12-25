@@ -1,0 +1,6 @@
+; Use def to name a value and str to join strings.
+(def name "Eva")
+(print (str "Hello, " name "!"))
+
+; Evaluate the multiplication before calling print.
+(print "6 × 7 =" (* 6 7))

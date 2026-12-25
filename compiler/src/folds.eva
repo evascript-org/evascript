@@ -1,0 +1,221 @@
+; The first two slots of the generated sum worker are a checked sequence
+; and its tagged initial value. A run of at most 2^24-1 small values plus
+; a small seed is exact in binary64, even with all signs equal.
+(def BODY-SUM 5)
+(fn x-sum []
+  (load-local 0) (load-local 1)
+  (hex (z "58 5a 4c01fa 448b4204 31c9 a801"))
+  (let [boxed (x-branch 132)]
+    (hex (z "4181f800000001"))
+    (let [large (x-branch 131)]
+      (hex (z "48c1f802 4585c0"))
+      (let [empty (x-branch 132) start (pos)]
+        (hex (z "4c634c8a08 41f6c101"))
+        (let [mixed (x-branch 132)]
+          (hex (z "49c1f902 4c01c8 ffc1 4439c1"))
+          (relative (x-branch 130) start)
+          (x-here empty)
+          (x-loop-pack) (hex (z "58 c9 c3"))
+          (x-here mixed)
+          (load-local 0) (byte 81) (x-loop-pack)
+          (call-name (z "rt-sum-tail")) (hex (z "58 c9 c3"))))
+      (x-here boxed) (x-here large)
+      (load-local 0) (c-int 0) (load-local 1) (call-name (z "rt-sum-tail")))))
+(fn w-sum []
+  (let [acc 2 i (take-local) len (take-local) item (take-local)]
+    (load-local 0) (triple 40 2 4) (save-local len)
+    (load-local 1) (c-int 1) (byte 113)
+    (load-local len) (c-int 16777216) (byte 73) (byte 113)
+    (hex (z "0440"))
+    (w-signed 1) (byte 172) (save-local acc)
+    (c-int 0) (save-local i)
+    (hex (z "0240 0340"))
+    (load-local i) (load-local len) (hex (z "4f 0d01"))
+    (load-local 0) (load-local i) (c-int 2) (hex (z "74 6a 280208")) (save-local item)
+    (load-local item) (c-int 1) (hex (z "71 45 0440"))
+    (load-local 0) (load-local i) (c-int 576) (load-local acc) (w-loop-pack)
+    (call-name (z "rt-sum-tail")) (hex (z "0f 0b"))
+    (load-local acc) (w-signed item) (hex (z "ac 7c")) (save-local acc)
+    (load-local i) (c-int 1) (byte 106) (save-local i)
+    (hex (z "0c00 0b 0b"))
+    (c-int 576) (load-local acc) (w-loop-pack)
+    (hex (z "0f 0b"))
+    (load-local 0) (c-int 0) (load-local 1) (call-name (z "rt-sum-tail"))))
+(fn emit-sum []
+  (if (wasm) (w-sum) (x-sum)))
+
+; Accept only a resolved built-in + or a two-argument forwarding function
+; with no effects, extra forms, captures, shadowing or reordered arguments.
+(fn additive-callback [n]
+  (let [b (known-binding n)]
+    (cond
+      (= b 0) false
+      (= (intrinsic b) OP-ADD) true
+      (or (not (= (m32 b) USER)) (not (= (at b 24) ABI-DIRECT))
+          (not (= (at b 12) 2)) (> (m32 INTENT-NS) 0)) false
+      :else
+        (let [params (third (at (at b 4) 8)) body (next params)
+              x (token (child params)) y (token (next (child params)))]
+          (and (= (next body) 0) (form-is body (z "+"))
+               (not (same x (head body))) (not (same y (head body)))
+               (= (length (second body)) 2)
+               (word-is (second body) x) (word-is (third body) y)
+               (= (intrinsic (resolve-binding (child body))) OP-ADD))))))
+(fn high-sum [args piped]
+  (inc COLLECTION-LOOPS)
+  (argument-value args piped)
+  (call-name (z "rt-seq")) (c-int 1)
+  (call-name (z "rt-fold-plus")) T-NUMBER)
+(fn high-sum-reduce [args piped]
+  (inc COLLECTION-LOOPS)
+  (let [initial (take-local)]
+    (high-expr (next args) false) (save-local initial)
+    (argument-value (next (next args)) piped)
+    (call-name (z "rt-seq")) (load-local initial) (call-name (z "rt-fold-plus"))
+    (s32 LOCAL-TOP initial) T-ANY))
+; Inline a known one- or two-argument callback into an eager array loop.
+; A fresh output is still made for each map/filter. No operation is fused
+; across stages, so effects and errors keep their original order.
+(fn callback-binding [n]
+  (if (form-is n (z "lambda")) (at n 28) (known-binding n)))
+(fn supported-callback [b arity]
+  (cond
+    (= b 0) false
+    (= (m32 b) USER) (and (= (at b 12) arity) (not (= (at b 24) ABI-VECTOR)))
+    :else
+      (let [op (intrinsic b)]
+        (if (= arity 1)
+          (and (>= op OP-ODD) (<= op OP-EMPTY))
+          (and (>= op OP-ADD) (<= op OP-GE))))))
+(fn callback-op [b arity]
+  (cond
+    (= (m32 b) PRIM) (intrinsic b)
+    (or (= (at b 24) ABI-CLOSURE) (> (m32 INTENT-NS) 0)) 0
+    :else
+      (let [params (third (at (at b 4) 8)) body (next params)
+            x (token (child params)) y (if (= arity 1) x (token (next (child params))))]
+        (if (and (= (next body) 0) (= (tag body) LIST) (= (tag (child body)) SYMBOL)
+                 (not (reserved-name (head body))) (not (scalar-pattern (child body)))
+                 (not (same x (head body))) (not (same y (head body)))
+                 (= (length (second body)) 2)
+                 (word-is (second body) x) (word-is (third body) y))
+          (let [op (intrinsic (resolve-binding (child body)))]
+            (if (and (>= op OP-ADD) (<= op OP-GE)) op 0)) 0))))
+(def INLINE-LAMBDAS 580)
+(def INLINE-NAMED 700)
+(fn body-room [n left]
+  (cond (or (<= left 0) (= n 0)) left
+        (word-is n (z "lambda")) 0
+        :else (body-room (next n) (body-room (child n) (- left 1)))))
+(fn small-named? [b]
+  (and (= (m32 b) USER) (= (at b 24) ABI-DIRECT)
+       (= (m32 INTENT-NS) 0) (= (m32 INLINE-DEPTH) 0)
+       (> (body-room (next (third (at (at b 4) 8))) 32) 0)))
+(fn inline-callback? [b]
+  (and (= (at b 24) ABI-CLOSURE) (= (m32 INTENT-NS) 0)
+       (= (m32 INLINE-DEPTH) 0)
+       (not (mentions (third (at (at b 4) 8)) (z "lambda")))))
+(fn inline-callback [b acc item]
+  ; A literal callback can read the surrounding lexical slots. A named
+  ; callback always starts in its own module, isolated from caller locals.
+  (let [n (at (at b 4) 8) locals (m32 LOCALS) named (= (at b 24) ABI-DIRECT)
+        signature (if named (third n) (second n)) params (child signature)]
+    (if named (do (s32 LOCALS 0) (inc INLINE-NAMED))
+      (do (put (at b 4) 40 locals) (inc INLINE-LAMBDAS)))
+    (inc INLINE-DEPTH)
+    (if (>= acc 0)
+      (do (enter-local (token params) acc) (enter-local (token (next params)) item))
+      (enter-local (token params) item))
+    (let [kind (high-seq (next signature) false)]
+      (s32 LOCALS locals) (dec INLINE-DEPTH) kind)))
+(fn emit-callback [b proc acc item]
+  (let [arity (if (< acc 0) 1 2) op (callback-op b arity)]
+    (cond
+      (inline-callback? b) (inline-callback b acc item)
+      (and (>= op OP-ADD) (<= op OP-GE))
+        (do (load-local (if (= arity 1) item acc)) (load-local item)
+            (fast-pair op T-ANY T-ANY))
+      (> op 0) (do (load-local item) (fast-unary op T-ANY))
+      (small-named? b) (inline-callback b acc item)
+      :else
+        (do (if (= (at b 24) ABI-CLOSURE) (load-local proc) 0)
+            (if (= arity 2) (load-local acc) 0)
+            (load-local item) (call-fn (at b 4)) (inc DIRECT-SITES) T-ANY))))
+(fn w-seq-address [xs i]
+  (load-local xs) (load-local i) (c-int 2) (hex (z "74 6a")))
+; The loop header leaves its already checked index in rax. Values in the
+; sequence are 32 bits, while local slots hold sign-extended 64-bit words.
+(fn read-item [xs i item]
+  (if (wasm)
+    (do (w-seq-address xs i) (triple 40 2 8) (save-local item))
+    (do (byte 72) (x-frame 139 13 xs)
+        (hex (z "488d4c8108 4963140f 48")) (x-frame 137 21 item))))
+(fn seq-write [xs i value]
+  (if (wasm)
+    (do (w-seq-address xs i) (load-local value) (triple 54 2 8))
+    (do (byte 72) (x-frame 139 5 i)
+        (byte 72) (x-frame 139 13 xs) (hex (z "488d4c8108"))
+        (if (< value 0) (byte 90) (x-frame 139 21 value))
+        (hex (z "4189140f")))))
+(fn increment-local [i]
+  (if (wasm)
+    (do (load-local i) (c-int 1) (byte 106) (save-local i))
+    (do (byte 72) (x-frame 255 5 i))))
+(fn each-begin []
+  (if (wasm) (do (hex (z "0240 0340")) 0) (pos)))
+(fn each-test [i len]
+  (if (wasm) (do (load-local i) (load-local len) (hex (z "4f 0d01")) 0)
+    (do (x-frame 139 5 i) (x-frame 59 5 len) (x-branch 141))))
+(fn each-end [i start done]
+  (increment-local i)
+  (if (wasm) (hex (z "0c00 0b 0b"))
+    (do (relative (x-jump) start) (x-here done))))
+(fn emit-keep [out j item]
+  (let [skip (if (wasm) (do (pair 4 64) 0)
+                (do (hex (z "58 85c0")) (x-branch 132)))]
+    (seq-write out j item) (increment-local j)
+    (if (wasm) (byte 11) (x-here skip))))
+(fn high-each [op args piped b]
+  (let [proc (take-local) xs (take-local) out (take-local) len (take-local)
+        i (take-local) j (take-local) item (take-local) value (take-local)
+        fold (= op OP-REDUCE) keep (= op OP-FILTER) dynamic (= b 0)
+        id (if dynamic (take-local) -1) kind (if dynamic (take-local) -1)
+        target (if dynamic (take-local) -1)]
+    (inc COLLECTION-LOOPS)
+    (if (or dynamic (and (= (at b 24) ABI-CLOSURE) (not (inline-callback? b))))
+      (do (high-expr args false) (save-local proc)) 0)
+    (if fold (do (high-expr (next args) false) (save-local out)) 0)
+    (argument-value (if fold (next (next args)) (next args)) piped)
+    (call-name (z "rt-seq")) (save-local xs)
+    (load-local xs) (c-int 4) (emit-binary 106) (memory-load 40) (save-local len)
+    (if fold 0
+      (do (c-int 3) (load-local len) (call-name (z "rt-new-seq")) (save-local out)))
+    (let [nonempty (if dynamic (do (inc DYNAMIC-LOOPS) (load-local len) (begin-if)) 0)]
+      (if dynamic (resolve-target proc id kind target (if fold 2 1)) 0)
+      (let [special (and dynamic fold)
+            skip (if special
+              (do (load-local kind) (c-int PURE-PLUS) (emit-binary 113)
+                  (let [mark (begin-if)]
+                    (load-local xs) (load-local out) (call-name (z "rt-fold-plus"))
+                    (otherwise mark))) 0)]
+        (c-int 0) (save-local i)
+        (if keep (do (c-int 0) (save-local j)) 0)
+        (let [start (each-begin) done (each-test i len)]
+          (read-item xs i item)
+          (let [acc (if fold out -1)
+                result (if dynamic (invoke-target proc acc item id kind target)
+                         (emit-callback b proc acc item))]
+            (cond fold (save-local out)
+                  keep (do (truth-test result) (emit-keep out j item))
+                  (wasm) (do (save-local value) (seq-write out i value))
+                  :else (seq-write out i -1)))
+          (each-end i start done))
+        (if keep
+          (do (load-local out) (c-int 4) (emit-binary 106)
+              (load-local j) (memory-store 54) (discard)) 0)
+        (load-local out)
+        (if special (end-if skip) 0))
+      (if dynamic
+        (let [done (otherwise nonempty)] (load-local out) (end-if done)) 0))
+    (s32 LOCAL-TOP proc)
+    (if fold T-ANY T-VECTOR)))

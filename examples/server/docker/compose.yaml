@@ -1,0 +1,19 @@
+name: evascript-shipping
+services:
+  shipping:
+    container_name: evascript-shipping
+    image: evascript-shipping:1.5-local
+    platform: linux/amd64
+    build:
+      context: ../../../bin/docker/image
+      dockerfile: ../../../examples/server/docker/Dockerfile
+      network: none
+    ports:
+      - "127.0.0.1:8787:8787"
+    read_only: true
+    init: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 32
+    mem_limit: 192m
+    restart: "no"

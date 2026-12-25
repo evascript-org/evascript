@@ -1,0 +1,12 @@
+; One kernel for both the WebAssembly and Windows x64 backends.
+(fn sum [n acc]
+  (if (<= n 0) acc (sum (- n 1) (+ acc n))))
+(fn main []
+  (s32 500 41)
+  (mem-copy 504 500 4)
+  (d-from 512 (m32 504))
+  (d-from 520 (sum 3 0))
+  (d-add 528 512 520)
+  (let [value (d-int 528)]
+    (cond (and (= (sum 30000 0) 450015000) (d-lt 512 528)) value
+          :else 1)))

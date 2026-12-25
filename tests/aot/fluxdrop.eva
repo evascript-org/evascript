@@ -1,0 +1,11 @@
+(import "../../examples/fluxdrop/game.eva" :as game)
+(import "../../examples/calculator/arithmetic.eva" :as calc)
+(fn check [expected actual]
+  (if (= expected actual) true (fail (str "Expected " expected " but saw " actual))))
+(let [s (game/update game/initial "drop")]
+  (check [1 128 1 17] [(get s :lines) (get s :score) (get s :charge) (count (get s :cells))])
+  (print "First drop" (get s :score) (get s :phase) (get s :seed)))
+(check 220 (get (calc/calculate 200 "+" 10 true) :result))
+(check [3 6 9] (let [f (lambda [n] (lambda [x] (* x n)))] (map (f 3) [1 2 3])))
+(check [0 :done] [(or 0 false) (match (cond false nil :else 2) 2 :done _ :miss)])
+(print "Checks passed")

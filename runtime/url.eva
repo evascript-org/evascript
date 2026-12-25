@@ -1,0 +1,71 @@
+; Parse origin-form targets. Decode components after splitting on delimiters.
+(fn url-hex [c]
+  (cond (and (>= c 48) (<= c 57)) (- c 48)
+        (and (>= c 65) (<= c 70)) (- c 55)
+        (and (>= c 97) (<= c 102)) (- c 87)
+        :else -1))
+(fn url-find [p end c]
+  (if (or (>= p end) (= (m8 p) c)) p (url-find (+ p 1) end c)))
+(fn url-unescape [p end out query]
+  (if (>= p end) out
+    (let [c (m8 p)]
+      (cond
+        (= c 37)
+          (if (>= (+ p 2) end) 0
+            (let [a (url-hex (m8 (+ p 1))) b (url-hex (m8 (+ p 2))) v (+ (* 16 a) b)]
+              (if (or (< a 0) (< b 0) (< v 32) (= v 127)
+                      (and (not query) (or (= v 47) (= v 92)))) 0
+                (do (s8 out v) (url-unescape (+ p 3) end (+ out 1) query)))))
+        (or (<= c 32) (= c 127) (= c 35) (= c 92)) 0
+        :else (do (s8 out (if (and query (= c 43)) 32 c))
+                  (url-unescape (+ p 1) end (+ out 1) query))))))
+(fn url-piece [p end query]
+  (let [s (rt-blob RT-STRING (- end p)) data (rt-data s)
+        last (url-unescape p end data query)]
+    (if (or (= last 0) (not (rt-valid-utf8 data last))) 0
+      (do (s32 (+ s 4) (- last data)) (s8 last 0) s))))
+(fn url-pairs [p end out i]
+  (if (or (>= p end) (>= i 128)) 0
+    (let [next (url-find p end 38) eq (url-find p next 61)
+          key (url-piece p eq true) value (url-piece (if (< eq next) (+ eq 1) eq) next true)]
+      (if (or (= key 0) (= value 0) (= eq p) (>= (rt-find out key 0) 0)) 0
+        (do (rt-set out i key) (rt-set out (+ i 1) value) (s32 (+ out 4) (+ i 2))
+            (if (= next end) out (url-pairs (+ next 1) end out (+ i 2))))))))
+(fn url-capacity [p end n]
+  (if (or (= p end) (>= n 128)) n
+    (url-capacity (+ p 1) end (if (= (m8 p) 38) (+ n 2) n))))
+(fn url-query [p end]
+  (if (>= p end) (rt-new-seq RT-MAP 0)
+    (let [out (rt-new-seq RT-MAP (url-capacity p end 2))]
+      (s32 (+ out 4) 0) (url-pairs p end out 0))))
+(fn p-url-parse [args]
+  (let [s (rt-text (rt-a args)) p (rt-data s) n (rt-size s) end (+ p n)]
+    (if (or (= n 0) (> n 1024) (not (= (m8 p) 47))) 0
+      (let [cut (url-find p end 63) path (url-piece p cut false)
+            query (url-query (+ cut 1) end)]
+        (if (and path query) (rt-two path query) 0)))))
+(fn url-write [p end out]
+  (if (>= p end) out
+    (let [c (m8 p) hex (z "0123456789ABCDEF")]
+      (if (or (and (>= c 48) (<= c 57)) (and (>= c 65) (<= c 90))
+              (and (>= c 97) (<= c 122)) (= c 45) (= c 46) (= c 95) (= c 126))
+        (do (s8 out c) (url-write (+ p 1) end (+ out 1)))
+        (do (s8 out 37) (s8 (+ out 1) (m8 (+ hex (quot c 16))))
+            (s8 (+ out 2) (m8 (+ hex (band c 15))))
+            (url-write (+ p 1) end (+ out 3)))))))
+(fn p-url-encode [args]
+  (let [s (rt-text (rt-a args)) n (rt-size s) out (rt-blob RT-STRING (* n 3))
+        end (url-write (rt-data s) (+ (rt-data s) n) (rt-data out))]
+    (s8 end 0) (s32 (+ out 4) (- end (rt-data out))) out))
+; Compare an ASCII media type independently of case and optional parameters.
+(fn media-skip [p end]
+  (if (and (< p end) (or (= (m8 p) 32) (= (m8 p) 9))) (media-skip (+ p 1) end) p))
+(fn media-lower [c] (if (and (>= c 65) (<= c 90)) (+ c 32) c))
+(fn media-same [p end q last]
+  (cond (= q last) (let [a (media-skip p end)] (or (= a end) (= (m8 a) 59)))
+        (or (= p end) (not (= (media-lower (m8 p)) (media-lower (m8 q))))) false
+        :else (media-same (+ p 1) end (+ q 1) last)))
+(fn p-url-media [args]
+  (let [s (rt-text (rt-a args)) v (rt-text (rt-b args)) end (+ (rt-data s) (rt-size s))]
+    (rt-bool (and (> (rt-size v) 0)
+                  (media-same (media-skip (rt-data s) end) end (rt-data v) (+ (rt-data v) (rt-size v)))))))

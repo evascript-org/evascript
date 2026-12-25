@@ -1,0 +1,36 @@
+; User-facing strings only.
+(def title "EvaView 1.3.2   ·   EvaScript 源码查看器")
+(def eva "Eva  源码   1")
+(def clean "Clean  简洁   2")
+(def visual "Visual  图解   3")
+(def demo "计算器示例")
+(def self "查看器源码")
+(def reload "刷新   F5")
+(def open "打开文件   Ctrl+O")
+(def folder "打开文件夹")
+(def copy "复制全文")
+(def files "同目录文件")
+(def definitions "本文件定义")
+(def trials "运行示例")
+(def labels
+  {:readonly "只读" :search "查找  Ctrl+F" :placeholder "输入关键词"
+   :no-hits "无匹配" :copy-view "复制视图" :copied "已复制到剪贴板"
+   :copy-error "无法访问剪贴板" :no-selection "请先拖动选择文字，或按 Ctrl+A 全选"
+   :built-in "内置示例" :trial "内置计算器实测" :source "源文件"
+   :hint "点击任意一行，再切换视图核对源码" :rows "行" :line "源行"
+   :fallback "仅显示原文" :parse "表达式结构不完整" :too-complex "结构视图超出限制"
+   :no-forms "没有可展示的表达式" :no-defs "没有找到定义"
+   :pick "选择 EvaScript 源文件" :invalid "请选择扩展名为 .eva 的文件"
+   :pick-folder "选择要在 EvaView 中打开的文件夹"
+   :folder-error "无法读取文件夹，请检查路径和权限" :folder-dialog-error "无法打开文件夹选择器"
+   :folder-empty "这个文件夹中没有子文件夹或 .eva 文件" :too-deep "已展开到 64 层，请直接打开子文件夹"
+   :folder-guide "在左侧展开文件夹，选择一个 .eva 文件查看源码"
+   :folder-hint "打开文件夹   Ctrl+Shift+O" :folder-refresh "刷新   F5"
+   :large "文件超过 512 KiB" :encoding "仅支持不含空字符的 UTF-8 文本"
+   :unreadable "无法打开文件，请检查路径和权限"
+   :dialog-error "文件选择器无法打开" :snapshot-error "无法写入 PNG 快照"
+   :invalid-option "启动参数有误" :changed "示例文件已修改，已关闭试算标记"
+   :trial-unavailable "仅内置计算器原文件支持试算" :truncated "文件列表已截断"
+   :builtin-only "正在查看程序内置的只读副本"})
+
+(export title labels eva clean visual demo self reload open folder copy files definitions trials)

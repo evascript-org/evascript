@@ -1,0 +1,75 @@
+(import "./game.eva" :as game)
+(import "./layout.eva" :as ui)
+(import "./zh-CN.eva" :as msg)
+
+(fn color [id] (get ui/colors id))
+(fn paint [nodes cells ghost?]
+  (reduce (lambda [m p]
+            (assoc m (game/address (first p) (get p 1))
+              (if ghost? {:bg "#224754" :text "·" :fg "#77F5DD" :bold true :size 24}
+                {:bg (color (get p 2))})))
+          nodes cells))
+
+(fn draw-piece [nodes state y ghost?]
+  (paint nodes (game/stamp (get state :shape) (get state :x) y (get state :kind)) ghost?))
+
+(fn preview [nodes id kind]
+  (if (= kind nil) nodes
+    (let [shape (get game/shapes kind)
+          dx (if (= (game/extent shape 0) 1) 1 0)
+          dy (if (= (game/extent shape 1) 1) 1 0)]
+      (reduce (lambda [m p]
+                (assoc m (str id (+ dx (first p)) (+ dy (get p 1))) {:bg (color kind)}))
+              nodes shape))))
+
+(fn hint [state]
+  (let [last (get state :last) chain (get state :combo)]
+    (match (get state :phase)
+      :ready msg/first-tip
+      :paused msg/pause-tip
+      :over msg/over-tip
+      _ (cond
+          (< last 0) msg/pulse-done
+          (> last 0) (str msg/cleared last (if (> chain 1) (str msg/chain chain) ""))
+          :else msg/tip))))
+
+(fn bind [state]
+  (let [phase (get state :phase)
+        over? (= phase :over)
+        stopped? (or over? (= phase :paused))
+        charge (get state :charge)
+        power? (= charge 3)
+        delay (game/maximum 95 (- 730 (* 54 (- (get state :level) 1))))
+        caption (match phase :ready msg/start :paused msg/resume :over msg/restart _ msg/pause)
+        title (match phase :ready msg/ready :paused msg/paused :over msg/over _ msg/live)
+        base {"score" {:text (str (get state :score))}
+              "best" {:text (str (get state :best))}
+              "level" {:text (str (get state :level))}
+              "lines" {:text (str (get state :lines))}
+              "phase" {:text title :fg (if over? "#FFA09E" ui/accent)
+                       :bg (if over? "#4D2942" "#183D40")}
+              "tip" {:text (hint state) :fg (if stopped? "#FFCF66" ui/quiet)}
+              "toggle" {:text caption}
+              "charge" {:text (str charge " / 3")}
+              "pulse" {:disabled (or stopped? (not power?)) :dim false
+                       :action "pulse" :size 14
+                       :bg (if power? "#FFCF66" ui/key)
+                       :fg (if power? ui/ink ui/quiet)
+                       :text (if power? msg/pulse-ready msg/pulse-hint)}
+              "store" {:disabled (or stopped? (get state :used))}
+              "turn" {:disabled stopped?} "left" {:disabled stopped?}
+              "right" {:disabled stopped?} "down" {:disabled stopped?}
+              "drop" {:disabled stopped?}}
+        meter (reduce (lambda [m n]
+                        (if (< n charge) (assoc m (str "pip" n) {:bg "#FFCF66"}) m))
+                      base [0 1 2])
+        previews (preview (preview meter "n" (get state :next)) "h" (get state :reserve))
+        board (paint previews (get state :cells) false)
+        y (get state :y)
+        live (if over? board
+               (draw-piece (draw-piece board state (game/landing state y) true)
+                           state y false))]
+    {:nodes live :next (if (= phase :live) "tick" "") :delay delay :keep-timer true
+     :copy (str (get state :score))}))
+
+{:state game/initial :view ui/window :update game/update :bind bind}

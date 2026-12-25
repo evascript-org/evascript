@@ -1,0 +1,11 @@
+; A width of zero chooses the runtime default. Results retain input order.
+(fn map [workers f items] (__parallel-map workers f items false))
+(fn try-map [workers f items] (__parallel-map workers f items true))
+(fn invoke [task] (task))
+(fn all [workers tasks] (map workers invoke tasks))
+(fn try-all [workers tasks] (try-map workers invoke tasks))
+(fn cpu-count [] (__parallel-cpus))
+(fn worker-id [] (__parallel-index))
+(fn worker-count [] (__parallel-width))
+(fn thread-id [] (__parallel-thread))
+(export map try-map all try-all cpu-count worker-id worker-count thread-id)

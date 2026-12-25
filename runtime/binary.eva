@@ -1,0 +1,102 @@
+; Immutable byte sequences. The same code runs on native and WASM targets.
+(fn rt-byte-copy [value ptr depth]
+  (let [kind (rt-kind value)]
+    (cond
+      (> depth 64) (rt-fail (z "Byte sequence nesting exceeds 64"))
+      (= kind RT-BYTES)
+        (do (if (> ptr 0) (mem-copy ptr (rt-data value) (rt-size value)) 0) (rt-size value))
+      (= kind RT-SMALL)
+        (let [n (rt-unpack value)]
+          (if (or (< n 0) (> n 255)) (rt-fail (z "Expected byte in 0..255")) 0)
+          (if (> ptr 0) (s8 ptr n) 0) 1)
+      (or (= kind RT-LIST) (= kind RT-VEC)) (rt-bytes-items value 0 ptr 0 (+ depth 1))
+      :else (rt-fail (z "Expected bytes, integers or byte sequences")))))
+(fn rt-bytes-items [items i ptr n depth]
+  (if (= i (rt-size items)) n
+    (let [size (rt-byte-copy (rt-nth items i) (if (= ptr 0) 0 (+ ptr n)) depth)]
+      (if (> (+ n size) RT-END) (rt-fail (z "Byte sequence too large")) 0)
+      (rt-bytes-items items (+ i 1) ptr (+ n size) depth))))
+(fn p-bytes [args]
+  (let [n (rt-bytes-items args 0 0 0 0) result (rt-blob RT-BYTES n)]
+    (rt-bytes-items args 0 (rt-data result) 0 0) result))
+(fn p-utf8 [args]
+  (let [s (rt-text (rt-a args))] (rt-copy RT-BYTES (rt-data s) (rt-size s))))
+(fn rt-validate [s]
+  (let [p (rt-data s)]
+    (if (rt-valid-utf8 p (+ p (rt-size s))) s (rt-fail (z "Invalid UTF-8")))))
+(fn p-decode [args]
+  (let [b (rt-validate (rt-octets (rt-a args)))] (rt-copy RT-STRING (rt-data b) (rt-size b))))
+(fn rt-range [args width]
+  (let [bytes (rt-octets (rt-a args)) off (rt-integer (rt-b args))]
+    (if (or (< off 0) (> (+ off width) (rt-size bytes))) (rt-fail (z "Read outside byte sequence"))
+      (+ (rt-data bytes) off))))
+(fn rt-u16 [p] (+ (m8 p) (* 256 (m8 (+ p 1)))))
+(fn rt-put-u16 [p v] (s8 p v) (s8 (+ p 1) (shr v 8)))
+(fn p-r16 [args] (rt-small (rt-u16 (rt-range args 2))))
+(fn p-r32 [args]
+  (let [p (rt-range args 4)]
+    (d-from 600 (rt-u16 (+ p 2))) (d-from 608 (rt-u16 p))
+    (d-mul 600 600 560) (d-add 600 600 608) (rt-pack 600)))
+(fn p-r64 [args] (rt-pack (rt-range args 8)))
+(fn p-w16 [args]
+  (let [n (rt-integer (rt-a args)) b (rt-blob RT-BYTES 2)]
+    (if (or (< n 0) (> n 65535)) (rt-fail (z "Invalid u16 value")) 0)
+    (rt-put-u16 (rt-data b) n) b))
+(fn p-w32 [args]
+  (let [p (rt-double (rt-a args) 600) b (rt-blob RT-BYTES 4)]
+    (d-mul 616 560 560)
+    (if (or (d-lt p 512) (d-le 616 p)) (rt-fail (z "Invalid u32 value")) 0)
+    (d-div 608 p 560)
+    (let [hi (d-int 608)]
+      (d-from 608 hi) (d-mul 608 608 560) (d-sub 616 p 608)
+      (let [lo (d-int 616)]
+        (d-from 608 lo)
+        (if (not (d-eq 608 616)) (rt-fail (z "Expected integer u32 value")) 0)
+        (rt-put-u16 (rt-data b) lo) (rt-put-u16 (+ (rt-data b) 2) hi) b))))
+(fn p-w64 [args] (rt-copy RT-BYTES (rt-double (rt-a args) 600) 8))
+(fn rt-b64 [v] (m8 (+ (z "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/") (band v 63))))
+(fn rt-base64 [p n dst]
+  (if (<= n 0) 0
+    (let [a (m8 p) b (if (> n 1) (m8 (+ p 1)) 0) c (if (> n 2) (m8 (+ p 2)) 0)]
+      (s8 dst (rt-b64 (shr a 2)))
+      (s8 (+ dst 1) (rt-b64 (bor (shl a 4) (shr b 4))))
+      (s8 (+ dst 2) (if (> n 1) (rt-b64 (bor (shl b 2) (shr c 6))) 61))
+      (s8 (+ dst 3) (if (> n 2) (rt-b64 c) 61))
+      (rt-base64 (+ p 3) (- n 3) (+ dst 4)))))
+(fn p-base64 [args]
+  (let [bytes (rt-octets (rt-a args)) len (rt-size bytes)
+        result (rt-blob RT-STRING (* 4 (quot (+ len 2) 3)))]
+    (rt-base64 (rt-data bytes) len (rt-data result)) result))
+; IEEE CRC-32 for ZIP and gzip file records.
+(fn rt-crc-step [x i]
+  (if (= i 8) x
+    (rt-crc-step (bxor (shr x 1) (if (= (band x 1) 1) -306674912 0)) (+ i 1))))
+(fn rt-crc-init [i]
+  (if (>= i 256) 0
+    (do (s32 (+ 38912 (* 4 i)) (rt-crc-step i 0)) (rt-crc-init (+ 1 i)))))
+(fn rt-crc-data [p end crc]
+  (if (>= p end) (bxor crc -1)
+    (let [i (band (bxor crc (m8 p)) 255)]
+      (rt-crc-data (+ p 1) end (bxor (shr crc 8) (m32 (+ 38912 (* 4 i))))))))
+(fn rt-crc [bytes]
+  (if (= (m32 38916) 0) (rt-crc-init 0) 0)
+  (rt-crc-data (rt-data bytes) (+ (rt-data bytes) (rt-size bytes)) -1))
+(fn p-crc32 [args]
+  (let [b (rt-blob RT-BYTES 4)]
+    (s32 (rt-data b) (rt-crc (rt-octets (rt-a args))))
+    (p-r32 (rt-two b 1))))
+; Stored DEFLATE blocks are portable and deterministic.
+(fn rt-store-blocks [src len dst]
+  (let [n (if (> len 65535) 65535 len) last (= n len)]
+    (s8 dst (if last 1 0))
+    (rt-put-u16 (+ dst 1) n)
+    (rt-put-u16 (+ dst 3) (- 65535 n))
+    (mem-copy (+ dst 5) src n)
+    (if last (+ (+ dst 5) n) (rt-store-blocks (+ src n) (- len n) (+ (+ dst 5) n)))))
+(fn p-gzip [args]
+  (let [src (rt-octets (rt-a args)) len (rt-size src)
+        blocks (if (= len 0) 1 (quot (+ len 65534) 65535))
+        out (rt-blob RT-BYTES (+ 18 (+ len (* 5 blocks)))) p (rt-data out)]
+    (mem-fill p 0 10) (s8 p 31) (s8 (+ p 1) 139) (s8 (+ p 2) 8) (s8 (+ p 9) 255)
+    (let [end (rt-store-blocks (rt-data src) len (+ p 10))]
+      (s32 end (rt-crc src)) (s32 (+ end 4) len) out)))

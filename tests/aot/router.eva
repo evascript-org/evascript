@@ -1,0 +1,38 @@
+(import "std/router" :as web)
+(fn check [expected actual]
+  (if (= expected actual) true (fail (str "Expected " expected ", got " actual))))
+(fn show [req]
+  (web/reply 200 [(get req :method) (get req :path) (get req :params)
+                  (get req :query) (get req :body)]))
+(fn special [req] (web/text 201 "fixed"))
+(def app (web/routes [["GET" "/orders/:id" show]
+                      ["POST" "/orders/:id" show]
+                      ["GET" "/orders/new" special]
+                      ["GET" "/:shop/item/:sku" show]
+                      ["GET" "/" show]]))
+(fn request [method target]
+  (app {:method method :target target :body "demo"}))
+(check 201 (get (request "GET" "/orders/new") :status))
+(check 405 (get (request "POST" "/orders/new") :status))
+(check "GET, HEAD, POST" (get (get (request "PUT" "/orders/2") :headers) "Allow"))
+(check ["POST" "/orders/12" {"id" "12"} {"a" "hi there" "b" "&=+"} "demo"]
+       (get (request "POST" "/orders/%312?a=hi+there&b=%26%3d%2B") :body))
+(check ["HEAD" "/a+b/item/b c" {"shop" "a+b" "sku" "b c"} {} "demo"]
+       (get (request "HEAD" "/a+b/item/b%20c") :body))
+(check 200 (get (request "GET" "/") :status))
+(check 404 (get (request "GET" "/orders/") :status))
+(check 404 (get (request "GET" "/orders/23/") :status))
+(check 404 (get (request "GET" "/none") :status))
+(check "%E2%82%AC%20%26%2B%3F%2F_~" (web/encode-component "€ &+?/_~"))
+(check {:path "/€" :query {"empty" "" "flag" ""}} (web/parse-target "/%E2%82%AC?empty=&flag"))
+(fn invalid [target] (check nil (web/parse-target target)))
+(map invalid ["" "abc" "/%" "/%a" "/%xx" "/%00" "/%FF" "/%80" "/%ED%A0%80"
+              "/%2f" "/%5c" "/no space" "/#x" "/?a=1&%61=2" "/?=1" "/?x=1&"])
+(fn double-up [s n] (if (= n 0) s (double-up (str s s) (- n 1))))
+(check 1024 (count (get (web/parse-target (str "/" (slice (double-up "x" 10) 1))) :path)))
+(check nil (web/parse-target (str "/" (double-up "x" 10))))
+(fn fields [n out]
+  (if (= n 0) out (fields (- n 1) (str out (if (= out "") "" "&") "k" n "=1"))))
+(check 64 (count (get (web/parse-target (str "/?" (fields 64 ""))) :query)))
+(check nil (web/parse-target (str "/?" (fields 65 ""))))
+(print "Router checks passed")

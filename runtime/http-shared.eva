@@ -1,0 +1,66 @@
+; Common HTTP text and header handling. The two transports link independently.
+(fn ascii-lower [n] (if (and (>= n 65) (<= n 90)) (+ n 32) n))
+(fn equals-lower [p end text]
+  (cond (>= p end) (= (m8 text) 0)
+        (or (= (m8 text) 0) (not (= (ascii-lower (m8 p)) (m8 text)))) false
+        :else (equals-lower (+ p 1) end (+ text 1))))
+(fn header-value-start [p end]
+  (if (and (< p end) (or (= (m8 p) 32) (= (m8 p) 9))) (header-value-start (+ p 1) end) p))
+(fn header-value-end [p start]
+  (if (and (> p start) (or (= (m8 (- p 1)) 32) (= (m8 (- p 1)) 9)))
+    (header-value-end (- p 1) start) p))
+(fn line-end-http [p end]
+  (cond (>= (+ p 1) end) 0
+        (and (= (m8 p) 13) (= (m8 (+ p 1)) 10)) p
+        (or (= (m8 p) 9) (and (>= (m8 p) 32) (< (m8 p) 127))) (line-end-http (+ p 1) end)
+        :else 0))
+(fn http-token-char [c]
+  (or (= c 45) (and (>= c 97) (<= c 122)) (and (>= c 48) (<= c 57))
+      (= c 33) (= c 35) (= c 36) (= c 37) (= c 38) (= c 39) (= c 42)
+      (= c 43) (= c 46) (= c 94) (= c 95) (= c 96) (= c 124) (= c 126)))
+(fn header-colon [p end]
+  (if (>= p end) 0
+    (let [c (ascii-lower (m8 p))]
+      (cond (= c 58) p
+            (http-token-char c) (header-colon (+ p 1) end)
+            :else 0))))
+(fn valid-token [p end]
+  (cond (= p end) true
+        (not (http-token-char (ascii-lower (m8 p)))) false
+        :else (valid-token (+ p 1) end)))
+(fn lower-name [p end]
+  (if (>= p end) 0 (do (s8 p (ascii-lower (m8 p))) (lower-name (+ p 1) end))))
+(fn http-pair [m i key value]
+  (rt-set m i (rt-key key)) (rt-set m (+ i 1) value))
+(fn http-get [m key default] (rt-lookup m (rt-key key) default))
+(fn put-http [p text]
+  (let [n (rt-zlen text)] (mem-copy p text n) (+ p n)))
+(fn header-text [p end]
+  (cond (>= p end) true
+        (or (< (m8 p) 32) (> (m8 p) 126)) false
+        :else (header-text (+ p 1) end)))
+(fn custom-header [key outgoing]
+  (let [p (rt-data key) end (+ p (rt-size key))]
+    (and (> end p) (valid-token p end)
+         (not (or (equals-lower p end (z "content-length"))
+                  (equals-lower p end (z "connection"))
+                  (equals-lower p end (z "transfer-encoding"))
+                  (equals-lower p end (z "host"))
+                  (and (not outgoing) (or (equals-lower p end (z "content-type"))
+                                          (equals-lower p end (z "cache-control"))))
+                  (equals-lower p end (z "trailer"))
+                  (equals-lower p end (z "upgrade")))))))
+(fn http-fields [p end fields i outgoing]
+  (cond (= fields 0) p
+        (not (= (rt-kind fields) RT-MAP)) 0
+        (>= i (rt-size fields)) p
+        (>= i 128) 0
+        :else
+          (let [key (rt-nth fields i) value (rt-nth fields (+ i 1))]
+            (if (or (not (= (rt-kind key) RT-STRING)) (not (= (rt-kind value) RT-STRING))
+                    (> (+ (+ p 4) (+ (rt-size key) (rt-size value))) end)
+                    (not (custom-header key outgoing))
+                    (not (header-text (rt-data value) (+ (rt-data value) (rt-size value))))) 0
+              (let [a (put-http (put-http p (rt-data key)) (z ": "))
+                    b (put-http (put-http a (rt-data value)) (z "\r\n"))]
+                (http-fields b end fields (+ i 2) outgoing))))))

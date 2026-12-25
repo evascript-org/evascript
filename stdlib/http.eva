@@ -1,0 +1,5 @@
+; Serve a request handler on the IPv4 loopback interface.
+; options reads [port] [maximum requests] [idle seconds] [workers] from the command line.
+(fn options [default-port] (__http-options default-port))
+(fn serve [config handler] (__http-serve config handler))
+(export options serve)

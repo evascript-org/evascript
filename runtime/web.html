@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>EvaScript</title>
+<style>
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{overflow:hidden;background:#0c1122;display:grid;place-items:center;font-family:"Segoe UI","Microsoft YaHei UI",sans-serif}
+#app{position:absolute;left:50%;top:50%;transform-origin:0 0;isolation:isolate;user-select:none;touch-action:manipulation}
+#app>*{margin:0;padding:0;border:0;position:absolute;display:flex;align-items:center;white-space:pre;line-height:1.12;overflow:hidden;font-family:inherit;letter-spacing:0}
+button{cursor:pointer;appearance:none;transition:filter .1s}
+button:hover:enabled{filter:brightness(1.15)}
+button:active:enabled{filter:brightness(.85)}
+button:focus-visible{outline:2px solid white;outline-offset:-3px}
+button:disabled{cursor:default}
+#app>[hidden],#error[hidden]{display:none}
+#app .changed::after{content:"";position:absolute;width:6px;height:6px;right:2px;top:2px;border-radius:50%;background:#14b888}
+#error{position:fixed;inset:auto 8px 8px;background:#552d3f;color:white;padding:16px;white-space:pre-wrap;z-index:2}
+</style>
+<main id="app"></main>
+<pre hidden id="error" role="alert"></pre>
+<script>
+"use strict";
+// Browser services only. Layout, game logic, diffing and event mapping
+// live in the compiled EvaScript module.
+const app=document.getElementById("app"),error=document.getElementById("error");
+const decoder=new TextDecoder(),encoder=new TextEncoder(),nodes=[];
+let eva,mem,timer=0,output="",copyText="",width=1,height=1;
+function string(p){return decoder.decode(mem.subarray(p,mem.indexOf(0,p)))}
+function fail(e){clearTimeout(timer);error.hidden=false;error.textContent=output||String(e)}
+function fit(){
+  const scale=Math.min(innerWidth/width,innerHeight/height,1.28);
+  app.style.transform="scale("+scale+") translate(-50%,-50%)";
+}
+function key(text,repeat=false){
+  const bytes=encoder.encode(text);
+  if(bytes.length>1023)return 0;
+  mem.set(bytes,eva["eva-input"]());
+  return eva["eva-key"](bytes.length,Number(repeat));
+}
+const services={
+  write(p,n){output+=decoder.decode(mem.subarray(p,p+n));return n},
+  stop(code){throw Error("EvaScript stopped with code "+code)},
+  open(title,w,h){
+    document.title=string(title);width=w;height=h;
+    app.style.width=w+"px";app.style.height=h+"px";fit();return 0
+  },
+  paint(pointer){
+    const [i,kind,x,y,w,h,id,text,fg,bg,size,radius,flags,action,inset]=new Int32Array(mem.buffer,pointer,15);
+    let el=nodes[i];
+    if(!el){
+      el=nodes[i]=document.createElement(kind===2?"button":"div");
+      const name=string(id);if(name)el.dataset.control=name;
+      if(kind===2)el.addEventListener("click",()=>eva["eva-click"](i));
+      Object.assign(el.style,{left:x+"px",top:y+"px",width:w+"px",height:h+"px"});
+      app.appendChild(el);
+    }
+    el.hidden=!!(flags&16);
+    el.classList.toggle("changed",!!(flags&128));
+    const label=string(text);if(el.textContent!==label)el.textContent=label;
+    if(kind===2)el.disabled=!!(flags&8);
+    Object.assign(el.style,{
+      color:string(fg)||"#183536",background:string(bg)||"transparent",fontSize:size+"px",
+      borderRadius:radius+"px",fontWeight:flags&4?700:400,paddingInline:inset+"px",
+      opacity:(flags&8)&&!(flags&64) ? .52 : 1,justifyContent:["flex-start","center","flex-end"][flags&3],
+      whiteSpace:flags&32?"pre-wrap":"pre"
+    });
+    if(i===0&&string(bg))document.body.style.background=string(bg);
+    return 0
+  },
+  frame(events,changes,delay,keep,copy){
+    app.dataset.events=events;app.dataset.changes=changes;copyText=string(copy);
+    if(!keep||!timer){
+      clearTimeout(timer);timer=delay?setTimeout(()=>{timer=0;eva["eva-tick"]()},delay):0;
+    }
+    return 0
+  }
+};
+addEventListener("error",e=>fail(e.error||e.message));
+addEventListener("unhandledrejection",e=>fail(e.reason));
+addEventListener("resize",fit);
+WebAssembly.instantiate(Uint8Array.from(atob("@@EVA_WASM@@"),c=>c.charCodeAt(0)),{eva:services})
+.then(({instance})=>{
+  eva=instance.exports;mem=new Uint8Array(eva.memory.buffer);eva.main();
+  addEventListener("keydown",e=>{
+    if(e.ctrlKey||e.metaKey||e.altKey)return;
+    if(key(e.key.length===1?e.key.toLowerCase():e.key,e.repeat))e.preventDefault();
+  });
+  addEventListener("blur",()=>key("Blur"));
+  addEventListener("copy",e=>{if(copyText){e.clipboardData.setData("text/plain",copyText);e.preventDefault()}});
+}).catch(fail);
+</script>
+</html>

@@ -1,0 +1,12 @@
+; Readable forms shared by the source and both projections.
+(def forms
+  ["fn" "lambda" "let" "def" "if" "do" "import" "export" "and" "or"
+   "intent" "example" "require" "quote" "match" "cond" "return" "then"
+   "else" "not" "=>" "->" "|>" "extern" "include" "embed" "expose" "callback" "app-icon" "win-call"])
+
+(def palette
+  {:symbol "#164E75" :keyword "#984980" :string "#097453"
+   :comment "#708780" :number "#AC511C" :punct "#789193"
+   :form "#7542BD" :body "#243F49"})
+
+(export forms palette)

@@ -1,0 +1,24 @@
+; Typed responses and independent listener lifetimes in the same process.
+(import "std/http" :as http)
+(import "std/router" :as web)
+(import "std/json" :as json)
+(fn check [a b] (if (= a b) true (fail (str "Expected " b ", got " a))))
+(fn greet [req]
+  (let [id (get (get req :params) "id")]
+    (web/with-headers (web/text 201 (str "Hello " id)) {"X-Eva-Id" id})))
+(fn echo [req]
+  (if (web/content-type? req "application/json")
+    (web/reply 200 (json/decode (get req :body)))
+    (web/reply 415 nil)))
+(fn binary [req] (web/binary 200 (get req :body)))
+(fn no-content [req] (web/reply 204 nil))
+(fn invalid [req]
+  (web/with-headers (web/text 200 "bad") {"X-Test" "bad\r\nX-Other: injected"}))
+(def app (web/routes [["GET" "/hello/:id" greet] ["POST" "/json" echo]
+                      ["PUT" "/binary" binary] ["GET" "/empty" no-content]
+                      ["GET" "/invalid" invalid]]))
+(def options {:port 0 :max-requests 7 :max-clients 96 :idle-seconds 5 :request-timeout-ms 5000})
+(check (http/serve options app) 7)
+(check (http/serve (assoc options :max-requests 1 :max-clients 1) app) 1)
+(check (http/serve (assoc options :max-requests 64 :max-clients 64) app) 64)
+(print "Three listeners passed")

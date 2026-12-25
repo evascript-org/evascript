@@ -1,0 +1,32 @@
+; Pass the same order data through two run-time pricing policies.
+; Prices, discounts and totals are integer cents.
+(def orders
+  [{:id "A" :price 1200 :qty 2 :paid true}
+   {:id "B" :price 5000 :qty 1 :paid false}
+   {:id "C" :price 700 :qty 3 :paid true}
+   {:id "D" :price 300 :qty 1 :paid true}])
+
+(fn paid [row] (get row :paid))
+(fn campaign [threshold discount]
+  (lambda [row]
+    (let [gross (* (get row :price) (get row :qty))
+          credit (if (>= gross threshold) discount 0)]
+      (assoc row :net (- gross credit) :discount credit))))
+
+(fn post [ledger row]
+  (assoc ledger
+    :count (+ (get ledger :count) 1)
+    :revenue (+ (get ledger :revenue) (get row :net))
+    :saved (+ (get ledger :saved) (get row :discount))))
+
+(fn report [accept price combine rows]
+  (-> rows (filter accept) (map price)
+      (reduce combine {:count 0 :revenue 0 :saved 0})))
+
+(fn show [label price]
+  (let [ledger (report paid price post orders)]
+    (print label "paid" (get ledger :count)
+           "net" (get ledger :revenue) "saved" (get ledger :saved))))
+
+(show "Regular" (campaign 2000 0))
+(show "Promo" (campaign 2000 250))

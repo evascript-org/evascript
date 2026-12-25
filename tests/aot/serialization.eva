@@ -1,0 +1,11 @@
+(import "../../stdlib/zip.eva" :as zip)
+(fn check [a b] (if (= a b) true (fail (str "Mismatch " a " != " b))))
+(check "{\"kind\":\"parcel\",\"items\":[true,null,2.5,\"a\\nb\\u0000\"]}"
+       (json {:kind :parcel :items [true nil 2.5 "a\nb\u0000"]}))
+(check 3421780262 (crc32 (utf8 "123456789")))
+(check 23 (count (gzip (bytes))))
+(check 22 (count (zip/archive [])))
+(check "AQI=" (base64 (bytes [1 2])))
+(check "🌐" (get "A🌐B" 1))
+(check "A|B|C" (replace "A.B.C" "." "|"))
+(print "Serialization checks passed")

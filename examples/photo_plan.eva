@@ -1,0 +1,56 @@
+; Plan a photo cleanup using sample data. No real files are read or moved.
+
+(def old-screenshot {:name "old-screenshot.png" :screenshot true :days 90 :favorite false})
+(def recent-photo {:name "recent-photo.jpg" :screenshot false :days 1 :favorite false})
+(def recent-screenshot {:name "recent-screenshot.png" :screenshot true :days 1 :favorite false})
+(def old-photo {:name "old-photo.jpg" :screenshot false :days 90 :favorite false})
+(def favorite {:name "favorite-screenshot.png" :screenshot true :days 90 :favorite true})
+(def album [old-screenshot recent-photo recent-screenshot old-photo favorite])
+
+; People or models can propose plans. The executor controls what they can do.
+(def plans [:all-old :all-screenshots :old-screenshot :ignore-favorites])
+(fn decide [plan photo]
+  (let [old (>= (get photo :days) 30)
+        screenshot (get photo :screenshot)
+        selected (or (and (= plan :all-old) old)
+                 (and (= plan :all-screenshots) screenshot)
+                 (and (= plan :old-screenshot) old screenshot)
+                 (and (= plan :ignore-favorites) old screenshot))]
+    (if (and selected (or (= plan :ignore-favorites) (not (get photo :favorite))))
+      :archive :keep)))
+
+; Compare examples alone with protected favorites. Each input contains one photo.
+(fn archive-intent [protect-favorites]
+  (intent
+    (candidates plan plans)
+    (input [photo] (map vector album))
+    (predict (decide plan photo))
+    (example [old-screenshot] :archive)
+    (example [recent-photo] :keep)
+    (preserve :keep-favorites (and protect-favorites (get photo :favorite)) :keep)))
+
+(fn filename [row] (get (first (get row :input)) :name))
+(def initial (solve (archive-intent false)))
+(def protected (archive-intent true))
+(def violation (counterexample protected :ignore-favorites))
+(print "Matching plans" (count initial) "after protecting favorites" (count (solve protected)))
+(print "Protected file" (filename violation) "expected" (get violation :expected) "proposed" (get violation :actual))
+
+; Replay two answers. Change the first to :archive to skip the second question.
+(fn ask-once [rule answer]
+  (let [question (ask rule)]
+    (if (= (get question :status) :ask)
+      (do
+        (print "Decide" (filename question) "→" answer)
+        (observe rule (get question :input) answer))
+      rule)))
+
+(def remaining (ask-once protected :keep))
+(def updated (ask-once remaining :keep))
+(def decision (ask updated))
+(if (= (get decision :status) :solved)
+  (let [plan (get decision :candidate)
+        changes (diff updated :keep-all plan)]
+    (print "Selected rule" plan)
+    (print "Archive" (map filename changes)))
+  (print "The sample photos do not distinguish these plans" decision))

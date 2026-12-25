@@ -1,0 +1,176 @@
+; Flux Drop: one pure reducer for the keyboard, buttons and gravity.
+(def width 9)
+(def height 16)
+(def rows [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15])
+(def cols [0 1 2 3 4 5 6 7 8])
+(def types [0 1 2 3 4 5 6 7])
+(def shapes
+  [[[0 0] [2 0] [0 1] [1 1] [2 1]]
+   [[0 0] [0 1] [1 1]]
+   [[0 0] [1 0] [2 0]]
+   [[1 0] [0 1] [1 1] [2 1] [1 2]]
+   [[0 0] [1 0]]
+   [[0 0] [0 1] [0 2] [1 2] [2 2]]
+   [[0 0] [1 0] [0 1] [1 1] [0 2]]
+   [[0 0] [1 0] [1 1] [2 1] [2 2]]])
+
+; A short opening puzzle. The first arch can finish the bottom row.
+(def opening
+  [[0 15 5] [1 15 5] [2 15 5] [6 15 1] [7 15 1] [8 15 3]
+   [0 14 5] [1 14 2] [2 14 2] [6 14 1] [7 14 3] [8 14 3]
+   [0 13 5] [1 13 2] [7 13 7] [8 13 3]
+   [0 12 4] [1 12 4] [7 12 7] [8 12 7] [8 11 7]])
+
+(fn maximum [a b] (if (> a b) a b))
+(fn extent [shape axis]
+  (+ 1 (reduce (lambda [n p] (maximum n (get p axis))) 0 shape)))
+(fn address [x y] (str "b" x "-" y))
+(fn stamp [shape x y kind]
+  (map (lambda [p] [(+ x (first p)) (+ y (get p 1)) kind]) shape))
+(fn index [cells]
+  (reduce (lambda [m p] (assoc m (address (first p) (get p 1)) true)) {} cells))
+(fn fits? [state shape x y]
+  (let [occupied (get state :occupied)]
+    (reduce (lambda [ok p]
+              (and ok
+                (let [a (+ x (first p)) b (+ y (get p 1))]
+                  (and (>= a 0) (< a width) (>= b 0) (< b height)
+                       (not (get occupied (address a b)))))))
+            true shape)))
+
+(fn landing [state y]
+  (if (fits? state (get state :shape) (get state :x) (+ y 1))
+    (landing state (+ y 1)) y))
+
+(fn spawn [state kind]
+  (let [shape (get shapes kind)
+        room (- width (extent shape 0))
+        x (/ (- room (% room 2)) 2)]
+    (assoc state :kind kind :shape shape :x x :y 0
+           :phase (if (fits? state shape x 0) :live :over))))
+
+; Draw every shape once before refilling the bag.
+(fn advance [state]
+  (let [bag (if (empty? (get state :bag)) types (get state :bag))
+        seed (% (* (get state :seed) 48271) 2147483647)
+        next (get bag (% seed (count bag)))]
+    (spawn (assoc state :seed seed :next next
+                  :bag (filter (lambda [item] (not (= item next))) bag))
+           (get state :next))))
+
+(fn fresh [best seed]
+  (let [base {:cells opening :occupied (index opening)
+              :lines 0 :level 1 :score 0 :best best :combo 0 :charge 0
+              :reserve nil :used false :last 0 :pieces 0
+              :seed seed :bag [1 2 3 4 5 6 7] :next 0}]
+    (assoc (advance base) :phase :ready)))
+(def initial (fresh 0 137))
+
+(fn move [state dx dy]
+  (let [x (+ (get state :x) dx) y (+ (get state :y) dy)]
+    (if (fits? state (get state :shape) x y)
+      (assoc state :x x :y y) state)))
+
+(fn kick [state shape offsets]
+  (if (empty? offsets) state
+    (let [p (first offsets)
+          x (+ (get state :x) (first p)) y (+ (get state :y) (get p 1))]
+      (if (fits? state shape x y)
+        (assoc state :shape shape :x x :y y)
+        (kick state shape (rest offsets))))))
+
+(fn rotate [state clockwise?]
+  (let [old (get state :shape)
+        limit (- (extent old (if clockwise? 1 0)) 1)
+        turned (map (lambda [p]
+                      (if clockwise?
+                        [(- limit (get p 1)) (first p)]
+                        [(get p 1) (- limit (first p))])) old)]
+    (kick state turned [[0 0] [-1 0] [1 0] [-2 0] [2 0] [0 -1] [0 -2]])))
+
+(fn full-rows [cells]
+  (let [counts (reduce (lambda [m p]
+                         (let [row (str (get p 1))]
+                           (assoc m row (+ 1 (get m row 0))))) {} cells)]
+    (filter (lambda [y] (= width (get counts (str y)))) rows)))
+
+(fn compress [cells removed]
+  (if (empty? removed) cells
+    (let [keep (filter (lambda [p]
+                         (reduce (lambda [ok y] (and ok (not (= y (get p 1)))))
+                                 true removed)) cells)]
+      (map (lambda [p]
+             (let [y (get p 1)
+                   delta (count (filter (lambda [r] (> r y)) removed))]
+               [(first p) (+ y delta) (get p 2)])) keep))))
+
+(fn award [state points]
+  (let [score (+ (get state :score) points)]
+    (assoc state :score score :best (maximum score (get state :best)))))
+
+(fn lock [state y bonus]
+  (let [new (stamp (get state :shape) (get state :x) y (get state :kind))
+        all (reduce (lambda [xs p] (cons p xs)) (get state :cells) new)
+        cleared (full-rows all) n (count cleared)
+        cells (compress all cleared)
+        lines (+ (get state :lines) n)
+        level (+ 1 (/ (- lines (% lines 6)) 6))
+        chain (if (> n 0) (+ 1 (get state :combo)) 0)
+        points (+ bonus (* 100 n n (get state :level)) (* 40 (maximum 0 (- chain 1))))
+        charge (+ (get state :charge) n)]
+    (advance (assoc (award state points)
+               :cells cells :occupied (index cells) :lines lines :level level
+               :combo chain :charge (if (> charge 3) 3 charge)
+               :last n :used false :pieces (+ 1 (get state :pieces))))))
+
+(fn step [state soft?]
+  (let [down (move state 0 1)]
+    (cond
+      (= (get down :y) (get state :y)) (lock state (get state :y) 0)
+      soft? (award down 1)
+      :else down)))
+
+(fn drop [state]
+  (let [y (get state :y) target (landing state y)]
+    (lock state target (* 2 (- target y)))))
+
+(fn store [state]
+  (if (get state :used) state
+    (let [reserve (get state :reserve)
+          next (assoc state :reserve (get state :kind) :used true)]
+      (if (= reserve nil) (advance next) (spawn next reserve)))))
+
+; Three line clears charge a pulse that opens space without scoring a line.
+(fn pulse [state]
+  (if (< (get state :charge) 3) state
+    (let [cells (compress (get state :cells) [15])]
+      (assoc state :cells cells :occupied (index cells) :charge 0 :last -1))))
+
+(fn play [state action]
+  (match action
+    "left" (move state -1 0)
+    "right" (move state 1 0)
+    "turn" (rotate state true)
+    "back" (rotate state false)
+    "tick" (step state false)
+    "down" (step state true)
+    "drop" (drop state)
+    "store" (store state)
+    "pulse" (pulse state)
+    _ state))
+
+(fn update [state action]
+  (let [phase (get state :phase)]
+    (cond
+      (= action "ignore") state
+      (= action "blur") (if (= phase :live) (assoc state :phase :paused) state)
+      (= action "reset") (fresh (get state :best) (get state :seed))
+      (= phase :over) (if (= action "toggle")
+                        (assoc (fresh (get state :best) (get state :seed)) :phase :live) state)
+      (= action "toggle") (assoc state :phase (if (= phase :live) :paused :live))
+      (= phase :paused) state
+      (= phase :live) (play state action)
+      (or (= action "tick") (= action "pulse")) state
+      :else (play (assoc state :phase :live) action))))
+
+(export initial update width height rows cols shapes address extent landing stamp maximum)

@@ -1,0 +1,5 @@
+(__parallel-map p-parallel-map 4 4)
+(__parallel-cpus p-parallel-cpus 0 0)
+(__parallel-index p-parallel-index 0 0)
+(__parallel-width p-parallel-width 0 0)
+(__parallel-thread p-parallel-thread 0 0)

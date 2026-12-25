@@ -1,0 +1,41 @@
+; Plans are [member-threshold regular-threshold]. Orders are [amount member].
+; Test both membership states for every whole amount from 0 to 100.
+(fn orders-up-to [amount orders]
+  (if (< amount 0) orders
+    (orders-up-to (- amount 1) (cons [amount true] (cons [amount false] orders)))))
+(fn shipping [amount threshold] (if (>= amount threshold) 0 8))
+
+(intent member-shipping
+  (candidates plan [[39 50] [40 50] [41 50] [42 50] [43 50] [40 40]])
+  (input [amount member] (orders-up-to 100 ()))
+  (predict (shipping amount (get plan (if member 0 1))))
+  (example [42 true] 0)
+  (example [39 true] 8)
+  (preserve :regular-unchanged (not member) (shipping amount 50))
+  (constraint :member-pays-no-more [fee] (or (not member) (<= fee (shipping amount 50)))))
+
+; This plan passes both examples but also lowers the threshold for nonmembers.
+(def failure (counterexample member-shipping [40 40]))
+(if failure
+  (print "Rejected [40 40]" (get failure :name (get failure :kind)) (get failure :input)
+         "expected" (get failure :expected) "actual" (get failure :actual)))
+(print "Candidates" (solve member-shipping))
+
+; Let ask choose the order. Change the answer to 8 to see the next question.
+(def question (ask member-shipping))
+(def answer 0)
+(def updated
+  (if (= (get question :status) :ask)
+    (do
+      (print "Shipping fee for this order?" (get question :input) "options" (get question :answers) "→" answer)
+      (observe member-shipping (get question :input) answer))
+    member-shipping))
+(def decision (ask updated))
+(if (= (get decision :status) :solved)
+  (let [selected (get decision :candidate)
+        changes (diff updated [50 50] selected)]
+    (print "Selected" selected "verified" (verify updated selected))
+    (print "Orders with different fees" (map (lambda [row] (get row :input)) changes)))
+  (if (= (get decision :status) :ask)
+    (print "Next question" (get decision :input))
+    (print "No unique rule" (get decision :status))))

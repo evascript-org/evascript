@@ -1,0 +1,124 @@
+; Platform boundary for Windows x64. All offsets stay relative to linear
+; memory until the call. Win32 handles and external pointers are 64-bit.
+(extern ExitProcess "kernel32.dll" "ExitProcess" 1)
+(extern WGetCommandLine "kernel32.dll" "GetCommandLineW" 0)
+(extern WCommandArgs "shell32.dll" "CommandLineToArgvW" 2)
+(extern WGetModule "kernel32.dll" "GetModuleFileNameW" 3)
+(extern WGetStd "kernel32.dll" "GetStdHandle" 1)
+(extern WCreate "kernel32.dll" "CreateFileW" 7)
+(extern WFileSize "kernel32.dll" "GetFileSizeEx" 2)
+(extern WRead "kernel32.dll" "ReadFile" 5)
+(extern WWrite "kernel32.dll" "WriteFile" 5)
+(extern WClose "kernel32.dll" "CloseHandle" 1)
+(extern WDecode "kernel32.dll" "MultiByteToWideChar" 6)
+(extern WEncode "kernel32.dll" "WideCharToMultiByte" 8)
+(extern WDir "kernel32.dll" "CreateDirectoryW" 2)
+(extern WAttrs "kernel32.dll" "GetFileAttributesW" 1)
+(extern WProcessId "kernel32.dll" "GetCurrentProcessId" 0)
+(extern WReplace "kernel32.dll" "MoveFileExW" 3)
+(extern WRemoveTemp "kernel32.dll" "DeleteFileW" 1)
+(extern WFullPath "kernel32.dll" "GetFullPathNameW" 4)
+(extern WCompare "kernel32.dll" "CompareStringOrdinal" 5)
+(fn stop [status] (ExitProcess status) 0)
+(fn win-wide [p buffer cap]
+  (if (= (WDecode 65001 8 (ptr p) -1 (ptr buffer) cap) 0) 0 (ptr buffer)))
+(fn win-path [path] (win-wide path 1572864 32768))
+(fn win-utf8 [address dst size]
+  (WEncode 65001 0 address -1 (ptr dst) size 0 0))
+(fn win-args []
+  (if (= (m64 1024) 0)
+    (do (s32 1060 1835008)
+        (s64 1024 (WCommandArgs (WGetCommandLine) (ptr 1032)))) 0)
+  (m64 1024))
+(fn arg-count []
+  (win-args)
+  (- (m32 1032) 1))
+(fn arg-at [index]
+  (let [args (win-args) slot (+ 1703936 (* index 4))]
+    (cond (or (< index 0) (>= index (arg-count)) (>= index 32768)) 0
+          (> (m32 slot) 0) (m32 slot)
+          :else
+            (let [src (m64 (+ (offset args) (* (+ index 1) 8))) dst (m32 1060)
+                  n (win-utf8 src dst (- 2097152 dst))]
+              (if (= n 0) (stop 2) 0)
+              (s32 1060 (+ dst n)) (s32 slot dst)))))
+(fn exe-path []
+  (if (= (WGetModule 0 (ptr 1572864) 32768) 0) 0
+    (if (= (win-utf8 (ptr 1572864) 1638400 65536) 0) 0 1638400)))
+(fn stdout [p len]
+  (if (= (WWrite (WGetStd -11) (ptr p) len (ptr 1040) 0) 0)
+    -1 (m32 1040)))
+(fn win-open [name]
+  (let [path (win-path name)]
+    (if (= path 0) -1 (WCreate path -2147483648 7 0 3 128 0))))
+(fn file-length [path]
+  (let [h (win-open path)]
+    (if (= h -1) -1
+      (let [ok (WFileSize h (ptr 1048)) n (m64 1048)]
+        (WClose h)
+        (if (or (= ok 0) (> n 134217728)) -1 n)))))
+(fn load-file [name p n]
+  (let [h (win-open name)]
+    (if (= h -1) -1
+      (let [ok (WRead h (ptr p) n (ptr 1040) 0)]
+        (WClose h)
+        (if (= ok 0) -1 (m32 1040))))))
+(fn win-attributes [name]
+  (let [p (win-path name)] (if (= p 0) -1 (band (WAttrs p) -1))))
+(fn win-separator [c] (or (= c 47) (= c 92)))
+(fn win-mkdir-one [name]
+  (let [attr (win-attributes name)]
+    (if (= attr -1) (not (= (WDir (win-path name) 0) 0)) (> (band attr 16) 0))))
+(fn win-mkdir-parents [name p include-last]
+  (let [c (m8 p)]
+    (cond
+      (= c 0) (if include-last (win-mkdir-one name) true)
+      (and (win-separator c) (> p name) (not (win-separator (m8 (- p 1))))
+           (not (= (m8 (- p 1)) 58)))
+        (do (s8 p 0)
+            (let [ok (win-mkdir-one name)]
+              (s8 p c)
+              (if ok (win-mkdir-parents name (+ p 1) include-last) false)))
+      :else (win-mkdir-parents name (+ p 1) include-last))))
+(fn win-absolute [name wide]
+  (let [p (win-path name)]
+    (if (= p 0) 0
+      (let [n (WFullPath p 32768 (ptr wide) 0)]
+        (if (or (= n 0) (>= n 32768)) 0 n)))))
+(fn win-wide-end [p]
+  (if (and (= (m8 p) 0) (= (m8 (+ p 1)) 0)) p (win-wide-end (+ p 2))))
+(fn win-number [p n]
+  (let [dst (if (< n 10) p (win-number p (quot n 10)))]
+    (s8 dst (+ 48 (% n 10))) (s8 (+ dst 1) 0) (+ dst 2)))
+(fn win-temporary [p tries]
+  (if (= tries 0) -1
+    (let [suffix (s32 1064 (+ 1 (m32 1064))) end (win-number p suffix)]
+      (s8 end 0) (s8 (+ end 1) 0)
+      (let [h (WCreate (ptr 1638400) 1073741824 0 0 1 128 0)]
+        (if (= h -1) (win-temporary p (- tries 1)) h)))))
+; A same-directory CREATE_NEW file is moved into place after a complete
+; write. Only a temporary file created by this process is removed on error.
+(fn save-file [name p n]
+  (let [attr (win-attributes name) path (win-path name)]
+    (if (or (= path 0) (and (not (= attr -1)) (> (band attr 1040) 0))) -1
+      (let [size (- (win-wide-end 1572864) 1572864)]
+        (if (or (= size 0) (> size 65440)) -1
+          (do (mem-copy 1638400 1572864 size)
+              (let [suffix (+ 1638400 size)]
+                (win-wide (z ".eva-tmp-") suffix 16)
+                (let [end (win-number (+ suffix 18) (WProcessId))]
+                  (s8 end 45) (s8 (+ end 1) 0)
+                  (let [h (win-temporary (+ end 2) 8)]
+                    (if (= h -1) -1
+                      (let [ok (WWrite h (ptr p) n (ptr 1040) 0) closed (WClose h)]
+                        (if (and (not (= ok 0)) (not (= closed 0)) (= (m32 1040) n)
+                                 (not (= (WReplace (ptr 1638400) path 9) 0))) n
+                          (do (WRemoveTemp (ptr 1638400)) -1)))))))))))))
+
+(extern WLaunch "kernel32.dll" "CreateProcessW" 10)
+(extern WWait "kernel32.dll" "WaitForSingleObject" 2)
+(extern WStatus "kernel32.dll" "GetExitCodeProcess" 2)
+(extern WEnvRead "kernel32.dll" "GetEnvironmentVariableW" 3)
+(extern WEnvSet "kernel32.dll" "SetEnvironmentVariableW" 2)
+(extern WTempPath "kernel32.dll" "GetTempPathW" 2)
+(extern WRemoveDir "kernel32.dll" "RemoveDirectoryW" 1)

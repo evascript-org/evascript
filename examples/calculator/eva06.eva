@@ -1,0 +1,124 @@
+(import "./session.eva" :as session)
+(import "./panels.eva" :as panels)
+(import "./zh-CN.eva" :as msg)
+
+; Toggling highlights or the architecture view must not interrupt playback.
+(fn update [state event]
+  (if (= event "mark")
+    (assoc state :highlight (not (get state :highlight)))
+    (if (= event "arch")
+      (assoc state :architecture (not (get state :architecture)) :page "flow")
+      (assoc (session/update state event)
+        :highlight (get state :highlight)
+        :architecture (and (get state :architecture)
+                           (not (or (= event "history") (= event "flow"))))))))
+
+; Show how a key press becomes a change on screen.
+(fn architecture-rows [current props]
+  (let [display (get current :display)
+        key (get current :key msg/waiting)
+        before (get current :previous-display "0")
+        rows [[msg/input-event (str msg/key-prefix key)]
+              ["EvaScript" (get current :action)]
+              [msg/state-change (str before "   →   " display)]
+              [msg/binding (str "result.text   =   " display)]
+              ["EvaUI" msg/repaint]]]
+    (reduce
+      (lambda [base index]
+        (let [item (get rows index)]
+          (assoc base
+            (str "index" index)
+            {:text (str "0" (+ index 1)) :fg "#006D5A" :bg "#E3F3ED"}
+            (str "type" index)
+            {:text (first item) :bold true}
+            (str "line" index)
+            {:text (get item 1) :size 16 :bg "#FFFFFF" :disabled true})))
+      (assoc props
+        "heading" {:text msg/architecture}
+        "flow" {:bg "#FFFFFF" :fg "#607579"}
+        "equation" {:text "EvaScript  →  EvaUI" :size 22}
+        "reason" {:text msg/render-description}
+        "caption" {:text msg/inspect-hint})
+      [0 1 2 3 4])))
+
+; Advance three rows at a time and keep two rows of context.
+(fn bind-row [items index history? offset steps props]
+  (let [start-row (if (<= steps 5) 0 (- steps 3 (% (- steps 6) 3)))
+        row-number (+ (if history? offset start-row) index 1)
+        item (if history? (get items index)
+               (if (<= row-number steps) (get items (- steps row-number)) nil))
+        active? (if history? (= index 0) (= steps row-number))
+        number (if (< row-number 10) (str "0" row-number) (str row-number))
+        text (if item (get item (if history? :entry :step)) "")
+        action (if item (if history? msg/load-result (get item :action)) "")]
+    (assoc props
+      (str "index" index) {:hidden (not item) :text (if item number "")
+        :bg (if active? "#087660" "#F0F5F4") :fg (if active? "#FFFFFF" "#607579")}
+      (str "type" index) {:hidden (not item) :text action :bold active?
+        :fg (if active? "#006D5A" "#607579")}
+      (str "line" index) {:hidden (not item) :text text
+        :disabled (or (not history?) (not item))
+        :bg (if history? "#EFF6F3" "#FFFFFF") :fg (if active? "#006D5A" "#172F32")
+        :size (if (> (count text) 22) 14 18)})))
+
+(fn bind [state]
+  (let [current (get state :current)
+        display (get current :display)
+        error? (= (get current :mode) :error)
+        past (get state :past)
+        future (get state :future)
+        steps (count past)
+        total (+ steps (count future))
+        history? (= (get state :page) "history")
+        history (get state :history)
+        offset (get state :offset)
+        items (if history? (slice history offset) (slice (cons current past) 0 steps))
+        playing? (or (get state :replay) (not (empty? (get state :demo))))
+        highlight? (get state :highlight)
+        architecture? (get state :architecture)
+        result (get current :step)
+        props {
+          "arch" {:text (if architecture? msg/back-to-flow msg/architecture)}
+          "mark" {:text (if highlight? msg/highlight-on msg/highlight-off)
+                  :bg (if highlight? "#D7EBE5" "#E1E8E6")}
+          "demo" {:text (if playing? msg/pause-demo msg/demo)
+                  :action (if playing? "pause" "demo")}
+          "expression" {:text (get current :expression)}
+          "result" {:text display :size (if error? 31 (if (> (count display) 10) 36 55))
+                    :fg (if error? "#FFBAA6" "#FFFFFF")}
+          "heading" {:text (if history? msg/history-heading msg/flow-heading)}
+          "flow" {:bg (if history? "#FFFFFF" "#DFF2EB")
+                  :fg (if history? "#607579" "#006D5A")}
+          "history" {:text (str msg/history-count (count history))
+                    :bg (if history? "#DFF2EB" "#FFFFFF")
+                     :fg (if history? "#006D5A" "#607579")}
+          "equation" {:text (if (and (= steps 0) (= display "0")) msg/start result)
+                      :size (if (> (count result) 23) 17 24)
+                      :fg (if error? "#A03B20" "#006D5A")}
+          "reason" {:text (get current :reason)}
+          "caption" {:text (if history?
+                             (if (empty? history) msg/empty-history msg/recall-hint)
+                             (if (= steps 0) msg/empty-flow msg/recent-steps))}
+          "prev" {:text (if history? msg/newer msg/previous)
+                  :action (if history? "newer" "undo")
+                  :disabled (if history? (= offset 0) (empty? past))}
+          "play" {:text (if history? msg/clear-history
+                     (str (if playing? msg/pause msg/replay) "    " steps " / " total))
+                  :fg (if history? "#AD4630" "#006D5A")
+                  :action (if history? "clearHistory" (if playing? "pause" "replay"))
+                  :disabled (if history? (empty? history)
+                                  (and (not playing?) (= total 0)))}
+          "next" {:text (if history? msg/older msg/next)
+                  :action (if history? "older" "redo")
+                  :disabled (if history? (>= (+ offset 5) (count history))
+                                  (empty? future))}}]
+    {:nodes (if architecture? (architecture-rows current props)
+              (reduce (lambda [props index]
+                        (bind-row items index history? offset steps props))
+                      props [0 1 2 3 4]))
+     :copy display :mark highlight? :next (if playing? "tick" "") :delay 650}))
+
+{:state (assoc session/initial :highlight true :architecture false)
+ :update update
+ :view panels/window
+ :bind bind}

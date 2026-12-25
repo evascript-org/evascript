@@ -1,0 +1,62 @@
+; Platform boundary for Windows x64. All offsets stay relative to linear
+; memory until the call. Win32 handles and external pointers are 64-bit.
+(extern ExitProcess "kernel32.dll" "ExitProcess" 1)
+(extern WGetCommandLine "kernel32.dll" "GetCommandLineW" 0)
+(extern WCommandArgs "shell32.dll" "CommandLineToArgvW" 2)
+(extern WGetModule "kernel32.dll" "GetModuleFileNameW" 3)
+(extern WGetStd "kernel32.dll" "GetStdHandle" 1)
+(extern WCreate "kernel32.dll" "CreateFileW" 7)
+(extern WFileSize "kernel32.dll" "GetFileSizeEx" 2)
+(extern WRead "kernel32.dll" "ReadFile" 5)
+(extern WWrite "kernel32.dll" "WriteFile" 5)
+(extern WClose "kernel32.dll" "CloseHandle" 1)
+(extern WDecode "kernel32.dll" "MultiByteToWideChar" 6)
+(extern WEncode "kernel32.dll" "WideCharToMultiByte" 8)
+(extern WDir "kernel32.dll" "CreateDirectoryW" 2)
+(extern WAttrs "kernel32.dll" "GetFileAttributesW" 1)
+(fn stop [status] (ExitProcess status) 0)
+(fn win-wide [p buffer cap]
+  (if (= (WDecode 65001 8 (ptr p) -1 (ptr buffer) cap) 0) 0 (ptr buffer)))
+(fn win-path [path] (win-wide path 1572864 32768))
+(fn win-utf8 [address dst size]
+  (WEncode 65001 0 address -1 (ptr dst) size 0 0))
+(fn win-args []
+  (if (= (m64 1024) 0)
+    (s64 1024 (WCommandArgs (WGetCommandLine) (ptr 1032))) 0)
+  (m64 1024))
+(fn arg-count []
+  (win-args)
+  (- (m32 1032) 1))
+(fn arg-at [index]
+  (let [args (win-args) dst (+ 1703936 (* index 16384))]
+    (if (or (< index 0) (>= index (arg-count)) (>= index 24)) 0
+      (let [src (m64 (+ (offset args) (* (+ index 1) 8)))]
+        (if (= (win-utf8 src dst 16384) 0) (stop 2) dst)))))
+(fn exe-path []
+  (if (= (WGetModule 0 (ptr 1572864) 32768) 0) 0
+    (if (= (win-utf8 (ptr 1572864) 1638400 65536) 0) 0 1638400)))
+(fn stdout [p len]
+  (if (= (WWrite (WGetStd -11) (ptr p) len (ptr 1040) 0) 0)
+    -1 (m32 1040)))
+(fn win-open [name write]
+  (let [path (win-path name)]
+    (if (= path 0) -1
+      (if (= write 0)
+        (WCreate path -2147483648 7 0 3 128 0)
+        (WCreate path 1073741824 0 0 2 128 0)))))
+(fn file-length [path]
+  (let [h (win-open path 0)]
+    (if (= h -1) -1
+      (let [ok (WFileSize h (ptr 1048)) n (m64 1048)]
+        (WClose h)
+        (if (or (= ok 0) (> n 134217728)) -1 n)))))
+(fn win-transfer [name p n write]
+  (let [h (win-open name write)]
+    (if (= h -1) -1
+      (let [ok (if (= write 1)
+                 (WWrite h (ptr p) n (ptr 1040) 0)
+                 (WRead h (ptr p) n (ptr 1040) 0))]
+        (WClose h)
+        (if (= ok 0) -1 (m32 1040))))))
+(fn load-file [name p n] (win-transfer name p n 0))
+(fn save-file [name p n] (win-transfer name p n 1))

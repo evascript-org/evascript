@@ -1,0 +1,19 @@
+; Two examples cover common tickets. Escalate complaints to a human.
+; The payment and refund queues still need a decision.
+(def columns {:login-failed 0 :invoice 1 :payment-failed 2 :refund-timeout 3 :payment-complaint 4})
+(def routes
+  {:payment-to-tech   [:tech :billing :tech :billing :agent]
+   :payment-to-billing   [:tech :billing :billing :billing :agent]
+   :escalate-payments   [:tech :billing :agent :agent :agent]
+   :escalate-failures [:tech :billing :agent :billing :agent]
+   :complaints-to-billing   [:tech :billing :billing :billing :billing]
+   :escalate-all       [:agent :agent :agent :agent :agent]})
+
+(intent route-ticket
+  (candidates rule [:payment-to-tech :payment-to-billing :escalate-payments
+                    :escalate-failures :complaints-to-billing :escalate-all])
+  (input [topic] [[:login-failed] [:invoice] [:payment-failed] [:refund-timeout] [:payment-complaint]])
+  (predict (get (get routes rule) (get columns topic)))
+  (example [:login-failed] :tech)
+  (example [:invoice] :billing)
+  (constraint :escalate-complaints [queue] (or (not (= topic :payment-complaint)) (= queue :agent))))

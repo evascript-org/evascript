@@ -1,0 +1,13 @@
+; Quote an expression to read it as a list.
+(print (+ 6 7))
+(def expr '(+ 6 7))
+(print expr)
+
+; Keep the arguments and replace the operator.
+(print (first expr))
+(def args (rest expr))
+(print args)
+(print (cons '* args))
+
+; Use apply to call the function. The quoted symbol is just data.
+(print (apply * args))

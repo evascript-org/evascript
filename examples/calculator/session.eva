@@ -1,0 +1,82 @@
+(import "./model.eva" :as model)
+(import "./zh-CN.eva" :as msg)
+
+; Replay moves through saved states without recomputing the results.
+(def initial
+  {:current model/initial :past [] :future [] :page "flow" :demo [] :history []
+   :replay false :example false :offset 0})
+(def demo-keys ["2" "0" "0" "+" "1" "0" "%" "="])
+
+(fn push [item items] (cons item (slice items 0 99)))
+
+(fn advance [session next]
+  (assoc session :current next :past (push (get session :current) (get session :past))
+     :future [] :offset 0 :page "flow" :example false))
+
+(fn press [session key]
+  (let [current (get session :current)
+        result (model/press current key)
+        next (assoc result :key key :previous-display (get current :display))
+        history (get session :history)]
+    (assoc (advance session next)
+      :history (if (get next :entry) (push next history) history))))
+
+(fn move [session source target]
+  (let [items (get session source)]
+    (if (empty? items) session
+      (assoc session :current (first items) source (rest items)
+        target (push (get session :current) (get session target))))))
+
+(fn rewind [session]
+  (if (empty? (get session :past)) session (rewind (move session :past :future))))
+
+(fn tick [session]
+  (if (get session :replay)
+    (let [next (move session :future :past)]
+      (assoc next :replay (not (empty? (get next :future)))))
+    (let [queue (get session :demo)]
+      (if (empty? queue) session
+        (assoc (press session (first queue)) :demo (rest queue))))))
+
+(fn recall [session index]
+  (let [item (get (get session :history) (+ (get session :offset) index))]
+    (if item
+      (advance session
+        (assoc model/initial :value (get item :value)
+          :display (get item :display) :mode :done
+          :previous-display (get (get session :current) :display)
+          :key msg/history :action msg/load-history
+          :step (get item :entry) :reason msg/continue-hint))
+      session)))
+
+(def history-keys {"use0" 0 "use1" 1 "use2" 2 "use3" 3 "use4" 4})
+
+(fn navigate [state key]
+  (let [offset (get state :offset)]
+    (cond
+      (= key "arch") (assoc state :page "arch" :example false)
+      (= key "explainDemo") (assoc state :example true)
+      (or (= key "history") (= key "flow")) (assoc state :page key :offset 0)
+      (= key "clearHistory") (assoc state :history [] :offset 0)
+      (= key "older")
+        (if (< (+ offset 5) (count (get state :history)))
+          (assoc state :offset (+ offset 5)) state)
+      (= key "newer") (assoc state :offset (if (> offset 0) (- offset 5) 0))
+      (get history-keys key) (recall state (get history-keys key))
+      :else (press state key))))
+
+(fn update [original key]
+  (let [state (assoc original :demo [] :replay false)]
+    (match key
+      "demo" (tick (assoc initial :demo demo-keys :history (get original :history)))
+      "tick" (tick original)
+      "pause" state
+      "replay" (assoc (rewind state) :replay true :page "flow")
+      "undo" (move state :past :future)
+      "redo" (move state :future :past)
+      _ (navigate state key))))
+
+(fn architecture-state [state]
+  (if (get state :example) (reduce press initial demo-keys) state))
+
+(export initial update architecture-state)

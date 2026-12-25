@@ -1,0 +1,133 @@
+; One entry per linked function ID. Bits 0..1 describe its calling
+; convention. Bit 2 proves a two-argument call is a pure ordered addition.
+; Metadata is determined by binding identity, never by a public function name.
+(def CALL-KINDS 672)
+(def X-TARGETS 676)
+(def DYNAMIC-LOOPS 680)
+(def INDIRECT-SITES 684)
+(def OMITTED-CAPTURES 688)
+(def PURE-PLUS 4)
+(fn callback-kind [b]
+  (let [abi (at b 24)]
+    (cond (= (intrinsic b) OP-ADD) PURE-PLUS
+          (and (= abi ABI-DIRECT) (= (at b 12) 2) (= (callback-op b 2) OP-ADD))
+            (bor abi PURE-PLUS)
+          :else abi)))
+(fn fill-call-kinds [base i count]
+  (if (< i count)
+    (do (s8 (+ (+ DATA base) i) (callback-kind (nth (m32 DISPATCH) i)))
+        (fill-call-kinds base (+ i 1) count)) 0))
+(fn make-call-kinds []
+  (let [count (m32 FUNCTION-IDS) base (static count)]
+    (s32 CALL-KINDS base) (fill-call-kinds base 0 count)))
+
+; Native entries are signed PC-relative displacements. Code addresses
+; remain private to the host stack, never in user-accessible data.
+(fn x-target-list [i n]
+  (if (< i n)
+    (do (link-call (at (nth (m32 DISPATCH) i) 4))
+        (x-target-list (+ i 1) n)) 0))
+(fn x-target-table []
+  (if (> (m32 APP-ENTRY) 0)
+    (do (s32 X-TARGETS (pos)) (x-target-list 0 (m32 FUNCTION-IDS))) 0))
+(fn x-address-in-rax []
+  (hex (z "488d05")) (relative (reserve 4) (m32 X-TARGETS))
+  (hex (z "488d1488 486302 488d440204")))
+(fn x-callback-address [id target]
+  (x-frame 139 13 id) (x-address-in-rax)
+  (byte 72) (x-frame 137 5 target))
+
+; The unexported WASM table is immutable from user code. Named functions
+; and closures have different signatures, selected by the checked metadata.
+(fn w-target-table []
+  (if (> (m32 APP-ENTRY) 0)
+    (let [table (section 4)]
+      (triple 1 112 0) (uleb (m32 FUNCTION-IDS)) (end-size table)) 0))
+(fn w-target-list [i n]
+  (if (< i n)
+    (do (uleb (at (at (nth (m32 DISPATCH) i) 4) 16))
+        (w-target-list (+ i 1) n)) 0))
+(fn w-target-elements []
+  (if (and (> (m32 APP-ENTRY) 0) (> (m32 FUNCTION-IDS) 0))
+    (let [elem (section 9)]
+      (hex (z "0100 4100 0b")) (uleb (m32 FUNCTION-IDS))
+      (w-target-list 0 (m32 FUNCTION-IDS)) (end-size elem)) 0))
+
+; Resolve and validate the callable once, after evaluating the arguments.
+; An empty collection returns without checking a callback it never invokes.
+(fn general-target-id [proc arity]
+  (load-local proc) (c-int arity) (call-name (z "rt-call-id")))
+; For an ordinary x64 call the stack already contains a closure slot
+; followed by the operands in ABI order. Dispatch in place. The cold
+; branch also handles all vector primitives and user-facing diagnostics.
+(fn x-indirect-call [op args piped arity]
+  (inc INDIRECT-SITES)
+  (high-expr op false) (direct-arguments args piped)
+  (hex (z "8b8424")) (dword (* 8 arity)) (hex (z "83f808"))
+  (let [small (x-branch 140)]
+    (hex (z "a803"))
+    (let [tagged (x-branch 133)]
+      (hex (z "41833c0706"))
+      (let [other (x-branch 133)]
+        (hex (z "41837c070c")) (byte arity)
+        (let [wrong (x-branch 133)]
+          ; Only fixed-arity functions can use the direct conventions.
+          (hex (z "418b4c0708 81f9")) (dword (m32 FUNCTION-IDS))
+          (let [bad-id (x-branch 131)]
+            (hex (z "41f6840f")) (dword (m32 CALL-KINDS)) (byte 3)
+            (let [vector (x-branch 132)]
+              (x-address-in-rax) (hex (z "ffd0 4881c4")) (dword (* 8 (+ 1 arity))) (byte 80)
+              (let [done (x-jump) buf (inbound-vector arity)]
+                (x-here small) (x-here tagged) (x-here other) (x-here wrong)
+                (x-here bad-id) (x-here vector)
+                (spill-arguments buf arity) (c-int buf) (call-name (z "rt-call"))
+                (x-here done))))))))
+  T-ANY)
+(fn resolve-target [proc id kind target arity]
+  (general-target-id proc arity)
+  (save-local id)
+  ; Check the table index before either metadata or executable dispatch.
+  (load-local id) (c-int (m32 FUNCTION-IDS))
+  (if (wasm)
+    (do (hex (z "4f 0440")) (c-int (literal-address (z "Invalid function ID")))
+        (call-name (z "rt-fail")) (discard) (byte 11))
+    (do (hex (z "59 58 39c8"))
+        (let [ok (x-branch 130)]
+          (c-int (literal-address (z "Invalid function ID"))) (call-name (z "rt-fail"))
+          (discard) (x-here ok))))
+  (load-local id) (c-int (m32 CALL-KINDS)) (emit-binary 106)
+  (memory-load 45) (save-local kind)
+  (if (wasm) 0 (x-callback-address id target)))
+(fn push-operands [acc item]
+  (if (>= acc 0) (load-local acc) 0)
+  (load-local item))
+(fn w-indirect [id acc item arity]
+  (push-operands acc item) (load-local id) (triple 17 arity 0))
+(fn invoke-target [proc acc item id kind target]
+  (let [arity (if (< acc 0) 1 2)]
+    (let [direct (if (wasm) (do (load-local kind) (c-int 3) (emit-binary 113) (begin-if))
+                   (do (inc RAW-DEPTH) (x-frame 246 5 kind) (byte 3) (x-branch 132)))]
+      (if (wasm)
+        (do (load-local kind) (c-int ABI-CLOSURE) (byte 70)
+            (let [closure (begin-if)]
+              (load-local proc) (w-indirect id acc item (+ arity 1))
+              (let [named (otherwise closure)]
+                (w-indirect id acc item arity) (end-if named))))
+        ; Extra leading slot is ignored by a named x64 callee.
+        (do (load-local proc) (push-operands acc item) (x-frame 255 21 target)
+            (hex (z "4883c4")) (byte (* 8 (+ arity 1))) (byte 80)))
+      (let [fallback (otherwise direct) buf (inbound-vector arity)]
+        (load-local proc) (push-operands acc item) (spill-arguments buf arity)
+        (c-int buf) (load-local id) (call-name (z "rt-dispatch"))
+        (end-if fallback)))
+    T-ANY))
+(fn w-indirect-call [op args piped arity]
+  (let [proc (take-local) acc (if (= arity 2) (take-local) -1)
+        item (take-local) id (take-local) kind (take-local) target (take-local)]
+    (inc INDIRECT-SITES)
+    (high-expr op false) (save-local proc)
+    (if (>= acc 0) (do (high-expr args false) (save-local acc)) 0)
+    (argument-value (if (>= acc 0) (next args) args) piped) (save-local item)
+    (resolve-target proc id kind target arity)
+    (invoke-target proc acc item id kind target)
+    (s32 LOCAL-TOP proc) T-ANY))

@@ -1,0 +1,6 @@
+; Chinese interface strings. Keep program logic in the application modules.
+(def reset "归零")
+(def title "EvaUI · 计数器")
+(def value "数值")
+
+(export reset title value)

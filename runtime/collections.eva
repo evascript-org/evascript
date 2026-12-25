@@ -1,0 +1,217 @@
+; Collections are immutable to user code. Builder mutations never escape.
+(fn rt-key? [k] (or (= (rt-kind k) RT-KEY) (= (rt-kind k) RT-STRING)))
+(fn rt-eq-items [a b i]
+  (cond
+    (>= i (rt-size a)) true
+    (not (rt-eq (rt-nth a i) (rt-nth b i))) false
+    :else (rt-eq-items a b (+ i 1))))
+(fn rt-eq-map [a b i]
+  (if (>= i (rt-size a)) true
+    (let [j (rt-find b (rt-nth a i) 0)]
+      (if (or (< j 0) (not (rt-eq (rt-nth a (+ i 1)) (rt-nth b (+ j 1))))) false
+        (rt-eq-map a b (+ i 2))))))
+(fn rt-eq [a b] (if (= a b) true (rt-eq-different a b)))
+; a is a heap handle or a large immediate. b is an interned text literal.
+(fn rt-match-text [a b]
+  (cond (band a 3) false
+        (not (= (m32 a) (m32 b))) false
+        (not (= (m32 (+ a 4)) (m32 (+ b 4)))) false
+        (= (m32 (+ b 4)) 1) (= (m8 (+ a 8)) (m8 (+ b 8)))
+        :else (rt-eq-bytes (+ a 8) (+ b 8) (m32 (+ b 4)))))
+(fn rt-eq-different [a b]
+  (let [kind (rt-kind a)]
+    (cond
+      (or (= kind RT-SMALL) (= kind RT-DOUBLE)) (and (rt-numeric b) (rt-num-eq a b))
+      (not (= kind (rt-kind b))) false
+      (or (= kind RT-BOOL) (= kind RT-FN) (= kind RT-INTENT)) false
+      (not (= (rt-size a) (rt-size b))) false
+      (= kind RT-MAP) (rt-eq-map a b 0)
+      (or (= kind RT-VEC) (= kind RT-LIST)) (rt-eq-items a b 0)
+      :else (rt-eq-bytes (rt-data a) (rt-data b) (rt-size a)))))
+(fn rt-equals [args i]
+  (cond (>= i (rt-size args)) 6
+        (not (rt-eq (rt-a args) (rt-nth args i))) 2
+        :else (rt-equals args (+ i 1))))
+(fn p-eq [args] (rt-equals args 1))
+(fn p-not [args] (rt-bool (not (rt-truth (rt-a args)))))
+; Keys have been restricted to strings and keywords. Static identities
+; handle most lookups. Dynamic keys still compare by UTF-8 value.
+(fn rt-static-find [p end key i]
+  (cond (>= p end) -1
+        (= (m32 p) key) i
+        (>= (+ p 8) end) -1
+        (= (m32 (+ p 8)) key) (+ i 2)
+        :else (rt-static-find (+ p 16) end key (+ i 4))))
+; For short dynamic keys, hoist the header and the two covering words.
+; Test candidate byte lengths before loading either word from a key.
+(fn rt-short-find [p end kind n left right]
+  (if (>= p end) 0
+    (let [k (m32 p)]
+      (if (and (= n (m32 (+ k 4))) (= kind (m32 k))
+               (= left (m32 (+ k 8))) (= right (m32 (+ (+ k 4) n))))
+        p (rt-short-find (+ p 8) end kind n left right)))))
+(fn rt-find [m key i]
+  (let [base (+ m 8) end (+ base (* 4 (m32 (+ m 4)))) p (+ base (* 4 i))]
+    (cond (>= p end) -1
+          (and (< m RT-FIRST) (< key RT-FIRST)) (rt-static-find p end key i)
+          (and (>= key RT-FIRST) (>= (m32 (+ key 4)) 4) (<= (m32 (+ key 4)) 8))
+            (let [n (m32 (+ key 4))
+                  slot (rt-short-find p end (m32 key) n (m32 (+ key 8)) (m32 (+ (+ key 4) n)))]
+              (if slot (quot (- slot base) 4) -1))
+          :else (rt-find-mixed m key i))))
+(fn rt-find-mixed [m key i]
+  (if (>= i (m32 (+ m 4))) -1
+    (let [k (m32 (+ (+ m 8) (* 4 i)))]
+      (cond (= k key) i
+            (and (< k RT-FIRST) (< key RT-FIRST)) (rt-find-mixed m key (+ i 2))
+            (and (= (m32 k) (m32 key)) (= (m32 (+ k 4)) (m32 (+ key 4)))
+                 (rt-eq-bytes (+ k 8) (+ key 8) (m32 (+ k 4)))) i
+            :else (rt-find-mixed m key (+ i 2))))))
+(fn rt-check-pairs [v i]
+  (cond
+    (>= i (rt-size v)) v
+    (not (rt-key? (rt-nth v i))) (rt-fail (z "Map key must be a keyword or string"))
+    (not (= (rt-find v (rt-nth v i) 0) i)) (rt-fail (z "Duplicate map key"))
+    :else (rt-check-pairs v (+ i 2))))
+(fn rt-map-check [v] (rt-check-pairs v 0))
+(fn rt-lookup [m key fallback]
+  (let [i (rt-find m key 0)]
+    (if (< i 0) fallback (rt-nth m (+ i 1)))))
+(fn rt-map-put [m k v]
+  (if (not (rt-key? k)) (rt-fail (z "Invalid assoc key")) 0)
+  (let [i (rt-find m k 0)]
+    (if (>= i 0) (rt-set m (+ i 1) v)
+      (let [n (rt-size m)]
+        (rt-set m n k) (rt-set m (+ n 1) v)
+        (s32 (+ m 4) (+ n 2)) m))))
+; An update owns a fresh copy until all pairs have been applied. Cached
+; indexes never hold object pointers and are checked against each receiver.
+(fn rt-write-pair [m key value cache]
+  (let [n (m32 (+ m 4)) i (if cache (m32 cache) 0)
+        p (+ (+ m 8) (* i 4))]
+    (if (and (< i n) (= (m32 p) key)) (s32 (+ p 4) value)
+      (let [found (rt-find m key 0) index (if (< found 0) n found)
+            slot (+ (+ m 8) (* index 4))]
+        (if cache (s32 cache index) 0)
+        (if (= index n)
+          (do (s32 slot key) (s32 (+ m 4) (+ n 2))) 0)
+        (s32 (+ slot 4) value)))))
+(fn rt-update-pairs [m p end cache]
+  (if (>= p end)
+    ; No allocation is possible between the copy and this point. Return
+    ; unused capacity for replaced or repeated keys to the same arena.
+    (do (s32 RT-HEAP (+ (+ m 8) (* 4 (m32 (+ m 4))))) m)
+    (let [key (m32 p)]
+      (if (and (= cache 0) (not (rt-key? key))) (rt-fail (z "Invalid assoc key")) 0)
+      (rt-write-pair m key (m32 (+ p 4)) cache)
+      (rt-update-pairs m (+ p 8) end (if cache (+ cache 4) 0)))))
+(fn rt-assoc-cached [args cache]
+  (let [m (rt-require (m32 (+ args 8)) RT-MAP (z "Expected assoc map"))
+        n (m32 (+ m 4)) count (m32 (+ args 4))]
+    (if (= (band count 1) 0) (rt-fail (z "Expected key/value pairs")) 0)
+    (let [v (rt-new-seq RT-MAP (+ n (- count 1)))]
+      (mem-copy (+ v 8) (+ m 8) (* 4 n)) (s32 (+ v 4) n)
+      (rt-update-pairs v (+ args 12) (+ (+ args 8) (* count 4)) cache))))
+(fn p-assoc [args] (rt-assoc-cached args 0))
+(fn rt-rune-step [p]
+  (let [c (m8 p)] (cond (< c 128) 1 (< c 224) 2 (< c 240) 3 :else 4)))
+(fn rt-runes [p end n]
+  (if (>= p end) n (rt-runes (+ p (rt-rune-step p)) end (+ n 1))))
+(fn rt-rune-pos [p end i]
+  (if (or (<= i 0) (>= p end)) p (rt-rune-pos (+ p (rt-rune-step p)) end (- i 1))))
+; The linker fills this table only with one-byte string literals that
+; already exist in this program. No heap handle is retained by the cache.
+(def RT-ASCII 0)
+(fn rt-rune-get [v i fallback]
+  (let [p (+ v 8) end (+ p (m32 (+ v 4))) start (if (= i 0) p (rt-rune-pos p end i))]
+    (if (or (< i 0) (>= start end)) fallback
+      (let [ch (m8 start) text (if (and RT-ASCII (< ch 128)) (m32 (+ RT-ASCII (* ch 4))) 0)]
+        (if text text (rt-copy RT-STRING start (rt-rune-step start)))))))
+(fn rt-count [v]
+  (let [kind (rt-kind v)]
+    (cond
+      (= kind RT-STRING) (rt-runes (rt-data v) (+ (rt-data v) (rt-size v)) 0)
+      (= kind RT-MAP) (quot (rt-size v) 2)
+      (or (= kind RT-VEC) (= kind RT-LIST) (= kind RT-BYTES)) (rt-size v)
+      :else (rt-fail (z "Expected a collection")))))
+(fn p-count [args] (rt-small (rt-count (rt-a args))))
+(fn p-empty [args] (rt-bool (= 0 (rt-count (rt-a args)))))
+(fn rt-get [v k fallback]
+  (let [kind (rt-kind v)]
+    (if (= kind RT-MAP)
+      (if (rt-key? k) (rt-lookup v k fallback) (rt-fail (z "Invalid map key")))
+      (let [i (rt-integer k)]
+        (cond
+          (= kind RT-STRING) (rt-rune-get v i fallback)
+          (= kind RT-BYTES)
+            (if (or (< i 0) (>= i (rt-size v))) fallback (rt-small (m8 (+ (rt-data v) i))))
+          :else (rt-item (rt-seq v) i fallback))))))
+(fn p-get [args] (rt-get (rt-a args) (rt-b args) (rt-item args 2 0)))
+; These entries require a compiler-proven key type. A different container
+; still goes through rt-get for its normal validation and error messages.
+(fn rt-keyed [v k fallback]
+  (if (and (> v 0) (= (band v 3) 0) (= (m32 v) RT-MAP))
+    (rt-lookup v k fallback) (rt-get v k fallback)))
+; Cache only an index at each literal field read. No arena pointer can
+; escape. Check the current receiver, bounds and key on every lookup.
+(fn rt-field [v key fallback cache]
+  (if (and (> v 0) (= (band v 3) 0) (= (m32 v) RT-MAP))
+    (let [i (m32 cache) p (+ (+ v 8) (* i 4))]
+      (if (and (< i (m32 (+ v 4))) (= key (m32 p))) (m32 (+ p 4))
+        (let [found (rt-find v key 0)]
+          (if (< found 0) fallback
+            (do (s32 cache found) (rt-nth v (+ found 1)))))))
+    (rt-get v key fallback)))
+(fn rt-indexed [v k fallback]
+  (if (and (> v 0) (= (band v 3) 0) (or (= (m32 v) RT-VEC) (= (m32 v) RT-LIST)))
+    (let [i (shr k 2)]
+      (if (< i (m32 (+ v 4))) (m32 (+ (+ v 8) (* 4 i))) fallback))
+    (rt-get v k fallback)))
+(fn rt-vector-slice [v kind start end]
+  (let [n (- end start) result (rt-new-seq kind n)]
+    (mem-copy (rt-data result) (rt-addr v start) (* n 4))
+    result))
+(fn p-first [args] (rt-item (rt-seq (rt-a args)) 0 0))
+(fn p-rest [args]
+  (let [v (rt-seq (rt-a args)) n (rt-size v)]
+    (rt-vector-slice v (rt-kind v) (if (= n 0) 0 1) n)))
+(fn p-list [args] (rt-vector-slice args RT-LIST 0 (rt-size args)))
+(fn p-vector [args] (rt-vector-slice args RT-VEC 0 (rt-size args)))
+(fn p-cons [args]
+  (let [tail (rt-seq (rt-b args)) n (rt-size tail) out (rt-new-seq RT-LIST (+ n 1))]
+    (rt-set out 0 (rt-a args))
+    (mem-copy (rt-addr out 1) (rt-data tail) (* n 4)) out))
+(fn rt-bound [n len]
+  (cond (< n 0) (rt-fail (z "Negative slice bound")) (> n len) len :else n))
+(fn p-slice [args]
+  (let [v (rt-a args) kind (rt-kind v) n (rt-count v)
+        a (rt-bound (rt-integer (rt-b args)) n)
+        last (if (= (rt-size args) 2) n (rt-bound (rt-integer (rt-c args)) n))
+        b (if (< last a) a last)]
+    (cond
+      (= kind RT-STRING)
+        (let [p (rt-data v) end (+ p (rt-size v)) start (rt-rune-pos p end a)]
+          (rt-copy kind start (- (rt-rune-pos start end (- b a)) start)))
+      (= kind RT-BYTES) (rt-copy kind (+ (rt-data v) a) (- b a))
+      :else (rt-vector-slice (rt-seq v) kind a b))))
+(fn rt-transform [f items out filtering i j args id]
+  (if (>= i (rt-size items)) (do (s32 (+ out 4) j) out)
+    (let [item (rt-nth items i) value (rt-dispatch f (rt-set args 0 item) id)
+          keep (or (not filtering) (rt-truth value))]
+      (if keep (rt-set out j (if filtering item value)) 0)
+      (rt-transform f items out filtering (+ i 1) (if keep (+ j 1) j) args id))))
+(fn rt-map-or-filter [args filtering]
+  (let [xs (rt-seq (rt-b args)) result (rt-new-seq RT-VEC (rt-size xs))]
+    (if (= (rt-size xs) 0) result
+      (rt-transform (rt-a args) xs result filtering 0 0 (rt-one 0) (rt-call-id (rt-a args) 1)))))
+(fn p-map [args] (rt-map-or-filter args false))
+(fn p-filter [args] (rt-map-or-filter args true))
+(fn rt-reduce [f acc xs i pair id]
+  (if (>= i (rt-size xs)) acc
+    (rt-reduce f (rt-dispatch f (rt-set (rt-set pair 0 acc) 1 (rt-nth xs i)) id)
+      xs (+ i 1) pair id)))
+(fn p-reduce [args]
+  (let [f (rt-a args) acc (rt-b args) xs (rt-seq (rt-c args))]
+    (if (= (rt-size xs) 0) acc
+      (rt-reduce f acc xs 0 (rt-two 0 0) (rt-call-id f 2)))))
+(fn p-apply [args] (rt-call (rt-a args) (rt-seq (rt-b args))))

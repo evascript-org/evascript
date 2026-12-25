@@ -1,0 +1,46 @@
+; Only the calculator compiled into this program can produce trace values.
+; No expression from the file being viewed is passed to the evaluator.
+(import "../calculator/arithmetic.eva" :as calc)
+
+(fn trial [left op right percent label]
+  (let [state (calc/calculate left op right percent)
+        result (str (get state :result))]
+    [(str label "   →   " result) op (get state :valid)
+     (str (get state :ratio)) (str (get state :operand))
+     (str (get state :valid)) result]))
+
+(def trials
+  [(trial 200 "+" 10 true "200 + 10%")
+   (trial 200 "-" 20 true "200 − 20%")
+   (trial 200 "*" 10 true "200 × 10%")
+   (trial 100 "/" 20 false "100 ÷ 20")
+   (trial 100 "/" 0 false "100 ÷ 0")])
+
+; The text field handles editing and IME composition. Route only viewer
+; shortcuts when it owns the keyboard focus.
+(fn shortcut [key ctrl shift editing]
+  (cond
+    (= key 27) :escape
+    (= key 116) :reload
+    (or (= key 114) (and editing (= key 13))) (if shift :previous :next)
+    (and ctrl shift (= key 79)) :open-folder
+    (and ctrl (= key 79)) :open
+    (and ctrl (= key 70)) :find
+    (and ctrl (= key 49)) :eva
+    (and ctrl (= key 50)) :clean
+    (and ctrl (= key 51)) :visual
+    (and ctrl (or (= key 187) (= key 107))) :larger
+    (and ctrl (or (= key 189) (= key 109))) :smaller
+    (and ctrl (= key 48)) :reset-size
+    editing nil
+    (and ctrl (= key 67)) :copy-selection
+    (and ctrl (= key 65)) :select-all
+    :else
+      (match key
+        33 :page-up    34 :page-down
+        35 :end        36 :home
+        37 :left       38 :up
+        39 :right      40 :down
+        _ nil)))
+
+(export trials shortcut)

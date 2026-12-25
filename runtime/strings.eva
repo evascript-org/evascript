@@ -1,0 +1,131 @@
+; Portable path and string helpers. These never touch the filesystem.
+(fn rt-slash? [c] (or (= c 47) (= c 92)))
+(fn rt-set-slashes [p end]
+  (if (>= p end) 0
+    (do (if (= (m8 p) 92) (s8 p 47) 0) (rt-set-slashes (+ p 1) end))))
+(fn rt-slashes [s]
+  (let [v (rt-copy 1 (rt-data (rt-text s)) (rt-size s)) p (rt-data v)]
+    (rt-set-slashes p (+ p (rt-size v))) v))
+(fn rt-path-before [p min]
+  (if (or (< p min) (= (m8 p) 47)) (+ p 1) (rt-path-before (- p 1) min)))
+(fn rt-path-after [p end]
+  (if (or (>= p end) (= (m8 p) 47)) p (rt-path-after (+ 1 p) end)))
+(fn rt-clean-segments [p end dst min rooted]
+  (if (>= p end) dst
+    (let [limit (rt-path-after p end) n (- limit p)
+          up (and (= n 2) (= (m8 p) 46) (= (m8 (+ p 1)) 46))]
+      (cond
+        (or (= n 0) (and (= n 1) (= (m8 p) 46)))
+          (rt-clean-segments (+ limit 1) end dst min rooted)
+        (and up (> dst min))
+          (rt-clean-segments (+ limit 1) end (rt-path-before (- dst 2) min) min rooted)
+        (and up rooted) (rt-clean-segments (+ limit 1) end dst min rooted)
+        :else
+          (do (mem-copy dst p n) (s8 (+ dst n) 47)
+              (let [after (+ (+ dst n) 1)]
+                (rt-clean-segments (+ limit 1) end after (if up after min) rooted)))))))
+(fn rt-path-root [p n]
+  (cond (and (>= n 3) (= (m8 (+ p 1)) 58) (= (m8 (+ p 2)) 47)) 3
+        (and (>= n 2) (= (m8 p) 47) (= (m8 (+ p 1)) 47)) 2
+        (= (m8 p) 47) 1 :else 0))
+(fn rt-clean [s]
+  (let [src (rt-slashes s) p (rt-data src) n (rt-size src)
+        base (rt-path-root p n) v (rt-blob 1 (+ n 1)) dst (rt-data v)
+        start (+ dst base)]
+    (mem-copy dst p base)
+    (let [end (rt-clean-segments (+ p base) (+ p n) start start (> base 0))
+          size (- (if (> end start) (- end 1) start) dst)]
+      (s32 (+ v 4) size) (s8 (+ dst size) 0)
+      (if (= size 0) (rt-str (z ".")) v))))
+(fn rt-path-dir [s]
+  (let [src (rt-slashes s) p (rt-data src) n (rt-size src)
+        at (rt-path-before (- (+ p n) 1) p)]
+    (rt-clean (rt-copy 1 p (- at p)))))
+(fn p-path-dir [args] (rt-path-dir (rt-a args)))
+(fn p-path-name [args]
+  (let [s (rt-clean (rt-a args)) p (rt-data s) end (+ p (rt-size s))
+        at (rt-path-before (- end 1) p)]
+    (if (= at end) (rt-str (z "/")) (rt-copy 1 at (- end at)))))
+(fn rt-path-parts [args i text]
+  (if (= i (rt-size args)) (rt-clean text)
+    (let [part (rt-text (rt-nth args i))]
+      (rt-path-parts args (+ i 1)
+        (cond (= (rt-size part) 0) text
+              (= (rt-size text) 0) part
+              :else (rt-cat text (rt-cat (rt-str (z "/")) part)))))))
+(fn p-path-join [args] (rt-path-parts args 0 (rt-str (z ""))))
+(fn rt-has [s at pattern]
+  (and (>= at 0) (<= (+ at (rt-size pattern)) (rt-size s))
+       (rt-eq-bytes (+ (rt-data s) at) (rt-data pattern) (rt-size pattern))))
+(fn p-starts [args] (rt-bool (rt-has (rt-text (rt-a args)) 0 (rt-text (rt-b args)))))
+(fn p-ends [args]
+  (let [s (rt-text (rt-a args)) sub (rt-text (rt-b args))]
+    (rt-bool (rt-has s (- (rt-size s) (rt-size sub)) sub))))
+(fn rt-index [s sub i]
+  (cond
+    (> (+ i (rt-size sub)) (rt-size s)) -1
+    (rt-has s i sub) i
+    :else (rt-index s sub (+ i 1))))
+(fn rt-split [s sub start count out]
+  (let [found (rt-index s sub start) end (if (< found 0) (rt-size s) found)]
+    (if (> out 0) (rt-set out count (rt-copy 1 (+ (rt-data s) start) (- end start))) 0)
+    (if (< found 0) (+ count 1)
+      (rt-split s sub (+ found (rt-size sub)) (+ count 1) out))))
+(fn rt-chars [p end i out]
+  (if (>= p end) out
+    (let [width (rt-rune-step p)]
+      (rt-set out i (rt-copy 1 p width)) (rt-chars (+ p width) end (+ i 1) out))))
+(fn rt-split-text [s sub]
+  (if (= (rt-size sub) 0)
+    (rt-chars (rt-data s) (+ (rt-data s) (rt-size s)) 0 (rt-new-seq 3 (rt-count s)))
+    (let [n (rt-split s sub 0 0 0) out (rt-new-seq 3 n)]
+      (rt-split s sub 0 0 out) out)))
+(fn p-split [args] (rt-split-text (rt-text (rt-a args)) (rt-text (rt-b args))))
+(fn p-replace [args]
+  (let [parts (p-split args) replacement (rt-text (rt-c args))
+        output (rt-display-items parts (rt-new-seq 3 (rt-size parts)) replacement false 0 0)]
+    (if (= (rt-size (rt-b args)) 0)
+      (if (= (rt-size parts) 0) replacement (rt-cat replacement (rt-cat output replacement)))
+      output)))
+; Escape UTF-8 bytes once, without losing embedded NULs.
+(fn rt-hex-letter [n] (m8 (+ (z "0123456789abcdef") (band n 15))))
+(fn rt-quoted-copy [p end dst]
+  (if (>= p end) dst
+    (let [c (m8 p)]
+      (cond
+        (or (= c 34) (= c 92) (= c 10) (= c 9) (= c 13) (= c 8) (= c 12))
+          (do (s8 dst 92)
+              (s8 (+ dst 1) (cond (= c 10) 110 (= c 9) 116 (= c 13) 114
+                                  (= c 8) 98 (= c 12) 102 :else c))
+              (rt-quoted-copy (+ p 1) end (+ dst 2)))
+        (< c 32)
+          (do (mem-copy dst (z "\\u00") 4) (s8 (+ dst 4) (rt-hex-letter (shr c 4)))
+              (s8 (+ dst 5) (rt-hex-letter c))
+              (rt-quoted-copy (+ p 1) end (+ dst 6)))
+        :else (do (s8 dst c) (rt-quoted-copy (+ p 1) end (+ dst 1)))))))
+(fn rt-quoted [s]
+  (let [n (rt-size s) raw (rt-data s) out (rt-blob 1 (+ 2 (* n 6))) dst (rt-data out)
+        end (rt-quoted-copy raw (+ raw n) (+ dst 1))]
+    (s8 dst 34) (s8 end 34) (s8 (+ end 1) 0) (s32 (+ out 4) (+ 1 (- end dst))) out))
+(fn rt-json-key [v]
+  (if (= (rt-kind v) RT-KEY) (rt-copy 1 (+ (rt-data v) 1) (- (rt-size v) 1)) v))
+(fn rt-json-field [m i]
+  (let [key (rt-nth m i) name (rt-json-key key)]
+    (if (and (= (rt-kind key) RT-KEY) (>= (rt-find m name 0) 0))
+      (rt-fail (z "Duplicate JSON property name")) 0)
+    (rt-cat (rt-quoted name) (rt-cat (rt-str (z ":")) (rt-json (rt-nth m (+ i 1)))))))
+(fn rt-json-elements [v is-map parts i]
+  (if (>= i (rt-size parts))
+    (rt-wrap (if is-map (z "{") (z "[")) (rt-join parts (z ",") false)
+      (if is-map (z "}") (z "]")))
+    (do (rt-set parts i (if is-map (rt-json-field v (* 2 i)) (rt-json (rt-nth v i))))
+        (rt-json-elements v is-map parts (+ 1 i)))))
+(fn rt-json [v]
+  (let [k (rt-kind v)]
+    (cond (= v 0) (rt-str (z "null"))
+          (= k RT-DOUBLE) (rt-json-number v)
+          (or (= k RT-BOOL) (= k RT-SMALL)) (rt-display v false)
+          (rt-key? v) (rt-quoted (rt-json-key v))
+          (and (>= k 3) (<= k 5)) (rt-json-elements v (= k 5) (rt-new-seq 3 (rt-count v)) 0)
+          :else (rt-fail (z "Unsupported JSON value")))))
+(fn p-json [args] (rt-json (rt-a args)))

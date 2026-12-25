@@ -1,0 +1,89 @@
+; Scoped fork/join. A worker traverses every width-th element. Only the
+; returned graph crosses the boundary. Forwarding preserves shared values.
+(def PAR-FN 2344)
+(def PAR-INPUT 2348)
+(def PAR-OUTPUT 2352)
+(def PAR-KEEP 2356)
+(def PAR-SCRATCH 2360)
+(def PAR-DEFAULT-ERROR 2364)
+(def PAR-BUDGET 16777216)
+(fn par-copy-items [base dst start i]
+  (if (>= i (rt-size dst)) dst
+    (do (rt-set dst i (par-copy base (rt-nth dst i) start))
+        (par-copy-items base dst start (+ i 1)))))
+(fn par-copy [base v start]
+  (if (or (< v start) (band v 3)) v
+    (let [p (+ base v) k (m32 p) n (m32 (+ p 4))]
+      (if (= k -1) n
+        (let [seq (or (= k RT-INTENT) (and (>= k RT-VEC) (<= k RT-FN)))
+              size (cond seq (* n 4) (= k RT-DOUBLE) 8 :else (+ n 1))
+              dst (rt-object k n size)]
+          (mem-copy (rt-data dst) (+ p 8) size)
+          (s32 p -1) (s32 (+ p 4) dst)
+          (cond (= k RT-FN) (rt-set dst 3 (par-copy base (rt-nth dst 3) start))
+                seq (par-copy-items base dst start 0)
+                :else dst))))))
+(fn par-one [index]
+  (let [v (rt-call (m32 PAR-FN) (rt-one (rt-nth (m32 PAR-INPUT) index)))]
+    (s32 RT-HEAP (m32 PAR-KEEP)) (s32 RT-LIMIT (m32 PAR-SCRATCH))
+    (let [result (par-copy 0 v (m32 PAR-SCRATCH))
+          i (* 2 (quot index (m32 W-WIDTH)))]
+      (rt-set (m32 PAR-OUTPUT) i 6)
+      (rt-set (m32 PAR-OUTPUT) (+ i 1) result))))
+(fn par-error [error index]
+  (s32 RT-HEAP (m32 PAR-KEEP)) (s32 RT-LIMIT (m32 PAR-SCRATCH))
+  (let [result (m32 PAR-OUTPUT) i (* 2 (quot index (m32 W-WIDTH)))
+        message (if (< (+ (m32 RT-HEAP) (+ (rt-zlen error) 16)) (m32 RT-LIMIT))
+                  (rt-str error) (m32 PAR-DEFAULT-ERROR))]
+    (rt-set result i 2) (rt-set result (+ i 1) message)))
+(fn par-items [i n limit]
+  (if (>= i n) 0
+    (do
+      (s32 PAR-KEEP (m32 RT-HEAP))
+      (s32 RT-LIMIT limit) (s32 RT-HEAP (m32 PAR-SCRATCH))
+      (let [err (guard-call par-one i)]
+        (s32 RT-PROBE 0) (s32 RT-BUDGET 0)
+        (if err (par-error err i) 0))
+      (par-items (+ i (m32 W-WIDTH)) n limit))))
+(fn par-work []
+  (if (w-ready)
+    (let [width (m32 W-WIDTH) n (rt-size (m32 PAR-INPUT))
+          per (quot (+ n (- width 1)) width)]
+      (s32 RT-PURE 1)
+      (s32 PAR-SCRATCH (+ (m32 W-CUTOFF) (quot PAR-BUDGET 2)))
+      (s32 PAR-OUTPUT (rt-new-seq RT-VEC (* 2 per)))
+      (s32 PAR-DEFAULT-ERROR (rt-str (z "Worker result storage exhausted")))
+      (par-items (m32 W-ID) n (m32 RT-LIMIT))) 0))
+(thread-entry ParEntry par-work)
+(fn par-outcome [ok value]
+  (let [m (rt-new-seq RT-MAP 4)]
+    (rt-set m 0 (rt-key (z ":ok"))) (rt-set m 1 ok)
+    (rt-set m 2 (rt-key (if (= ok 6) (z ":value") (z ":error"))))
+    (rt-set m 3 value)))
+(fn par-gather [pool width out safe i]
+  (if (>= i (rt-size out)) 0
+    (let [base (w-base pool (% i width)) src (+ base (m32 (+ base PAR-OUTPUT)))
+          pos (* 2 (quot i width)) ok (rt-nth src pos)
+          value (par-copy base (rt-nth src (+ pos 1)) (m32 (+ base W-CUTOFF)))]
+      (if (and (not safe) (= ok 2)) value
+        (do (rt-set out i (if safe (par-outcome ok value) value))
+            (par-gather pool width out safe (+ i 1)))))))
+(fn p-parallel-map [args]
+  (w-check-main)
+  (let [workers (w-width (rt-integer (rt-a args))) f (rt-b args)
+        xs (rt-seq (rt-c args)) n (rt-size xs) width (if (< workers n) workers n)
+        safe (rt-truth (rt-nth args 3))]
+    (if (> n 262144) (rt-fail (z "Parallel input exceeds 262144 elements")) 0)
+    (if (= n 0) (rt-new-seq RT-VEC 0)
+      (do
+        (rt-call-id f 1)
+        (s32 PAR-FN f) (s32 PAR-INPUT xs)
+        (let [pool (w-pool width PAR-BUDGET) gate (w-launch pool width (fn-address ParEntry))]
+          (w-join pool width gate)
+          (let [out (rt-new-seq RT-VEC n) failure (par-gather pool width out safe 0)]
+            (w-release pool width)
+            (if failure (rt-fail (rt-data failure)) out)))))))
+(fn p-parallel-cpus [args] (rt-observe) (rt-small (w-cpus)))
+(fn p-parallel-index [args] (rt-observe) (rt-small (m32 W-ID)))
+(fn p-parallel-width [args] (rt-observe) (rt-small (if (m32 W-WIDTH) (m32 W-WIDTH) 1)))
+(fn p-parallel-thread [args] (rt-observe) (d-from 672 (WorkerThreadId)) (rt-pack 672))

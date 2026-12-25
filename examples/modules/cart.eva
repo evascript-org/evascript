@@ -1,0 +1,8 @@
+; Keep subtotal private. Callers only need total.
+(fn subtotal [item]
+  (* (get item :price) (get item :qty)))
+
+(fn total [items]
+  (-> items (map subtotal) (sum)))
+
+(export total)

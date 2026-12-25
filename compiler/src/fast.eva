@@ -1,0 +1,294 @@
+; Lower common primitive calls without building an argument vector.
+; Both operands are evaluated exactly once, in source order, before guards.
+(fn tag-bool []
+  (if (wasm) (do (c-int 2) (byte 116) (c-int 2) (byte 114))
+    (hex (z "58 8d048502000000 50"))))
+(fn tag-integer []
+  (if (wasm) (do (c-int 2) (byte 116) (c-int 1) (byte 114))
+    (hex (z "58 8d048501000000 4898 50"))))
+(fn comparison [op]
+  (cond (= op OP-EQ) 70 (= op OP-LT) 72 (= op OP-LE) 76
+        (= op OP-GT) 74 :else 78))
+(fn reverse-compare [op] (or (= op OP-GT) (= op OP-LE)))
+(fn invert-compare [op] (or (= op OP-LE) (= op OP-GE)))
+(fn compare-fallback [op]
+  (if (= op OP-EQ) (call-name (z "rt-eq"))
+    (do (call-name (if (wasm) (z "rt-less") (fp-name OP-LT)))
+        (if (invert-compare op) (emit-not) 0)))
+  (tag-bool))
+(fn x-branch [cc] (pair 15 cc) (reserve 4))
+(fn x-jump [] (byte 233) (reserve 4))
+(fn x-here [p] (if (> p 0) (relative p (pos)) 0))
+(fn x-arith-slow [op]
+  ; The original tagged arguments are still on the stack.
+  (call-name (fp-name op)))
+(fn x-slow [op]
+  (if (< op OP-EQ) (x-arith-slow op)
+    (do (if (reverse-compare op) (hex (z "59 58 51 50")) 0)
+        (compare-fallback op))))
+(fn x-guard-int [known right]
+  (if known 0
+    (do (if right (hex (z "f6c101")) (hex (z "a801")))
+        (x-branch 132))))
+(fn x-small-op [op]
+  ; A small integer has the signed representation 4*n+1. The x86 overflow
+  ; flag tests the full tagged range, including its asymmetric lower bound.
+  (cond
+    (= op OP-ADD) (do (hex (z "ffc9 01c8")) (x-branch 128))
+    (= op OP-SUB) (do (hex (z "ffc9 29c8")) (x-branch 128))
+    (= op OP-MUL)
+      (do (hex (z "c1f802 ffc9 0fafc1"))
+          (let [o (x-branch 128)] (hex (z "ffc0")) o))
+    (= op OP-MOD)
+      (do (hex (z "c1f802 c1f902 85c9"))
+          (let [zero (x-branch 132)] (hex (z "99 f7f9 8d049501000000")) zero))
+    :else
+      (do (hex (z "39c8 0f")) (pair (native-rel (comparison op)) 192)
+          (hex (z "0fb6c0 8d048502000000")) 0)))
+(fn x-fast-pair [op left right]
+  (if (= op OP-DIV) (x-arith-slow op)
+    (do
+      (hex (z "8b442408 8b0c24"))
+      (let [a (x-guard-int (= left T-SMALL) false)
+            b (x-guard-int (= right T-SMALL) true) overflow (x-small-op op)]
+        (hex (z "4883c410 4898 50"))
+        (if (or (> a 0) (> b 0) (> overflow 0))
+          (let [done (x-jump)]
+            (x-here a) (x-here b) (x-here overflow)
+            (x-slow op) (x-here done)) 0)))))
+
+(fn w-slow [op x y]
+  (cond
+    (< op OP-EQ)
+      (do (c-int (- op 1)) (load-local x) (load-local y) (call-name (z "rt-arith-float")))
+    :else
+      (do (if (reverse-compare op)
+            (do (load-local y) (load-local x)) (do (load-local x) (load-local y)))
+          (compare-fallback op))))
+(fn w-signed [i] (load-local i) (c-int 2) (byte 117))
+(fn w-product-guard [i]
+  ; Bound operands before a 32-bit multiply. Wider products use binary64.
+  (w-signed i) (c-int 23169) (byte 106) (c-int 46339) (byte 73))
+(fn w-checked-add [op x y]
+  (let [out (take-local)]
+    (w-signed x) (w-signed y) (byte (if (= op OP-ADD) 106 107)) (save-local out)
+    (load-local out) (c-int 536870912) (byte 106) (c-int 1073741824) (byte 73)
+    (let [mark (begin-if)]
+      (load-local out) (tag-integer)
+      (let [skip (otherwise mark)] (w-slow op x y) (end-if skip)))))
+(fn w-small-op [op x y]
+  (cond
+    (>= op OP-EQ) (do (load-local x) (load-local y) (byte (comparison op)) (tag-bool))
+    (<= op OP-SUB) (w-checked-add op x y)
+    :else
+      (do
+        (if (= op OP-MUL)
+          (do (w-product-guard x) (w-product-guard y) (byte 113))
+          (w-signed y))
+        (let [mark (begin-if)]
+          (w-signed x) (w-signed y) (byte (if (= op OP-MUL) 108 111)) (tag-integer)
+          (let [skip (otherwise mark)] (w-slow op x y) (end-if skip))))))
+(fn w-fast-pair [op left right]
+  (let [x (take-local) y (take-local)]
+    (save-local y) (save-local x)
+    (cond (= op OP-DIV) (w-slow op x y)
+          (and (= left T-SMALL) (= right T-SMALL)) (w-small-op op x y)
+          :else
+            (do
+              (if (= left T-SMALL) (load-local y)
+                (do (load-local x)
+                    (if (= right T-SMALL) 0 (do (load-local y) (byte 113)))))
+              (c-int 1) (byte 113)
+              (let [mark (begin-if)]
+                (w-small-op op x y)
+                (let [skip (otherwise mark)] (w-slow op x y) (end-if skip)))))
+    (s32 LOCAL-TOP x)))
+(fn immediate-kind [kind]
+  (or (= kind T-SMALL) (= kind T-NIL) (= kind T-BOOL)))
+; Both rt-pack and static-number canonicalize every exactly representable
+; small integer. An immediate can only equal its own tagged word.
+(fn fast-pair [op left right]
+  (inc BINARY-SITES)
+  (if (not (= op OP-DIV))
+    (do (if (= left T-SMALL) (inc KNOWN-SMALL) 0)
+        (if (= right T-SMALL) (inc KNOWN-SMALL) 0)) 0)
+  (cond (and (= op OP-EQ) (or (immediate-kind left) (immediate-kind right)))
+          (do (word-equality) (tag-bool))
+        (wasm) (w-fast-pair op left right)
+        :else (x-fast-pair op left right))
+  (cond (>= op OP-EQ) T-BOOL
+        (and (= op OP-MOD) (= left T-SMALL) (= right T-SMALL)) T-SMALL
+        :else T-NUMBER))
+(fn argument-value [n piped]
+  (if (= n 0) (do (load-local piped) T-ANY) (high-expr n false)))
+(fn fast-unary [op kind]
+  (cond
+    (= op OP-NOT) (do (truth-test kind) (emit-not) (tag-bool) T-BOOL)
+    (or (= op OP-ODD) (= op OP-EVEN))
+      (do (if (= kind T-SMALL)
+            (do (c-int 2) (emit-binary 118)) (parity-integer))
+          (c-int 1) (emit-binary 113)
+          (if (= op OP-EVEN) (emit-not) 0)
+          (tag-bool) T-BOOL)
+    (or (= op OP-COUNT) (= op OP-EMPTY))
+      (do (if (wasm) (call-name (z "rt-count")) (x-sequence-op op kind))
+          (if (= op OP-COUNT) (do (tag-integer) T-SMALL) (do (emit-not) (tag-bool) T-BOOL)))
+    (= op OP-FIRST)
+      (do (if (wasm)
+            (do (call-name (z "rt-seq")) (c-int 0) (c-int 0) (call-name (z "rt-item")))
+            (x-sequence-op op kind)) T-ANY)
+    :else (die (z "Unknown unary operation") (itoa op))))
+(fn parity-integer []
+  (if (wasm)
+    (let [v (take-local)]
+      (save-local v) (load-local v) (c-int 1) (byte 113)
+      (let [mark (begin-if)]
+        (w-signed v)
+        (let [skip (otherwise mark)]
+          (load-local v) (call-name (z "rt-integer")) (end-if skip)))
+      (s32 LOCAL-TOP v))
+    (do
+      (hex (z "f6042401"))
+      (let [slow (x-branch 132)]
+        (hex (z "58 c1f802 50"))
+        (let [done (x-jump)]
+          (x-here slow) (call-name (z "rt-integer")) (x-here done))))))
+(def CACHED-FIELDS 596)
+(fn generic-get [args piped argc]
+  (let [container (high-expr args false) key (argument-value (next args) piped)]
+    (if (= argc 2) (c-int 0) (argument-value (next (next args)) piped))
+    (cond (and (> (next args) 0) (field-key (next args)) (< (m32 DATA-END) 1048576))
+            (do (inc CACHED-FIELDS)
+                (let [cache (static 4)]
+                  (if (wasm) (do (c-int cache) (call-name (z "rt-field")))
+                    (x-field cache (= container T-MAP)))))
+          (or (= key T-KEYWORD) (= key T-STRING))
+            (call-name (if (= container T-MAP) (z "rt-lookup") (z "rt-keyed")))
+          (and (not (wasm)) (or (numeric-type key) (= key T-ANY)))
+            (x-indexed key container)
+          (= key T-SMALL) (call-name (z "rt-indexed"))
+          :else (call-name (z "rt-get")))
+    T-ANY))
+(fn fast-get [args piped argc]
+  (let [key (next args) local (if (= (tag args) SYMBOL) (get-local (token args)) 0)]
+    (cond
+      (and (> key 0) (> local 0) (= (at local 16) key))
+        (do (load-local (at local 4)) (at local 12))
+      (and (= argc 2) (< piped 0) (field-key key) (not (= (projectable args) 0)))
+        (emit-projection args key (projectable args))
+      :else (generic-get args piped argc))))
+; A proven small operand can be encoded in the instruction. Preserve
+; the other word until both the tag and overflow checks have passed.
+(fn x-immediate [op value]
+  (let [bits (shl value 2)]
+    (cond
+      (= op OP-ADD) (do (byte 5) (dword bits) (x-branch 128))
+      (= op OP-SUB) (do (byte 45) (dword bits) (x-branch 128))
+      (= op OP-MUL)
+        (do (hex (z "c1f802 69c0")) (dword bits)
+            (let [overflow (x-branch 128)] (hex (z "ffc0")) overflow))
+      :else
+        ; For a power of two, bias negatives before masking to implement
+        ; truncation toward zero. The low tag bit stays set throughout.
+        (do (hex (z "99 81e2")) (dword (- bits 4))
+            (hex (z "01d0 25")) (dword (- bits 1)) (hex (z "29d0")) 0))))
+(fn x-constant-operand [op args]
+  (let [right (constant-source (next args))]
+    (cond
+      (and (= op OP-MOD) (> right 0))
+        (let [v (atoi (token right))]
+          (if (and (> v 0) (= 0 (band v (- v 1)))) (next args) 0))
+      (> op OP-MUL) 0
+      (> right 0) (next args)
+      (and (not (= op OP-SUB)) (> (constant-source args) 0)) args
+      :else 0)))
+(fn x-constant-pair [op args fixed]
+  (let [value (atoi (token (constant-source fixed)))
+        kind (high-expr (if (= args fixed) (next args) args) false)]
+    (inc BINARY-SITES) (inc KNOWN-SMALL)
+    (hex (z "8b0424"))
+    (let [miss (x-guard-int (= kind T-SMALL) false) overflow (x-immediate op value)]
+      (hex (z "4898 48890424"))
+      (if (or (> miss 0) (> overflow 0))
+        (let [done (x-jump)]
+          (x-here miss) (x-here overflow)
+          (c-int (+ 1 (shl value 2))) (x-slow op) (x-here done)) 0))
+    (if (and (= op OP-MOD) (= kind T-SMALL)) T-SMALL T-NUMBER)))
+(fn direct-primitive [op args piped argc]
+  (cond
+    (and (= op OP-NOT) (< piped 0))
+      (do (high-test args) (emit-not) (tag-bool) T-BOOL)
+    (and (= op OP-EQ) (literal-pair? args))
+      (do (literal-pair args piped) (tag-bool) T-BOOL)
+    (and (not (wasm)) (= argc 2) (< piped 0) (> (x-constant-operand op args) 0))
+      (x-constant-pair op args (x-constant-operand op args))
+    (and (>= op OP-ADD) (<= op OP-GE))
+      (if (= argc 1)
+        (do (c-int (if (or (= op OP-DIV) (= op OP-MUL)) 5 1))
+            (fast-pair op T-SMALL (argument-value args piped)))
+        (let [a (high-expr args false) b (argument-value (next args) piped)]
+          (fast-pair op a b)))
+    (= op OP-GET) (fast-get args piped argc)
+    (= op OP-APPLY)
+      (do (direct-arguments args piped) (call-name (z "rt-seq"))
+          (call-name (z "rt-call")) T-ANY)
+    :else (fast-unary op (argument-value args piped))))
+(fn fast-eligible [op argc]
+  (or (and (>= op OP-ADD) (<= op OP-GE) (= argc 2))
+      (and (>= op OP-ADD) (<= op OP-DIV) (= argc 1))
+      (and (>= op OP-ODD) (<= op OP-APPLY))))
+; The legacy vector interface is still used for dynamic callees and
+; variadic built-ins. For small arities, borrow a static inbound buffer.
+; Write it only after every argument has been evaluated. The dispatcher
+; unpacks all slots before entering user code. Built-ins must neither
+; return this buffer nor consult it after invoking a user callback.
+(def INBOUND 572)
+(def BORROWED-SITES 576)
+(fn inbound-vector [count]
+  (let [old (nth (m32 INBOUND) count)]
+    (if (> old 0) old
+      (let [v (data-object (+ 8 (* 4 count)))]
+        (s32 (+ DATA v) 3) (put (+ DATA v) 4 count)
+        (update-slot (m32 INBOUND) count v) v))))
+(fn spill-arguments [v count]
+  (if (> count 0)
+    (let [offset (+ (+ v 4) (* count 4))]
+      (if (wasm)
+        (let [tmp (take-local)]
+          (save-local tmp) (c-int offset) (load-local tmp) (triple 54 2 0)
+          (s32 LOCAL-TOP tmp))
+        (do (hex (z "58 418987")) (dword offset)))
+      (spill-arguments v (- count 1))) 0))
+(fn borrowed-arguments [args piped count]
+  (let [v (inbound-vector count)]
+    (inc BORROWED-SITES)
+    (direct-arguments args piped)
+    (spill-arguments v count)
+    (c-int v)))
+; Capture every operand before arithmetic. This preserves left-to-right
+; effects even if an earlier pair is invalid. Bound unrolling to eight.
+(fn numeric-inputs [n piped i argc types]
+  (if (< i argc)
+    (let [slot (take-local) kind (argument-value n piped)]
+      (save-local slot) (update-slot types i kind)
+      (numeric-inputs (next n) piped (+ i 1) argc types)) 0))
+(fn numeric-chain [op base i argc types acc]
+  (if (>= i argc) acc
+    (do (load-local (+ base i))
+        (let [kind (fast-pair op acc (nth types i))]
+          (numeric-chain op base (+ i 1) argc types kind)))))
+(fn numeric-many [op args piped argc]
+  (let [base (m32 LOCAL-TOP) types (array argc)]
+    (numeric-inputs args piped 0 argc types)
+    (load-local base)
+    (let [kind (numeric-chain op base 1 argc types (nth types 0))]
+      (s32 LOCAL-TOP base) kind)))
+(fn inline-scalar [op args piped argc]
+  (inc DIRECT-SITES)
+  (cond
+    (= argc 1)
+      (let [tmp (take-local) kind (argument-value args piped)]
+        (save-local tmp) (load-local tmp) (load-local tmp)
+        (s32 LOCAL-TOP tmp) (fast-pair op kind kind))
+    (foldable-pair op args piped) (fold-pair op args)
+    :else (direct-primitive op args piped argc)))

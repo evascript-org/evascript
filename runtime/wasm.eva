@@ -1,0 +1,3 @@
+; Minimal host interface for WebAssembly. All evaluation stays in the module.
+(extern stdout "eva" "write" 2)
+(extern stop "eva" "stop" 1)

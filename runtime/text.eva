@@ -1,0 +1,146 @@
+; Formatting and built-in text operations. Counting and slicing operate
+; on Unicode scalar values, while file APIs count bytes.
+(fn rt-type-name [kind]
+  (cond (= kind 0) (z ":nil")
+        (= kind RT-BOOL) (z ":bool")
+        (= kind RT-LIST) (z ":list")
+        (= kind RT-VEC) (z ":vector")
+        (= kind RT-MAP) (z ":map")
+        (= kind RT-KEY) (z ":keyword")
+        (= kind RT-FN) (z ":function")
+        (= kind RT-INTENT) (z ":intent")
+        (= kind RT-STRING) (z ":string")
+        (= kind RT-BYTES) (z ":bytes")
+        (= kind RT-SYMBOL) (z ":symbol")
+        :else (z ":number")))
+(fn p-type [args] (rt-key (rt-type-name (rt-kind (rt-a args)))))
+(fn rt-unsigned [end n]
+  (s8 end (+ 48 (% n 10)))
+  (if (< n 10) end (rt-unsigned (- end 1) (quot n 10))))
+(fn rt-int-text [n]
+  (let [p (rt-unsigned 735 (if (< n 0) (- 0 n) n))]
+    (if (< n 0)
+      (do (s8 (- p 1) 45) (rt-copy 1 (- p 1) (- 737 p)))
+      (rt-copy 1 p (- 736 p)))))
+(fn rt-cat [left right]
+  (let [a (rt-size left) b (rt-size right) text (rt-blob 1 (+ a b))]
+    (mem-copy (rt-data text) (rt-data left) a)
+    (mem-copy (+ (rt-data text) a) (rt-data right) b)
+    text))
+(fn rt-wrap [a value b] (rt-cat (rt-str a) (rt-cat value (rt-str b))))
+(fn rt-normalize [p scale]
+  (cond (d-lt p 520) (do (d-mul p p 528) (rt-normalize p (- scale 1)))
+        (d-le 528 p) (do (d-div p p 528) (rt-normalize p (+ scale 1)))
+        :else scale))
+(fn rt-decimals [p n]
+  (if (= n 0) 0
+    (let [digit (d-int 744)]
+      (s8 p (+ 48 digit)) (d-from 752 digit)
+      (d-sub 744 744 752) (d-mul 744 744 528)
+      (rt-decimals (+ p 1) (- n 1)))))
+(fn rt-round [p]
+  (if (= (m8 p) 57) (do (s8 p 48) (rt-round (- p 1)))
+    (s8 p (+ 1 (m8 p)))))
+(fn rt-trim-zeros [p min]
+  (if (and (> p min) (= (m8 p) 48)) (rt-trim-zeros (- p 1) min) p))
+(fn rt-decimal-text [start scale len]
+  (let [end (+ start len) digits (+ scale 1)]
+    (cond
+      (or (< scale -6) (> scale 15))
+        (rt-cat (rt-decimal-text start 0 len) (rt-cat (rt-str (z "e")) (rt-int-text scale)))
+      (<= digits 0)
+        (let [v (rt-blob 1 (+ 2 (- len digits))) p (rt-data v)]
+          (s8 p 48) (s8 (+ p 1) 46) (mem-fill (+ p 2) 48 (- 0 digits))
+          (mem-copy (+ p (- 2 digits)) start len) v)
+      (>= digits len)
+        (let [v (rt-blob 1 digits) p (rt-data v)]
+          (mem-copy p start len) (mem-fill (+ p len) 48 (- digits len)) v)
+      :else
+        (let [v (rt-blob 1 (+ 1 len)) p (rt-data v)]
+          (mem-copy p start digits) (s8 (+ p digits) 46)
+          (mem-copy (+ (+ p digits) 1) (+ start digits) (- len digits)) v))))
+(fn rt-double-text [value]
+  (let [src (rt-data value) neg (d-lt src 512)]
+    (if neg (d-neg 744 src) (mem-copy 744 src 8))
+    (if (d-eq 744 512) (rt-str (z "0"))
+      (let [scale (rt-normalize 744 0)]
+        (s8 767 48) (rt-decimals 768 16)
+        (if (>= (m8 783) 53) (rt-round 782) 0)
+        (let [carry (= (m8 767) 49) start (if carry 767 768)
+              size (+ 1 (- (rt-trim-zeros 782 start) start))
+              text (rt-decimal-text start (if carry (+ scale 1) scale) size)]
+          (if neg (rt-cat (rt-str (z "-")) text) text))))))
+(fn rt-join-parts [parts i p]
+  (if (>= i (rt-size parts)) p
+    (let [text (rt-nth parts i) n (rt-size text)]
+      (mem-copy p (rt-data text) n)
+      (rt-join-parts parts (+ i 1) (+ p n)))))
+(fn rt-combine [parts size]
+  (let [text (rt-blob 1 size)] (rt-join-parts parts 0 (rt-data text)) text))
+(fn rt-display-items [items parts sep quoted i size]
+  (if (>= i (rt-size items)) (rt-combine parts size)
+    (let [value (rt-nth items i) item (rt-display value quoted)
+          text (if (and (> i 0) (> (rt-size sep) 0)) (rt-cat sep item) item)]
+      (rt-set parts i text)
+      (rt-display-items items parts sep quoted (+ i 1) (+ size (rt-size text))))))
+(fn rt-join [items sep quoted]
+  (rt-display-items items (rt-new-seq 3 (rt-size items)) (rt-str sep) quoted 0 0))
+(fn rt-display [v quoted]
+  (let [k (rt-kind v)]
+    (cond
+      (= v 0) (rt-str (z "nil"))
+      (= v 2) (rt-str (z "false"))
+      (= v 6) (rt-str (z "true"))
+      (= k RT-SMALL) (rt-int-text (rt-unpack v))
+      (= k RT-DOUBLE) (rt-double-text v)
+      (= k RT-STRING) (if quoted (rt-quoted v) v)
+      (or (= k RT-KEY) (= k RT-SYMBOL)) (rt-copy 1 (rt-data v) (rt-size v))
+      (= k RT-VEC) (rt-wrap (z "[") (rt-join v (z " ") true) (z "]"))
+      (= k RT-LIST) (rt-wrap (z "(") (rt-join v (z " ") true) (z ")"))
+      (= k RT-MAP) (rt-wrap (z "{") (rt-join v (z " ") true) (z "}"))
+      (= k RT-BYTES) (rt-wrap (z "#<bytes ") (rt-int-text (rt-size v)) (z ">"))
+      (= k RT-INTENT) (rt-str (z "#<intent>"))
+      :else (rt-str (z "#<function>")))))
+; The input is fully evaluated. With enough free space, write short
+; fragments at the frontier, without calling the allocator or user code.
+; Publish a single complete string, or leave the frontier unchanged on
+; fallback. The extra byte is reserved for the terminating zero.
+(fn rt-short-int [v dest limit]
+  (cond
+    (and (>= v 1) (< v 41))
+      (if (< dest limit) (do (s8 dest (+ 48 (shr v 2))) (+ dest 1)) 0)
+    (and (>= v 41) (< v 401))
+      (let [n (shr v 2) tens (quot n 10)]
+        (if (> (+ dest 2) limit) 0
+          (do (s8 dest (+ 48 tens)) (s8 (+ dest 1) (+ 48 (- n (* tens 10)))) (+ dest 2))))
+    :else
+      (let [number (quot (- v 1) 4)
+            neg (< number 0) digits (rt-unsigned 735 (if neg (- 0 number) number))
+            start (if neg (- digits 1) digits) n (- 736 start)]
+        (if neg (s8 start 45) 0)
+        (if (> (+ dest n) limit) 0
+          (do (mem-copy dest start n) (+ dest n))))))
+(fn rt-short-fragment [v dest limit]
+  (cond
+    (band v 1) (rt-short-int v dest limit)
+    (or (= v 0) (band v 3)) 0
+    :else
+      (let [k (m32 v) n (m32 (+ v 4)) end (+ dest n)]
+        (if (and (<= end limit) (or (= k RT-STRING) (= k RT-KEY) (= k RT-SYMBOL)))
+          (do (if (= n 1) (s8 dest (m8 (+ v 8))) (mem-copy dest (+ v 8) n)) end) 0))))
+(fn rt-short-join [p end dest limit]
+  (cond (= dest 0) 0
+        (>= p end) dest
+        :else (rt-short-join (+ p 4) end (rt-short-fragment (m32 p) dest limit) limit)))
+(fn p-str [args]
+  (let [start (+ args 8) count (m32 (+ args 4)) v (m32 RT-HEAP)
+        end (if (<= (+ v 208) (m32 RT-LIMIT))
+              (rt-short-join start (+ start (* 4 count)) (+ v 8) (+ v 200)) 0)]
+    (if (= end 0) (rt-join args (z "") false)
+      (do (s32 v RT-STRING) (s32 (+ v 4) (- end (+ v 8))) (s8 end 0)
+          (s32 RT-HEAP (band (+ end 8) -8)) v))))
+(fn p-print [args]
+  (rt-effect)
+  (let [text (rt-join args (z " ") false)]
+    (stdout (rt-data text) (rt-size text)) (rt-say (z "\n")) 0))
+(fn p-fail [args] (rt-fail (rt-data (rt-text (rt-a args)))))

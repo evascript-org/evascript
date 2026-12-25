@@ -1,0 +1,109 @@
+; Finite intent search. Ordering matters for the first witness and for ties
+; when selecting the next input. The compiler provides the four private
+; operations that wrap an opaque intent and guard its prediction callbacks.
+(fn reverse [items] (reduce (lambda [out x] (cons x out)) () items))
+(fn append [items value] (apply vector (reverse (cons value (reverse items)))))
+(fn contains [items value i]
+  (cond (>= i (count items)) false (= value (get items i)) true
+        :else (contains items value (+ i 1))))
+(fn unique [items]
+  (reduce (lambda [out x] (if (contains out x 0) out (append out x))) [] items))
+(fn tuple [arity input]
+  (if (and (= (type input) :vector) (= arity (count input))) input
+    (fail "Expected input vector matching the declared arity")))
+(fn checked-example [arity row]
+  (if (and (= (type row) :vector) (= 2 (count row)))
+    [(tuple arity (first row)) (__intent-answer (get row 1))]
+    (fail "Expected [input answer] example")))
+(fn clause [fields part]
+  (let [tag (first part) value (get part 1) arity (get fields :arity)]
+    (match tag
+      :candidates (assoc fields :options (unique value))
+      :input (assoc fields :domain (map (lambda [x] (tuple arity x)) value))
+      :predict (assoc fields :run value)
+      :example (assoc fields :examples (append (get fields :examples) (checked-example arity value)))
+      :examples
+        (assoc fields :examples
+          (reduce (lambda [rows x] (append rows (checked-example arity x))) (get fields :examples) value))
+      _ (assoc fields :rules (append (get fields :rules) part)))))
+(fn intent-create [arity clauses]
+  (__intent-wrap (reduce clause {:arity arity :examples [] :rules []} clauses)))
+(fn input-args [fields option input]
+  (cons option (tuple (get fields :arity) input)))
+(fn evaluate [fields option input]
+  (__intent-answer (apply (get fields :run) (input-args fields option input))))
+(fn example-failure [fields option rows i]
+  (if (>= i (count rows)) nil
+    (let [row (get rows i) input (first row) expected (get row 1)
+          actual (evaluate fields option input)]
+      (if (= expected actual) (example-failure fields option rows (+ i 1))
+        {:kind :example :input input :expected expected :actual actual}))))
+(fn boolean [x]
+  (if (= (type x) :bool) x (fail "Intent rule must return a boolean")))
+(fn check-rule [rule option input actual]
+  (let [label (get rule 1) check (get rule 2)]
+    (if (= (first rule) :constraint)
+      (if (boolean (apply check (cons option (append input actual)))) nil
+        {:kind :constraint :name label :input input :actual actual})
+      (let [args (cons option input)]
+        (if (boolean (apply check args))
+          (let [expected (__intent-answer (apply (get rule 3) args))]
+            (if (= expected actual) nil
+              {:kind :preserve :name label :input input :expected expected :actual actual}))
+          nil)))))
+(fn check-rules [rules option input actual i]
+  (if (>= i (count rules)) nil
+    (or (check-rule (get rules i) option input actual)
+        (check-rules rules option input actual (+ i 1)))))
+(fn domain-failure [fields option inputs rules i]
+  (if (>= i (count inputs)) nil
+    (let [input (get inputs i) actual (evaluate fields option input)]
+      (or (check-rules rules option input actual 0)
+          (domain-failure fields option inputs rules (+ i 1))))))
+(fn failure [fields option]
+  (or (example-failure fields option (get fields :examples) 0)
+      (domain-failure fields option (get fields :domain) (get fields :rules) 0)))
+(fn solutions [fields]
+  (filter (lambda [option] (not (failure fields option))) (get fields :options)))
+
+; Minimize the largest set retained by any possible answer.
+(fn groups [fields options input]
+  (let [values (map (lambda [option] (evaluate fields option input)) options)
+        answers (unique values)
+        counts (map (lambda [answer]
+                      (count (filter (lambda [v] (= v answer)) values)))
+                    answers)
+        worst (reduce (lambda [a b] (if (> a b) a b)) 0 counts)]
+    {:worst worst :result {:status :ask :input input :answers answers :counts counts}}))
+(fn choose [fields options]
+  (let [n (count options)]
+    (cond
+      (= n 0) {:status :conflict}
+      (= n 1) {:status :solved :candidate (first options)}
+      :else
+        (let [initial {:worst n :result {:status :ambiguous :candidates options}}
+              best (reduce (lambda [best input]
+                            (let [step (groups fields options input)]
+                              (if (< (get step :worst) (get best :worst)) step best)))
+                          initial (get fields :domain))]
+          (get best :result)))))
+(fn differences [fields before after]
+  (let [rows (map (lambda [xs]
+                    {:input xs :before (evaluate fields before xs) :after (evaluate fields after xs)})
+                  (get fields :domain))]
+    (filter (lambda [row] (not (= (get row :before) (get row :after)))) rows)))
+(fn observe [plan xs answer]
+  (let [fields (__intent-fields plan) row (checked-example (get fields :arity) [xs answer])]
+    (__intent-wrap (assoc fields :examples (append (get fields :examples) row)))))
+(fn solve [plan] (__intent-query (lambda [] (solutions (__intent-fields plan)))))
+(fn counterexample [plan option]
+  (__intent-query (lambda [] (failure (__intent-fields plan) option))))
+(fn verify [plan option] (not (counterexample plan option)))
+(fn predict [plan option xs]
+  (__intent-query (lambda [] (evaluate (__intent-fields plan) option xs))))
+(fn ask [plan]
+  (let [fields (__intent-fields plan)]
+    (__intent-query (lambda [] (choose fields (solutions fields))))))
+(fn diff [plan before after]
+  (__intent-query (lambda [] (differences (__intent-fields plan) before after))))
+(export solve ask observe verify counterexample predict diff)

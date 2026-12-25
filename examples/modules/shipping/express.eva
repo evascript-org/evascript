@@ -1,0 +1,10 @@
+; Import the cart from the parent of the shipping directory.
+(import "../cart.eva" :as cart)
+
+(def free-threshold 50)
+(fn total [items]
+  (if (or (empty? items) (>= (cart/total items) free-threshold))
+    0
+    8))
+
+(export total)

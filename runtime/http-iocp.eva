@@ -1,0 +1,120 @@
+; Each worker owns one completion port and an independent set of connections.
+; A client has at most one outstanding I/O. Its OVERLAPPED/WSABUF and data
+; stay in the slot until the completion arrives, including on cancellation.
+(extern IoShutdown "ws2_32.dll" "shutdown" 2)
+(extern IoBind "kernel32.dll" "CreateIoCompletionPort" 4)
+(extern IoPost "kernel32.dll" "PostQueuedCompletionStatus" 4)
+(extern IoTake "kernel32.dll" "GetQueuedCompletionStatus" 5)
+(extern IoError "kernel32.dll" "GetLastError" 0)
+(extern IoRead "ws2_32.dll" "WSARecv" 7)
+(extern IoWrite "ws2_32.dll" "WSASend" 7)
+(def IO-PENDING 997)
+(def IO-PORT 2368)
+(def IO-SCAN 2380)
+(def IO-STOP 2384)
+(def IO-SHARED 2392)
+(def NET-RECORDS 2440)
+(def NET-ACTIVE 2496)
+
+(fn io-port [] (m64 IO-PORT))
+(fn io-record [] (offset (m64 IO-SHARED)))
+(fn io-slot [i] (+ (m32 SLOTS) (* i SLOT-SIZE)))
+(fn io-free-slot [i]
+  (cond (>= i (m32 CLIENT-CAP)) 0
+        (= (m64 (io-slot i)) 0) (io-slot i)
+        :else (io-free-slot (+ i 1))))
+(fn io-retire []
+  (atomic-add32 (io-record) -1)
+  (s32 (+ (w-root) ACTIVE-AT) (NetTime))
+  (atomic-add32 (+ (w-root) NET-ACTIVE) -1))
+(fn io-close [slot]
+  (let [fd (m64 slot)]
+    (if (not (= fd -1)) (NetClose fd) 0)
+    (s64 slot 0) (s32 N-CLIENTS (- (m32 N-CLIENTS) 1))
+    (io-retire)))
+(fn io-buffer [slot offset length]
+  (let [ov (+ slot 83040) span (+ ov 32)]
+    (mem-fill ov 0 32)
+    (s32 span length) (s64 (+ span 8) (ptr (+ (net-data slot) offset))) ov))
+(fn io-issued [slot result]
+  (if (and (not (= result 0)) (not (= (NetError) IO-PENDING))) (io-close slot) 0))
+(fn io-receive [slot]
+  (let [old (m32 (+ slot 8)) head (m32 (+ slot 32)) need (m32 (+ slot 36))
+        cap (cond (= head 0) HEAD-LIMIT (= need -1) WIRE-LIMIT
+                  :else (+ (- head (net-data slot)) need))
+        ov (io-buffer slot old (- cap old)) flags (+ ov 48)]
+    (s32 flags 0)
+    (io-issued slot (IoRead (m64 slot) (ptr (+ ov 32)) 1 0 (ptr flags) (ptr ov) 0))))
+(fn io-write-pending [slot offset]
+  (let [ov (io-buffer slot offset (- (out-len slot) offset))]
+    (s32 (+ slot 12) offset)
+    (io-issued slot (IoWrite (m64 slot) (ptr (+ ov 32)) 1 0 0 (ptr ov) 0))))
+(fn io-next [slot now]
+  (if (or (close-after slot) (limit-hit) (m32 IO-STOP)) (io-close slot)
+    (do (mem-fill (+ slot 8) 0 16) (mem-fill (+ slot 32) 0 32)
+        (s32 (+ slot 24) now) (io-receive slot))))
+; Complete small writes synchronously on a nonblocking socket. A partial
+; write or WSAEWOULDBLOCK switches to overlapped delivery without spinning.
+(fn io-send [slot now]
+  (let [size (out-len slot)
+        n (band (NetWrite (m64 slot) (ptr (net-data slot)) size 0) -1)]
+    (cond (= n size) (io-next slot now)
+          (> n 0) (io-write-pending slot n)
+          (and (< n 0) (= (NetError) WOULD-BLOCK)) (io-write-pending slot 0)
+          :else (io-close slot))))
+(fn io-complete [slot ok n now]
+  (cond
+    (or (= (m64 slot) -1) (not ok) (<= n 0)) (io-close slot)
+    (out-len slot)
+      (let [sent (+ (m32 (+ slot 12)) n)]
+        (if (< sent (out-len slot)) (io-write-pending slot sent) (io-next slot now)))
+    :else
+      (let [old (m32 (+ slot 8)) size (+ n old) status (read-frame slot old size)]
+        (s32 (+ slot 8) size)
+        (cond
+          (and (= status -1) (< size WIRE-LIMIT)) (io-receive slot)
+          (not (claim-request)) (io-close slot)
+          :else
+            (do (dispatch-frame slot (if (= status -1) 413 status))
+                (s32 (+ slot 24) now) (io-send slot now))))))
+(fn io-admit [fd now]
+  (let [slot (io-free-slot 0)]
+    (if (or (not slot) (limit-hit) (m32 IO-STOP)
+            (not (IoBind fd (io-port) slot 0)))
+      (do (NetClose fd) (io-retire))
+      (do (mem-fill slot 0 96) (s64 slot fd) (s32 (+ slot 24) now)
+          (s32 N-CLIENTS (+ (m32 N-CLIENTS) 1))
+          (io-receive slot)))))
+(fn io-sweep [i now stopping]
+  (if (>= i (m32 CLIENT-CAP)) 0
+    (let [slot (io-slot i) fd (m64 slot)]
+      (if (and fd (not (= fd -1)))
+        (let [timed (expired now (m32 (+ slot 24)) (m32 CLIENT-MS))]
+          (if (or timed (and stopping (not (out-len slot))))
+            (do (if timed (s32 EXPIRED (+ 1 (m32 EXPIRED))) 0)
+                (s64 slot -1) (IoShutdown fd 1) (NetClose fd)) 0)) 0)
+      (io-sweep (+ i 1) now stopping))))
+(fn io-loop [p]
+  (if (and (m32 IO-STOP) (= (m32 N-CLIENTS) 0)) 0
+    (let [ok (IoTake (io-port) (ptr p) (ptr (+ p 8)) (ptr (+ p 16)) 64)
+          err (if ok 0 (IoError)) now (NetTime)]
+      (cond
+        (m64 (+ p 16)) (io-complete (m64 (+ p 8)) ok (m32 p) now)
+        (not ok) (if (not (= err 258)) (rt-fail (z "Completion port wait failed")) 0)
+        (m32 p) (do (s32 IO-STOP 1) (io-sweep 0 now true))
+        :else (io-admit (m64 (+ p 8)) now))
+      (if (expired now (m32 IO-SCAN) 64)
+        (do (s32 IO-SCAN now) (io-sweep 0 now (m32 IO-STOP))) 0)
+      (io-loop p))))
+(fn io-worker []
+  (if (w-ready)
+    (let [record (+ (+ (w-root) (m32 NET-RECORDS)) (* (m32 W-ID) 128))
+          p (rt-alloc 24) cap (m32 (+ record 4))]
+      (s64 IO-SHARED (ptr record))
+      (s64 IO-PORT (m64 (+ record 8)))
+      (s32 CLIENT-CAP cap)
+      (s32 SLOTS (rt-alloc (* cap SLOT-SIZE)))
+      (s32 ARENA-START (m32 RT-HEAP)) (s32 IO-SCAN (NetTime)) (s32 IO-STOP 0)
+      (io-loop p)
+      (s32 ARENA-START (- (m32 RT-HEAP) (m32 ARENA-START))) 0) 0))
+(thread-entry HttpEntry io-worker)

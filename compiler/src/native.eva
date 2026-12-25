@@ -1,0 +1,106 @@
+; x64 helpers shared by ordinary code sites. Keep the original tagged
+; parameters intact until both numeric kinds and the operation are valid.
+(def BODY-FP 6)
+(fn fp-name [op]
+  (cond (= op OP-ADD) (z "rt-fp-add") (= op OP-SUB) (z "rt-fp-sub")
+        (= op OP-MUL) (z "rt-fp-mul") (= op OP-DIV) (z "rt-fp-div")
+        (= op OP-MOD) (z "rt-fp-mod") :else (z "rt-fp-less")))
+(fn fp-declarations [op]
+  (if (> op OP-MOD)
+    (put (generated (fp-name OP-LT) 0 2 BODY-FP) 36 OP-LT)
+    (let [f (generated (fp-name op) 0 2 BODY-FP)]
+      (put f 36 op) (fp-declarations (+ op 1)))))
+(fn x-number-input [right fail]
+  (triple 139 69 (if right 16 24))
+  (hex (z "a801"))
+  (let [heap (x-branch 132)]
+    (hex (z "c1f802 f20f2a")) (byte (if right 200 192))
+    (let [ready (x-jump)]
+      (x-here heap)
+      (hex (z "83f808")) (s32 fail (x-branch 130))
+      (hex (z "41833c0707")) (put fail 4 (x-branch 133))
+      (hex (z "f2410f10")) (triple (if right 76 68) 7 8)
+      (x-here ready))))
+(fn x-box-double []
+  ; Check the exponent and active semispace before a 16-byte allocation.
+  ; Preserve the shared diagnostics for overflow and exhausted memory.
+  (hex (z "66480f7ec2 48c1ea34 81e2ff070000 81faff070000"))
+  (let [invalid (x-branch 132)]
+    (hex (z "418b8700010000 8d5010 413b9704010000"))
+    (let [full (x-branch 135)]
+      (hex (z "41899700010000 41c7040707000000 41c744070408000000 f2410f11440708 c9 c3"))
+      (x-here full) (x-here invalid)
+      (hex (z "f2410f1187")) (dword 576)
+      (c-int 576) (call-name (z "rt-box")) (hex (z "58 c9 c3")))))
+(fn x-fp-result []
+  ; CVTTSD2SI returns INT_MIN on overflow. The unsigned check also catches
+  ; that sentinel, infinities and NaN. Preserve fractional results in boxes.
+  (hex (z "f20f2cc0 8d9000000020 81fa00000040"))
+  (let [large (x-branch 131)]
+    (hex (z "f20f2ac8 660f2ec1"))
+    (let [fraction (x-branch 133)]
+      (hex (z "8d048501000000 4898 c9 c3"))
+      (x-here large) (x-here fraction)
+      (x-box-double))))
+(fn x-fp-compare []
+  (let [fail (array 4)]
+    (x-number-input false fail) (x-number-input true (+ fail 8))
+    (hex (z "660f2ec1 0f92c0 0fb6c0 c9 c3"))
+    (x-patch-guards fail 4)
+    (load-local 0) (load-local 1) (call-name (z "rt-less"))))
+(fn x-fp-mod []
+  ; Only +/-1 qualify. Above 2^52 every finite binary64 is integral,
+  ; otherwise truncation to i64 is in range and the subtraction is exact.
+  (hex (z "8b4510 83c003 83e0f7"))
+  (let [other (x-branch 133) fail (array 2)]
+    (x-number-input false fail)
+    (hex (z "66480f7ec2 48d1e2 48c1ea35 81fa33040000"))
+    (let [fraction (x-branch 130)]
+      (hex (z "b801000000 c9 c3"))
+      (x-here fraction)
+      (hex (z "f2480f2cc0 f2480f2ac8 f20f5cc1"))
+      (x-fp-result))
+    (x-here other) (x-patch-guards fail 2)
+    (c-int 4) (load-local 0) (load-local 1) (call-name (z "rt-arith-float"))))
+(fn x-fp-body [op]
+  (cond (= op OP-LT) (x-fp-compare)
+        (= op OP-MOD) (x-fp-mod)
+        :else (x-fp-arithmetic op)))
+(fn x-fp-arithmetic [op]
+  (let [fail (array 4)]
+    (x-number-input false fail) (x-number-input true (+ fail 8))
+    (let [zero (if (= op OP-DIV)
+                 (do (hex (z "660f57d2 660f2eca")) (x-branch 132)) 0)]
+      (hex (z "f20f"))
+      (pair (cond (= op OP-ADD) 88 (= op OP-SUB) 92 (= op OP-MUL) 89 :else 94) 193)
+      (x-fp-result)
+      (x-here zero) (x-patch-guards fail 4)
+      (c-int (- op 1)) (load-local 0) (load-local 1)
+      (call-name (z "rt-arith-float")))))
+
+; A bounded table of relative code offsets replaces a chain of comparisons
+; in the x64 dynamic call adapter. It needs no image relocation entries.
+(fn x-unpack [i count]
+  (if (< i count)
+    (do (hex (z "486382")) (dword (+ 8 (* i 4))) (byte 80)
+        (x-unpack (+ i 1) count)) 0))
+(fn x-entries [table i n]
+  (if (< i n)
+    (let [b (nth (m32 DISPATCH) i) abi (at b 24)]
+      (update-slot table i (- (pos) table))
+      (if (and (= (m32 b) USER) (not (= abi ABI-DIRECT))) (load-local 0) 0)
+      (cond (= abi ABI-VECTOR) (load-local 1)
+            (> (at b 12) 0) (do (hex (z "488b5518 4c01fa")) (x-unpack 0 (at b 12)))
+            :else 0)
+      (call-fn (at b 4)) (hex (z "58 c9 c3"))
+      (x-entries table (+ i 1) n)) 0))
+(fn x-dispatch [n]
+  (hex (z "8b4510 3d")) (dword n)
+  (let [invalid (x-branch 131)]
+    (hex (z "488d15"))
+    (let [patch (reserve 4)]
+      (hex (z "48630c82 4801ca ffe2"))
+      (let [table (reserve (* 4 n))]
+        (relative patch table) (x-entries table 0 n)))
+    (x-here invalid)
+    (c-int (literal-address (z "Invalid function ID"))) (call-name (z "rt-fail"))))

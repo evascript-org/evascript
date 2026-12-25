@@ -1,0 +1,96 @@
+; Linked only for explicitly trusted native tools.
+(extern WFindFirst "kernel32.dll" "FindFirstFileW" 2)
+(extern WFindNext "kernel32.dll" "FindNextFileW" 2)
+(extern WFindClose "kernel32.dll" "FindClose" 1)
+(extern WLastError "kernel32.dll" "GetLastError" 0)
+(fn fs-path [x]
+  (rt-effect)
+  (let [s (rt-text x) p (rt-data s)]
+    (if (or (= (rt-size s) 0) (not (= (rt-size s) (rt-zlen p))))
+      (rt-fail (z "Expected a nonempty path without NUL")) p)))
+(fn fs-error [msg name]
+  (if (m64 RT-GUARD) (rt-fail msg) 0)
+  (rt-say (z "EvaScript: ")) (rt-say msg) (rt-say (z " ")) (rt-say name) (rt-say (z "\n")) (stop 1) 0)
+(fn fs-read [args kind]
+  (let [p (fs-path (rt-a args)) size (file-length p)]
+    (if (< size 0) (fs-error (z "Cannot read") p) 0)
+    (let [v (rt-blob kind size)]
+      (if (not (= size (load-file p (rt-data v) size))) (fs-error (z "Incomplete read") p) 0)
+      (if (= kind RT-STRING) (rt-validate v) v))))
+(fn p-read-bytes [args] (fs-read args RT-BYTES))
+(fn p-read-text [args] (fs-read args RT-STRING))
+(fn fs-write [name data]
+  (let [p (fs-path name) n (rt-size data)]
+    (if (= (save-file p (rt-data data) n) n) (rt-small n)
+      (fs-error (z "Cannot replace file") p))))
+(fn p-write-bytes [args] (fs-write (rt-a args) (rt-octets (rt-b args))))
+(fn p-write-text [args] (fs-write (rt-a args) (rt-text (rt-b args))))
+(fn p-mkdir [args]
+  (let [p (fs-path (rt-a args))]
+    (if (win-mkdir-parents p p true) 6 (fs-error (z "Cannot create directory") p))))
+(fn fs-attrs [args] (win-attributes (fs-path (rt-a args))))
+(fn p-exists [args] (rt-bool (not (= (fs-attrs args) -1))))
+(fn p-file [args] (let [a (fs-attrs args)] (rt-bool (and (not (= a -1)) (= (band a 16) 0)))))
+(fn p-dir [args] (let [a (fs-attrs args)] (rt-bool (and (not (= a -1)) (> (band a 16) 0)))))
+(fn p-size [args]
+  (let [p (fs-path (rt-a args)) n (file-length p)]
+    (if (< n 0) (fs-error (z "Cannot measure file") p) (rt-small n))))
+(fn fs-argv [v i n]
+  (if (>= i n) v (do (rt-set v i (rt-str (arg-at i))) (fs-argv v (+ i 1) n))))
+(fn p-args [args] (rt-effect) (let [n (arg-count)] (fs-argv (rt-new-seq 3 n) 0 n)))
+(fn fs-name [src]
+  (let [n (win-utf8 (ptr src) 1572864 65536)]
+    (if (= n 0) (rt-fail (z "Invalid file name")) (rt-copy 1 1572864 (- n 1)))))
+(fn p-absolute [args]
+  (let [p (fs-path (rt-a args))]
+    (if (= (win-absolute p 1638400) 0) (fs-error (z "Invalid path") p)
+      (rt-slashes (fs-name 1638400)))))
+(fn p-sdk-dir [args] (rt-effect) (rt-path-dir (rt-str (exe-path))))
+(fn fs-grow [v]
+  (let [n (rt-size v) out (rt-new-seq 3 (* 2 n))]
+    (mem-copy (rt-data out) (rt-data v) (* n 4)) out))
+(fn fs-less-at [a b]
+  (cond (not (= (m8 a) (m8 b))) (< (m8 a) (m8 b))
+        (= (m8 a) 0) false
+        :else (fs-less-at (+ a 1) (+ b 1))))
+(fn fs-insert [v i item]
+  (if (or (= i 0) (not (fs-less-at (rt-data item) (rt-data (rt-nth v (- i 1))))))
+    (rt-set v i item)
+    (do (rt-set v i (rt-nth v (- i 1))) (fs-insert v (- i 1) item))))
+(fn fs-list [h items i]
+  (let [name (fs-name 1638444) skip (or (rt-text-eq name (z ".")) (rt-text-eq name (z "..")))
+        out (if (= i (rt-size items)) (fs-grow items) items)
+        n (if skip i (+ i 1))]
+    (if skip 0 (fs-insert out i name))
+    (if (= (WFindNext h (ptr 1638400)) 0)
+      (let [status (WLastError)]
+        (WFindClose h)
+        (if (not (= status 18)) (rt-fail (z "Directory enumeration failed")) 0)
+        (s32 (+ out 4) n) out)
+      (fs-list h out n))))
+(fn p-list-dir [args]
+  (if (= (p-dir args) 2) (fs-error (z "Expected directory") (fs-path (rt-a args))) 0)
+  (let [pattern (rt-cat (rt-a args) (rt-str (z "/*")))
+        h (WFindFirst (win-path (rt-data pattern)) (ptr 1638400))]
+    (if (= h -1)
+      (if (= (WLastError) 2) (rt-new-seq 3 0) (fs-error (z "Cannot list") (rt-data pattern)))
+      (fs-list h (rt-new-seq 3 32) 0))))
+; Invoke only the compiler selected by the parent tool session.
+(fn p-compile [args]
+  (let [src (fs-path (rt-a args)) target (rt-b args) dst (fs-path (rt-c args))
+        option (cond
+                 (rt-eq target (rt-key (z ":windows"))) (z "--windows")
+                 (rt-eq target (rt-key (z ":wasm"))) (z "--wasm")
+                 (rt-eq target (rt-key (z ":web"))) (z "--web")
+                 (rt-eq target (rt-key (z ":tools"))) (z "--tools")
+                 :else (rt-fail (z "Expected :windows, :wasm, :web or :tools")))
+        host (if (= (rt-size args) 4) (fs-path (rt-nth args 3)) 0)
+        argv (rt-alloc 28) cmd (rt-alloc 131072) compiler (win-compiler-path)]
+    (if (and (> host 0) (not (rt-eq target (rt-key (z ":windows")))))
+      (rt-fail (z "Desktop host requires :windows")) 0)
+    (if (= compiler 0) (rt-fail (z "compile-file needs eva run --tools")) 0)
+    (s32 argv (z "build")) (s32 (+ argv 4) option) (s32 (+ argv 8) src)
+    (s32 (+ argv 12) (z "-o")) (s32 (+ argv 16) dst)
+    (if (> host 0) (do (s32 (+ argv 20) (z "--host")) (s32 (+ argv 24) host)) 0)
+    (if (= (win-launch compiler argv (if (> host 0) 7 5) cmd) 0)
+      (rt-c args) (fs-error (z "Build failed for") src))))

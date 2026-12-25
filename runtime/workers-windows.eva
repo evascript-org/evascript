@@ -1,0 +1,91 @@
+; Native worker groups. Each thread owns a private linear-memory image.
+; Handles below the fork boundary keep their offsets, including closures.
+; Only parent-owned coordination cells are accessed through native pointers.
+(extern WorkerAlloc "kernel32.dll" "VirtualAlloc" 4)
+(extern WorkerFree "kernel32.dll" "VirtualFree" 3)
+(extern WorkerCreate "kernel32.dll" "CreateThread" 6)
+(extern WorkerEvent "kernel32.dll" "CreateEventW" 4)
+(extern WorkerSignal "kernel32.dll" "SetEvent" 1)
+(extern WorkerCPUs "kernel32.dll" "GetActiveProcessorCount" 1)
+(extern WorkerThreadId "kernel32.dll" "GetCurrentThreadId" 0)
+(def W-STATIC-SIZE 364)
+(def W-ID 2304)
+(def W-WIDTH 2308)
+(def W-PARENT 2312)
+(def W-GATE 2320)
+(def W-CANCEL 2328)
+(def W-CUTOFF 2332)
+(def W-MAX 32)
+
+(fn w-cpus []
+  (let [n (WorkerCPUs 65535)] (if (> n 0) n 1)))
+(fn w-width [n]
+  (if (or (< n 0) (> n W-MAX)) (rt-fail (z "Expected 0..32 workers")) 0)
+  (if n n (let [cpus (w-cpus)] (if (> cpus 8) 8 cpus))))
+(fn w-check-main []
+  (rt-effect)
+  (if (m32 W-WIDTH) (rt-fail (z "Nested worker groups are not supported")) 0))
+(fn w-cell [pool index] (+ pool (* index 16)))
+(fn w-base [pool index] (offset (m64 (w-cell pool index))))
+(fn w-root [] (offset (m64 W-PARENT)))
+(fn w-ready []
+  (and (= (WWait (m64 W-GATE) -1) 0) (not (m32 W-CANCEL))))
+(fn w-release [pool count]
+  (if (<= count 0) 0
+    (let [i (- count 1) p (w-cell pool i) base (m64 p)]
+      (if base (do (WorkerFree base 0 32768) (s64 p 0)) 0)
+      (w-release pool i))))
+(fn w-wait [pool count]
+  (if (<= count 0) 0
+    (let [i (- count 1) p (+ (w-cell pool i) 8) thread (m64 p)]
+      (if thread
+        (do (if (WWait thread -1) (rt-fail (z "Worker wait failed")) 0)
+            (WClose thread) (s64 p 0)) 0)
+      (w-wait pool i))))
+; Fresh VirtualAlloc pages are zero. Copy the initialized PE data, cached
+; arguments and live heap, skipping the unused 2 MiB of OS scratch space.
+(fn w-snapshot [base bytes]
+  (mem-copy base 0 (m32 W-STATIC-SIZE))
+  (if (m64 1024)
+    (do (mem-copy (+ base 1703936) 1703936 (* (arg-count) 4))
+        (mem-copy (+ base 1835008) 1835008 (- (m32 1060) 1835008))) 0)
+  (mem-copy (+ base RT-FIRST) RT-FIRST (- bytes RT-FIRST)))
+(fn w-clone [pool count bytes limit i]
+  (if (= i count) pool
+    (let [addr (WorkerAlloc 0 limit 12288 4)]
+      (if (= addr 0)
+        (do (w-release pool i) (rt-fail (z "Worker allocation failed")))
+        (let [base (offset addr)]
+          (s64 (w-cell pool i) addr)
+          (w-snapshot base bytes)
+          (s32 (+ base RT-HEAP) bytes) (s32 (+ base RT-LIMIT) limit)
+          (s32 (+ base W-ID) i) (s32 (+ base W-WIDTH) count)
+          (s64 (+ base W-PARENT) (ptr 0)) (s32 (+ base W-CUTOFF) bytes)
+          (w-clone pool count bytes limit (+ i 1)))))))
+(fn w-pool [count extra]
+  (let [mark (m32 RT-HEAP) limit (+ mark extra) pool (rt-alloc (* count 16))]
+    (if (or (< count 1) (> count W-MAX) (> limit RT-END))
+      (rt-fail (z "Invalid worker count or insufficient arena space")) 0)
+    (mem-fill pool 0 (* count 16))
+    (w-clone pool count mark limit 0)))
+(fn w-spawn [pool count target gate i]
+  (if (= i count) true
+    (let [slot (w-cell pool i) base (w-base pool i)]
+      (s64 (+ base W-GATE) gate) (s32 (+ base W-CANCEL) 0)
+      (let [handle (WorkerCreate 0 0 target (m64 slot) 0 0)]
+        (s64 (+ slot 8) handle)
+        (if handle (w-spawn pool count target gate (+ i 1)) false)))))
+(fn w-cancel [pool i]
+  (if (< i 0) 0
+    (do (s32 (+ (w-base pool i) W-CANCEL) 1) (w-cancel pool (- i 1)))))
+; A manual-reset gate keeps every thread parked until all are created.
+(fn w-launch [pool count target]
+  (let [gate (WorkerEvent 0 1 0 0)]
+    (if (= gate 0) (do (w-release pool count) (rt-fail (z "Cannot create worker gate"))) 0)
+    (let [started (w-spawn pool count target gate 0)]
+      (if (not started) (w-cancel pool (- count 1)) 0)
+      (if (not (WorkerSignal gate)) (rt-fail (z "Cannot open worker gate")) 0)
+      (if started gate
+        (do (w-wait pool count) (WClose gate) (w-release pool count)
+            (rt-fail (z "Cannot create native worker threads")))))))
+(fn w-join [pool count gate] (w-wait pool count) (WClose gate))

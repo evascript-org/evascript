@@ -1,0 +1,60 @@
+# EvaScript
+
+[English](README.md) · [编译与运行](docs/native.md) · [并行任务](docs/parallel.md) · [HTTP 与 JSON](docs/http.md) · [MIT 许可](LICENSE)
+
+EvaScript 是一门采用 Lisp 风格语法的自举语言。你可以把业务规则、输入范围和要保持不变的行为写在一起，让程序挑选符合条件的方案，并为被排除的方案给出反例。
+
+## 两个例子都通过了，为什么还会算错运费？
+
+会员满 40 元包邮，普通用户仍然满 50 元包邮。如果只验证会员买 39 元和 40 元两笔订单，把所有人的门槛都改成 40 元也能通过。
+
+[这个小程序](examples/shipping-rule.eva)用 `preserve` 声明普通用户的运费要保持不变。求解器返回 `[[40 50]]`，还会为错误方案指出 `[40 false]` 这笔订单。普通用户消费 40 元本应付 8 元运费，错误方案会少收 8 元。
+
+[完整运费服务](examples/server/policy.eva)检查 0 至 100 的整数金额和两种会员状态，共 202 种组合。程序只有找到唯一且通过验证的规则才开始监听。检查结论仅适用于声明的输入范围。
+
+## 从源码开始
+
+在 Windows x64 上打开 PowerShell，先阅读[自举说明](bootstrap/README.md)。仓库附带种子编译器、对应的源码以及 SHA-256 校验值。
+
+```powershell
+git clone https://github.com/evascript-org/evascript.git
+Set-Location evascript
+.\bootstrap\eva-1.0-windows-x64.exe self --sdk . -o eva.exe
+.\eva.exe run examples/hello.eva
+.\eva.exe run examples/shipping-rule.eva
+.\eva.exe run examples/intent.eva
+```
+
+编译器、运行时和打包工具都用 EvaScript 实现。构建应用不需要 Go、Python 或 Node.js。编译器修改后，用 `self --sdk .` 从当前源码重新构建。单独运行 `self` 会使用已有编译器内嵌的 SDK。
+
+## 查看示例
+
+| 想试的功能 | 在仓库根目录运行 |
+| --- | --- |
+| [检查全部 404 个 GET 和 POST 报价](examples/server/check.eva) | `.\eva.exe run examples/server/check.eva` |
+| [启动计算器](examples/calculator/README.md) | `.\eva.exe run examples/calculator/eva06.eva` |
+| [生成查看器](examples/viewer/README.md) | `.\eva.exe run --tools tools/build-viewer.eva` |
+| 用查看器阅读项目 | `.\eva.exe --view examples/server` |
+| [生成离线游戏](examples/fluxdrop/README.md) | `.\eva.exe build --web examples/fluxdrop/main.eva -o bin/FluxDrop.html` |
+| [在 Docker Desktop 运行运费 API](examples/server/docker/README.md) | `.\examples\server\docker\start.ps1` |
+
+查看器只读取源码，提供原文、简洁表达和图解三种视图。`run` 会执行代码，应先确认来源可信。
+
+## 当前边界
+
+- 编译器运行在 Windows x64。Windows 目标包括控制台、桌面 UI、并行任务、HTTP 服务和客户端。
+- WebAssembly 可以输出带宿主导入的模块或单文件离线网页。
+- Linux x86-64 目标处于实验阶段。当前支持交叉编译控制台程序和多进程 HTTP 服务，桌面 UI、文件工具、HTTP 客户端和 `std/parallel` 尚未移植。
+- HTTP 示例用于本机测试，未提供 TLS 或身份认证。Windows 示例和容器示例默认使用同一个 8787 端口，请选择一种启动。
+
+## 验证和参与
+
+```powershell
+.\tools\check.ps1
+node tools/check-tree.cjs
+.\tools\check.ps1 -Full
+```
+
+第一条只需 Windows PowerShell 和本仓库。后两条需要 Node.js，用于检查 Git 暂存内容和独立验证编译结果。[贡献指南](CONTRIBUTING.md)说明了如何报告问题、提交改动和复现测试。如涉及漏洞或密钥，请走[私下报告渠道](SECURITY.md)，不要发到公开 Issue。
+
+[编译器](compiler/src) · [运行时](runtime) · [标准库](stdlib) · [示例](examples) · [测试](tests/aot)

@@ -1,0 +1,101 @@
+# EvaScript
+
+[简体中文](README.zh-CN.md) · [Getting started](#build-on-windows-x64) · [Language tour](docs/tour.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
+
+EvaScript is a self-hosted, Lisp-style language for writing small native programs and checking business rules against examples. It compiles to Windows x64 and WebAssembly, with an experimental Linux x86-64 target.
+
+## A rule that looks right until you test it
+
+Members get free shipping from 40 CNY. Everyone else keeps the existing threshold of 50 CNY. Two member examples alone can't distinguish a correct change from one that gives everyone free shipping at 40.
+
+Here is a complete, runnable EvaScript program.
+
+```eva
+(fn fee [amount threshold] (if (>= amount threshold) 0 8))
+
+(intent shipping
+  (input [amount member] [[39 true] [40 true] [40 false] [50 false]])
+  (candidates plan [[39 50] [40 50] [40 40]])
+  (predict (fee amount (get plan (if member 0 1))))
+  (example [39 true] 8)
+  (example [40 true] 0)
+  (preserve :regular-unchanged (not member) (fee amount 50)))
+
+(print (solve shipping))
+(print (get (counterexample shipping [40 40]) :input))
+```
+
+```text
+[[40 50]]
+[40 false]
+```
+
+The second line identifies a non-member ordering exactly 40 CNY. The rejected plan would charge 0 instead of 8. EvaScript checks the candidate rules against the inputs you declared. A successful check covers that finite set.
+
+The [HTTP example](examples/server/policy.eva) expands the input set to 202 orders, requires a unique verified policy before listening, and uses the chosen rule for each request. The [interactive example](examples/intent.eva) shows how `ask` selects an input that separates surviving candidates.
+
+## Build on Windows x64
+
+Use PowerShell from a source checkout. The [bootstrap notes](bootstrap/README.md) explain the included seed executable, its source and its expected hash. Review those inputs before running them.
+
+```powershell
+git clone https://github.com/evascript-org/evascript.git
+Set-Location evascript
+.\bootstrap\eva-1.0-windows-x64.exe self --sdk . -o eva.exe
+.\eva.exe run examples/hello.eva
+.\eva.exe run examples/shipping-rule.eva
+```
+
+The compiler, runtime and application build tools are written in EvaScript. The compiler embeds the SDK. You can build and run these examples offline without Go, Python or Node.js.
+
+## Try a project
+
+| Project | Command from the checkout |
+| --- | --- |
+| [Explore a policy with ambiguous examples](examples/intent.eva) | `.\eva.exe run examples/intent.eva` |
+| [Verify 404 quotes without a socket](examples/server/check.eva) | `.\eva.exe run examples/server/check.eva` |
+| [Run a calculator](examples/calculator/eva06.eva) | `.\eva.exe run examples/calculator/eva06.eva` |
+| [Build the EvaView source viewer](examples/viewer/README.md) | `.\eva.exe run --tools tools/build-viewer.eva` |
+| [Build Flux Drop as offline HTML](examples/fluxdrop/main.eva) | `.\eva.exe build --web examples/fluxdrop/main.eva -o bin/FluxDrop.html` |
+| [Build a Linux HTTP server](runtime/http-linux.eva) | `.\eva.exe build --linux examples/server/main.eva -o bin/shipping.elf` |
+
+After building EvaView, run `.\eva.exe --view examples/server`. The viewer opens files as text and provides source, compact and diagram views. Run only programs you trust. The compiler and native applications are not sandboxes.
+
+### Make a request
+
+Start the Windows service in one terminal. The second argument limits this example to two requests. Use a free local port if another server is using 8787.
+
+```powershell
+.\eva.exe build --windows examples/server/main.eva -o bin/shipping.exe
+.\bin\shipping.exe 8787 2 60 4
+```
+
+In another PowerShell terminal, run the client.
+
+```powershell
+.\eva.exe run examples/server/client.eva
+```
+
+For the same 42 CNY order, the client receives totals of 42 for a member and 50 for a non-member. The service then exits. For a persistent local container, use [Docker Desktop](examples/server/docker/README.md) instead.
+
+## Platform support
+
+| Target | Supported in this checkout |
+| --- | --- |
+| Windows x64 | Compiler host, console, file tools, GUI, parallel tasks, HTTP client and server |
+| WebAssembly | Console modules with host imports and offline browser applications |
+| Linux x86-64, experimental | Cross-compiled console applications and a multi-process HTTP server |
+
+Linux builds use direct system calls. The Windows compiler is still required to build them. The HTTP server is designed for local development. It has no built-in TLS or authentication.
+
+## Build confidence
+
+```powershell
+.\tools\check.ps1
+node tools/check-tree.cjs
+.\tools\check.ps1 -Full
+```
+
+The first command verifies the seed, rebuilds the compiler twice, runs language tests, and builds the sample applications. Node.js is used for the optional repository check and the full independent test suite. See [contribution guidelines](CONTRIBUTING.md) and [security reporting](SECURITY.md).
+
+[Compiler](compiler/src) · [Runtime](runtime) · [Standard library](stdlib) · [Examples](examples) · [Tests](tests/aot) · [Changes](CHANGELOG.md)

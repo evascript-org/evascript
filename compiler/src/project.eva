@@ -1,0 +1,105 @@
+; Scalar replacement for literal records with a single observable field.
+; A projection is valid only when the receiver cannot escape. Conservative
+; exclusions keep shadowing, delayed uses and implicit pipeline arguments out.
+(def INLINE-DEPTH 556)
+(def SOLE-READ 560)
+(def INVALID-READ 564)
+(def FOLDED-CONSTANTS 568)
+(fn field-key [n]
+  (or (= (tag n) STRING) (and (= (tag n) SYMBOL) (= (m8 (token n)) 58))))
+(fn literal-fields [n]
+  (if (= n 0) true
+    (and (field-key n) (> (next n) 0) (literal-fields (next (next n))))))
+(fn mentions [n name]
+  (cond (= n 0) false
+        (word-is n name) true
+        (and (> (child n) 0) (mentions (child n) name)) true
+        :else (mentions (next n) name)))
+(fn find-reads [n name]
+  (if (or (= n 0) (> (m32 INVALID-READ) 0)) 0
+    (do
+      (cond
+        (word-is n name) (s32 INVALID-READ 1)
+        (or (form-is n (z "let")) (form-is n (z "lambda"))
+            (form-is n (z "->")) (form-is n (z "quote")))
+          (if (mentions (child n) name) (s32 INVALID-READ 1) 0)
+        (and (form-is n (z "get")) (word-is (second n) name)
+             (field-key (third n)) (= (next (third n)) 0)
+             (= (intrinsic (known-binding (child n))) OP-GET))
+          (if (> (m32 SOLE-READ) 0) (s32 INVALID-READ 1) (s32 SOLE-READ (third n)))
+        (> (child n) 0) (find-reads (child n) name)
+        :else 0)
+      (find-reads (next n) name))))
+(fn projection-use [name after]
+  (s32 SOLE-READ 0) (s32 INVALID-READ 0)
+  (if (same name (z "get")) 0
+    (do (find-reads after name)
+        (if (= (m32 INVALID-READ) 0) (m32 SOLE-READ) 0))))
+(fn record-body [n]
+  (and (= (next n) 0)
+       (or (= (tag n) MAP)
+           (and (form-is n (z "let")) (= (tag (second n)) VECTOR)
+                (> (third n) 0) (record-body (third n))))))
+(fn record-function [n]
+  (let [b (loop-binding n)]
+    (if (and (> b 0) (= (m32 b) USER) (= (at b 24) ABI-DIRECT)
+             (= (length (second n)) (at b 12)) (<= (at b 12) 8))
+      (let [f (at b 4) body (next (third (at f 8)))]
+        (if (and (record-body body) (not (mentions body (z "lambda")))) f 0))
+      0)))
+(fn projectable [n]
+  (cond
+    (> (m32 INLINE-DEPTH) 0) 0
+    (= (tag n) MAP) -1
+    (and (= (tag n) LIST) (= (m32 INTENT-NS) 0)
+         (= (tag (child n)) SYMBOL) (not (scalar-pattern (child n))))
+      (record-function n)
+    :else 0))
+(fn constant-source [n]
+  (if (not (= (tag n) SYMBOL)) 0
+    (let [s (token n) p (get-local s)]
+      (cond (> p 0) (at p 20)
+            (and (is-integer s) (small-literal s (at n 28))) n
+            :else 0))))
+(fn save-binding [name expr key]
+  (let [constant (if (= key 0) (constant-source expr) 0)
+        kind (if (> key 0) (emit-projection expr key (projectable expr))
+               (high-expr expr false))]
+    (save-local (bind-typed name kind))
+    (put (m32 LOCALS) 16 key) (put (m32 LOCALS) 20 constant)))
+(fn record-items [n key slot kind]
+  (if (= n 0) kind
+    (let [value (next n) selected (same key (literal-key n))
+          type (high-expr value false)]
+      (if selected (save-local slot) (discard))
+      (record-items (next value) key slot (if selected type kind)))))
+(fn project-body [n key]
+  (if (= (tag n) MAP)
+    (let [slot (take-local)]
+      (c-int 0) (save-local slot)
+      (let [kind (record-items (child n) (literal-key key) slot T-NIL)]
+        (load-local slot) (s32 LOCAL-TOP slot) kind))
+    (do (high-bind (child (second n)) (third n))
+        (project-body (third n) key))))
+(fn inline-args [n facts i]
+  (if (= n 0) 0
+    (let [slot (take-local) constant (constant-source n) kind (high-expr n false)]
+      (save-local slot)
+      (update-slot facts i kind) (update-slot facts (+ i 1) constant)
+      (inline-args (next n) facts (+ i 2)))))
+(fn inline-names [params facts base i]
+  (if (= params 0) 0
+    (do (enter-local (token params) (+ base i))
+        (put (m32 LOCALS) 12 (nth facts (* 2 i)))
+        (put (m32 LOCALS) 20 (nth facts (+ 1 (* 2 i))))
+        (inline-names (next params) facts base (+ i 1)))))
+(fn emit-projection [expr key f]
+  (let [locals (m32 LOCALS) top (m32 LOCAL-TOP)]
+    (inc PROJECTIONS) (inc INLINE-DEPTH)
+    (if (> f 0)
+      (let [params (third (at f 8)) facts (array (* 2 (at f 12)))]
+        (inline-args (second expr) facts 0)
+        (s32 LOCALS 0) (inline-names (child params) facts top 0)) 0)
+    (let [body (if (> f 0) (next (third (at f 8))) expr)
+          kind (project-body body key)]
+      (s32 LOCALS locals) (s32 LOCAL-TOP top) (dec INLINE-DEPTH) kind)))

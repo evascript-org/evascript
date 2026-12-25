@@ -1,0 +1,110 @@
+(import "../../evaui/ui.eva" :as ui)
+(import "./zh-CN.eva" :as msg)
+
+(def ink "#172F32")
+(def green "#006D5A")
+(def gray "#607579")
+(def white "#FFFFFF")
+(def pale "#F0F5F4")
+(def keypad
+  [["%" "%"] ["CE" "CE"] ["C" "C"] ["back" msg/backspace]
+   ["inv" "1/x"] ["square" "x²"] ["sqrt" "√x"] ["/" "÷"]
+   ["7" "7"] ["8" "8"] ["9" "9"] ["*" "×"]
+   ["4" "4"] ["5" "5"] ["6" "6"] ["-" "−"]
+   ["1" "1"] ["2" "2"] ["3" "3"] ["+" "+"]
+   ["sign" "±"] ["0" "0"] ["." "."] ["=" "="]])
+(def shortcuts
+  {"0" "0" "1" "1" "2" "2" "3" "3" "4" "4" "5" "5" "6" "6" "7" "7" "8" "8" "9" "9"
+   "Enter" "=" "=" "=" "+" "+" "-" "-" "*" "*" "/" "/" "." "." "%" "%" "F9" "sign"
+   "Escape" "C" "Delete" "CE" "Backspace" "back"
+   "Ctrl+Z" "undo" "Ctrl+Y" "redo" "Ctrl+C" "$copy" "c" "C"})
+
+(fn key-button [item]
+  (let [id (first item)
+        operator? (get {"+" true "-" true "*" true "/" true} id)
+        utility? (get {"CE" true "C" true "inv" true "square" true
+                       "sqrt" true "back" true "%" true} id)
+        equals? (= id "=")]
+    (assoc (ui/button (str "key-" id) (get item 1) id)
+      :fg (if equals? white (if (= id "C") "#B64531" (if operator? green ink)))
+      :bg (if equals? green (if operator? "#D6F0E7" (if utility? "#ECF1F1" "#F5F7F7")))
+      :size (if (= id "back") 16 (if utility? 19 (if (or operator? equals?) 29 23)))
+      :radius 13 :bold (not utility?))))
+
+(fn label [id text size color] (ui/label id text size color :left))
+
+(fn button [id text event background color]
+  (assoc (ui/button id text event) :fg color :bg background :size 14 :bold true))
+
+(fn header []
+  (ui/row [34 110 97 0 140 186] 10
+   [(ui/column [0 7 4 7 4 7 0] 0
+     [nil (ui/panel green 3 0 nil) nil (ui/row [26 0] 0 [(ui/panel green 3 0 nil)]) nil
+      (ui/row [19 0] 0 [(ui/panel green 3 0 nil)]) nil])
+    (assoc (label "brand" "EvaCalc" 27 ink) :bold true)
+    (ui/column [0 28 0] 0 [nil
+      (assoc (ui/label "version" "EvaUI  1.3" 13 green :center) :bg "#D9ECE5"
+        :bold true :radius 14)])
+    nil (assoc (button "arch" msg/architecture "arch" "#D7EBE5" green)
+      :name msg/architecture-name)
+    (assoc (button "demo" msg/demo "demo" green white) :name msg/demo-name)]))
+
+(fn calculator-panel []
+  (ui/panel white 22 20
+    (ui/column [139 0] 16
+      [(ui/panel "#123D3A" 15 [20 12]
+         (ui/column [32 0] 0
+          [(ui/row [70 0] 2
+             [(assoc (label "mode" msg/standard 13 "#8FE2C4") :bold true)
+              (assoc (ui/label "expression" "" 18 "#B2D6D0"
+                  :right) :name msg/expression)])
+           (assoc (ui/label "result" "0" 55 white :right) :name msg/result :bold true)]))
+       (ui/grid [0 0 0 0] [0 0 0 0 0 0] 9 (map key-button keypad))])))
+
+(fn step-row [id]
+  (ui/row [34 98 0] 10
+    [(ui/column [0 30 0] 0 [nil
+       (assoc (ui/label (str "index" id) "" 13 gray :center) :radius 9
+         :bg pale :bold true :name msg/index)])
+     (assoc (label (str "type" id) "" 14 gray) :name msg/step)
+     (assoc (ui/button (str "line" id) "" (str "use" id))
+       :align :right :size 18 :bold true :name msg/flow :inset 8 :dim false)]))
+
+(fn inspector []
+  (ui/panel white 22 [24 20]
+   (ui/column [40 14 111 43 0 12 43] 0
+    [(ui/row [0 88 96] 6
+      [(assoc (label "heading" msg/flow-heading 22 ink) :bold true :name msg/title)
+       (assoc (button "flow" msg/live "flow" "#DFF2EB" green) :name msg/tab)
+       (assoc (button "history" msg/history "history" white gray) :name msg/history)])
+     nil
+     (ui/panel "#E9F6F0" 14 [17 10]
+      (ui/column [40 0] 1
+       [(assoc (label "equation" "" 24 green) :bold true :name msg/calculation)
+        (assoc (label "reason" "" 15 "#315854") :wrap true :name msg/rule)]))
+     (assoc (label "caption" msg/recent 13 gray) :name msg/caption)
+     (ui/column [0 0 0 0 0] 3 (map step-row [0 1 2 3 4]))
+     nil
+     (ui/row [114 0 114] 8
+      [(assoc (button "prev" msg/previous "undo" pale green) :name msg/undo)
+       (assoc (button "play" msg/replay "replay" "#E0F3EB" green) :name msg/replay)
+       (assoc (button "next" msg/next "redo" pale green) :name msg/redo)])])))
+
+(fn monitor []
+  (ui/panel "#FFFFFF" 15 [19 9]
+   (ui/row [11 81 190 1 0 136] 12
+    [(ui/column [0 11 0] 0 [nil (ui/panel "#029A72" 6 0 nil)])
+     (assoc (label "monitor" msg/partial-update 15 green) :bold true)
+     (assoc (ui/metric "stats" :summary) :fg ink :bold true)
+     (ui/panel "#DCE6E3" 0 0 nil)
+     (assoc (ui/metric "changes" :changes) :fg gray :inset 5 :size 13)
+     (assoc (button "mark" "" "mark" "#DCEBE7" green) :name msg/highlight
+       :size 13 :radius 9)])))
+
+(fn window [state]
+  {:title "EvaCalc   ·   EvaUI 1.3" :width 1000 :height 756 :keys shortcuts
+   :body (ui/panel "#EDF3F1" 0 [24 18]
+    (ui/column [44 0 51] 15
+     [(header) (ui/row [416 0] 18 [(calculator-panel) (inspector)]) (monitor)]))})
+
+(export window)

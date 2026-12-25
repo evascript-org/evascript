@@ -1,0 +1,149 @@
+; Non-evaluating reader. A node holds a pair of source pointers, the first
+; child, the next sibling, a zero-based source row and the child count.
+; No name lookup, module loading, compilation or effect is performed here.
+(def READ-POS 2324)
+(def ERROR-ROW 2328)
+(def NODE-COUNT 2332)
+(def FORMS 2336)
+(def MAX-DEPTH 256)
+(def MAX-NODES 270000)
+(fn start-of [node] (if node (m32 node) 0))
+(fn end-of [node] (if node (int-at node 1) 0))
+(fn first-of [node] (if node (int-at node 2) 0))
+(fn after [node] (if node (int-at node 3) 0))
+(fn row [node] (if node (int-at node 4) 0))
+(fn children [node] (if node (int-at node 5) 0))
+(fn initial [node] (if node (m8 (start-of node)) 0))
+(fn second-of [node] (after (first-of node)))
+(fn third-of [node] (after (second-of node)))
+(fn word? [node word] (and node (range-is (start-of node) (end-of node) word)))
+(fn form? [node name] (and (= (initial node) 40) (word? (first-of node) name)))
+(fn compact-token [node]
+  (let [p (start-of node) end (end-of node)] (doc-copy p (- end p))))
+(fn read-error [p key]
+  (if (= (m32 FALLBACK) 0)
+    (do (s32 FALLBACK (label key)) (s32 ERROR-ROW (row-of (m32 DOC-RAW) p))) 0)
+  0)
+(fn malformed [p] (read-error p (z ":parse")))
+(fn skip-white [p]
+  (let [n (blank p)]
+    (cond (> n 0) (skip-white (+ p n))
+          (= (m8 p) 59) (skip-white (comment-limit (+ p 1)))
+          :else p)))
+(fn hex-char [ch] (or (is-digit ch) (within (lower-byte ch) 97 103)))
+(fn string-valid [p end]
+  (cond
+    (>= p end) true
+    (not (= (m8 p) 92)) (string-valid (+ p 1) end)
+    :else
+      (let [esc (m8 (+ p 1))]
+        (cond
+          (or (= esc 34) (= esc 92) (= esc 110) (= esc 114) (= esc 116) (= esc 98) (= esc 102))
+            (string-valid (+ p 2) end)
+          (and (= esc 117) (<= (+ p 6) end)
+               (hex-char (m8 (+ p 2))) (hex-char (m8 (+ p 3)))
+               (hex-char (m8 (+ p 4))) (hex-char (m8 (+ p 5)))
+               (not (and (= (lower-byte (m8 (+ p 2))) 100)
+                         (>= (m8 (+ p 3)) 56))))
+            (string-valid (+ p 6) end)
+          :else false))))
+(fn symbol-valid [p end]
+  (cond (>= p end) true (or (= (m8 p) 96) (= (m8 p) 126)) false
+        :else (symbol-valid (+ p 1) end)))
+(fn closing [c] (if (= c 40) 41 (+ c 2)))
+(fn set-end [node p] (set-int node 1 p) (s32 READ-POS p) node)
+(fn read-item [p depth]
+  (let [c (m8 p)]
+    (cond
+      (or (> depth MAX-DEPTH) (>= (m32 NODE-COUNT) MAX-NODES)) (read-error p (z ":too-complex"))
+      (or (= c 0) (closer? c)) (malformed p)
+      :else
+        (let [node (doc-alloc 24)]
+          (increase NODE-COUNT)
+          (mem-fill node 0 24) (s32 node p) (set-int node 4 (row-of (m32 DOC-RAW) p))
+          (cond
+            (opener? c)
+              (do (s32 READ-POS (+ p 1))
+                  (read-group node (closing c) (+ depth 1) 0)
+                  (if (and (= c 123) (= (% (children node) 2) 1)) (malformed p) 0)
+                  (if (m32 FALLBACK) 0 (set-end node (m32 READ-POS))))
+            (= c 39)
+              (let [child (read-item (skip-white (+ p 1)) (+ depth 1))]
+                (set-int node 2 child) (set-int node 5 1)
+                (if child (set-end node (end-of child)) 0))
+            (= c 34)
+              (let [end (string-limit (+ p 1))]
+                (if (and end (string-valid (+ p 1) (- end 1)))
+                  (set-end node end) (malformed p)))
+            :else
+              (let [end (atom-limit p)]
+                (if (and (> end p) (symbol-valid p end)) (set-end node end) (malformed p))))))))
+(fn read-group [parent close depth tail]
+  (let [p (skip-white (m32 READ-POS)) c (m8 p)]
+    (cond
+      (= c close) (s32 READ-POS (if close (+ p 1) p))
+      (or (= c 0) (closer? c)) (malformed (if c p (start-of parent)))
+      :else
+        (let [node (read-item p depth)]
+          (if (= node 0) 0
+            (do (if tail (set-int tail 3 node) (set-int parent 2 node))
+                (increase (+ parent 20))
+                (read-group parent close depth node)))))))
+(fn scalar? [node]
+  (let [c (initial node)]
+    (or (= c 34) (= c 58) (is-digit c)
+        (and (or (= c 43) (= c 45)) (is-digit (m8 (+ (start-of node) 1))))
+        (word? node (z "nil")) (word? node (z "true")) (word? node (z "false")))))
+(fn name? [node]
+  (let [c (initial node)]
+    (and c (not (opener? c)) (not (= c 39)) (not (scalar? node)))))
+(fn names-valid [node step]
+  (cond (= node 0) true (not (name? node)) false
+        :else (names-valid (if (= step 2) (after (after node)) (after node)) step)))
+(fn arms-valid [node match]
+  (let [value (after node)]
+    (cond (= node 0) true (= value 0) false
+          (word? node (if match (z "_") (z ":else"))) (= (after value) 0)
+          (and match (not (scalar? node))) false
+          :else (arms-valid (after value) match))))
+(fn form-valid [n]
+  (let [count (children n) a (second-of n) b (third-of n)]
+    (cond
+      (form? n (z "fn")) (and (>= count 4) (name? a) (= (initial b) 91)
+                                 (names-valid (first-of b) 1))
+      (form? n (z "lambda")) (and (>= count 3) (= (initial a) 91) (names-valid (first-of a) 1))
+      (form? n (z "let")) (and (>= count 3) (= (initial a) 91) (= (% (children a) 2) 0)
+                                  (names-valid (first-of a) 2))
+      (form? n (z "def")) (and (= count 3) (name? a))
+      (form? n (z "if")) (or (= count 3) (= count 4))
+      (form? n (z "quote")) (= count 2)
+      (form? n (z "cond")) (and (>= count 3) (arms-valid a false))
+      (form? n (z "match")) (and (>= count 4) (arms-valid b true))
+      :else true)))
+(fn validate-tree [node]
+  (cond
+    (= node 0) true
+    (not (form-valid node)) (malformed (start-of node))
+    (and (not (= (initial node) 39)) (not (form? node (z "quote")))
+         (not (validate-tree (first-of node)))) false
+    :else (validate-tree (after node))))
+(fn declaration? [node]
+  (and (name? (second-of node))
+       (or (form? node (z "fn")) (form? node (z "def")) (form? node (z "intent"))
+           (form? node (z "extern")) (form? node (z "callback")) (form? node (z "embed")))))
+(fn scan-definitions [node]
+  (if (= node 0) 0
+    (do (if (declaration? node)
+          (do (set-int (m32 DEFS) (m32 DEF-COUNT) node) (increase DEF-COUNT)) 0)
+        (scan-definitions (after node)))))
+(fn read-source [doc]
+  (let [root (doc-alloc 24)]
+    (s32 FALLBACK 0) (s32 ERROR-ROW -1) (s32 NODE-COUNT 0)
+    (mem-fill root 0 24) (s32 root (doc-text doc)) (s32 READ-POS (doc-text doc))
+    (read-group root 0 0 0)
+    (s32 FORMS (first-of root))
+    (s32 DEFS (doc-alloc (* 4 (children root)))) (s32 DEF-COUNT 0)
+    (scan-definitions (m32 FORMS))
+    (cond (m32 FALLBACK) 0
+          (= (m32 FORMS) 0) (read-error (doc-text doc) (z ":no-forms"))
+          :else (validate-tree (m32 FORMS)))))

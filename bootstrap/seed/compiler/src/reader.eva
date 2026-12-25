@@ -1,0 +1,109 @@
+; Nodes store kind, token, first child, sibling, line, source, module, length.
+; A zero handle denotes the end of a chain.
+(def SYMBOL 1)
+(def STRING 2)
+(def LIST 3)
+(def VECTOR 4)
+(def MAP 5)
+(fn tag [n] (if (= n 0) 0 (m32 n)))
+(fn token [n] (if (= n 0) 0 (at n 4)))
+(fn child [n] (if (= n 0) 0 (at n 8)))
+(fn next [n] (if (= n 0) 0 (at n 12)))
+(fn second [n] (next (child n)))
+(fn third [n] (next (second n)))
+(fn head [n] (token (child n)))
+(fn node-line [n] (at n 16))
+(fn node-src [n] (at n 20))
+(fn node-module [n] (at n 24))
+(fn node [kind name children line]
+  (let [n (alloc 32)]
+    (inc NODE-COUNT)
+    (s32 n kind) (put n 4 name) (put n 8 children) (put n 12 0)
+    (put n 16 line) (put n 20 (m32 SOURCE)) (put n 24 (m32 SCOPE-ID))
+    (put n 28 (if (= name 0) 0 (z-len name))) n))
+(fn problem [n msg info]
+  (if (= n 0) (fail-at (m32 SOURCE) (m32 LINE) msg info)
+    (fail-at (node-src n) (node-line n) msg info)))
+(fn chain-size [n len] (if (= n 0) len (chain-size (next n) (+ len 1))))
+(fn length [nodes] (chain-size nodes 0))
+(fn last-node [n] (if (= (next n) 0) n (last-node (next n))))
+(fn append-chain [list more]
+  (if (= list 0) more (do (put (last-node list) 12 more) list)))
+(fn closer [c] (or (= c 41) (= c 93) (= c 125)))
+(fn opener [c] (or (= c 40) (= c 91) (= c 123)))
+(fn newline [c] (or (= c 10) (= c 13)))
+(fn bump [p]
+  (if (newline (m8 p)) (inc LINE) 0)
+  (if (and (= (m8 p) 13) (= (m8 (+ p 1)) 10)) (+ p 2) (+ p 1)))
+(fn comment-end [p]
+  (if (or (= (m8 p) 0) (newline (m8 p))) p (comment-end (+ p 1))))
+(fn skip [p]
+  (let [c (m8 p)]
+    (cond (= c 0) p
+          (space c) (skip (bump p))
+          (= c 59) (skip (comment-end (+ p 1)))
+          :else p)))
+(fn atom-end [p]
+  (let [c (m8 p)]
+    (if (or (space c) (closer c) (opener c) (= c 34) (= c 39) (= c 59))
+       p (atom-end (+ p 1)))))
+(fn string-end [p]
+  (let [c (m8 p)]
+    (cond (= c 0) (problem 0 (z "Unterminated string") 0)
+          (= c 34) p
+          (= c 92) (if (= (m8 (+ p 1)) 0) (problem 0 (z "Missing escape") 0)
+                     (string-end (+ p 2)))
+          :else (string-end (bump p)))))
+(fn escaped [c]
+  (cond (= c 110) 10 (= c 114) 13 (= c 116) 9 (= c 98) 8 (= c 102) 12
+        (or (= c 34) (= c 92)) c
+        :else (problem 0 (z "Unknown string escape") (itoa c))))
+(fn unescape [p end dst]
+  (cond
+    (>= p end) (do (s8 dst 0) dst)
+    (not (= (m8 p) 92)) (do (s8 dst (m8 p)) (unescape (+ p 1) end (+ dst 1)))
+    (= (m8 (+ p 1)) 117)
+      (if (> (+ p 6) end) (problem 0 (z "Truncated Unicode escape") 0)
+        (unescape (+ p 6) end (+ dst (emit-utf8 dst (parse-hex (+ p 2) 4 0)))))
+    :else (do (s8 dst (escaped (m8 (+ p 1)))) (unescape (+ p 2) end (+ dst 1)))))
+(fn parse-string [p line]
+  (let [start (+ p 1) end (string-end start)
+        name (alloc (+ (- end start) 1))
+        limit (unescape start end name)
+        n (node STRING name 0 line)]
+    (s32 TOK (+ end 1)) (put n 28 (- limit name)) n))
+(fn parse-item [p depth]
+  (let [line (m32 LINE) c (m8 p)]
+    (if (> depth 256) (problem 0 (z "Reader depth exceeds 256") 0) 0)
+    (cond
+      (= c 34) (parse-string p line)
+      (opener c)
+        (let [kind (if (= c 40) LIST (if (= c 91) VECTOR MAP))
+              end (if (= c 40) 41 (+ c 2))
+              items (scan-list (+ p 1) end (+ depth 1) 0 0)]
+          (if (and (= kind MAP) (not (= (% (length items) 2) 0)))
+            (problem 0 (z "Expected key and value pairs") 0) 0)
+          (node kind 0 items line))
+      (= c 39)
+        (let [q (node SYMBOL (z "quote") 0 line)
+              data (parse-item (skip (+ p 1)) (+ depth 1))]
+          (put q 12 data) (node LIST 0 q line))
+      (or (= c 0) (closer c)) (problem 0 (z "Missing expression") 0)
+      :else
+        (let [end (atom-end p) name (copy-text p (- end p))]
+          (s32 TOK end) (node SYMBOL name 0 line)))))
+(fn scan-list [start end depth first tail]
+  (let [p (skip start) c (m8 p)]
+    (cond
+      (= c end) (do (s32 TOK (+ p 1)) first)
+      (= c 0) (problem 0 (z "Unclosed expression") 0)
+      (closer c) (problem 0 (z "Mismatched delimiter") 0)
+      :else (let [item (parse-item p depth)]
+              (if (> tail 0) (put tail 12 item) 0)
+              (scan-list (m32 TOK) end depth (if (= first 0) item first) item)))))
+(fn parse-memory [path scope raw]
+  (s32 SOURCE path) (s32 LINE 1) (s32 SCOPE-ID scope)
+  (let [start (if (and (= (m8 raw) 239) (= (m8 (+ raw 1)) 187) (= (m8 (+ raw 2)) 191))
+                (+ raw 3) raw)]
+    (scan-list start 0 0 0 0)))
+(fn parse [path scope] (parse-memory path scope (load-text path)))

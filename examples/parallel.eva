@@ -1,0 +1,6 @@
+(import "std/parallel" :as par)
+(fn square [n]
+  {:value (* n n) :worker (par/worker-id) :thread (par/thread-id)})
+(print "Logical processors" (par/cpu-count))
+(print (json (par/map 4 square [1 2 3 4 5 6 7 8])))
+(print (json (par/try-map 2 (lambda [n] (/ 100 n)) [4 0 2 5])))

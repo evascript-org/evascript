@@ -1,0 +1,59 @@
+; The same handlers run on native Windows and in WebAssembly.
+(import "std/json" :as json)
+(import "std/router" :as web)
+(import "./policy.eva" :as pricing)
+
+(fn integer-digits [bytes i value]
+  (if (= i (count bytes)) value
+    (let [digit (- (get bytes i) 48)]
+      (if (or (< digit 0) (> digit 9)) -1
+        (integer-digits bytes (+ i 1) (+ (* 10 value) digit))))))
+
+(fn amount-value [text]
+  (let [bytes (utf8 text) n (count bytes)]
+    (if (or (< n 1) (> n 3) (and (> n 1) (= (get bytes 0) 48))) -1
+      (integer-digits bytes 0 0))))
+
+(def invalid (web/reply 400 {:error "Expected integer amount 0..100 and boolean member"}))
+
+(fn price-order [amount member]
+  (if (and (= (type amount) :number) (<= 0 amount 100) (= (% amount 1) 0)
+           (= (type member) :bool))
+    (web/reply 200 (pricing/quote-order amount member))
+    invalid))
+
+(fn get-shipping [request]
+  (let [query (get request :query) member (get query "member")]
+    (if (and (= (count query) 2) (or (= member "true") (= member "false")))
+      (price-order (amount-value (get query "amount" "")) (= member "true"))
+      invalid)))
+
+(fn post-shipping [request]
+  (if (not (web/content-type? request "application/json"))
+    (web/reply 415 {:error "Expected application/json"})
+    (let [parsed (json/parse (get request :body)) order (get parsed :value)]
+      (if (and (get parsed :ok) (= (type order) :map)
+               (= (count order) 2) (empty? (get request :query)))
+        (price-order (get order "amount") (get order "member"))
+        invalid))))
+
+(fn index [request]
+  (web/reply 200 {:routes ["GET /health" "GET /policy" "GET /policy/:group"
+                           "GET /shipping?amount=42&member=true" "POST /shipping"]}))
+(fn health [request] (web/reply 200 {:status "ok"}))
+(fn policy [request] (web/reply 200 pricing/policy))
+(fn threshold [request]
+  (let [group (get (get request :params) "group") fees (get pricing/policy :thresholds)
+        amount (match group "member" (get fees :member) "regular" (get fees :regular) _ nil)]
+    (if amount (web/reply 200 {:group group :freeShippingAt amount :currency "CNY"})
+      (web/reply 404 {:error "Unknown customer group"}))))
+
+(def handle
+  (web/routes [["GET" "/" index]
+               ["GET" "/health" health]
+               ["GET" "/policy" policy]
+               ["GET" "/policy/:group" threshold]
+               ["GET" "/shipping" get-shipping]
+               ["POST" "/shipping" post-shipping]]))
+
+(export handle)

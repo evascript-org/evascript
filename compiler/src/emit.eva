@@ -1,0 +1,222 @@
+; Shared code buffer, link records and static data.
+(def CONST 1)
+(def FUNC 2)
+(def FOREIGN 3)
+(def RAW-DEPTH 356)
+(def LOCAL-COUNT 360)
+(def START-PATCH 364)
+(def WASM-IMPORTS 368)
+(def MODE 372)
+(def EXPORTS 376)
+(def OBJ-SIZE 380)
+(def LIBRARY 384)
+(def ENV-DATA 388)
+(def SCRATCH 392)
+(def TYPES 396)
+(def RECORDS 400)
+(def IMPORT-END 404)
+
+(def HEX-CACHE 588)
+(def WRITE-LIMIT 592)
+(fn pos [] (m32 CURSOR))
+(fn seek [p] (s32 WRITE-LIMIT (+ p SPACE)) (s32 CURSOR p))
+(fn reserve [n]
+  (let [p (m32 CURSOR) end (+ p n)]
+    (if (or (< n 0) (> end (m32 WRITE-LIMIT)))
+      (die (z "Output exceeds 16 MiB") 0) 0)
+    (s32 CURSOR end) p))
+(fn byte [v] (s8 (reserve 1) v))
+(fn word [v] (byte v) (byte (shr v 8)))
+(fn dword [v] (s32 (reserve 4) v))
+(fn qword [v] (dword v) (dword 0))
+(fn pair [x y] (let [p (reserve 2)] (s8 p x) (s8 (+ p 1) y)))
+(fn triple [a b c] (let [p (reserve 3)] (s8 p a) (s8 (+ p 1) b) (s8 (+ p 2) c)))
+(fn emit-data [p n] (mem-copy (reserve n) p n))
+(fn emit-z [p] (emit-data p (+ 1 (z-len p))))
+(fn emit-text [p] (emit-data p (z-len p)))
+(fn zero [n] (mem-fill (reserve n) 0 n))
+(fn pad [n] (zero (- (align (pos) n) (pos))))
+(fn decode-hex [p]
+  (let [c (m8 p)]
+    (cond (= c 0) 0
+          (= c 32) (decode-hex (+ p 1))
+          :else (do (byte (+ (* (read-hex c) 16) (read-hex (m8 (+ p 1)))))
+                    (decode-hex (+ p 2))))))
+; Instruction templates come exclusively from immutable compiler literals.
+; Keep a private copy of decoded bytes, independent of later branch patches.
+(fn template-entry [item p]
+  (cond (= item 0) 0
+        (= (m32 item) p) item
+        :else (template-entry (at item 4) p)))
+(fn hex [p]
+  (let [entry (+ (m32 HEX-CACHE) (band (* p 4) 8188))
+        head (m32 entry) data (template-entry head p)]
+    (if (> data 0)
+      (emit-data (+ data 12) (at data 8))
+      (let [start (pos)]
+        (decode-hex p)
+        (let [n (- (pos) start) copy (alloc (+ 12 n))]
+          (s32 copy p) (put copy 4 head) (put copy 8 n)
+          (mem-copy (+ copy 12) start n) (s32 entry copy))))))
+(fn uleb [v]
+  (if (< v 128) (byte v)
+    (do (byte (bor 128 (band v 127))) (uleb (shr v 7)))))
+(fn sleb [v]
+  (let [bits (band v 127)
+        rest (quot (- v bits) 128)]
+    (if (or (and (= rest 0) (< bits 64)) (and (= rest -1) (>= bits 64)))
+      (byte bits)
+      (do (byte (bor 128 bits)) (sleb rest)))))
+(fn wasm-text [p] (let [size (z-len p)] (uleb size) (emit-data p size)))
+(fn begin-size [] (let [p (pos)] (zero 5) p))
+(fn set-size [offset len]
+    (s8 offset (+ 128 (band len 127)))
+    (s8 (+ offset 1) (+ 128 (band (shr len 7) 127)))
+    (s8 (+ offset 2) (+ 128 (band (shr len 14) 127)))
+    (s8 (+ offset 3) (+ 128 (band (shr len 21) 127)))
+    (s8 (+ offset 4) (shr len 28)))
+(fn end-size [offset] (set-size offset (- (pos) (+ offset 5))))
+(fn static [size]
+  (let [off (m32 DATA-END) end (+ off size)]
+    (if (>= end 1572864) (die (z "Constant pool overflow") 0) 0)
+    (s32 DATA-END end) off))
+(fn literal-address [name]
+  (let [prev (lookup (m32 STRINGS) name)]
+    (if (> prev 0) prev
+      (let [n (+ (z-len name) 1) addr (static n)]
+        (mem-copy (+ DATA addr) name n)
+        (bind-name (m32 STRINGS) name addr)))))
+
+; Symbol layout: kind, name, declaration, arity, value/index, code,
+; next function, IAT slot, result flag, start offset, raw local count.
+(fn record [kind name decl arity]
+  (let [f (alloc 48)]
+    (s32 f kind) (put f 4 name) (put f 8 decl) (put f 12 arity)
+    (if (> (lookup (m32 SYMS) name) 0)
+      (problem decl (z "Duplicate definition") name) 0)
+    (bind-name (m32 SYMS) name f)))
+(fn find-symbol [name] (lookup (m32 SYMS) name))
+(fn register-fn [f]
+  (if (= (m32 FIRST-FN) 0) (s32 FIRST-FN f) (put (m32 LAST-FN) 24 f))
+  (s32 LAST-FN f)
+  f)
+(fn is-integer [s]
+  (or (digit (m8 s)) (and (or (= (m8 s) 45) (= (m8 s) 43)) (digit (m8 (+ s 1))))))
+(fn declare [n]
+  (let [op (head n) name (token (second n)) a (third n)]
+    (cond
+      (same op (z "def"))
+        (let [id (record CONST name n 0)]
+          (put id 16 (atoi (token a))) id)
+      (same op (z "fn"))
+        (do
+          (if (or (not (= (tag a) VECTOR)) (= (next a) 0))
+            (problem n (z "Expected function parameters and body") name) 0)
+          (register-fn (record FUNC name n (length (child a)))))
+      (same op (z "callback"))
+        (let [f (record FUNC name n 4)]
+          (if (wasm) (problem n (z "Windows callback in WASM target") name) 0)
+          (put f 32 4) (register-fn f))
+      (same op (z "thread-entry"))
+        (let [f (record FUNC name n 1)]
+          (if (wasm) (problem n (z "Windows thread entry in WASM target") name) 0)
+          (put f 32 7) (register-fn f))
+      (same op (z "extern"))
+        (let [f (record FOREIGN name n (atoi (token (next (next a)))))]
+          (put f 24 (m32 IMPORTS))
+          (s32 IMPORTS f)
+          (inc WASM-IMPORTS)
+          f)
+      (same op (z "main")) 0
+      :else (problem n (z "Unknown kernel declaration") op))))
+(fn declarations [nodes]
+  (if (= nodes 0) 0 (do (declare nodes) (declarations (next nodes)))))
+(fn assign-ids [f field]
+  (if (= f 0) 0
+    (do (put f 16 (m32 ID-COUNT)) (inc ID-COUNT)
+        (assign-ids (at f field) field))))
+(fn prepare-symbols []
+  (assign-ids (m32 IMPORTS) 24)
+  (assign-ids (m32 FIRST-FN) 24))
+(fn relative [where dest] (s32 where (- dest (+ where 4))))
+(fn link-call [f]
+  (let [fix (alloc 12)]
+    (s32 fix (pos)) (put fix 4 f) (put fix 8 (m32 PATCHES))
+    (s32 PATCHES fix) (dword 0)))
+(fn patch-calls [p]
+  (if (= p 0) 0
+    (let [f (at p 4) destination (at f 20)]
+      (if (= destination 0) (die (z "Unlinked function") (at f 4)) 0)
+      (relative (m32 p) destination)
+      (patch-calls (at p 8)))))
+(fn short-displacement [n]
+  (and (> (m32 APP-ENTRY) 0) (>= n -128) (<= n 127)))
+(fn c-int [n]
+  (cond (wasm) (do (byte 65) (sleb n))
+        (short-displacement n) (pair 106 n)
+        :else (do (byte 104) (dword n))))
+(fn discard [] (if (wasm) (byte 26) (byte 88)))
+(fn local-disp [index]
+  (let [arity (at (m32 CURRENT) 12)]
+    (if (< index arity)
+      (* 8 (- (+ arity 1) index))
+      (* -8 (+ 1 (- index arity))))))
+; Emit a single opcode with a register and an rbp-relative slot.
+(fn x-frame [op mode index]
+  (let [disp (local-disp index)]
+    (if (short-displacement disp) (triple op (+ 64 mode) disp)
+      (do (pair op (+ 128 mode)) (dword disp)))))
+(fn load-local [index]
+  (if (wasm) (do (byte 32) (uleb index))
+    (let [disp (local-disp index)]
+      (if (short-displacement disp) (triple 255 117 disp)
+        (do (pair 255 181) (dword disp))))))
+(fn save-local [index]
+  (if (wasm) (do (byte 33) (uleb index))
+    (let [disp (local-disp index)]
+      (if (short-displacement disp) (triple 143 69 disp)
+        (do (pair 143 133) (dword disp))))))
+(fn take-local []
+  (let [i (m32 LOCAL-TOP)]
+    (inc LOCAL-TOP)
+    (s32 LOCAL-COUNT (hi (m32 LOCAL-TOP) (m32 LOCAL-COUNT)))
+    i))
+(fn enter-local [name slot]
+  (let [p (alloc 24)]
+    (s32 p name) (put p 4 slot) (put p 8 (m32 LOCALS)) (put p 12 0)
+    (put p 16 0) (put p 20 0)
+    (s32 LOCALS p) slot))
+(fn get-local [name] (chain-lookup (m32 LOCALS) name))
+(fn new-local [name] (enter-local name (take-local)))
+(fn begin-if []
+  (inc RAW-DEPTH)
+  (if (wasm) (do (pair 4 127) 0)
+    (do (hex (z "58 48 85 c0 0f84")) (let [p (pos)] (dword 0) p))))
+(fn otherwise [mark]
+  (if (wasm) (do (byte 5) 0)
+    (let [skip (+ (pos) 1)]
+      (byte 233) (dword 0) (relative mark (pos)) skip)))
+(fn end-if [skip]
+  (dec RAW-DEPTH)
+  (if (wasm) (byte 11) (relative skip (pos))))
+(fn native-call [f]
+  (byte 232) (link-call f)
+  (let [size (* 8 (at f 12))]
+    (cond (= size 0) 0
+          (short-displacement size) (do (triple 72 131 196) (byte size))
+          :else (do (triple 72 129 196) (dword size))))
+  (byte 80))
+(fn call-fn [f]
+  (if (and (> (m32 APP-ENTRY) 0) (= (at f 44) 0))
+    (die (z "Internal error: missing dependency") (at f 4)) 0)
+  (if (wasm) (do (byte 16) (uleb (at f 16))) (native-call f)))
+(fn call-name [name]
+  (let [f (find-symbol name)]
+    (if (= f 0) (die (z "Unknown runtime function") name) 0)
+    (call-fn f)))
+(fn restart-args [n]
+  (if (= n 0) 0 (do (save-local (- n 1)) (restart-args (- n 1)))))
+(fn restart-fn [arity]
+  (restart-args arity)
+  (if (wasm) (do (byte 12) (uleb (m32 RAW-DEPTH)))
+    (do (byte 233) (relative (reserve 4) (m32 FN-START)))))

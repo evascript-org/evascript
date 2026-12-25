@@ -1,0 +1,20 @@
+; Native EvaView release. A custom output base never installs a root copy.
+(import "../stdlib/zip.eva" :as zip)
+(import "./viewer-files.eva" :as viewer)
+(fn source [path] [path (read-bytes path)])
+(fn bundle [exe]
+  (let [files (map source viewer/sources)
+        support (map source ["runtime/win-api.eva" "examples/calculator/arithmetic.eva"
+                             "stdlib/zip.eva" "tools/build-viewer.eva" "tools/viewer-files.eva"])
+        entries (reduce (lambda [out item] (cons item out)) files support)]
+    (zip/archive (cons ["EvaView.exe" exe] entries))))
+(fn build-viewer [base install]
+  (let [path (compile-file "examples/viewer/viewer.eva" :windows (str base ".exe")
+                           "examples/viewer/desktop.eva")
+        exe (read-bytes path) archive (bundle exe) zip-path (str base ".zip")]
+    (print "Packaged" zip-path (write-bytes zip-path archive) "bytes")
+    (if install (print "Installed EvaView.exe" (write-bytes "EvaView.exe" exe) "bytes") nil)))
+(let [options (args)]
+  (cond (empty? options) (build-viewer "bin/v1.5.0/EvaView" true)
+        (= (count options) 1) (build-viewer (first options) false)
+        :else (fail "Usage: eva run --tools tools/build-viewer.eva -- [output-base]")))

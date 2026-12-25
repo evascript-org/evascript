@@ -1,0 +1,43 @@
+; The compiler carries a source SDK. No implicit search of the working
+; directory: a source checkout is used only with an explicit --sdk.
+(def SDK-ROOT 412)
+(def BUNDLE 2048)
+(def INPUT 416)
+(def OUTPUT 420)
+(def FILE-TOOLS 424)
+(def WEB 428)
+(def SELF 432)
+(def SYSTEMS 436)
+(fn bundled [p name]
+  (cond (= p 0) (die (z "Missing SDK file, use --sdk <directory> for") name)
+        (same name (m32 p)) (at p 4)
+        :else (bundled (at p 8) name)))
+(fn sdk-source [name]
+  (if (> (m32 SDK-ROOT) 0)
+    (load-text (cat3 (m32 SDK-ROOT) (z "/") name))
+    (bundled (m32 BUNDLE) name)))
+(fn sdk-include [name]
+  (declarations (parse-memory name 0 (sdk-source name))))
+(fn bundle-file [name src]
+  (let [node (static 12) n (+ (z-len src) 1) offset (static n)]
+    (mem-copy (+ DATA offset) src n)
+    (put DATA node (literal-address name))
+    (put (+ DATA node) 4 offset)
+    (put (+ DATA node) 8 (at DATA BUNDLE))
+    (put DATA BUNDLE node)))
+(fn sdk-lines [p compile]
+  (let [start (skip p)]
+    (if (= (m8 start) 0) 0
+      (let [end (atom-end start) name (copy-text start (- end start))
+            text (sdk-source name)]
+        (if (= start end) (die (z "Invalid SDK manifest") start) 0)
+        (bundle-file name text)
+        (if compile (declarations (parse-memory name 0 text)) 0)
+        (sdk-lines end compile)))))
+(fn include-manifest [file compile]
+  (let [src (sdk-source file)]
+    (bundle-file file src)
+    (sdk-lines src compile)))
+(fn include-self []
+  (include-manifest (z "compiler/sources.txt") true)
+  (include-manifest (z "compiler/sdk.txt") false))

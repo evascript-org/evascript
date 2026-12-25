@@ -1,0 +1,141 @@
+; Explicit Windows HTTP client import. Sessions use direct connections,
+; finite timeouts and no implicit cookies, authentication or redirects.
+(extern ClientOpen "winhttp.dll" "WinHttpOpen" 5)
+(extern ClientTimeouts "winhttp.dll" "WinHttpSetTimeouts" 5)
+(extern ClientCrack "winhttp.dll" "WinHttpCrackUrl" 4)
+(extern ClientConnect "winhttp.dll" "WinHttpConnect" 4)
+(extern ClientRequest "winhttp.dll" "WinHttpOpenRequest" 7)
+(extern ClientOption "winhttp.dll" "WinHttpSetOption" 4)
+(extern ClientSend "winhttp.dll" "WinHttpSendRequest" 7)
+(extern ClientReceive "winhttp.dll" "WinHttpReceiveResponse" 2)
+(extern ClientHeaders "winhttp.dll" "WinHttpQueryHeaders" 6)
+(extern ClientRead "winhttp.dll" "WinHttpReadData" 4)
+(extern ClientClose "winhttp.dll" "WinHttpCloseHandle" 1)
+(extern ClientLastError "kernel32.dll" "GetLastError" 0)
+(def CLIENT-LIMIT 1048576)
+(fn client-failure [mark message code]
+  (s32 RT-HEAP mark)
+  (let [v (rt-new-seq RT-MAP 6)]
+    (http-pair v 0 (z ":ok") 2)
+    (http-pair v 2 (z ":error") (rt-str message))
+    (http-pair v 4 (z ":code") (rt-small code))))
+(fn client-url-valid [p end]
+  (cond (>= p end) true
+        (or (<= (m8 p) 32) (= (m8 p) 35) (= (m8 p) 92) (>= (m8 p) 127)) false
+        :else (client-url-valid (+ p 1) end)))
+(fn client-wide [s]
+  (let [n (+ (rt-zlen s) 1)]
+    (win-wide s (rt-alloc (* n 2)) n)))
+; x64 URL_COMPONENTS. Leave ExtraInfo unset to keep the query in UrlPath.
+(fn client-url [url]
+  (let [parts (rt-alloc 104) host (rt-alloc 520) target (rt-alloc 16400)]
+    (mem-fill parts 0 104)
+    (s32 parts 104) (s64 (+ parts 24) (ptr host)) (s32 (+ parts 32) 260)
+    (s64 (+ parts 72) (ptr target)) (s32 (+ parts 80) 8200)
+    (if (and (> (rt-size url) 0) (<= (rt-size url) 8192)
+             (client-url-valid (rt-data url) (+ (rt-data url) (rt-size url)))
+             (ClientCrack (client-wide (rt-data url)) 0 16384 (ptr parts))
+             (> (m32 (+ parts 32)) 0)
+             (or (= (m32 (+ parts 20)) 1) (= (m32 (+ parts 20)) 2))) parts 0)))
+(fn client-body [req dst read n]
+  (cond
+    (> n CLIENT-LIMIT) -2
+    (not (ClientRead req (ptr (+ dst n)) (- (+ CLIENT-LIMIT 1) n) (ptr read))) -1
+    (= (m32 read) 0) n
+    :else (client-body req dst read (+ n (m32 read)))))
+
+(fn client-lines [out p end]
+  (if (>= p end) out
+    (let [eol (line-end-http p end) sep (header-colon p eol)]
+      (cond (= eol p) out
+            (or (<= sep p) (>= (rt-size out) 256)) 0
+            :else
+              (let [a (header-value-start (+ sep 1) eol) b (header-value-end eol a)]
+                (lower-name p sep)
+                (rt-map-put out (rt-copy RT-STRING p (- sep p)) (rt-copy RT-STRING a (- b a)))
+                (client-lines out (+ eol 2) end))))))
+(fn client-fields [req temp]
+  (let [base (m32 RT-HEAP) wide (rt-alloc 32776) text (rt-alloc 49168)]
+    (s32 temp 32768)
+    (if (not (ClientHeaders req 22 0 (ptr wide) (ptr temp) 0)) 0
+      (let [n (win-utf8 (ptr wide) text 49168)]
+        (if (<= n 1) 0
+          (do
+            (mem-copy base text n)
+            (s32 RT-HEAP base) (rt-alloc n)
+            (let [headers (rt-new-seq RT-MAP 256) end (+ base (- n 1))
+                  status (line-end-http base end)]
+              (s32 (+ headers 4) 0)
+              (if (> status base) (client-lines headers (+ status 2) end) 0))))))))
+(fn client-result [mark req]
+  (s32 RT-HEAP mark)
+  (let [length (rt-alloc 8) code (rt-alloc 8)]
+    (s32 length 4)
+    (if (not (ClientHeaders req 536870931 0 (ptr code) (ptr length) 0))
+      (client-failure mark (z "Cannot read HTTP status") (ClientLastError))
+      (let [headers (client-fields req length)]
+        (if (= headers 0) (client-failure mark (z "Invalid or oversized HTTP response headers") 0)
+          (let [body (rt-blob RT-BYTES (+ CLIENT-LIMIT 1))
+                n (client-body req (rt-data body) length 0)]
+            (cond
+              (= n -1) (client-failure mark (z "Cannot read HTTP response") (ClientLastError))
+              (< n 0) (client-failure mark (z "Response body exceeds 1 MiB") 0)
+              :else
+                (do
+                  (s32 RT-HEAP body) (rt-blob RT-BYTES n)
+                  (let [v (rt-new-seq RT-MAP 8)]
+                    (http-pair v 0 (z ":ok") 6) (http-pair v 2 (z ":status") (rt-small (m32 code)))
+                    (http-pair v 4 (z ":headers") headers) (http-pair v 6 (z ":body") body))))))))))
+(fn client-send [mark req fields body]
+  (let [opts (rt-alloc 8) n (if body (rt-size body) 0)
+        src (if n (ptr (rt-data body)) 0) h (if (m8 fields) (client-wide fields) 0)]
+    (s32 opts 7)
+    (cond
+      (not (ClientOption req 63 (ptr opts) 4))
+        (client-failure mark (z "Cannot configure HTTP request") (ClientLastError))
+      (not (ClientSend req h (if h -1 0) src n n 0))
+        (client-failure mark (z "Cannot send HTTP request") (ClientLastError))
+      (not (ClientReceive req 0))
+        (client-failure mark (z "Cannot receive HTTP response") (ClientLastError))
+      :else (client-result mark req))))
+(fn client-open [mark conn url method fields body]
+  (let [verb (client-wide (rt-data method)) path (m64 (+ url 72))
+        flags (if (= (m32 (+ url 20)) 2) 8388608 0)
+        req (ClientRequest conn verb path 0 0 0 flags)]
+    (if (= req 0) (client-failure mark (z "Cannot open HTTP request") (ClientLastError))
+      (let [v (client-send mark req fields body)]
+        (ClientClose req) v))))
+(fn client-connect [mark session url method fields body timeout]
+  (if (not (ClientTimeouts session timeout timeout timeout timeout))
+    (client-failure mark (z "Cannot configure HTTP timeouts") (ClientLastError))
+    (let [conn (ClientConnect session (m64 (+ url 24)) (band (m32 (+ url 36)) 65535) 0)]
+      (if (= conn 0) (client-failure mark (z "Cannot connect to HTTP server") (ClientLastError))
+        (let [v (client-open mark conn url method fields body)]
+          (ClientClose conn) v)))))
+(fn p-client-request [args]
+  (rt-effect)
+  (let [options (rt-require (rt-a args) RT-MAP (z "Expected HTTP request options"))
+        mark (m32 RT-HEAP) uri (http-get options (z ":url") 0)
+        method (http-get options (z ":method") (rt-str (z "GET")))
+        body (http-get options (z ":body") 0)
+        headers (http-get options (z ":headers") 0)
+        wait (http-get options (z ":timeout-ms") (rt-small 3000))
+        timeout (if (rt-small? wait) (rt-unpack wait) 0)
+        url (if (= (rt-kind uri) RT-STRING) (client-url uri) 0)
+        fields (rt-alloc 8200) end (http-fields fields (+ fields 8192) headers 0 true)]
+    (cond
+      (= url 0) (client-failure mark (z "Invalid HTTP URL") 0)
+      (or (not (= (rt-kind method) RT-STRING)) (= (rt-size method) 0) (> (rt-size method) 16)
+          (not (valid-token (rt-data method) (+ (rt-data method) (rt-size method)))))
+        (client-failure mark (z "Invalid HTTP method") 0)
+      (or (< timeout 1) (> timeout 60000)) (client-failure mark (z "Invalid HTTP timeout") 0)
+      (= end 0) (client-failure mark (z "Invalid HTTP request headers") 0)
+      (and body (or (not (or (= (rt-kind body) RT-STRING) (= (rt-kind body) RT-BYTES)))
+                    (> (rt-size body) CLIENT-LIMIT)))
+        (client-failure mark (z "Expected text or bytes up to 1 MiB") 0)
+      :else
+        (let [session (ClientOpen (client-wide (z "EvaScript/1.4")) 1 0 0 0)]
+          (s8 end 0)
+          (if (= session 0) (client-failure mark (z "Cannot start HTTP session") (ClientLastError))
+            (let [v (client-connect mark session url method fields body timeout)]
+              (ClientClose session) v))))))

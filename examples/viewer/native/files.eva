@@ -1,0 +1,111 @@
+; Disk input is read into a staging buffer. A failed open or reload leaves
+; the current document, scroll position and selection intact.
+(extern ViewFirst "kernel32.dll" "FindFirstFileW" 2)
+(extern ViewNext "kernel32.dll" "FindNextFileW" 2)
+(extern ViewClose "kernel32.dll" "FindClose" 1)
+(extern FileType "kernel32.dll" "GetFileType" 1)
+(def SELECTED-FILE 2372)
+(def SHORT-LIST 2376)
+
+(fn file-name [p last]
+  (cond (= (m8 p) 0) last
+        (win-separator (m8 p)) (file-name (+ p 1) (+ p 1))
+        :else (file-name (+ p 1) last)))
+(fn basename [p] (file-name p p))
+(fn directory [p] (piece p (- (basename p) p)))
+(fn is-eva [path]
+  (let [len (rt-zlen path) p (+ path len)]
+    (and (>= len 4) (= (m8 (- p 4)) 46)
+         (= (lower-byte (m8 (- p 3))) 101) (= (lower-byte (m8 (- p 2))) 118)
+         (= (lower-byte (m8 (- p 1))) 97))))
+(fn absolute-path [path]
+  (let [wide (rt-alloc 65536)]
+    (if (= (win-absolute path wide) 0) 0 (to-utf8 (ptr wide)))))
+(fn file-index [i] (int-at (m32 FILES) i))
+(fn list-entry [fd]
+  (let [name (to-utf8 (ptr (+ fd 44))) count (m32 FILE-COUNT)]
+    (if (and (= (band (m32 fd) 16) 0) (is-eva name))
+      (do
+        (if (or (equal-z name (m32 NAME))
+                (= (WCompare (ptr (+ fd 44)) -1 (to-wide (m32 NAME)) -1 1) 2))
+          (s32 SELECTED-FILE count) 0)
+        (set-int (m32 FILES) count (doc-string name)) (increase FILE-COUNT)) 0)))
+(fn list-files [handle fd]
+  (let [mark (m32 RT-HEAP)]
+    (list-entry fd)
+    (s32 RT-HEAP mark)
+    (cond
+      (= (ViewNext handle (ptr fd)) 0) 0
+      (>= (m32 FILE-COUNT) MAX-FILES) (s32 SHORT-LIST 1)
+      :else (list-files handle fd))))
+(fn read-directory []
+  (s32 FILES (doc-alloc (* 4 (+ MAX-FILES 1))))
+  (s32 FILE-COUNT 0) (s32 SELECTED-FILE -1) (s32 SHORT-LIST 0)
+  (if (= (m32 BUILTIN) 0)
+    (let [fd (rt-alloc 608)
+          handle (ViewFirst (to-wide (join2 (m32 DIRECTORY) (z "*.eva"))) (ptr fd))]
+      (if (= handle -1) 0 (do (list-files handle fd) (ViewClose handle)))) 0)
+  (if (< (m32 SELECTED-FILE) 0)
+    (do (set-int (m32 FILES) (m32 FILE-COUNT) (m32 NAME))
+        (s32 SELECTED-FILE (m32 FILE-COUNT)) (increase FILE-COUNT)) 0))
+(fn source-ready [path src n builtin keep-tree]
+  (if (not keep-tree) (s8 (m32 TREE-ROOT) 0) 0)
+  (s32 TREE-HOME 0)
+  (s32 DOC-FREE RT-SECOND)
+  (s32 ERROR-TEXT 0) (s32 STATUS 0)
+  (s32 BUILTIN builtin) (s32 PATH (doc-string path)) (s32 NAME (basename (m32 PATH)))
+  (let [dir (directory path) len (rt-zlen dir)]
+    (s32 DIRECTORY (doc-string dir))
+    (s32 FOLDER (if builtin (label (z ":built-in"))
+                   (if (> len 1) (doc-string (basename (piece dir (- len 1)))) (z "/")))))
+  (s32 IS-DEMO (and (= n (rt-zlen DEMO-SOURCE)) (rt-eq-bytes src DEMO-SOURCE n)))
+  (s32 ENDING (z "LF"))
+  (let [dst (doc-alloc (+ n 8)) end (normalize-lines (+ src (bom-length src)) dst)]
+    (s32 DOC-RAW (document dst end)))
+  (read-source (m32 DOC-RAW))
+  (project-source)
+  (if keep-tree (s32 FOLDER (root-label)) (read-directory))
+  (s32 HITS (doc-alloc (* 4 (+ (n-max n MAX-PROJECTION) 1))))
+  (select-document)
+  true)
+(fn try-read [h]
+  (let [src (m32 INCOMING)]
+    (cond
+      (or (not (= (FileType h) 1)) (= (WFileSize h (ptr 1048)) 0)) -1
+      (> (m64 1048) MAX-SOURCE) -2
+      (= (WRead h (ptr src) (+ MAX-SOURCE 1) (ptr 1040) 0) 0) -1
+      (> (m32 1040) MAX-SOURCE) -2
+      (not (= (m32 1040) (m64 1048))) -1
+      :else (do (s8 (+ src (m32 1040)) 0) (m32 1040)))))
+(fn read-disk [path keep-tree]
+  (let [absolute (absolute-path path) src (m32 INCOMING)]
+    (cond
+      (or (= absolute 0) (not (is-eva absolute))) (report-error (z ":invalid"))
+      :else
+        (let [h (win-open absolute) n (if (= h -1) -1 (try-read h))]
+          (if (not (= h -1)) (WClose h) 0)
+          (cond (= n -2) (report-error (z ":large"))
+                (< n 0) (report-error (z ":unreadable"))
+                (or (not (= (rt-zlen src) n)) (not (rt-valid-utf8 src (+ src n))))
+                  (report-error (z ":encoding"))
+                :else (source-ready absolute src n 0 keep-tree))))))
+(fn disk-open [path] (read-disk path false))
+(fn nearby [name]
+  (let [base (directory (exe-path)) here (join2 base name)
+        root (join3 base (z "../../") name)]
+    (cond (not (= (win-attributes name) -1)) name
+          (not (= (win-attributes here) -1)) here
+          (not (= (win-attributes root) -1)) root
+          :else 0)))
+(fn show-sample [self]
+  (let [name (if self (z "examples/viewer/viewer.eva") (z "examples/calculator/arithmetic.eva"))
+        local (nearby name) src (if self SELF-SOURCE DEMO-SOURCE)]
+    (if local
+      (if (disk-open local)
+        (do (if (and (not self) (not (m32 IS-DEMO))) (announce (z ":changed")) 0) true)
+        false)
+      (source-ready name src (rt-zlen src) (if self 2 1) false))))
+(fn open-sibling [index]
+  (if (and (= (m32 BUILTIN) 0) (within index 0 (m32 FILE-COUNT)))
+    (if (tree-active) (activate-row index)
+      (disk-open (join2 (m32 DIRECTORY) (file-index index)))) 0))

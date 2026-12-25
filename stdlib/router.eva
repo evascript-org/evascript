@@ -1,0 +1,86 @@
+; A handler is a plain one-argument function. No socket, global route table
+; or platform-specific state is needed to dispatch a request.
+(fn parse-target [target]
+  (let [parts (__url-parse target)]
+    (if parts {:path (first parts) :query (get parts 1)} nil)))
+(fn encode-component [value] (__url-encode value))
+(fn reply [status body] {:status status :body body})
+(fn text [status body] {:status status :body body :format :text})
+(fn binary [status body] {:status status :body body :format :bytes})
+(fn content-type? [request expected]
+  (__url-media (get (get request :headers {}) "content-type" "") expected))
+(fn with-headers [response headers] (assoc response :headers headers))
+
+(fn pattern-step [acc segment]
+  (let [shape (get acc :shape) names (get acc :names)]
+    (if (starts? segment ":")
+      (let [name (slice segment 1)]
+        (if (or (= name "") (get names name)) (fail "Invalid or repeated route parameter")
+          {:shape (str shape "/:") :names (assoc names name true)}))
+      {:shape (str shape "/" segment) :names names})))
+
+(fn add-method [entry method handler]
+  (let [methods (get entry :methods {}) allow (get entry :allow "")
+        extra (if (and (= method "GET") (not (get methods "HEAD"))) "GET, HEAD" method)]
+    (if (get methods method) (fail "Duplicate route") nil)
+    (assoc entry :methods (assoc methods method handler)
+                 :allow (cond (and (= method "HEAD") (get methods "GET")) allow
+                              (= allow "") extra
+                              :else (str allow ", " extra)))))
+
+(fn register [table spec]
+  (let [method (get spec 0) path (get spec 1) handler (get spec 2)]
+    (if (or (not (= (count spec) 3)) (not (= (type method) :string)) (= method "")
+            (not (= (type path) :string)) (not (starts? path "/"))
+            (not (= (type handler) :function))) (fail "Expected [method /path handler]") nil)
+    (let [parts (split path "/") info (reduce pattern-step {:shape "" :names {}} parts)]
+      (if (empty? (get info :names))
+        (let [fixed (get table :fixed)]
+          (assoc table :fixed (assoc fixed path (add-method (get fixed path {}) method handler))))
+        (let [shape (get info :shape) patterns (get table :patterns)
+              entry (get patterns shape) order (get table :order)]
+          (if (and entry (not (= path (get entry :path)))) (fail "Ambiguous route pattern") nil)
+          (assoc table :patterns
+                   (assoc patterns shape (add-method (or entry {:path path :parts parts}) method handler))
+                 :order (if entry order (cons shape order))))))))
+
+(fn extract [parts segments i params]
+  (if (= i (count parts)) params
+    (let [part (get parts i) actual (get segments i)]
+      (cond
+        (starts? part ":") (if (= actual "") nil
+                             (extract parts segments (+ i 1) (assoc params (slice part 1) actual)))
+        (= part actual) (extract parts segments (+ i 1) params)
+        :else nil))))
+
+(fn invoke-route [entry req params]
+  (let [method (get req :method) methods (get entry :methods)
+        handler (get methods method (if (= method "HEAD") (get methods "GET") nil))]
+    (if handler (handler (assoc req :params params))
+      (with-headers (reply 405 {:error "Method not allowed"}) {"Allow" (get entry :allow)}))))
+
+(def missing (reply 404 {:error "No such route"}))
+(fn find-pattern [patterns segments req i]
+  (if (>= i (count patterns)) missing
+    (let [entry (get patterns i) parts (get entry :parts)
+          params (if (= (count parts) (count segments)) (extract parts segments 0 {}) nil)]
+      (if params (invoke-route entry req params)
+        (find-pattern patterns segments req (+ i 1))))))
+
+(fn dispatch [fixed patterns req]
+  (let [parts (__url-parse (get req :target ""))]
+    (if (not parts) (reply 400 {:error "Invalid request target"})
+      (let [path (first parts) entry (get fixed path)
+            request (assoc req :path path :query (get parts 1))]
+        (cond entry (invoke-route entry request {})
+              (empty? patterns) missing
+              :else (find-pattern patterns (split path "/") request 0))))))
+
+; Static paths win. Among matching patterns the first declaration wins.
+(fn routes [specs]
+  (let [table (reduce register {:fixed {} :patterns {} :order ()} specs)
+        fixed (get table :fixed) by-shape (get table :patterns)
+        patterns (reduce (lambda [acc shape] (cons (get by-shape shape) acc)) () (get table :order))]
+    (lambda [request] (dispatch fixed patterns request))))
+
+(export routes parse-target encode-component reply text binary with-headers content-type?)

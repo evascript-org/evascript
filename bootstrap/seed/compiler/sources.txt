@@ -1,0 +1,9 @@
+compiler/src/core.eva
+compiler/src/reader.eva
+compiler/src/emit.eva
+compiler/src/ops.eva
+compiler/src/raw.eva
+compiler/src/wasm.eva
+compiler/src/pe.eva
+compiler/src/sdk.eva
+compiler/src/driver.eva

@@ -1,0 +1,136 @@
+; Tagged values: nil=0, false=2, true=6, small integers=(n << 2) | 1.
+; Aligned handles point to [kind, length, payload...]. Text is UTF-8.
+(def RT-HEAP 256)
+(def RT-LIMIT 260)
+(def RT-BASE 264)
+(def RT-OLD 268)
+(def RT-FIRST 2097152)
+(def RT-SECOND 68157440)
+(def RT-END 134217728)
+(def RT-STRING 1)
+(def RT-KEY 2)
+(def RT-VEC 3)
+(def RT-LIST 4)
+(def RT-MAP 5)
+(def RT-FN 6)
+(def RT-DOUBLE 7)
+(def RT-BYTES 8)
+(def RT-SYMBOL 9)
+(def RT-BOOL 10)
+(def RT-SMALL 11)
+(def RT-INTENT 12)
+(def RT-PROBE 272)
+(def RT-BUDGET 276)
+(def RT-GUARD 352)
+(def RT-PURE 360)
+(fn rt-observe []
+  (if (> (m32 RT-PROBE) 0) (rt-fail (z "Effects are disabled during an intent query")) 0))
+(fn rt-effect []
+  (if (m32 RT-PURE) (rt-fail (z "Effects are disabled in a parallel task")) 0)
+  (rt-observe))
+(fn rt-memory [ui]
+  (s32 RT-BASE RT-FIRST) (s32 RT-HEAP RT-FIRST)
+  (s32 RT-LIMIT (if (= ui 1) RT-SECOND RT-END))
+  (d-from 512 0) (d-from 520 1) (d-from 528 10)
+  (d-from 536 -536870912) (d-from 544 536870911)
+  (d-from 552 2) (d-from 560 65536) 0)
+(fn rt-end [s] (if (= (m8 s) 0) s (rt-end (+ s 1))))
+(fn rt-zlen [s] (- (rt-end s) s))
+(fn rt-say [s] (stdout s (rt-zlen s)))
+(fn rt-fail [s]
+  (rt-say (z "EvaScript: ")) (rt-say s) (rt-say (z "\n")) (stop 1) 0)
+(fn rt-alloc [n]
+  (let [p (m32 RT-HEAP) end (+ p (band (+ n 7) -8))]
+    (if (or (< n 0) (> n RT-END) (> end (m32 RT-LIMIT)))
+      (rt-fail (z "Value arena exhausted")) 0)
+    (s32 RT-HEAP end) p))
+(fn rt-object [kind len size]
+  (let [p (rt-alloc (+ size 8))]
+    (s32 p kind) (s32 (+ p 4) len) p))
+(fn rt-truth [v] (and (not (= v 0)) (not (= v 2))))
+(fn rt-bool [condition] (if (= condition 0) 2 6))
+(fn rt-small? [v] (= (band v 3) 1))
+(fn rt-small [n] (bor (shl n 2) 1))
+(fn rt-unpack [v] (quot (- v 1) 4))
+(fn rt-kind [v]
+  (cond (= v 0) 0
+        (rt-small? v) RT-SMALL
+        (= (band v 3) 2) RT-BOOL
+        :else (m32 v)))
+(fn rt-require [v kind msg]
+  (if (= (rt-kind v) kind) v (rt-fail msg)))
+(fn rt-size [v] (m32 (+ v 4)))
+(fn rt-data [v] (+ v 8))
+(fn rt-addr [v i] (+ (+ v 8) (* 4 i)))
+(fn rt-nth [v i] (m32 (+ (+ v 8) (* 4 i))))
+(fn rt-set [v i value] (s32 (+ (+ v 8) (* 4 i)) value) v)
+(fn rt-item [v i default] (if (and (>= i 0) (< i (rt-size v))) (rt-nth v i) default))
+(fn rt-a [args] (rt-nth args 0))
+(fn rt-b [args] (rt-nth args 1))
+(fn rt-c [args] (rt-nth args 2))
+(fn rt-new-seq [kind n]
+  (if (or (< n 0) (> n 33554430)) (rt-fail (z "Invalid collection size")) 0)
+  (rt-object kind n (* n 4)))
+(fn rt-seq [value]
+  (let [kind (rt-kind value)]
+    (if (or (= kind RT-VEC) (= kind RT-LIST)) value (rt-fail (z "Expected vector or list")))))
+(fn rt-one [a] (rt-set (rt-new-seq 3 1) 0 a))
+(fn rt-two [a b] (rt-set (rt-set (rt-new-seq 3 2) 0 a) 1 b))
+(fn rt-capture [proto env]
+  (let [c (rt-alloc 24)]
+    (mem-copy c proto 24)
+    (rt-set c 3 env)))
+(fn rt-captured [f i] (rt-nth (rt-nth f 3) i))
+(fn rt-call-id [f n]
+  (if (not (= (rt-kind f) RT-FN)) (rt-fail (z "Expected a function")) 0)
+  (let [low (m32 (+ f 12)) high (m32 (+ f 16))]
+    (if (or (< n low) (and (>= high 0) (> n high))) (rt-fail (z "Wrong argument count")) 0)
+    (m32 (+ f 8))))
+(fn rt-call [f args] (rt-dispatch f args (rt-call-id f (rt-size args))))
+(fn rt-blob [kind n]
+  (let [v (rt-object kind n (+ n 1))]
+    (s8 (+ (rt-data v) n) 0) v))
+(fn rt-copy [kind p n]
+  (let [v (rt-blob kind n)] (mem-copy (rt-data v) p n) v))
+(fn rt-str [p] (rt-copy RT-STRING p (rt-zlen p)))
+(fn rt-key [p] (rt-copy RT-KEY p (rt-zlen p)))
+(fn rt-text [s] (rt-require s RT-STRING (z "Expected text")))
+(fn rt-octets [s] (rt-require s RT-BYTES (z "Expected bytes")))
+(fn rt-eq-bytes [a b n]
+  (cond (= n 0) true
+        (>= n 4)
+          (if (= (m32 a) (m32 b)) (rt-eq-bytes (+ a 4) (+ b 4) (- n 4)) false)
+        (not (= (m8 a) (m8 b))) false
+        :else (rt-eq-bytes (+ a 1) (+ b 1) (- n 1))))
+(fn rt-text-eq [value p]
+  (and (= (rt-kind value) RT-STRING) (= (rt-size value) (rt-zlen p))
+       (rt-eq-bytes (rt-data value) p (rt-size value))))
+
+; A copying collector runs between UI events, when all live values are
+; reachable from fixed slots. No pointers into an old frame survive a flip.
+(fn rt-copy-items [v i]
+  (if (>= i (rt-size v)) v
+    (do (rt-set v i (rt-forward (rt-nth v i))) (rt-copy-items v (+ i 1)))))
+(fn rt-forward [v]
+  (cond
+    (or (< v RT-FIRST) (not (= (band v 3) 0))) v
+    (= (m32 v) -1) (rt-size v)
+    :else
+      (let [kind (m32 v) len (rt-size v)
+            seq (or (= kind RT-INTENT) (and (>= kind RT-VEC) (<= kind RT-FN)))
+            size (cond seq (* len 4) (= kind RT-DOUBLE) 8 :else (+ len 1))
+            copy (rt-object kind len size)]
+        (mem-copy (rt-data copy) (rt-data v) size)
+        (s32 v -1) (s32 (+ v 4) copy)
+        (cond (= kind RT-FN) (rt-set copy 3 (rt-forward (rt-nth copy 3)))
+              seq (rt-copy-items copy 0)
+              :else copy))))
+(fn rt-roots [p end]
+  (if (>= p end) 0 (do (s32 p (rt-forward (m32 p))) (rt-roots (+ p 4) end))))
+(fn rt-collect []
+  (let [first (= (m32 RT-BASE) RT-FIRST) dst (if first RT-SECOND RT-FIRST)]
+    (s32 RT-BASE dst) (s32 RT-HEAP dst) (s32 RT-LIMIT (if first RT-END RT-SECOND))
+    (rt-roots 2048 2304)
+    (rt-roots 40960 65536)))
+(fn rt-collect-if-needed []
+  (if (> (- (m32 RT-HEAP) (m32 RT-BASE)) 8388608) (rt-collect) 0))

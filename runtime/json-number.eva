@@ -1,0 +1,161 @@
+; Binary64 conversion for JSON on x64 and WASM. Handles the common integral
+; case without a heap allocation. A valid result is tagged, -1 is an error.
+; Scratch at 672..703 and 800..823 is local to a non-reentrant conversion.
+(fn jn-digits [p end]
+  (if (and (< p end) (rt-digit (m8 p))) (jn-digits (+ p 1) end) p))
+(fn jn-uint [p end n]
+  (if (>= p end) n (jn-uint (+ p 1) end (+ (* n 10) (- (m8 p) 48)))))
+(fn jn-exp-tail [p end value]
+  (cond (>= p end) value
+        (not (rt-digit (m8 p))) -1000000
+        :else (jn-exp-tail (+ p 1) end (if (> value 4096) 4097 (+ (* value 10) (- (m8 p) 48))))))
+(fn jn-exp [p end]
+  (cond (>= p end) 0
+        (not (or (= (m8 p) 101) (= (m8 p) 69))) -1000000
+        :else
+          (let [q (+ p 1) negative (= (m8 q) 45)
+                r (if (or negative (= (m8 q) 43)) (+ q 1) q)
+                v (if (>= r end) -1 (jn-exp-tail r end 0))]
+            (cond (< v 0) -1000000 negative (- 0 v) :else v))))
+(fn jn-fast [p end]
+  (if (>= p end) 0
+    (do (if (not (= (m8 p) 46))
+          (do (d-mul 672 672 528) (d-from 680 (- (m8 p) 48)) (d-add 672 672 680)) 0)
+        (jn-fast (+ p 1) end))))
+(fn jn-finish [negative]
+  (if negative (d-neg 672 672) 0)
+  (if (= (band (m32 676) 2146435072) 2146435072) -1 (rt-pack 672)))
+
+; Bounded unsigned work arrays, least significant limb first. The slow path
+; uses an exact numerator and denominator, then rounds once, ties to even.
+(fn jn-word [a i] (+ a (* 4 (+ i 1))))
+(fn jn-get [a i] (m32 (jn-word a i)))
+(fn jn-init [n]
+  (let [a (rt-alloc 2048)] (s32 a 1) (s32 (+ a 4) n) a))
+(fn jn-times [a mul carry base i]
+  (if (>= i (m32 a))
+    (if carry (do (s32 (jn-word a i) carry) (s32 a (+ i 1))) 0)
+    (let [v (+ (* mul (jn-get a i)) carry)]
+      (s32 (jn-word a i) (% v base))
+      (jn-times a mul (quot v base) base (+ i 1)))))
+(fn jn-power [a scale base]
+  (cond (>= scale 4) (do (jn-times a 10000 0 base 0) (jn-power a (- scale 4) base))
+        (> scale 0) (do (jn-times a 10 0 base 0) (jn-power a (- scale 1) base))
+        :else 0))
+(fn jn-build [a p end]
+  (if (>= p end) 0
+    (do (if (not (= (m8 p) 46)) (jn-times a 10 (- (m8 p) 48) 16384 0) 0)
+        (jn-build a (+ p 1) end))))
+(fn jn-cmp-word [a b i]
+  (cond (< i 0) 0
+        (= (jn-get a i) (jn-get b i)) (jn-cmp-word a b (- i 1))
+        (< (jn-get a i) (jn-get b i)) -1
+        :else 1))
+(fn jn-cmp [a b]
+  (cond (< (m32 a) (m32 b)) -1 (> (m32 a) (m32 b)) 1
+        :else (jn-cmp-word a b (- (m32 a) 1))))
+(fn jn-trim [a i]
+  (if (and (> i 0) (= (jn-get a i) 0)) (jn-trim a (- i 1)) (s32 a (+ i 1))))
+(fn jn-sub [a b i borrow]
+  (if (>= i (m32 a)) (jn-trim a (- i 1))
+    (let [v (- (- (jn-get a i) borrow) (if (< i (m32 b)) (jn-get b i) 0))]
+      (s32 (jn-word a i) (band v 16383))
+      (jn-sub a b (+ i 1) (if (< v 0) 1 0)))))
+(fn jn-up [a b e]
+  (if (or (>= (jn-cmp a b) 0) (= e -1022)) e
+    (do (jn-times a 2 0 16384 0) (jn-up a b (- e 1)))))
+(fn jn-down [a b e]
+  (cond (> e 1024) e
+        (< (jn-cmp a b) 0) (do (jn-times a 2 0 16384 0) (- e 1))
+        :else (do (jn-times b 2 0 16384 0) (jn-down a b (+ e 1)))))
+(fn jn-bits [a b i]
+  (let [cmp (jn-cmp a b)]
+    (if (< i 0)
+      (if (or (> cmp 0) (and (= cmp 0) (band (m32 672) 1)))
+        (do (if (= (m32 672) -1) (s32 676 (+ (m32 676) 1)) 0)
+            (s32 672 (+ 1 (m32 672)))) 0)
+      (do (if (>= cmp 0)
+            (do (jn-sub a b 0 0)
+                (if (>= i 32) (s32 676 (+ (m32 676) (shl 1 (- i 32))))
+                  (s32 672 (bor (m32 672) (shl 1 i)))) ) 0)
+          (jn-times a 2 0 16384 0)
+          (jn-bits a b (- i 1))))))
+(fn jn-exact [p end power]
+  (let [mark (m32 RT-HEAP) a (jn-init 0) b (jn-init 1)]
+    (jn-build a p end)
+    (cond
+      (and (= (m32 a) 1) (= (jn-get a 0) 0)) (d-from 672 0)
+      (> power 308) (do (s32 672 0) (s32 676 2146435072))
+      (< power -1350) (d-from 672 0)
+      :else
+        (do
+          (if (> power 0) (jn-power a power 16384) (jn-power b (- 0 power) 16384))
+          (let [exp (if (< (jn-cmp a b) 0) (jn-up a b 0) (jn-down a b 0))]
+            (s32 672 0)
+            (if (> exp 1023) (s32 676 2146435072)
+              (do (s32 676 (shl (+ exp 1022) 20)) (jn-bits a b 52))))))
+    (s32 RT-HEAP mark)))
+(fn jn-value [p end scale neg]
+  (cond
+    (and (= scale 0) (<= (- end p) 9) (= (jn-digits p end) end))
+      (let [n (jn-uint p end 0) x (if neg (- 0 n) n)]
+        (if (and (>= x -536870912) (<= x 536870911)) (rt-small x)
+          (do (d-from 672 x) (rt-box 672))))
+    (and (<= (- end p) 15) (>= scale -22) (<= scale 22))
+      (do (d-from 672 0) (jn-fast p end)
+          (if (not (= scale 0))
+            (do (d-from 688 1) (rt-pow10 688 (if (< scale 0) (- 0 scale) scale))
+                (if (< scale 0) (d-div 672 672 688) (d-mul 672 672 688))) 0)
+          (jn-finish neg))
+    :else (do (jn-exact p end scale) (jn-finish neg))))
+(fn jn-number [start end]
+  (let [neg (= (m8 start) 45) p (if neg (+ start 1) start)]
+    (if (or (>= p end) (> (- end start) 1024) (not (rt-digit (m8 p)))) -1
+      (let [whole (if (= (m8 p) 48) (+ p 1) (jn-digits p end))
+            dot (and (< whole end) (= (m8 whole) 46))
+            last (if dot (jn-digits (+ whole 1) end) whole)
+            places (if dot (- last (+ whole 1)) 0) exp (jn-exp last end)]
+        (if (or (and dot (= places 0)) (= exp -1000000)) -1
+          (jn-value p last (- exp places) neg))))))
+
+; Preserve the existing short form if it round-trips. Otherwise expand the
+; encoded significand exactly in decimal, rounding to 17 significant digits.
+(fn jn-mantissa [a src i]
+  (if (< i 0) 0
+    (let [byte (m8 (+ src (quot i 8))) bit (band (shr byte (% i 8)) 1)]
+      (jn-times a 2 bit 10000 0) (jn-mantissa a src (- i 1)))))
+(fn jn-shift-decimal [a n]
+  (cond (>= n 13) (do (jn-times a 8192 0 10000 0) (jn-shift-decimal a (- n 13)))
+        (<= n -5) (do (jn-times a 3125 0 10000 0) (jn-shift-decimal a (+ n 5)))
+        (> n 0) (do (jn-times a 2 0 10000 0) (jn-shift-decimal a (- n 1)))
+        (< n 0) (do (jn-times a 5 0 10000 0) (jn-shift-decimal a (+ n 1)))
+        :else 0))
+(fn jn-write-words [a i dst]
+  (if (< i 0) dst
+    (let [v (jn-get a i)]
+      (s8 dst (+ 48 (quot v 1000)))
+      (s8 (+ dst 1) (+ 48 (% (quot v 100) 10)))
+      (s8 (+ dst 2) (+ 48 (% (quot v 10) 10)))
+      (s8 (+ dst 3) (+ 48 (% v 10)))
+      (jn-write-words a (- i 1) (+ dst 4)))))
+(fn jn-skip-zero [p] (if (= (m8 p) 48) (jn-skip-zero (+ p 1)) p))
+(fn jn-precise-text [value]
+  (let [src (rt-data value) high (m32 (+ src 4)) exp (band (shr high 20) 2047)
+        shift (if exp (- exp 1075) -1074) mark (m32 RT-HEAP)
+        a (jn-init (if exp 1 0)) buf (rt-alloc 1024)]
+    (jn-mantissa a src 51) (jn-shift-decimal a shift)
+    (let [end (jn-write-words a (- (m32 a) 1) buf) start (jn-skip-zero buf)
+          len (- end start) size (if (> len 17) 17 len)]
+      (s8 800 48) (mem-copy 801 start size)
+      (if (and (> len 17) (>= (m8 (+ start 17)) 53)) (rt-round 817) 0)
+      (s32 RT-HEAP mark)
+      (let [first (if (= (m8 800) 49) 800 801)
+            scale (+ (- len 1) (+ (if (< shift 0) shift 0) (- 801 first)))
+            count (+ 1 (- (rt-trim-zeros (+ 800 size) first) first))
+            text (rt-decimal-text first scale count)]
+        (if (< high 0) (rt-cat (rt-str (z "-")) text) text)))))
+(fn rt-json-number [value]
+  (let [text (rt-double-text value) mark (m32 RT-HEAP) p (rt-data text)
+        other (jn-number p (+ p (rt-size text))) same (and (not (= other -1)) (rt-num-eq value other))]
+    (s32 RT-HEAP mark)
+    (if same text (jn-precise-text value))))

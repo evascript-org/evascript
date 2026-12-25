@@ -1,0 +1,270 @@
+; Namespaces, static values and closure descriptors for ordinary programs.
+(def MODULES 440)
+(def PRIMITIVES 444)
+(def FUNCTION-IDS 448)
+(def DISPATCH 452)
+(def ROOT-TOP 456)
+(def INIT-FIRST 460)
+(def INIT-LAST 464)
+(def APP-ENTRY 468)
+(def TEXT-POOL 472)
+(def MODULE-DEPTH 476)
+(def JSON-NS 724)
+(def ROUTER-NS 728)
+(def HTTP-NS 732)
+(def HTTP-CLIENT-NS 736)
+(def WORKER-RT 740)
+(def PARALLEL-NS 744)
+(def SLOT 1)
+(def USER 2)
+(def PRIM 3)
+(def BODY-USER 1)
+(def BODY-INIT 2)
+(def BODY-INVOKE 3)
+
+(fn word-is [n word] (and (= (tag n) SYMBOL) (same (token n) word)))
+(fn form-is [n word] (and (= (tag n) LIST) (word-is (child n) word)))
+(fn check-name [n]
+  (let [name (token n)]
+    (if (or (not (= (tag n) SYMBOL)) (= (m8 name) 58) (is-integer name)
+            (same name (z "true")) (same name (z "false")) (same name (z "nil"))
+            (> (slash name) 0) (reserved-name name))
+      (problem n (z "Invalid name") name) name)))
+(fn slash [p]
+  (cond (= (m8 p) 0) 0 (= (m8 p) 47) p :else (slash (+ p 1))))
+(fn module-path-end [p]
+  (if (or (= (m8 p) 0) (separator (m8 p))) p (module-path-end (+ p 1))))
+(fn path-step [start dst end min]
+  (let [p (module-path-end start) n (- p start) last (= (m8 p) 0)
+        parent (and (= n 2) (= (m8 start) 46) (= (m8 (+ start 1)) 46))]
+    (cond
+      (or (= n 0) (and (= n 1) (= (m8 start) 46)))
+        (if last end (path-step (+ p 1) dst end min))
+      (and parent (> end min))
+        (let [prev (path-prev (- end 2) min)]
+          (if last prev (path-step (+ p 1) dst prev min)))
+      :else
+        (do (mem-copy end start n)
+            (s8 (+ end n) 47)
+            (let [after (+ (+ end n) 1)]
+              (if last after (path-step (+ p 1) dst after (if parent after min))))))))
+(fn path-prev [p min]
+  (if (or (< p min) (= (m8 p) 47)) (+ p 1) (path-prev (- p 1) min)))
+(fn canonical [path]
+  (let [n (z-len path) dst (alloc (+ n 4))
+        base (cond
+               (and (>= n 3) (= (m8 (+ path 1)) 58) (separator (m8 (+ path 2)))) 3
+               (and (separator (m8 path)) (separator (m8 (+ path 1)))) 2
+               (separator (m8 path)) 1 :else 0)
+        start (+ dst base)]
+    (mem-copy dst path base)
+    (if (> base 0) (s8 (- start 1) 47) 0)
+    (let [end (path-step (+ path base) dst start start)]
+      (s8 (if (> end start) (- end 1) start) 0) dst)))
+(fn import-path [n]
+  (let [arg (second n) path (token arg)
+        standard (and (has-prefix path (z "std/")) (not (has-suffix path (z ".eva"))))]
+    (if (or (not (= (length (child n)) 4)) (not (= (tag arg) STRING))
+            (not (word-is (third n) (z ":as"))) (separator (m8 path))
+            (= (m8 (+ path 1)) 58) (not (or standard (has-suffix path (z ".eva"))))
+            (not (= (z-len path) (at arg 28))))
+      (problem n (z "Expected relative .eva import with :as") path) 0)
+    (if standard path (canonical (cat (dirname (node-src n)) path)))))
+(fn data-object [size]
+  (static (- (align (m32 DATA-END) 8) (m32 DATA-END)))
+  (static size))
+(def ASCII-TABLE 696)
+(fn static-text [kind text len]
+  (let [key (cat (itoa kind) (text-key text len))
+        old (lookup (m32 TEXT-POOL) key)]
+    (if (> old 0) old
+      (let [addr (data-object (+ 9 len)) p (+ DATA addr)]
+          (s32 p kind) (put p 4 len) (mem-copy (+ p 8) text len)
+          (if (and (> (m32 ASCII-TABLE) 0) (= kind 1) (= len 1) (< (m8 text) 128))
+            (s32 (+ (+ DATA (m32 ASCII-TABLE)) (* (m8 text) 4)) addr) 0)
+        (bind-name (m32 TEXT-POOL) key addr) addr))))
+(fn make-closure [id low high]
+  (let [addr (data-object 24) p (+ DATA addr)]
+    (s32 p 6) (put p 4 4) (put p 8 id) (put p 12 low) (put p 16 high) addr))
+; Binding: kind, target, static closure, min, max, id, ABI, specialization.
+; Named functions have no environment. Lambdas use a leading closure slot.
+; Large signatures retain the general (closure, argument vector) ABI.
+(def ABI-VECTOR 0)
+(def ABI-DIRECT 1)
+(def ABI-CLOSURE 2)
+(fn callable [kind f low high]
+  (let [b (alloc 32) id (m32 FUNCTION-IDS)]
+    (if (>= id 8192) (die (z "Too many functions") 0) 0)
+    (s32 b kind) (put b 4 f) (put b 8 (make-closure id low high))
+    (put b 12 low) (put b 16 high) (put b 20 id)
+    (if (= kind PRIM) (put b 28 (primitive-op (at f 4))) 0)
+    (update-slot (m32 DISPATCH) id b)
+    (inc FUNCTION-IDS)
+    b))
+(fn primitive-list [n]
+  (if (= n 0) 0
+    (let [name (token (child n)) code (token (second n)) f (find-symbol code)]
+      (if (or (= f 0) (not (= (at f 12) 1))) (problem n (z "Missing primitive") code) 0)
+      (bind-name (m32 PRIMITIVES) name
+        (callable PRIM f (atoi (token (third n))) (atoi (token (next (third n))))))
+      (primitive-list (next n)))))
+(fn primitive-file [path] (primitive-list (parse-memory path 0 (sdk-source path))))
+(fn generated [name decl arity kind]
+  (let [f (register-fn (record FUNC name decl arity))]
+    (put f 32 kind) f))
+(fn user-fn [n params]
+  (if (or (not (= (tag params) VECTOR)) (= (next params) 0))
+    (problem n (z "Expected parameters and a body") 0) 0)
+  (let [name (cat (z "eva$") (itoa (m32 FUNCTION-IDS)))
+        arity (length (child params)) named (form-is n (z "fn"))
+        slots (+ arity (if named 0 1))
+        abi (cond (> slots 32) ABI-VECTOR named ABI-DIRECT :else ABI-CLOSURE)
+        f (generated name n (if (= abi ABI-VECTOR) 2 slots) BODY-USER)
+        b (callable USER f arity arity)]
+    (put b 24 abi) (put f 36 b) (put n 28 b) b))
+(fn discover [n]
+  (if (= n 0) 0
+    (do
+      (if (form-is n (z "lambda")) (user-fn n (second n)) 0)
+      (if (and (> (child n) 0) (not (form-is n (z "quote"))))
+        (discover (child n)) 0)
+      (discover (next n)))))
+(fn global-slot []
+  (let [b (alloc 24) slot (m32 ROOT-TOP)]
+    (if (>= slot 65536) (die (z "Too many global bindings") 0) 0)
+    (s32 b SLOT) (put b 4 slot) (s32 ROOT-TOP (+ slot 4)) b))
+(fn unit-defs [scope n]
+  (if (= n 0) 0
+    (do
+      (cond
+        (or (form-is n (z "fn")) (form-is n (z "def")))
+          (let [name (check-name (second n)) table (m32 scope)]
+            (if (> (lookup table name) 0)
+              (problem n (z "Duplicate name") name) 0)
+            (if (form-is n (z "fn"))
+              (bind-name table name (user-fn n (third n)))
+              (do (arity-check n 2) (bind-name table name (global-slot)))))
+        (form-is n (z "import")) (problem n (z "Imports must precede declarations") 0)
+        :else 0)
+      (unit-defs scope (next n)))))
+(fn unit-public [scope n]
+  (if (= n 0) 0
+    (let [name (check-name n) b (lookup (m32 scope) name)]
+      (if (= b 0) (problem n (z "Undefined export") name) 0)
+      (if (> (lookup (at scope 8) name) 0) (problem n (z "Duplicate export") name) 0)
+      (bind-name (at scope 8) name b)
+      (unit-public scope (next n)))))
+(fn unit-exports [scope n]
+  (if (= n 0) 0
+    (do (if (form-is n (z "export"))
+          (if (= (second n) 0) (problem n (z "Empty export") 0)
+            (unit-public scope (second n))) 0)
+        (unit-exports scope (next n)))))
+(fn import-units [scope n]
+  (if (not (form-is n (z "import"))) n
+    (let [path (import-path n) name (check-name (next (third n)))]
+      (if (> (lookup (at scope 4) name) 0) (problem n (z "Duplicate alias") name) 0)
+      (bind-name (at scope 4) name (load-unit path n))
+      (import-units scope (next n)))))
+; Module: local names, aliases, exports, body, next in init order, complete.
+(fn new-unit [path]
+  (let [u (alloc 24)]
+    (s32 u (table 128)) (put u 4 (table 16)) (put u 8 (table 64))
+    (bind-name (m32 MODULES) path u)))
+(fn finish-unit [u forms]
+  (validate-tree forms false)
+  (if (and (= (m32 INTENT-NS) 0) (intent-usage forms)) (include-intent) 0)
+  (if (> (m32 INTENT-NS) 0) (expand-intents forms true) 0)
+  (unit-defs u forms) (unit-exports u forms) (discover forms)
+  (put u 12 forms) (put u 20 1)
+  (if (= (m32 INIT-FIRST) 0) (s32 INIT-FIRST u) (put (m32 INIT-LAST) 16 u))
+  (s32 INIT-LAST u) u)
+; SDK-backed names have no .eva suffix and cannot collide with local files.
+; Only the matching SDK module can access its private runtime primitives.
+(fn worker-runtime [owner]
+  (if (or (wasm) (m32 GUI) (m32 DESKTOP-HOST))
+    (problem owner (z "std/parallel requires a Windows console application") 0) 0)
+  (if (m32 WORKER-RT) 0 (do (s32 WORKER-RT 1) (sdk-include (z "runtime/workers-windows.eva")))))
+(fn http-runtime [owner]
+  (if (or (wasm) (m32 GUI) (m32 DESKTOP-HOST))
+    (problem owner (z "std/http requires a Windows console application") 0) 0)
+  (if (or (m32 HTTP-NS) (m32 HTTP-CLIENT-NS)) 0
+    (sdk-include (z "runtime/http-shared.eva"))))
+(fn standard-unit [name owner u]
+  (let [file
+    (cond
+      (same name (z "std/json"))
+        (do (s32 JSON-NS u)
+            (sdk-include (z "runtime/json.eva")) (primitive-file (z "runtime/json.def"))
+            (z "stdlib/json.eva"))
+      (same name (z "std/router"))
+        (do (s32 ROUTER-NS u)
+            (sdk-include (z "runtime/url.eva")) (primitive-file (z "runtime/url.def"))
+            (z "stdlib/router.eva"))
+      (same name (z "std/parallel"))
+        (do (if (linux) (problem owner (z "std/parallel requires a Windows console application") 0) 0)
+            (worker-runtime owner) (s32 PARALLEL-NS u)
+            (sdk-include (z "runtime/parallel.eva")) (primitive-file (z "runtime/parallel.def"))
+            (z "stdlib/parallel.eva"))
+      (same name (z "std/http"))
+        (do (http-runtime owner)
+            (s32 HTTP-NS u)
+            (if (linux) (s32 WORKER-RT 1) (worker-runtime owner))
+            (sdk-include (z "runtime/http.eva"))
+            (if (linux)
+              (sdk-include (z "runtime/http-linux.eva"))
+              (do (sdk-include (z "runtime/http-windows.eva"))
+                  (sdk-include (z "runtime/http-iocp.eva"))))
+            (primitive-file (z "runtime/http.def"))
+            (z "stdlib/http.eva"))
+      (same name (z "std/http/client"))
+        (do (if (linux) (problem owner (z "std/http/client requires a Windows console application") 0) 0)
+            (http-runtime owner)
+            (s32 HTTP-CLIENT-NS u)
+            (sdk-include (z "runtime/http-client-windows.eva"))
+            (primitive-file (z "runtime/http-client.def"))
+            (z "stdlib/http/client.eva"))
+      :else (problem owner (z "Unknown standard module") name))]
+    (parse-memory file u (sdk-source file))))
+(fn load-unit [path owner]
+  (let [old (lookup (m32 MODULES) path)]
+    (cond
+      (> old 0) (if (= (at old 20) 0) (problem owner (z "Circular import") path) old)
+      (> (m32 MODULE-DEPTH) 128) (problem owner (z "Too many imports") path)
+      :else
+        (let [u (new-unit path)]
+          (inc MODULE-DEPTH)
+          (let [forms (import-units u
+                         (if (and owner (has-prefix path (z "std/")) (not (has-suffix path (z ".eva"))))
+                           (standard-unit path owner u) (parse path u)))]
+            (dec MODULE-DEPTH)
+            (finish-unit u forms))))))
+(fn api-member [n name]
+  (cond (= n 0) false (same (head n) name) true :else (api-member (next n) name)))
+(fn unbound [n name]
+  (let [file (z "runtime/files.def")]
+    (if (api-member (parse-memory file 0 (sdk-source file)) name)
+      (problem n (z "File access requires a trusted Windows build with --tools:") name)
+      (problem n (z "Unknown name") name))))
+(fn resolve-binding [n]
+  (let [scope (node-module n) name (token n) sep (slash name)
+        local (lookup (m32 scope) name)]
+    (cond
+      (> local 0) local
+      (> sep name)
+        (let [alias (copy-text name (- sep name)) mod (lookup (at scope 4) alias)]
+          (if (= mod 0) (problem n (z "Unknown namespace") alias) 0)
+          (let [member (lookup (at mod 8) (+ sep 1))]
+            (if (= member 0) (problem n (z "Member is not exported") name) member)))
+      :else
+        (let [primitive (lookup (m32 PRIMITIVES) name) solver (intent-built-in n name)]
+          (cond (> solver 0) solver
+                (or (= primitive 0)
+                    (and (has-prefix name (z "__intent-")) (not (= scope (m32 INTENT-NS))))
+                    (and (has-prefix name (z "__json-")) (not (= scope (m32 JSON-NS))))
+                    (and (has-prefix name (z "__url-")) (not (= scope (m32 ROUTER-NS))))
+                    (and (has-prefix name (z "__parallel-")) (not (= scope (m32 PARALLEL-NS))))
+                    (and (has-prefix name (z "__client-")) (not (= scope (m32 HTTP-CLIENT-NS))))
+                    (and (has-prefix name (z "__http-")) (not (= scope (m32 HTTP-NS)))))
+                  (unbound n name)
+                :else primitive)))))

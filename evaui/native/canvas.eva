@@ -1,0 +1,79 @@
+; Shared, double-buffered Win32 drawing. Coordinates and measured text use
+; logical pixels. The backing bitmap stays at 2x until the final blit.
+(include "./base.eva")
+(extern TextRun "gdi32.dll" "ExtTextOutW" 8)
+(extern GdipStart "gdiplus.dll" "GdiplusStartup" 3)
+(extern GdipStop "gdiplus.dll" "GdiplusShutdown" 1)
+(extern GdipBitmap "gdiplus.dll" "GdipCreateBitmapFromHBITMAP" 3)
+(extern GdipWrite "gdiplus.dll" "GdipSaveImageToFile" 4)
+(extern GdipRelease "gdiplus.dll" "GdipDisposeImage" 1)
+(def CODE-FONTS 35840)
+(def ALIGN-LEFT 0)
+(def ALIGN-CENTER 1)
+(def ALIGN-RIGHT 2)
+(fn screen [] (m64 WIN-DC))
+(fn screen-w [] (m32 WIN-W))
+(fn screen-h [] (m32 WIN-H))
+(fn hwnd [] (m64 WIN-HWND))
+(fn color [p] (win-color p 0))
+(fn close-backing []
+  (if (screen)
+    (do (DeleteDC (screen)) (DeleteObject (m64 WIN-BITMAP))
+        (s64 WIN-DC 0) (s64 WIN-BITMAP 0)) 0))
+(fn set-canvas [w h]
+  (if (or (= (screen) 0) (not (= w (screen-w))) (not (= h (screen-h))))
+    (do (close-backing) (s32 WIN-W w) (s32 WIN-H h) (win-backing w h)) 0))
+(fn fill [x y w h radius rgb]
+  (if (or (<= w 0) (<= h 0)) 0
+    (let [dc (screen) l (* 2 x) t (* 2 y) r (+ l (* w 2)) b (+ t (* h 2)) d (* radius 4)]
+      (SetDCBrushColor dc rgb)
+      (if (= d 0) (Rectangle dc l t r b) (RoundRect dc l t r b d d)))))
+(fn box [x y w h radius hex] (fill x y w h radius (color hex)))
+(fn start-clip [x y w h]
+  (SaveDC (screen))
+  (IntersectClipRect (screen) (* 2 x) (* 2 y) (* 2 (+ x w)) (* 2 (+ y h))))
+(fn end-clip [] (RestoreDC (screen) -1))
+(fn caption [text x y w h size bold align fg]
+  (if (or (= text 0) (= (m8 text) 0) (< w 1)) 0
+    (let [dc (screen)]
+      (SelectObject dc (win-font size bold)) (SetTextColor dc (color fg))
+      (win-rect WIN-RECT (* x 2) (* y 2) (* (+ x w) 2) (* (+ y h) 2))
+      (DrawText dc (to-wide text) -1 (ptr WIN-RECT) (+ 34852 align)))))
+(fn code-font [size bold]
+  (let [slot (+ CODE-FONTS (+ (* 16 size) (if bold 8 0)))]
+    (if (= (m64 slot) 0)
+      (s64 slot (CreateFont (* -2 (+ size 1)) 0 0 0 (if bold 700 400)
+                  0 0 0 1 0 0 4 0 (to-wide (z "Consolas")))) 0)
+    (m64 slot)))
+(fn drop-fonts [index]
+  (if (>= index 64) 0
+    (let [a (+ WIN-FONTS (* 8 index)) b (+ CODE-FONTS (* 8 index))]
+      (if (m64 a) (do (DeleteObject (m64 a)) (s64 a 0)) 0)
+      (if (m64 b) (do (DeleteObject (m64 b)) (s64 b 0)) 0)
+      (drop-fonts (+ index 1)))))
+(fn logical-x [x] (quot (* x (screen-w)) (n-max 1 (m32 WIN-CX))))
+(fn logical-y [y] (quot (* y (screen-h)) (n-max 1 (m32 WIN-CY))))
+(fn pixel-x [x] (quot (* x (m32 WIN-CX)) (screen-w)))
+(fn pixel-y [y] (quot (* y (m32 WIN-CY)) (screen-h)))
+
+; The PNG encoder is provided by Windows. Deselect the bitmap before giving
+; it to GDI+ and release every handle even when the target is not writable.
+(fn png-encoder []
+  (let [id (rt-alloc 16)]
+    (s32 id 1434252294) (set-int id 1 299047428)
+    (set-int id 2 29594) (set-int id 3 787685112)
+    (ptr id)))
+(fn encode-bitmap [bmp path]
+  (let [token (rt-alloc 8) options (rt-alloc 24) image (rt-alloc 8)]
+    (mem-fill options 0 24) (s32 options 1)
+    (if (not (= (GdipStart (ptr token) (ptr options) 0) 0)) false
+      (let [ok (if (= (GdipBitmap bmp 0 (ptr image)) 0)
+                  (let [res (GdipWrite (m64 image) (to-wide path) (png-encoder) 0)]
+                    (GdipRelease (m64 image)) (= res 0))
+                  false)]
+        (GdipStop (m64 token)) ok))))
+(fn save-png [path scale]
+  (let [w (quot (* (screen-w) scale) 100) h (quot (* (screen-h) scale) 100)
+        dc (CreateCompatibleDC (screen)) bitmap (win-dib dc w h)]
+    (win-blit dc w h) (GdiFlush) (DeleteDC dc)
+    (let [ok (encode-bitmap bitmap path)] (DeleteObject bitmap) ok)))

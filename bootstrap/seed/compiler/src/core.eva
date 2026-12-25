@@ -1,0 +1,158 @@
+; EvaScript ahead-of-time compiler. The bootstrap profile uses integer
+; arithmetic, checked linear offsets, static text and ordinary Eva functions.
+; Memory map: globals below 4 KiB, OS tables below 64 KiB, literal pool,
+; compiler arena, native code, constant data, final object image.
+(def HEAP 256)
+(def CURSOR 260)
+(def DATA-END 264)
+(def TARGET 268)
+(def TOK 272)
+(def LINE 276)
+(def SOURCE 280)
+(def SYMS 284)
+(def FIRST-FN 288)
+(def LAST-FN 292)
+(def CURRENT 296)
+(def LOCALS 300)
+(def PATCHES 304)
+(def START 308)
+(def ID-COUNT 312)
+(def IMPORTS 316)
+(def DLLS 320)
+(def IAT 324)
+(def STRINGS 328)
+(def LOCAL-TOP 332)
+(def FN-START 336)
+(def LEX-DEPTH 340)
+(def GUI 344)
+(def SCOPE-ID 348)
+(def NODE-COUNT 352)
+(def CODE 83886080)
+(def DATA 100663296)
+(def IMAGE 117440512)
+(def SPACE 16777216)
+(def LITERALS 65536)
+(def HEAP-BASE 2097152)
+
+(fn at [p off] (m32 (+ p off)))
+(fn put [p off v] (s32 (+ p off) v))
+(fn inc [p] (s32 p (+ (m32 p) 1)))
+(fn dec [p] (s32 p (- (m32 p) 1)))
+(fn hi [a b] (if (> a b) a b))
+(fn lo [a b] (if (< a b) a b))
+(fn align [size by] (* (quot (+ size (- by 1)) by) by))
+(fn wasm [] (= (m32 TARGET) 2))
+(fn z-end [p] (if (= (m8 p) 0) p (z-end (+ p 1))))
+(fn z-len [p] (- (z-end p) p))
+(fn say [p] (stdout p (z-len p)))
+(fn nl [] (say (z "\n")))
+(fn fail-at [path ln message item]
+  (if (> path 0) (do (say path) (say (z ":")) (say (itoa ln)) (say (z ": "))) 0)
+  (say message)
+  (if (> item 0) (do (say (z " ")) (say item)) 0)
+  (nl)
+  (stop 1))
+(fn die [msg info] (fail-at 0 0 msg info))
+(fn alloc [n]
+  (let [p (m32 HEAP) end (+ p (align (hi 4 n) 8))]
+    (if (or (< n 0) (>= end CODE)) (do (say (z "Compiler arena exhausted\n")) (stop 1)) 0)
+    (s32 HEAP end)
+    p))
+(fn array [n] (alloc (* 4 n)))
+(fn slot [p i] (+ p (* i 4)))
+(fn nth [p i] (m32 (slot p i)))
+(fn update-slot [p i v] (s32 (slot p i) v))
+(fn digit [x] (and (>= x 48) (<= x 57)))
+(fn space [x] (or (<= x 32) (= x 44)))
+(fn write-decimal [p n]
+  (s8 p (+ 48 (% n 10)))
+  (if (< n 10) p (write-decimal (- p 1) (quot n 10))))
+(fn itoa [n]
+  (let [p (+ (alloc 24) 22)]
+    (if (< n 0)
+      (let [start (- (write-decimal p (- 0 n)) 1)] (s8 start 45) start)
+      (write-decimal p n))))
+(fn atoi-rest [p n]
+  (if (digit (m8 p)) (atoi-rest (+ p 1) (+ (* n 10) (- (m8 p) 48)))
+    (if (= (m8 p) 0) n (die (z "Invalid integer near") p))))
+(fn atoi [p]
+  (if (= (m8 p) 45) (- 0 (atoi-rest (+ p 1) 0)) (atoi-rest p 0)))
+(fn same [a b]
+  (if (= a b) true
+    (if (not (= (m8 a) (m8 b))) false
+      (if (= (m8 a) 0) true (same (+ a 1) (+ b 1))))))
+(fn has-prefix [p q]
+  (cond (= (m8 q) 0) true
+        (not (= (m8 p) (m8 q))) false
+        :else (has-prefix (+ p 1) (+ q 1))))
+(fn has-suffix [p q]
+  (let [n (- (z-len p) (z-len q))]
+    (and (>= n 0) (same (+ p n) q))))
+(fn copy-text [src n]
+  (let [p (alloc (+ n 1))] (mem-copy p src n) (s8 (+ p n) 0) p))
+(fn cat [a b]
+  (let [na (z-len a) nb (z-len b) p (alloc (+ (+ na nb) 1))]
+    (mem-copy p a na)
+    (mem-copy (+ p na) b (+ nb 1))
+    p))
+(fn cat3 [a b c] (cat (cat a b) c))
+(fn str-hash [p h]
+  (if (= (m8 p) 0) h
+    (str-hash (+ p 1) (band 16777215 (+ (* h 33) (m8 p))))))
+(fn table [n]
+  (let [p (array (+ n 1))]
+    (mem-fill p 0 (* 4 (+ 1 n)))
+    (s32 p n)
+    p))
+(fn hash-slot [tab name] (slot tab (+ 1 (% (str-hash name 5381) (m32 tab)))))
+(fn chain-lookup [entry name]
+  (cond (= entry 0) 0
+        (same name (m32 entry)) entry
+        :else (chain-lookup (at entry 8) name)))
+(fn lookup [tab name]
+  (let [node (chain-lookup (m32 (hash-slot tab name)) name)]
+    (if (= node 0) 0 (at node 4))))
+(fn bind-name [tab name value]
+  (let [head (hash-slot tab name) old (chain-lookup (m32 head) name)]
+    (if (= old 0)
+      (let [item (alloc 12)]
+        (s32 item name) (put item 4 value) (put item 8 (m32 head)) (s32 head item))
+      (put old 4 value))
+    value))
+(fn load-text [name]
+  (let [n (file-length name)]
+    (if (or (< n 0) (> n 8388608)) (die (z "Cannot read source") name) 0)
+    (let [p (alloc (+ n 1))]
+      (if (not (= n (load-file name p n))) (die (z "Incomplete read") name) 0)
+      (s8 (+ p n) 0) p)))
+(fn save [path p n]
+  (if (not (= (save-file path p n) n)) (die (z "Cannot write") path) 0)
+  (say (z "Built ")) (say path) (say (z "  ")) (say (itoa n)) (say (z " bytes\n")) 0)
+(fn separator [ch] (or (= ch 47) (= ch 92)))
+(fn dir-end [p result]
+  (if (= (m8 p) 0) result
+    (dir-end (+ p 1) (if (separator (m8 p)) (+ p 1) result))))
+(fn dirname [p] (copy-text p (- (dir-end p p) p)))
+(fn read-hex [c]
+  (cond (digit c) (- c 48)
+        (and (>= c 65) (<= c 70)) (- c 55)
+        (and (>= c 97) (<= c 102)) (- c 87)
+        :else (die (z "Invalid hex digit") (itoa c))))
+(fn parse-hex [p n v]
+  (if (= n 0) v (parse-hex (+ p 1) (- n 1) (+ (* 16 v) (read-hex (m8 p))))))
+(fn emit-utf8 [dst c]
+  (cond
+    (< c 128) (do (s8 dst c) 1)
+    (< c 2048) (do (s8 dst (+ 192 (shr c 6))) (s8 (+ dst 1) (+ 128 (band c 63))) 2)
+    (or (and (>= c 55296) (<= c 57343)) (> c 65535)) (die (z "Invalid Unicode escape") (itoa c))
+    :else (do (s8 dst (+ 224 (shr c 12)))
+              (s8 (+ dst 1) (+ 128 (band (shr c 6) 63)))
+              (s8 (+ dst 2) (+ 128 (band c 63))) 3)))
+(fn fresh-arena []
+  (s32 HEAP HEAP-BASE)
+  (s32 CURSOR CODE)
+  (s32 DATA-END LITERALS)
+  (s32 SYMS (table 2048))
+  (s32 STRINGS (table 4096))
+  (s32 IAT 16384)
+  0)

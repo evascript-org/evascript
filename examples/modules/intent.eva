@@ -1,0 +1,34 @@
+; Pass a pure function (run plan input). Keep examples separate from plans.
+; Each example is [input expected]. Include the actual value on failure.
+(fn first-failure [run plan examples]
+  (if (empty? examples) nil
+    (let [sample (first examples)
+          input (first sample)
+          expected (get sample 1)
+          actual (run plan input)]
+      (if (= actual expected)
+        (first-failure run plan (rest examples))
+        [input expected actual]))))
+
+(fn matching-plans [run plans examples]
+  (filter (lambda [plan] (not (first-failure run plan examples))) plans))
+
+; For binary outputs, find the input that splits the remaining plans most evenly.
+; Keep the first tie. Return nil if no input separates the plans.
+; The score in [input score] counts the plans eliminated by either answer.
+(fn next-question [run plans inputs]
+  (let [total (count plans)]
+    (if (< total 2) nil
+      (reduce
+        (lambda [best input]
+          (let [reference (run (first plans) input)
+                agree (count (filter (lambda [plan] (= reference (run plan input))) plans))
+                disagree (- total agree)
+                score (if (< agree disagree) agree disagree)]
+            (if (> score (if best (get best 1) 0)) [input score] best)))
+        nil inputs))))
+
+(fn changes [run before after inputs]
+  (filter (lambda [input] (not (= (run before input) (run after input)))) inputs))
+
+(export first-failure matching-plans next-question changes)

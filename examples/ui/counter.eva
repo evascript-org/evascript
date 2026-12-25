@@ -1,0 +1,21 @@
+(import "../../evaui/ui.eva" :as ui)
+(import "./zh-CN.eva" :as msg)
+
+(fn update [n event]
+  (if (= event "reset") 0 (+ n (if (= event "add") 1 -1))))
+
+(fn view [n]
+  {:title msg/title :width 380 :height 260 :keys {"+" "add" "-" "sub" "Escape" "reset"}
+   :body (ui/panel "#EDF3F1" 0 18
+     (ui/column [0 52 26] 12
+       [(assoc (ui/label "value" "" 52 "#16554A" :center) :bold true :name msg/value)
+        (ui/row [0 0 0] 8
+          [(assoc (ui/button "less" "−" "sub") :bg "#FFFFFF" :size 24)
+           (assoc (ui/button "clear" msg/reset "reset") :bg "#FFFFFF")
+           (assoc (ui/button "more" "+" "add") :size 24 :fg "#FFFFFF" :bg "#006D5A")])
+        (assoc (ui/metric "stats" :summary) :align :center)]))})
+
+(fn bind [n]
+  {:nodes {"value" {:text (str n)}} :copy (str n) :mark true})
+
+{:state 0 :view view :bind bind :update update}

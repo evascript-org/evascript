@@ -1,0 +1,67 @@
+name: Verify
+on:
+  public:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64 and WebAssembly
+    if: github.event.repository.private == false || github.event_name == 'workflow_dispatch'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Inspect tracked files
+        run: node tools/check-tree.cjs
+      - name: Reproduce the seed and test the compiler, SDK and HTTP runtime
+        shell: pwsh
+        run: .\tools\check.ps1 -Full
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-test-programs
+          path: |
+            bin/check/shipping.elf
+            bin/check/orders.elf
+          if-no-files-found: error
+          retention-days: 1
+
+  linux:
+    name: Linux x64 HTTP
+    needs: windows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-test-programs
+      - name: Test the cross-compiled service on loopback
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x orders.elf shipping.elf
+          ./orders.elf | grep -F '202 GET and 202 POST orders and route checks passed'
+          ./shipping.elf 18787 3 20 4 > server.log &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl --noproxy '*' --retry-connrefused --retry 8 --retry-delay 1 --max-time 5 -fsS \
+            'http://127.0.0.1:18787/shipping?amount=42&member=true' | jq -e '.shipping == 0 and .total == 42'
+          ./shipping.elf --probe 18787
+          curl --noproxy '*' --max-time 5 -fsS -H 'Content-Type: application/json' \
+            -d '{"amount":42,"member":false}' 'http://127.0.0.1:18787/shipping' | jq -e '.shipping == 8 and .total == 50'
+          wait "$server"
+          trap - EXIT
+          grep -F 'STOP requests=3 ' server.log
+          grep -F 'handlerErrors=0' server.log
