@@ -64,6 +64,8 @@ A human must resolve an unanswered rule. The [decision example](../examples/ship
 
 ## Reports and independent reproduction
 
+On Windows, [EvaView](evaview.md) reads complete, fee-only shipping runs. Open the local `result.json` in its original directory. The viewer checks the fixed companion reports, distinguishes discarded attempts from the retained version and keeps source code hidden by default.
+
 `--json` emits one `evascript.repair/v1` document. A successfully created output directory contains `result.json` and, when the initial check ran, `initial.json`. Each `round-N` contains the available request, validated reply, source snapshot in `project`, replay and full JSON reports, and a timing summary in `trace.json`. Rejected or missing replies may leave only a partial set of files. A controller crash or hard timeout can leave the directory incomplete. Reject missing evidence.
 
 | Exit | Status | Interpretation |

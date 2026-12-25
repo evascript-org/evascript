@@ -34,6 +34,7 @@ The first command verifies the seed and compiles a fresh compiler under `bin/che
 | Parallel workers | `node tests/aot/workers.cjs bin/check/eva.exe` |
 | Server | `node tests/aot/server.cjs bin/check/EvaLocal.exe` |
 | Viewer on Windows | `node tests/aot/viewer.cjs bin/check/eva.exe bin/check/EvaView.exe` |
+| Native review, case replay and decisions | `node tests/aot/viewer-review.cjs bin/check/eva.exe bin/check/EvaView.exe` |
 | Game on Windows | `node tests/aot/game.cjs bin/check` |
 | Linux target | [Build the local image](examples/server/docker/README.md) and run `.\tests\aot\linux.ps1` |
 

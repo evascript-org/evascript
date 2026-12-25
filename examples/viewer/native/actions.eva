@@ -11,16 +11,17 @@
 (def MOUSE-Y 2512)
 (fn update-caption []
   (let [title (text-of (m32 CONFIG) (z ":title"))]
-    (SetText (hwnd) (to-wide (join3 (m32 NAME) (z "    ·    ") title)))))
+    (SetText (hwnd) (to-wide (join3 (if (m32 REVIEWING) (label (z ":review-title")) (m32 NAME))
+                                   (z "    ·    ") title)))))
 (fn refresh-frame []
   (if (hwnd)
     (do (render-frame)
         (increase REPAINTS)
-        (display-field (if (editing) 1 0))
+        (display-field (if (and (not (m32 REVIEWING)) (editing)) 1 0))
         (InvalidateRect (hwnd) 0 0)) 0))
 (fn after-change []
   (if (hwnd)
-    (do (set-field (m32 QUERY)) (update-caption)) 0)
+    (do (if (not (m32 REVIEWING)) (set-field (m32 QUERY)) 0) (update-caption)) 0)
   (refresh-frame))
 (fn copy-range [all]
   (let [a (m32 ANCHOR) b (m32 EXTENT)
@@ -50,6 +51,8 @@
 (fn command [cmd arg]
   (s32 STATUS 0) (s32 ERROR-TEXT 0)
   (cond
+    (m32 REVIEWING) (review-command cmd arg)
+    (equal-z cmd (z ":review")) (enter-review)
     (equal-z cmd (z ":demo"))
       (if (show-sample false)
         (do (switch-mode VISUAL) (if (m32 IS-DEMO) (show-trial 1) 0)) 0)
@@ -110,6 +113,8 @@
     (if ticks
       (do
         (cond
+          (m32 REVIEWING) (if (and (not (m32 REVIEW-LOCK)) (not (m32 REVIEW-SOURCE)))
+                             (review-step (z "move") (- 0 ticks)) 0)
           (> (band wp 8) 0) (zoom (+ (m32 SIZE) ticks))
           horizontal (scroll (first-row) (+ (m32 LEFT) (* ticks 6)))
           (> (band wp 4) 0) (scroll (first-row) (- (m32 LEFT) (* ticks 6)))
@@ -134,7 +139,7 @@
     (s32 DRAG-OFFSET (if (within point start (+ start size)) (- point start) (quot size 2)))
     (SetCapture (hwnd)) (drag-thumb point vertical) (refresh-frame)))
 (fn in-code [x y]
-  (and (not (m32 TREE-HOME)) (within x NAV-WIDTH (code-right))
+  (and (not (m32 REVIEWING)) (not (m32 TREE-HOME)) (within x NAV-WIDTH (code-right))
        (within y (m32 CODE-Y) (+ (m32 CODE-Y) (* (line-height) (- (last-visible) (first-row)))))))
 (fn mouse-down [x y]
   (let [slot (hit-button x y)]
@@ -142,6 +147,7 @@
     (if (and (editing) (not (and slot (equal-z (m32 slot) (z ":find"))))) (SetFocus (hwnd)) 0)
     (cond
       slot (command (m32 slot) (int-at slot 1))
+      (m32 REVIEWING) 0
       (and (> (max-top) 0) (>= x (- (screen-w) 21)) (within y (m32 CODE-Y) (code-bottom)))
         (begin-scroll y true)
       (and (> (max-left) 0) (within y (code-bottom) (+ (code-bottom) 18)) (>= x (m32 CODE-X)))
@@ -176,5 +182,9 @@
     (do (s32 STATUS 0) (s32 ERROR-TEXT 0) (set-search (field-value)) (refresh-frame)) 0))
 (fn receive-drop [handle]
   (let [path (dropped-path handle)]
-    (if path (open-path path) (report-error (z ":unreadable")))
+    (cond (m32 REVIEW-LOCK) 0
+          (not path) (report-error (z ":unreadable"))
+          (report-path path) (import-report path)
+          (open-path path) (leave-review)
+          :else 0)
     (SetFocus (hwnd)) (after-change)))

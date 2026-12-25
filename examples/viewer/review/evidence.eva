@@ -1,0 +1,148 @@
+; The viewer executes only these six compiled, byte-checked snapshots.
+; A report supplies values, never paths to load or expressions to run.
+(import "std/json" :as wire)
+(import "std/review" :as review)
+(import "../../shipping-review/baseline.eva" :as old)
+(import "../../shipping-review/spec.eva" :as spec)
+(import "../../shipping-guard/cases.eva" :as cases)
+(import "./proposals/broken.eva" :as broken)
+(import "./proposals/fixed.eva" :as fixed)
+(import "./proposals/late.eva" :as late)
+(import "./proposals/flat.eva" :as flat)
+(import "./proposals/restored.eva" :as restored)
+(import "./proposals/reversed.eva" :as reversed)
+(import "./records.eva" :as log)
+
+(def proposals [broken/quote-order fixed/quote-order late/quote-order flat/quote-order
+                restored/quote-order reversed/quote-order reversed/quote-order])
+(fn sequence [n out] (if (< n 0) out (sequence (- n 1) (cons n out))))
+(def ids (sequence 403 ()))
+(fn input [i] (get cases/inputs i))
+(fn amount [i] (get (input i) 1))
+(fn member [i] (get (input i) 2))
+(fn fee [reply] (get (get reply :body) :shipping))
+(fn original [i] (fee (old/http (input i))))
+(fn expected [i] (fee (get (spec/http (input i)) :expected)))
+(fn rule [i] (get (spec/http (input i)) :rule))
+(fn record [stage] (get log/records stage))
+(fn cost [stage i]
+  (let [calculate (get proposals stage)]
+    (get (calculate (amount i) (member i)) :shipping)))
+(fn prior [stage] (get [0 0 2 2 2 0 0] stage))
+(fn number [stage] (get [0 1 0 1 2 1 2] stage))
+(fn index [order] (+ (* (get order 1) 4) (if (get order 2) 2 0) (if (= (first order) "GET") 0 1)))
+(fn replay [stage indices]
+  (let [calculate (get proposals stage)
+        result (review/check
+          {:name "Shipping" :domain "0..100 CNY"
+           :inputs (map input indices) :baseline old/http :spec spec/http
+           :proposal (lambda [order]
+             {:status 200 :body (calculate (get order 1) (get order 2))})})]
+    (if (or (get result :error) (not (= (get result :checked) (count indices))))
+      (fail "Incomplete local shipping check") result)))
+(fn failure [kind] (or (= kind "unexpected") (= kind "missed") (= kind "wrong")))
+(fn kind [i value]
+  (let [before (original i) target (expected i)]
+    (cond (= value target) (if (= before value) "unchanged" "intended")
+          (= before target) "unexpected" (= before value) "missed" :else "wrong")))
+(fn twin [i] (if (= (% i 2) 0) (+ i 1) (- i 1)))
+(fn unique-count [indices]
+  (get (reduce (lambda [acc i]
+          [i (+ (get acc 1) (if (= (first acc) (twin i)) 0 1))]) [-1 0] indices) 1))
+(fn counts [names]
+  (reduce (lambda [a k] (assoc a k (+ 1 (get a k))))
+    {"unchanged" 0 "intended" 0 "unexpected" 0 "missed" 0 "wrong" 0 "needs_decision" 0} names))
+(fn summarize [hash fees operation]
+  (let [present (filter (lambda [i] (not (= nil (get fees i)))) ids)
+        kinds (map (lambda [i] (let [value (get fees i)]
+                     (if (= value nil) nil (kind i value)))) ids)
+        failed (filter (lambda [i] (failure (get kinds i))) present)
+        changed (filter (lambda [i] (not (= (get fees i) (original i)))) present)]
+    {"hash" hash "operation" operation "fees" fees "kinds" kinds
+     "present" present "failed" failed "changed" changed
+     "counts" (counts (map (lambda [i] (get kinds i)) present))
+     "orders" (unique-count present) "affected" (unique-count failed)
+     "changedOrders" (unique-count changed)}))
+(fn measure [stage]
+  (let [result (replay stage ids)
+        fees (map (lambda [row] (fee (get row :actual))) (get result :rows))
+        data (summarize (get (record stage) :hash) fees "review")]
+    (if (not (= (count (get data "failed")) (get result :violations)))
+      (fail "Shipping response has an unrepresented difference") data)))
+
+; Accept the pinned shipping contract only. Validate complete replies and
+; both coverage and totals before compressing them to fee values.
+(fn object [x] (= (type x) :map))
+(fn vector [x] (= (type x) :vector))
+(fn integer [x] (and (= (type x) :number) (<= 0 x 1000000) (= (% x 1) 0)))
+(fn hex [bytes i]
+  (if (= i 64) true
+    (let [b (get bytes i)] (and (or (<= 48 b 57) (<= 97 b 102)) (hex bytes (+ i 1))))))
+(fn digest [s]
+  (and (= (type s) :string) (= (count (utf8 s)) 64) (hex (utf8 s) 0)))
+(fn valid-reply [value i price]
+  (and (object value) (= 2 (count value)) (= 200 (get value "status"))
+       (let [body (get value "body")]
+         (and (object body) (= 5 (count body)) (= (get body "shipping") price)
+              (= (get body "currency") "CNY") (= (get body "amount") (amount i))
+              (= (get body "member") (member i)) (= (get body "total") (+ price (amount i)))))))
+(fn valid-row [row i]
+  (and (object row) (= i (get row "index"))
+       (let [args (get row "input") actual (get row "actual") replay-id (get row "replay")]
+         (and (object replay-id) (= (get replay-id "case") i)
+              (vector args) (= 3 (count args)) (= (first args) (first (input i)))
+              (= (get args 1) (amount i)) (= (get args 2) (member i))
+              (= (get row "rule") (rule i))
+              (valid-reply (get row "before") i (original i))
+              (valid-reply (get row "expected") i (expected i))
+              (object actual) (object (get actual "body"))
+              (let [value (get (get actual "body") "shipping")]
+                (and (integer value) (valid-reply actual i value)
+                     (= (get row "kind") (kind i value))))))))
+(fn expand [rows i pos acc]
+  (cond (< i 0) (if (= pos -1) acc nil)
+        (< pos 0) (expand rows (- i 1) pos (cons nil acc))
+        :else
+          (let [row (get rows pos) n (if (object row) (get row "index") nil)]
+            (cond (not (and (integer n) (<= n i))) nil
+                  (< n i) (expand rows (- i 1) pos (cons nil acc))
+                  (valid-row row i)
+                    (expand rows (- i 1) (- pos 1)
+                      (cons (get (get (get row "actual") "body") "shipping") acc))
+                  :else nil))))
+(fn same-ids [a b i]
+  (or (= i (count a)) (and (= (get a i) (get b i)) (same-ids a b (+ i 1)))))
+(fn complete [report data]
+  (let [n (count (get data "present")) bad (count (get data "failed"))
+        full (= (get data "operation") "review") selection (get report "selection")
+        cases (get report "cases") stats (get report "counts")]
+    (and (= (get report "checked") n) (= (get report "completed") n)
+         (= (get report "planned") n) (= (get report "remaining") 0)
+         (= (get report "unreviewed") (- 404 n))
+         (= (get report "violations") bad) (= (get report "changed") (count (get data "changed")))
+         (= (get report "status") (cond (> bad 0) "fail" full "pass" :else "matched"))
+         (= (get report "accepted") (and full (= bad 0)))
+         (object stats) (= 6 (count stats))
+         (reduce (lambda [ok k] (and ok (= (get stats k) (get (get data "counts") k))))
+           true ["unchanged" "intended" "missed" "unexpected" "wrong" "needs_decision"])
+         (cond full (and (= n 404) (= selection "all"))
+               (= selection "single") (and (= n 1) (= (get report "case") (first (get data "present"))))
+               :else (and (= selection "subset") (vector cases) (= n (count cases))
+                          (same-ids cases (get data "present") 0))))))
+(fn read-report [text]
+  (let [parsed (wire/parse text) report (get parsed :value)]
+    (if (and (get parsed :ok) (object report)
+             (= (get report "schema") "evascript.guard/v1") (= (get report "pin") log/pin)
+             (= (get report "name") "Shipping API")
+             (= (get report "domain") "GET + POST /shipping x amount 0..100 CNY x regular/member")
+             (= (get report "version") "shipping-1") (= (get report "scopeSize") 404)
+             (digest (get report "proposalHash")) (= (get report "redacted") false)
+             (= (get report "candidateStarted") true) (= (get report "error" false) nil)
+             (or (= (get report "operation") "review") (= (get report "operation") "replay"))
+             (vector (get report "rows")) (<= 1 (count (get report "rows")) 404))
+      (let [rows (get report "rows") values (expand rows 403 (- (count rows) 1) ())]
+        (if values
+          (let [data (summarize (get report "proposalHash") values (get report "operation"))]
+            (if (complete report data) data nil)) nil)) nil)))
+(export ids input amount member original expected rule record cost prior number index replay fee kind
+        failure twin unique-count measure read-report object vector integer digest same-ids summarize)

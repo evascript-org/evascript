@@ -1,0 +1,70 @@
+# Review a shipping change in EvaView
+
+EvaView 1.9 is a native Windows x64 application with Chinese labels. It works offline with the source hidden. The shipping example covers integer CNY amounts from 0 through 100, two membership states, and GET and POST requests. The 404 requests represent **202 distinct orders**. This says nothing about traffic volumes or money actually lost.
+
+From the repository root with a [built compiler](../README.md#build-on-windows-x64), run the following commands.
+
+```powershell
+.\eva.exe run --tools tools/build-viewer.eva
+.\EvaView.exe --review
+```
+
+Use **Ctrl+4** in the source viewer to switch to review. The current document is preserved. An open source file is never submitted for review or executed. The bundled example is separate from the document.
+
+## Follow a single order
+
+Open **行为差异**. Select 40 in the member row (会员). The receipt compares the original business rule, required fee and proposed fee. The line under the total tracks this order from the faulty submission through each repair. Switch between GET and POST to inspect #162 and #163. Use the arrows above the grid for other amounts. Pick a round at the top to keep the same order selected.
+
+| Attempt | Regular customer, 50 CNY | Member, 40 CNY | All matching requests |
+| --- | ---: | ---: | ---: |
+| Approved fees | 0 | 0 | 404 required |
+| Original | 8 | 0 | 402 |
+| First edit | 0 | 8 | 384 |
+| Second edit | 0 | 0 | 404 |
+
+Open **反例重放**. The prior failures are #200 and #201. They both match after the first edit. All 20 member requests between 40 and 49 CNY now fail. Check one request, a group, the previous failures or the full set. Arrows and the mouse wheel move within the current group.
+
+Open **AI 修复过程**. The three tabs show a one-round fix, a successful retry and a repeated failure. The retry fed #162 and #199 back to the model. In the failed run the model fixed all 22 known failures but introduced 382 others. The controller discarded both proposals. Its retained version still had 22 errors.
+
+These attempts come from [recorded model calls](../examples/shipping-repair/README.md). EvaView reruns the bundled pricing functions against the frozen baseline and specification through `std/review`. Both request labels use the same fee function. Local replay does not call a model, start a server or repeat the isolated HTTP checks. The [independent tests](../tests/aot/viewer-review.cjs) reapply the saved replies and compare each displayed result to the protected verifier, including the real route handlers.
+
+## Decide or ask
+
+- **退回修改** records a request for changes. **确认符合** is available for a matching built-in full check with no pending clarification. Decisions are separate for each built-in attempt. **撤回决定** clears the current choice.
+- **先追问** opens **需求追问**. In this draft the membership examples at 39 and 41 CNY leave two possible rules. The language's `ask` operation chooses 40. Selecting 0 or 8 invokes `observe` and `verify`, excludes one rule, checks 202 orders and compares available requests with the draft.
+- A fee of 8 moves the threshold to 41. It conflicts with the approved rule only at #162 and #163. The second repair still matches 404 approved requests and matches 402 under that draft. **撤回回答** removes the draft. **重新核对草案** repeats the comparison.
+- **复制决定** explicitly places a JSON receipt on the clipboard. It records the approval pin, proposal hash, case, evidence, choice and draft. The receipt has `accepted: false`. No button publishes a change, edits a lock, overwrites a project or grants approval. Session decisions disappear on exit.
+
+## Open new evidence
+
+The following offline experiment creates a new local directory. Choose a fresh directory on subsequent runs.
+
+```powershell
+.\eva.exe run --tools examples/shipping-repair/experiment.eva -- bin/view-review retry
+.\EvaView.exe --report bin/view-review/strict-regular/trial/result.json
+.\EvaView.exe --report bin/view-review/strict-regular/trial/round-1/full.json
+.\eva.exe --view bin/view-review/strict-regular/trial/round-1/replay.json
+```
+
+Use **打开报告**, drag a JSON file onto EvaView, or pass a file to `--report`. For complete runs, keep the original local directory structure. The viewer loads only `result.json`, `initial.json` and the fixed files `round-N/replay.json` and `round-N/full.json` for one to five completed attempts. It checks the starting hash, previous failures, replay coverage, full results, discard decisions and retained hash. A run that stopped before producing every report can be inspected by opening a completed guard report separately.
+
+Individual reports must use `evascript.guard/v1` for the pinned shipping-1 scope. Use `eva review ... --all --json` or `eva replay ... --json`. A subset shows uncovered cases and never passes full review. Each file must be UTF-8 JSON up to 512 KiB. The fee-only viewer checks complete HTTP 200 replies, integer shipping fees from 0 through 1,000,000 CNY, identity, currency and totals. Invalid, redacted, truncated or unsupported reports are refused. A currency or total bug requires the original guard report for diagnosis.
+
+**Imported data is untrusted.** The viewer checks consistency, without authenticating who ran the verifier. It cannot execute a referenced program or follow a report-supplied path. Rechecking imported rows uses the recorded values. A fresh [protected check](guard.md) remains necessary before release. A different approval, domain or response shape needs its own adapter.
+
+## Run a blind exercise
+
+Start a new participant at `.\EvaView.exe --review --page study`. Use **开始三题盲测** to begin. Three tasks appear in shuffled order. The displayed price ranges are checked against all 404 measured values. Optional source inspection is tracked. The reference decisions are revealed only after the last answer.
+
+The local summary shows incorrect approvals, correct answers, source views and median decision time. **复制匿名结果** copies a JSON record with three answers and elapsed milliseconds. There are no names, automatic uploads or background collection. Use first attempts by independent participants for the [pilot](roadmap.zh-CN.md). Rehearsals and automated checks do not count as human evidence.
+
+## Inspect without opening a visible window
+
+```powershell
+.\EvaView.exe --review --stage flat --page orders --replay prior --inspect | Out-String
+.\EvaView.exe --review --stage restored --answer 8 --dump | Out-String
+.\EvaView.exe --review --stage repeat --page repair --snapshot bin/attempt.png
+.\EvaView.exe --review --window-test | Out-String
+```
+
+`--inspect` includes all per-case fees and classifications. `--dump` prints the compact local receipt. Neither action exports source text. Use `--help` for stage names, page names, case IDs and the round selector for imported histories. Run `node tests/aot/viewer-review.cjs eva.exe EvaView.exe` for the optional independent regression checks.

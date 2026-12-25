@@ -12,7 +12,7 @@
 (fn add-color [index key]
   (set-int (m32 TOKEN-COLORS) index (color (text-of (m32 PALETTE) key))))
 (fn init-drawing []
-  (s32 BUTTONS (rt-alloc (* 128 24)))
+  (s32 BUTTONS (rt-alloc (* MAX-BUTTONS 24)))
   (s32 TOKEN-COLORS (rt-alloc 32)) (s32 ROW-DX (rt-alloc 8192))
   (add-color S-BODY (z ":body")) (add-color S-SYMBOL (z ":symbol"))
   (add-color S-KEYWORD (z ":keyword")) (add-color S-STRING (z ":string"))
@@ -184,7 +184,7 @@
     (caption (label (z ":folder-hint")) left top 224 44 14 true ALIGN-CENTER (z "#083F37"))
     (box (+ left 236) top 106 44 9 (if reload (z "#D4EAE4") (z "#EAF3F0")))
     (caption (label (z ":folder-refresh")) (+ left 236) top 106 44 14 true ALIGN-CENTER (z "#28534C"))))
-(fn render-frame []
+(fn render-document []
   (let [mark (m32 RT-HEAP) gutter (- (- (m32 CODE-X) NAV-WIDTH) 12)]
     (s32 BUTTON-COUNT 0)
     (box 0 0 (screen-w) (screen-h) 0 (z "#FFFFFF"))
@@ -197,3 +197,5 @@
           (scrollbars)))
     (status-bar)
     (s32 RT-HEAP mark) (s32 FRAME-READY 1)))
+(fn render-frame []
+  (if (m32 REVIEWING) (render-review) (render-document)))

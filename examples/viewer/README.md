@@ -1,6 +1,6 @@
 # EvaView
 
-EvaView 是用 EvaScript 编写的 Windows x64 源码查看器。它把一个 `.eva` 文件显示为原文、简洁表达式或带分支连线的图解。所有视图只读，不执行当前打开的代码，也不加载它声明的模块。
+EvaView 是用 EvaScript 编写的 Windows x64 桌面程序。可按订单审查运费 API 的修改，也能把 `.eva` 文件显示为原文、简洁表达式或图解。查看器不执行打开的文件。
 
 ## 开始
 
@@ -19,6 +19,38 @@ EvaView 是用 EvaScript 编写的 Windows x64 源码查看器。它把一个 `.
 ```
 
 直接使用 `eva run file.eva` 会执行程序。阅读外来文件时，请打开 EvaView 或使用 `eva --view file.eva`。
+
+## 审查运费 API
+
+```powershell
+.\EvaView.exe --review
+.\EvaView.exe --review --page study
+```
+
+第一条命令打开一次真实的两轮修复。第二条直接进入三题盲测。源码窗口按 Ctrl+4 可进出审查，之前的文件和选择仍保留。内置演示与正在阅读的源码互相独立。
+
+1. **行为差异**。默认选中 #162。会员买 40 元，应免邮，第 1 轮却收了 8 元。切换第 2 轮，实收变为 0 元。点选金额格子和 GET、POST 查看不同请求。0 至 100 元的整数金额和两种身份共 202 种订单，每种检查两次。
+2. **反例重放**。第 1 轮的「重放原反例」显示两次请求都符合要求。点「重新核对全部」，会发现 20 个请求漏改。可按不符合、有变化、原反例或全部筛选。方向键和滚轮逐笔移动。
+3. **AI 修复过程**。切换一次修好、返工后修好和连续两次失败三组历史记录。选中第 2 轮，再点 #162 或 #199 查看模型收到的反馈订单。丢弃的修改仍可复核。
+4. **需求追问**。假设新需求只明确会员买 39 元收 8 元、买 41 元免邮。`ask` 选出能区分两个方案的订单。回答后 `observe` 排除一个方案，`verify` 验证 202 种订单。以第 2 轮为例，若选择仍收 8 元，新草案只在 #162 和 #163 与原规则冲突。可以重新核对或撤回。
+5. **无源码盲测**。独立判断三份随机排序的变更，全部答完才显示参考判断。可选查看本题源码。结果包含正确数、误批数、每题耗时、耗时中位数和源码查看次数。仅点击「复制匿名结果」才会写入剪贴板。
+
+「确认符合」要求内置候选通过全量核对且没有待定的需求。人工决定按候选分开保存，可撤回。点击「复制决定」得到包含批准指纹、候选指纹、订单、重放结果和草案的 JSON。记录中的 `accepted` 始终为 `false`。关闭窗口会清除会话。任何选择都不会修改源码、批准文件或部署服务。
+
+### 打开自己的验收记录
+
+```powershell
+.\eva.exe run --tools examples/shipping-repair/experiment.eva -- bin/view-review retry
+.\EvaView.exe --report bin/view-review/strict-regular/trial/result.json
+.\EvaView.exe --report bin/view-review/strict-regular/trial/round-1/full.json
+.\eva.exe --view bin/view-review/strict-regular/trial/round-1/replay.json
+```
+
+实验目录必须是新路径。也可以从审查页选择「打开报告」，或拖入 JSON。修复目录应保留 `result.json`、`initial.json` 和 1 至 5 轮中的 `round-N/replay.json`、`round-N/full.json`。查看器按固定名称读取，逐轮核对指纹、范围、失败项、丢弃结果和最终保留版本。证据不全时可单独打开已有的完整报告。
+
+当前只读支持指定批准指纹下的运费全量报告（`eva review` 使用 `--all --json`）和重放报告。每份 JSON 限 UTF-8、512 KiB。金额、身份、状态码 200、CNY 币种和合计都需完整一致，运费为 0 至 1,000,000 的整数。币种错误等其他类型的变化请查看原始验收报告。局部结果会标明未覆盖的请求。外部记录只核对数据，不执行任何文件，也无法确认谁运行了验证器。
+
+内置场景在窗口内用 `std/review` 重新执行随程序编译的运费函数。历史验收由独立验证器运行实际路由。窗口里重放不启动服务器，也不再次调用模型。发布前仍需重新执行受保护的全量验收。
 
 ## 打开项目
 
@@ -43,6 +75,7 @@ F5 重新读取当前文件和已经展开的目录，保留仍存在的分支�
 | 操作 | 快捷键或鼠标 |
 | --- | --- |
 | 切换 Eva、Clean、Visual | Ctrl+1、Ctrl+2、Ctrl+3 |
+| 进出行为审查 | Ctrl+4。审查页按 Ctrl+O 选报告，F5 重新核对已载入的请求 |
 | 打开文件夹 | Ctrl+Shift+O，或拖入文件夹 |
 | 打开单个文件、刷新 | Ctrl+O、F5。可拖入窗口或拖至 EXE 图标 |
 | 切换同目录文件、跳转定义 | 左侧列表、翻页按钮或侧栏滚轮 |
@@ -61,6 +94,9 @@ Clean 用缩进和中缀运算表示结构，保留减法、除法等操作的�
 | 模块 | 职责 |
 | --- | --- |
 | [viewer.eva](viewer.eva) | 普通脚本入口，组合界面、按键、算式和配色 |
+| [审查会话](review/session.eva)、[意图与盲测](review/human.eva) | 决定、反例、草案与计分 |
+| [行为证据](review/evidence.eva)、[修复目录](review/history.eva) | 核对报告并限制外部数据来源 |
+| [审查界面](review/view.eva)、[原生宿主](native/review.eva) | 业务视图、原生绘图、窗口事件与文件读取 |
 | [layout.eva](layout.eva) · [model.eva](model.eva) | 可点击控件、快捷键、实例计算 |
 | [syntax.eva](syntax.eva) · [zh-CN.eva](zh-CN.eva) | 关键字、颜色和本地化文案 |
 | [desktop.eva](desktop.eva) | 显式声明原生桌面宿主，嵌入受信任的两个样本 |
@@ -72,7 +108,7 @@ Clean 用缩进和中缀运算表示结构，保留减法、除法等操作的�
 
 ## 构建
 
-在有 `eva.exe` 的目录执行。单独的查看器源码压缩包也可以配合 1.8.0 编译器使用。更新原地 EXE 前先关闭它。
+在有 `eva.exe` 的目录执行。单独的查看器源码压缩包也可以配合 1.9.0 编译器使用。更新原地 EXE 前先关闭它。
 
 ```powershell
 .\eva.exe check --host examples/viewer/desktop.eva examples/viewer/viewer.eva
@@ -80,9 +116,20 @@ Clean 用缩进和中缀运算表示结构，保留减法、除法等操作的�
 .\eva.exe run --tools tools/build-viewer.eva
 ```
 
-第三条命令同时更新根目录的 EXE，生成 `bin/v1.8.0/EvaView.exe` 和带源码的 `EvaView.zip`。指定 `-- out/EvaView` 即可只写自定义路径。`--host` 是有系统调用权限的可信模块，只能用于可信源码。
+第三条命令同时更新根目录的 EXE，生成 `bin/v1.9.0/EvaView.exe` 和带源码的 `EvaView.zip`。指定 `-- out/EvaView` 即可只写自定义路径。`--host` 是有系统调用权限的可信模块，只能用于可信源码。
 
 ## 无界面验证
+
+审查模式可使用下列命令。`--inspect` 输出逐条费用和分类，`--dump` 输出精简的判断记录。`--window-test` 在隐藏的真实窗口中检查鼠标与按键操作。
+
+```powershell
+.\EvaView.exe --review --stage flat --replay prior --inspect | Out-String
+.\EvaView.exe --review --stage restored --answer 8 --dump | Out-String
+.\EvaView.exe --review --page repair --snapshot bin/repair.png
+.\EvaView.exe --review --window-test | Out-String
+```
+
+完整开发包可运行 `node tests/aot/viewer-review.cjs eva.exe EvaView.exe`，使用已保存的模型回复重新执行隔离验收，逐条比较界面。以下命令验证原有的源码窗口。
 
 ```powershell
 .\EvaView.exe --demo --view visual --trial 5 --snapshot example.png

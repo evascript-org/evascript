@@ -1,0 +1,73 @@
+(import "./design.eva" :as d)
+(import "./human.eva" :as human)
+(import "./evidence.eva" :as e)
+(import "./session.eva" :as s)
+(import "./zh-CN.eva" :as z)
+
+(fn choice [draft i x y w]
+  (let [amount (get (get human/prompt :answers) i)
+        on (and draft (= (get draft "answer") amount))
+        hot (review-hit "answer" amount x y w 82)]
+    (d/box x y w 82 12 (if (or on hot) d/teal d/line))
+    (d/box (+ x 2) (+ y 2) (- w 4) 78 11 (if on d/mint d/paper))
+    (d/box (+ x 18) (+ y 30) 21 21 11 (if on d/teal "#90A9AB"))
+    (d/box (+ x 20) (+ y 32) 17 17 9 d/paper)
+    (if on (d/box (+ x 23) (+ y 35) 11 11 6 d/teal) nil)
+    (d/strong (z/item :options i) (+ x 58) (+ y 11) (- w 75) 30 18 d/ink)
+    (d/text (z/item :option-hints i) (+ x 58) (+ y 42) (- w 75) 27 14 d/sub)))
+(fn left [state x y w h]
+  (let [a (+ x 24) width (- w 48) draft (get state "draft")
+        prompt (get human/prompt :input) gap (d/divide (- h 376) 4)
+        top (+ y 93 gap) bottom (- (+ y h) 67)]
+    (d/panel x y w h)
+    (d/strong (z/order (first prompt) (get prompt 1)) a (+ y 21) width 36 21 d/ink)
+    (d/text (z/t :choose-answer) a (+ y 56) width 26 14 d/sub)
+    (choice draft 0 a top width)
+    (choice draft 1 a (+ top 96 gap) width)
+    (d/text (z/t :impact-content) a (- bottom 49) width 34 14 d/sub)
+    (if draft
+      (let [step (d/half (- width 10))]
+        (d/control "undo" 0 (z/t :undo-answer) a bottom step 42 "quiet")
+        (d/control "answer" (get draft "answer") (z/t :compare) (+ a step 10) bottom step 42 "primary"))
+      (d/badge (z/t :unknown) a bottom 100 33 d/sand d/amber))))
+(fn compare [a y width title n total]
+  (d/text title a y 160 31 15 d/sub)
+  (review-text (z/fraction (- total n) total) (+ a 159) y (- width 159) 31 17 true 2
+               (if (> n 0) d/red d/teal)))
+(fn right [state x y w h]
+  (let [a (+ x 24) area (- w 48) draft (get state "draft") gap (d/divide (- h 384) 6)
+        top (+ y 76 gap) bottom (- (+ y h) 66) n (s/checked state)
+        visible (cond (s/fee state 162) 162 (s/fee state 163) 163 :else nil)]
+    (d/panel x y w h)
+    (d/strong (z/t (if draft :narrow :impact)) a (+ y 21) area 34 20 d/ink)
+    (d/divider a (+ y 62) area)
+    (if draft
+      (let [different (not (empty? (get draft "differsFromApproval")))
+            mid (+ top 92 gap)]
+        (d/badge (z/t :candidate) a top 97 32 d/mint d/teal)
+        (d/strong (z/plan (first (get draft "candidate"))) (+ a 111) top (- area 112) 32 16 d/ink)
+        (d/badge (z/t :excluded) a (+ top 43) 97 32 d/fog d/sub)
+        (d/text (z/plan (first (get draft "excluded"))) (+ a 111) (+ top 43) (- area 112) 32 15 d/sub)
+        (compare a mid area (z/t :original) (count (s/failed state)) n)
+        (compare a (+ mid 36) area (z/t :draft-check) (count (get draft "failures")) n)
+        (d/box a (+ mid 82 gap) area 48 9 (if different d/sand d/mint))
+        (d/strong (z/t (if different :conflict :consistent)) (+ a 10) (+ mid 82 gap) (- area 20)
+                  48 14 (if different d/amber d/teal)))
+      (do
+        (d/text (z/t :question-explain) a top area 30 14 d/sub)
+        (map (lambda [i]
+          (let [t (+ top 52 (* i 61)) answer (get (get human/prompt :answers) i)]
+            (d/box a t area 48 9 d/fog)
+            (d/strong (z/plan (+ 40 i)) (+ a 16) t (- area 100) 48 15 d/ink)
+            (d/right (z/money answer) (+ a (- area 92)) t 75 48 18 d/teal))) [0 1])
+        (d/text (z/t :draft-note) a (+ top 192) area 30 14 d/sub)))
+    (d/text (if (= n 404) (if draft (z/t :orders-verified) (str "#162   ·   #163"))
+              (z/missing (- 404 n))) a bottom (- area 143) 40 14 d/sub)
+    (if visible (d/control "pick" visible (z/t :examine) (+ a (- area 140)) bottom 140 40 "selected") nil)))
+(fn page [state x w h]
+  (let [width (d/half (- w 18)) y 172 height (- h 289)]
+    (d/strong (z/t :question-title) x 76 w 44 27 d/ink)
+    (d/text (z/t :question-note) x 122 w 30 15 d/sub)
+    (left state x y width height)
+    (right state (+ x width 18) y width height)))
+(export page)

@@ -1,0 +1,113 @@
+(import "./design.eva" :as d)
+(import "./evidence.eva" :as e)
+(import "./records.eva" :as log)
+(import "./history.eva" :as history)
+(import "./session.eva" :as s)
+(import "./zh-CN.eva" :as z)
+
+(fn step [state n x y w h]
+  (let [on (= n (s/stage state)) hot (review-hit "round" n x y w (- h 6))
+        i (e/number n) row (e/record n) errors (get row :violations)
+        bad (> errors 0) a (+ x 62)]
+    (if (or hot on)
+      (d/box x y w (- h 6) 12 (if on "#EBF6F3" "#F6F9F9")) nil)
+    (d/box (+ x 14) (+ y 16) 34 34 17 (if on d/teal d/fog))
+    (d/center (str "0" (+ i 1)) (+ x 14) (+ y 16) 34 34 13 (if on d/paper d/sub))
+    (d/strong (z/item :stages i) a (+ y 11) 122 29 18 d/ink)
+    (d/badge (z/t (cond (= i 0) :start bad :discarded :else :passed))
+             (- (+ x w) 111) (+ y 12) 94 27
+             (cond (= i 0) d/fog bad d/rose :else d/mint)
+             (cond (= i 0) d/sub bad d/red :else d/teal))
+    (d/text (z/item :steps n) a (+ y 45) (- w 76) 26 14 d/ink)
+    (d/strong (str (if (= i 0) (z/t :initial-check) (z/t :review-full)) "    "
+                    (z/fraction (- 404 errors) 404) "    ·    " (z/issue errors))
+              a (+ y 73) (- w 74) 24 14 (if bad d/red d/teal))))
+(fn fact [x y w label value color]
+  (d/text label x y 150 30 14 d/sub)
+  (review-text (str value) (+ x 142) y (- w 142) 30 15 true 2 color))
+(fn feedback [row x y w]
+  (let [cases (get row :feedback []) n (count cases)]
+    (d/strong (z/t :feedback) x y w 26 15 d/ink)
+    (if (= n 0)
+      (d/text (if (get row :modelMs) (z/t :no-feedback) (z/t :no-model)) x (+ y 30) w 27 14 d/sub)
+      (do
+        (map (lambda [i]
+               (if (< i n)
+                 (let [id (get cases i)]
+                   (d/control "pick" id (str "#" id) (+ x (* 67 i)) (+ y 31) 61 32 "selected")) nil))
+             [0 1 2 3])
+        (if (> n 4) (d/text (str "+" (- n 4)) (+ x 272) (+ y 31) 50 32 14 d/sub) nil)
+        (d/text (z/t :click-order) x (+ y 66) w 24 13 d/sub)))))
+(fn detail [state x y w h]
+  (let [n (s/stage state) row (e/record n) a (+ x 23) area (- w 46)
+        bad (count (s/failed state)) prior (count (get state "prior"))
+        gap (d/divide (- h 374) 6) top (+ y 65 gap) foot (- (+ y h) 65)
+        middle (+ top 131 (* 2 gap))]
+    (d/panel x y w h)
+    (d/strong (z/t :details) a (+ y 17) 200 34 19 d/ink)
+    (d/right (z/item :stages (e/number n)) (+ a 200) (+ y 17) (- area 200) 34 14 d/sub)
+    (d/divider a (+ y 58) area)
+    (fact a top area (z/t :model-wait) (if (> prior 0) (z/duration (get row :modelMs)) "—") d/ink)
+    (fact a (+ top 33 gap) area (z/t :prior-success) (if (> prior 0) (z/fraction prior prior) "—") d/teal)
+    (fact a (+ top 66 (* gap 2)) area (z/t :review-full) (z/fraction (- 404 bad) 404)
+          (if (> bad 0) d/red d/teal))
+    (d/divider a (- middle 15) area)
+    (feedback row a middle area)
+    (d/text (cond (= n 6) (z/t :stop) (and (> bad 0) (> prior 0)) (z/t :overlap)
+                  :else (z/t :audit)) a (- foot 36) area 27 14 d/sub)
+    (d/control "page" 0 (z/t :to-summary) a foot area 43 "primary")))
+(fn history-line [state n x y w h]
+  (let [t (s/timeline state) r (history/step t n) replay (get r "replay")
+        active (= n (get state "round")) hot (review-hit "historical" n x y w h)
+        width (d/divide w 6) bad (get (get r "full") "bad")
+        labels [(z/round-name n)
+                (if replay (z/fraction (- (get replay "count") (get replay "bad")) (get replay "count")) "—")
+                (z/fraction (- 404 bad) 404) bad
+                (if (= n 0) "—" (z/duration (get r "ms")))
+                (z/t (cond (= n (get t "best")) :retained (get r "discarded") :discarded
+                           (= n 0) :start :else :record))]]
+    (if (or active hot) (d/box x y w (- h 3) 8 (if active d/mint d/fog)) nil)
+    (map (lambda [i]
+           (d/center (get labels i) (+ x (* i width)) y width (- h 3) 15
+                     (cond (= i 3) (if (> bad 0) d/red d/teal)
+                           (= i 5) (if (get r "discarded") d/red d/teal) :else d/ink)))
+         [0 1 2 3 4 5])))
+(fn directory [state x w h]
+  (let [t (s/timeline state) r (+ x w) y 169 body (- h 286) a (+ x 17) area (- w 34)
+        width (d/divide area 6) last (get t "total") row (d/min 75 (d/divide (- body 135) (+ last 1)))
+        end (- (+ y body) 60)]
+    (d/strong (z/t :repair-record) x 76 w 41 27 d/ink)
+    (d/text (z/t (if (get t "live") :model-report :fixture-report)) x 119 w 28 15 d/sub)
+    (d/right (z/history-title (get t "best")) (- r 360) 86 360 32 17 d/teal)
+    (d/panel x y w body)
+    (map (lambda [i]
+           (d/center (z/t (get [:round-desc :replay-ok :full-ok :remaining-bad :model-wait :actions] i))
+                     (+ a (* width i)) (+ y 14) width 35 14 d/sub)) [0 1 2 3 4 5])
+    (d/divider a (+ y 51) area)
+    (map (lambda [i] (if (<= i last)
+           (history-line state i a (+ y 59 (* row i)) area row) nil)) [0 1 2 3 4 5])
+    (d/text (z/t :report-warning) a end (- area 315) 40 14 d/sub)
+    (d/control "page" 1 (z/item :headings 1) (- r 314) end 132 40 "selected")
+    (d/control "page" 0 (z/t :to-summary) (- r 172) end 152 40 "primary")))
+(fn page [state x w h]
+  (cond
+    (s/timeline state) (directory state x w h)
+    (s/external state)
+    (do
+      (d/strong (z/t :report-only) x 97 w 45 26 d/ink)
+      (d/text (z/t :no-evidence) x 156 w 32 16 d/sub)
+      (d/control "path" 1 (z/t :builtin) x 232 233 45 "primary"))
+    :else (let [path (get state "path") rows (get s/paths path) top 214 body (- h 331)
+          side (d/max 360 (d/divide (* w 39) 100)) width (- w side 18)
+          step-height (d/min 156 (d/divide (- body 20) (count rows)))]
+      (d/strong (z/item :retry-title path) x 76 w 41 27 d/ink)
+      (d/text (str (z/t :model-label) "     " log/model "       ·       " (z/t :elapsed)
+                    "   " (z/duration (get log/durations path))) x 119 w 28 15 d/sub)
+      (map (lambda [i] (d/control "path" i (z/item :paths i) (+ x (* i 155)) 155 148 40
+                            (if (= path i) "dark" "quiet"))) [0 1 2])
+      (d/right (z/t :choose-path) (- (+ x w) 230) 155 230 40 14 d/muted)
+      (d/panel x top width body)
+      (map (lambda [n] (step state n (+ x 12) (+ top 12 (* (e/number n) step-height))
+                              (- width 24) step-height)) rows)
+      (detail state (- (+ x w) side) top side body))))
+(export page)

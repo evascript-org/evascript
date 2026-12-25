@@ -1,0 +1,29 @@
+; Read-only subset of the three v1.8 model records. The independent test
+; compares every field and the LF bytes of each proposal to the repair runs.
+(def model "Qwen3.5-4B-Q4_K_M")
+(def pin "88cb13c8676845da53b886c72c5aeaf8d4ed50b67ddba60d2c8dfd5d51244f29")
+(def durations [32203 5062 5250])
+(def records
+  [{:violations 22 :hash "8f3e4476ca8a44ec1fe26ae377cad3a98cb6604aa3f4ce397408b2d4db6e099a" :outcome "initial"}
+   {:violations 0 :hash "b551c08d61090686da3a31c3be9d29a3d44544d6b749eec4defad4917429c2a0"
+    :modelMs 30203 :replayMs 547 :fullMs 719
+    :feedback [] :cases [160 161 162 163 164 165 168 169 172 173 176 177 180 181 184 185 188 189 192 193 196 197]
+    :outcome "repaired" :discarded false}
+   {:violations 2 :hash "47d4490e1a33521f738a922e93ecfd33a6d7fbc8eefa38ad2a9327c9cb0c8188" :outcome "initial"}
+   {:violations 20 :hash "f2f712fcf5b5c77091aebefcc23dd47ac7029ccd945c888ed70519f5230c4b8a"
+    :modelMs 1000 :replayMs 516 :fullMs 703
+    :feedback [] :cases [200 201]
+    :outcome "new_regression" :discarded true}
+   {:violations 0 :hash "ed5ea752b16a2af7483a99c9d86ae1f04da89a5f61fce07768afe5c5360953c1"
+    :modelMs 984 :replayMs 469 :fullMs 687
+    :feedback [162 199] :cases [200 201]
+    :outcome "repaired" :discarded false}
+   {:violations 382 :hash "bd1495434ef3102bc50905ae26ad29cde2d90455a3f9ee1f265f9ea7848d4f6a"
+    :modelMs 1031 :replayMs 484 :fullMs 719
+    :feedback [] :cases [160 161 162 163 164 165 168 169 172 173 176 177 180 181 184 185 188 189 192 193 196 197]
+    :outcome "new_regression" :discarded true}
+   {:violations 382 :hash "bd1495434ef3102bc50905ae26ad29cde2d90455a3f9ee1f265f9ea7848d4f6a"
+    :modelMs 1047 :replayMs 516 :fullMs 703
+    :feedback [0 2 159 166 199 202 401 403] :cases [160 161 162 163 164 165 168 169 172 173 176 177 180 181 184 185 188 189 192 193 196 197]
+    :outcome "new_regression" :discarded true}])
+(export model pin durations records)

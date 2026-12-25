@@ -4,6 +4,9 @@
 (import "./model.eva" :as model)
 (import "./syntax.eva" :as syntax)
 (import "./zh-CN.eva" :as text)
+(import "./review/session.eva" :as review)
+(import "./review/history.eva" :as history)
+(import "./review/view.eva" :as desk)
 
 (document-window
   {:title text/title
@@ -16,6 +19,15 @@
    :palette syntax/palette
    :trials model/trials
    :key model/shortcut
+   :review-draw desk/draw
+   :review-update review/update
+   :history-start history/start
+   :history-part history/part
+   :review-decode review/decode
+   :review-inspect review/inspect
+   :review-export review/export-data
+   :review-pages review/pages
+   :review-stages review/stages
    :width 1280
    :height 832
    :font-size 16})

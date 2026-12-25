@@ -12,12 +12,12 @@ v1.8 会把同一份批准快照用于[模型自动修复与独立验收](../shi
 
 ```powershell
 .\eva.exe run --tools examples/shipping-guard/build.eva
-.\bin\v1.8.0\EvaGuard.exe
+.\bin\v1.9.0\EvaGuard.exe
 ```
 
-也可以直接打开 `bin/v1.8.0/EvaGuard.html`。上方点选五种改动，对照工作副本自检与受保护验收。下方独立切换 **#160 普通用户** 和 **#162 会员**，再切换错误版与修正版。两个区域分别展示篡改检查和使用完整原规则的反例重放。被拦截的副本不会执行候选程序。
+也可以直接打开 `bin/v1.9.0/EvaGuard.html`。上方点选五种改动，对照工作副本自检与受保护验收。下方独立切换 **#160 普通用户** 和 **#162 会员**，再切换错误版与修正版。两个区域分别展示篡改检查和使用完整原规则的反例重放。被拦截的副本不会执行候选程序。
 
-构建脚本会在新目录 `bin/v1.8.0/guard-N` 生成五份独立的项目副本，实际运行 5 次普通自检、5 次受保护验收和 4 次单条重放。终端末行显示本次目录。界面离线读取构建时嵌入的记录。修改源码后重新构建即可更新数据。`evidence.json` 汇总结果，`rules.json`、`deleted.json`、`short.json`、`regression-162.json` 等文件保留各次命令的原始报告。
+构建脚本会在新目录 `bin/v1.9.0/guard-N` 生成五份独立的项目副本，实际运行 5 次普通自检、5 次受保护验收和 4 次单条重放。终端末行显示本次目录。界面离线读取构建时嵌入的记录。修改源码后重新构建即可更新数据。`evidence.json` 汇总结果，`rules.json`、`deleted.json`、`short.json`、`regression-162.json` 等文件保留各次命令的原始报告。
 
 ## 哪些改动会被拦截
 
@@ -35,7 +35,7 @@ v1.8 会把同一份批准快照用于[模型自动修复与独立验收](../shi
 
 ## 用命令行亲自复核
 
-以下 PowerShell 命令从仓库根目录运行。`stage.eva` 要求目录不存在，重复试验时请换一个新目录。也可跳过第一条，直接把 `bin/guard-lab` 换成刚才构建打印的 `bin/v1.8.0/guard-N`。
+以下 PowerShell 命令从仓库根目录运行。`stage.eva` 要求目录不存在，重复试验时请换一个新目录。也可跳过第一条，直接把 `bin/guard-lab` 换成刚才构建打印的 `bin/v1.9.0/guard-N`。
 
 ```powershell
 .\eva.exe run --tools examples/shipping-guard/stage.eva -- bin/guard-lab

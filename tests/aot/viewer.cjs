@@ -104,7 +104,7 @@ try {
   assert.equal(pe.readUInt16LE(header+24+68),2);
   const ico=fs.readFileSync(path.join(root,"examples/viewer/assets/EvaView.ico"));
   verifyAppIcon(pe,header,ico);
-  assert.match(invoke(["--help"]),/EvaView 1\.3\.2/);
+  assert.match(invoke(["--help"]),/EvaView 1\.9/);
   assert.match(invoke(["--window-test"]),/native window passed/);
   const project = local("项目 Ω"), branch=path.join(project,"01 source","utils");
   const nested=path.join(branch,"shared.EVA"), direct=path.join(project,"shared.EVA");

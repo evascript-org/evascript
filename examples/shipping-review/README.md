@@ -72,10 +72,10 @@ $report.rows | Where-Object { $_.kind -in 'unexpected', 'missed', 'wrong' } |
 ## 打包与独立复核
 
 ```powershell
-.\eva.exe run --tools tools/build.eva -- examples/shipping-review/demo.eva bin/v1.8.0/EvaReview
-.\eva.exe run --tools tools/verify.eva -- bin/v1.8.0 EvaReview
+.\eva.exe run --tools tools/build.eva -- examples/shipping-review/demo.eva bin/v1.9.0/EvaReview
+.\eva.exe run --tools tools/verify.eva -- bin/v1.9.0 EvaReview
 node tests/aot/review.cjs eva.exe
-node tests/aot/review-ui.cjs bin/v1.8.0
+node tests/aot/review-ui.cjs bin/v1.9.0
 ```
 
 前两条使用 EvaScript 构建并核对桌面 EXE、WASM、离线 HTML 和 ZIP。界面由 [EvaUI](../../evaui/ui.eva) 绘制，[数据模型](model.eva)在启动时运行两次 `review/check`，界面直接读取两份结果。

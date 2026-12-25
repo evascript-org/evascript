@@ -55,7 +55,7 @@
 ; Pass a source name as one literal argument, even if it starts with '-'.
 (fn open-viewer []
   (let [self (exe-path) n (arg-count) path (arg-at 1)]
-    (if (or (= self 0) (> n 2)) (die (z "Usage: eva --view [file.eva|folder]") 0) 0)
+    (if (or (= self 0) (> n 2)) (die (z "Usage: eva --view [file.eva|folder|report.json]") 0) 0)
     (let [app (cat (dirname self) (z "EvaView.exe")) argv (array 2)
           cmd (alloc 131072) limit (+ cmd 131070)]
       (if (= (win-attributes app) -1) (die (z "Missing viewer next to compiler:") app) 0)

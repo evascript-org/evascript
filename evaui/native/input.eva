@@ -65,17 +65,19 @@
   (display-field 1) (SetFocus (edit)) (SendMessage (edit) 177 0 -1))
 (fn edit-colors [dc]
   (SetTextColor dc (color (z "#203E45"))) (SetBkColor dc 16777215) (GetStockObject 0))
-(fn pick-source [title]
+(fn pick-document [title description pattern extension]
   (let [options (rt-alloc 152) name (rt-alloc 65536) filter (rt-alloc 160)]
     (mem-fill options 0 152) (mem-fill filter 0 160) (s32 name 0)
-    (win-wide (z "EvaScript (*.eva)") filter 64)
-    (win-wide (z "*.eva") (+ (win-wide-end filter) 2) 12)
+    (win-wide description filter 64)
+    (win-wide pattern (+ (win-wide-end filter) 2) 12)
     (s32 options 152) (s64 (+ options 8) (hwnd)) (s64 (+ options 24) (ptr filter))
     (s32 (+ options 44) 1) (s64 (+ options 48) (ptr name))
     (s32 (+ options 56) 32768) (s64 (+ options 88) (to-wide title))
-    (s32 (+ options 96) 34084876) (s64 (+ options 104) (to-wide (z "eva")))
+    (s32 (+ options 96) 34084876) (s64 (+ options 104) (to-wide extension))
     (cond (OpenDialog (ptr options)) (to-utf8 (ptr name))
           (= (DialogError) 0) 0 :else -1)))
+(fn pick-source [title]
+  (pick-document title (z "EvaScript (*.eva)") (z "*.eva") (z "eva")))
 (fn dropped-path [handle]
   (let [name (rt-alloc 65536) count (DropQuery handle 0 (ptr name) 32768)]
     (EndDrop handle)

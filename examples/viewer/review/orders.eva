@@ -1,0 +1,111 @@
+(import "./design.eva" :as d)
+(import "./session.eva" :as s)
+(import "./evidence.eva" :as e)
+(import "./zh-CN.eva" :as z)
+
+(fn tone [k] (if (e/failure k) d/red d/teal))
+(fn method [state i x y]
+  (let [on (= (s/selected state) i)]
+    (d/control "case" i (first (e/input i)) x y 56 30
+      (cond (= (s/fee state i) nil) "off" on "selected" :else "quiet"))))
+(fn price [title value x y w color]
+  (d/center title x y w 24 13 d/sub)
+  (d/center (z/price value) x (+ y 23) w 40
+            (cond (>= value 100000) 16 (>= value 1000) 20 :else 26) color))
+(fn attempts [amounts i text]
+  (if (= i (count amounts)) text
+    (attempts amounts (+ i 1)
+      (str text "   →   " (if (<= (count amounts) 3) (str (z/round-name i) " ") "")
+           (z/price (get amounts i))))))
+(fn context [state x y w]
+  (let [fees (s/series state) draft (s/draft-fee state) actual (s/fee state (s/selected state))]
+    (cond
+      (not (= draft nil))
+        (d/center (str (z/t :draft-expected) " " (z/price draft) "    ·    " (z/outcome draft actual))
+                  x y w 25 14 (if (= draft actual) d/teal d/amber))
+      (empty? fees) (d/text (z/t :ext-info) x y w 25 12 d/sub)
+      :else (d/center (attempts fees 1 (str (z/t :attempts) " " (z/price (first fees))))
+                      x y w 25 13 d/sub))))
+(fn receipt [state x y w h]
+  (let [i (s/selected state) amount (e/amount i) actual (s/fee state i) target (e/expected i)
+        k (s/kind state i) bad (e/failure k) m (if (= (% i 2) 0) i (- i 1))
+        r (+ x w) a (+ x 22) area (- w 44) col (d/divide area 3)
+        pad (d/divide (- h 334) 5) p (+ y 97 (* pad 2))
+        bottom (- (+ y h) 66) replay (get state "replay") cached (s/external state)]
+    (d/panel x y w h)
+    (d/strong (str (z/t :receipt) "  #" i) a (+ y 16) (- w 176) 31 17 d/ink)
+    (method state m (- r 137) (+ y 17))
+    (method state (+ m 1) (- r 78) (+ y 17))
+    (d/strong (z/order amount (e/member i)) a (+ y 53 pad) (- area 96) 35 20 d/ink)
+    (d/badge (z/item :kinds k) (- r 115) (+ y 56 pad) 93 28 (first (d/mark k)) (get (d/mark k) 1))
+    (d/divider a (- p 8) area)
+    (price (str (z/t :old) (z/t :freight)) (e/original i) a p col d/sub)
+    (price (str (z/t :expected) (z/t :freight)) target (+ a col) p col d/teal)
+    (price (str (z/t :actual) (z/t :freight)) actual (+ a col col) p col (tone k))
+    (let [t (+ p 71 pad)]
+      (d/box a t area 59 9 (if bad "#FFF1ED" "#E7F8F1"))
+      (d/strong (z/outcome target actual) (+ a 12) t (- area 114) 59 17 (tone k))
+      (d/right (z/t :total) (- r 153) (+ t 7) 116 21 12 d/sub)
+      (d/right (str (z/price (+ amount target)) " → " (z/price (+ amount actual)))
+               (- r 173) (+ t 27) 136 24 15 d/ink)
+      (context state a (+ t 60 (d/half (- bottom (+ t 85)))) area))
+    (if replay
+      (let [n (get replay "checked") err (get replay "violations")]
+        (d/control "replay" 0 (z/verified n err (not cached)) a bottom area 44
+                   (if (> err 0) "ask" "selected")))
+      (d/control "replay" 0 (z/t (if cached :recheck :rerun)) a bottom area 44 "primary"))))
+(fn table-row [state i x y w h]
+  (let [k (s/kind state i) chosen (= i (s/selected state))
+        hot (review-hit "case" i x y w h) r (+ x w)]
+    (if (or chosen hot)
+      (d/box x y w (- h 2) 8 (if chosen "#EBF7F3" "#F3F6F6")) nil)
+    (if chosen (d/box x (+ y 5) 3 (- h 12) 2 d/teal) nil)
+    (d/text (str "#" i) (+ x 12) y 54 h 14 d/sub)
+    (d/text (first (e/input i)) (+ x 70) y 57 h 13 d/sub)
+    (d/strong (z/order (e/amount i) (e/member i)) (+ x 132) y (- w 324) h 14 d/ink)
+    (d/center (z/price (e/expected i)) (- r 198) y 48 h 14 d/teal)
+    (d/center (z/price (s/fee state i)) (- r 148) y 54 h
+              (if (>= (s/fee state i) 10000) 10 14) (tone k))
+    (d/badge (z/item :kinds k) (- r 93) (+ y (d/half (- h 26))) 88 26
+             (first (d/mark k)) (get (d/mark k) 1))))
+(fn table-rows [state items i max x y w]
+  (if (< i max)
+    (do (table-row state (get items i) x y w 42)
+        (table-rows state items (+ i 1) max x (+ y 42) w)) nil))
+(fn group-button [state n x y w]
+  (let [items (match n 0 (s/failed state) 1 (get (s/data state) "changed") 2 (get state "prior")
+                     _ (get (s/data state) "present"))
+        style (cond (empty? items) "off" (= (s/group state) n) "selected" :else "quiet")]
+    (d/control "group" n (z/count-name (z/item :groups n) (count items)) x y w 34 style)))
+(fn table [state x y w h]
+  (let [items (s/rows state) n (count items) idx (s/at state) size (d/divide (- h 163) 42)
+        start (- idx (% idx size)) end (d/min (+ start size) n) step (d/divide (- w 28) 4)
+        tx (+ x 15) tw (- w 30) ty (+ y 60) r (+ tx tw) bottom (- (+ y h) 54)]
+    (d/panel x y w h)
+    (map (lambda [i] (group-button state i (+ tx (* step i)) (+ y 16) (- step 5))) [0 1 2 3])
+    (d/text (z/t :row) (+ tx 12) ty 54 32 13 d/muted)
+    (d/text (z/t :method) (+ tx 70) ty 55 32 13 d/muted)
+    (d/text (z/t :money) (+ tx 132) ty 134 32 13 d/muted)
+    (d/center (z/t :expected) (- r 198) ty 48 32 13 d/muted)
+    (d/center (z/t :actual) (- r 146) ty 48 32 13 d/muted)
+    (d/center (z/t :result) (- r 93) ty 88 32 13 d/muted)
+    (d/divider tx (+ ty 32) tw)
+    (table-rows state items start end tx (+ y 97) tw)
+    (d/control "move" -1 "‹" tx bottom 39 34 "quiet")
+    (d/center (z/fraction (+ 1 idx) n) (+ tx 43) bottom 89 34 13 d/sub)
+    (d/control "move" 1 "›" (+ tx 137) bottom 39 34 "quiet")
+    (d/control "replay" 2 (z/t :batch) (- r 130) bottom 130 34 "selected")))
+(fn page [state x w h]
+  (let [r (+ x w) side (d/max 362 (d/divide (* w 39) 100)) top 156 body (- h 273)
+        lower (- (+ top body) 71) prior (get state "prior") cached (s/external state)]
+    (d/strong (z/item :headings 1) x 72 400 41 27 d/ink)
+    (d/text (if cached (z/t :ext-info) (z/t :rule)) x 113 (- w 297) 27 15 d/sub)
+    (if (not (empty? prior)) (d/control "replay" 1 (z/t :prior) (- r 260) 86 117 41 "quiet") nil)
+    (d/control "replay" 3 (z/t :rerun-all) (- r 134) 86 134 41 "primary")
+    (table state x top (- w side 18) body)
+    (receipt state (- r side) top side (- body 84))
+    (d/text (if (= (s/checked state) 404) (z/orders (get (s/data state) "orders"))
+              (z/missing (- 404 (s/checked state)))) (- r side) lower side 29 14 d/sub)
+    (d/text (str (z/t :source-id) "   " (slice (get (s/data state) "hash") 0 18) "…")
+            (- r side) (+ lower 30) side 27 13 d/muted)))
+(export receipt page)

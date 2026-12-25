@@ -43,7 +43,7 @@
     (command (z ":self") 0)
     (check-view (not (tree-active)) (z "exit folder mode"))
     (test-folder-drop root)))
-(fn run-window-check []
+(fn run-source-check []
   (check-view (and (hwnd) (edit) (screen) (m32 FRAME-READY)) (z "window"))
   (check-view (and (equal-z (rt-data (key-action 79 true true false)) (z ":open-folder"))
                    (equal-z (rt-data (key-action 79 true true true)) (z ":open-folder"))

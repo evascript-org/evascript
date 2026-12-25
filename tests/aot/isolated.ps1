@@ -1,5 +1,5 @@
 # Test harness only. All compilations and archive writing are done by eva.exe.
-param([string]$Release="bin/v1.8.0")
+param([string]$Release="bin/v1.9.0")
 $ErrorActionPreference = "Stop"
 $project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "../..")).Path
 $build = (Resolve-Path -LiteralPath $Release).Path
@@ -66,7 +66,9 @@ try {
     }
     # The GUI and the host are supplied as explicit application sources.
     # Everything else comes from the SDK extracted from this one executable.
-    $viewerSources = @("examples/calculator/arithmetic.eva")
+    $viewerSources = @("examples/calculator/arithmetic.eva",
+                       "examples/shipping-guard/cases.eva","examples/shipping-guard/scope.eva",
+                       "examples/shipping-review/baseline.eva","examples/shipping-review/spec.eva")
     foreach ($folder in "examples/viewer","evaui/native") {
         $viewerSources += @(Get-ChildItem -LiteralPath (Join-Path $project $folder) -File -Recurse |
             Where-Object { $_.Extension -in ".eva",".ico" -or $_.Name -eq "README.md" } |
@@ -90,6 +92,9 @@ try {
     }
     $check = & ".\out\EvaView.exe" --window-test | Out-String
     if ($LASTEXITCODE -ne 0 -or !$check.Contains("native window passed")) { throw "Viewer failed: $check" }
+    Write-Output $check.Trim()
+    $check = & ".\out\EvaView.exe" --review --window-test | Out-String
+    if ($LASTEXITCODE -ne 0 -or !$check.Contains("review window passed")) { throw "Review failed: $check" }
     Write-Output $check.Trim()
     Write-Output "Isolated toolchain passed"
 } finally {

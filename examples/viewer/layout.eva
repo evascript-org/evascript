@@ -3,10 +3,10 @@
 ; Each button carries its command, localized caption and preferred width.
 ; The same control list drives painting and hit testing.
 (def tabs
-  [[:eva text/eva 110] [:clean text/clean 121] [:visual text/visual 127]])
+  [[:eva text/eva 100] [:clean text/clean 114] [:visual text/visual 118] [:review text/review 76]])
 (def actions
-  [[:demo text/demo 96] [:self text/self 96] [:reload text/reload 76]
-   [:open text/open 130] [:open-folder text/folder 106]])
+  [[:demo text/demo 91] [:self text/self 95] [:reload text/reload 72]
+   [:open text/open 94] [:open-folder text/folder 114]])
 (def tools
   [[:previous "↑" 34] [:next "↓" 34] [:clear "×" 34]
    [:smaller "A−" 40] [:larger "A+" 40] [:copy text/copy 98]])

@@ -1,0 +1,80 @@
+(import "./design.eva" :as d)
+(import "./session.eva" :as s)
+(import "./human.eva" :as human)
+(import "./zh-CN.eva" :as z)
+
+(fn intro [x w h]
+  (let [y 181 height (- h 253) step (d/divide (- height 174) 3)]
+    (d/strong (z/t :study-title) x 83 w 47 28 d/ink)
+    (d/text (z/t :study-note) x 130 w 33 16 d/sub)
+    (d/panel x y w height)
+    (map (lambda [i]
+      (let [a (+ x 32) top (+ y 40 (* i step))]
+        (d/box a top 45 45 23 d/mint)
+        (d/center (str "0" (+ i 1)) a top 45 45 15 d/teal)
+        (d/strong (z/item :study-rules i) (+ a 68) top (- w 145) 45 17 d/ink))) [0 1 2])
+    (d/divider (+ x 32) (- (+ y height) 116) (- w 64))
+    (d/control "start" 0 (z/t :study-start) (+ x 32) (- (+ y height) 86) 206 53 "primary")))
+(fn order [trial i x y w]
+  (let [id (get [196 200 158 162 198 202] i)]
+    (d/box x y w 83 10 d/fog)
+    (d/center (z/item :amounts i) x (+ y 9) w 26 15 d/sub)
+    (d/center (z/price (get (get trial "fees") id)) x (+ y 35) w 39 23 d/ink)))
+(fn question [trial x w h]
+  (let [ask (= (get (human/task trial) 1) "ask")
+        r (+ x w) top 182 body (- h 319) a (+ x 30)
+        step (d/divide (- w 50) 3) gap (d/divide (- body 382) 4) base (+ top gap 153)]
+    (d/strong (z/t :study-rule) x 79 w 40 25 d/ink)
+    (d/text (z/t (if ask :study-brief :rule)) x 121 w 38 17 d/ink)
+    (d/panel x top w body)
+    (d/strong (z/t :study-candidate) a (+ top 17) 400 34 19 d/ink)
+    (d/control "peek" 0 (z/t :study-source) (- r 169) (+ top 18) 140 34 "quiet")
+    (map (lambda [i]
+      (let [y (+ top 66 (* i 35))]
+        (d/strong (z/customer (= i 0)) a y 124 32 16 d/ink)
+        (d/text (z/band (get trial (if (= i 0) "member" "regular"))) (+ a 126) y (- w 188) 32 16 d/sub)))
+      [0 1])
+    (map (lambda [i] (order trial i (+ a (* (% i 3) step))
+                          (+ base (* (d/divide i 3) (+ 94 gap))) (- step 10))) [0 1 2 3 4 5])
+    (d/text (z/t :study-coverage) a (- (+ top body) 47) (- w 60) 29 14 d/sub)
+    (d/text (z/t :study-tip) x (- h 122) w 30 14 d/sub)
+    (map (lambda [i]
+       (d/control "respond" i (z/item :study-decision i) (+ x (* i 171)) (- h 80) 156 46 "dark")) [0 1 2])))
+(fn name [answer]
+  (z/item :study-decision (match answer "return" 0 "ask" 1 _ 2)))
+(fn row [answer x y w]
+  (let [correct (get answer "correct") goal (get answer "expected")]
+    (d/badge (z/t (if correct :study-right :study-wrong)) x y 87 30
+             (if correct d/mint d/rose) (if correct d/teal d/red))
+    (d/strong (z/result (name goal) (name (get answer "decision"))) (+ x 115) y (- w 296) 30 15 d/ink)
+    (d/text (z/item :study-notes goal) (+ x 115) (+ y 33) (- w 296) 28 14 d/sub)
+    (d/right (z/seconds (get answer "ms")) (- (+ x w) 171) y 171 29 15 d/ink)
+    (d/right (z/t (if (get answer "usedSource") :study-source-viewed :study-private))
+             (- (+ x w) 171) (+ y 33) 171 28 14 d/sub)))
+(fn results [state trial x w h]
+  (let [score (human/score trial) a (+ x 25) step (d/divide (- w 30) 4)
+        data [(z/fraction (get score "correct") 3) (get score "falseApprovals")
+              (z/seconds (get score "medianMs")) (get score "sourceViews")]
+        height (- h 383) gap (d/divide height 3) bottom (- h 83)
+        message (get state "message")]
+    (d/strong (z/t :study-done) x 70 w 45 28 d/ink)
+    (d/panel x 133 w 106)
+    (map (lambda [i]
+      (let [pos (+ a (* step i))]
+        (d/text (z/item :stats-study i) pos 146 (- step 4) 30 14 d/sub)
+        (d/strong (get data i) pos 175 (- step 4) 43 26
+                  (if (and (= i 1) (> (get score "falseApprovals") 0)) d/red d/teal)))) [0 1 2 3])
+    (d/panel x 260 w height)
+    (map (lambda [i]
+       (let [y (+ 260 (* i gap))]
+         (if (> i 0) (d/divider a y (- w 50)) nil)
+         (row (get (get score "answers") i) a (+ y (d/half (- gap 62))) (- w 50)))) [0 1 2])
+    (d/text (z/t (match message "copied" :copied "copy-error" :copy-error _ :pilot))
+            x bottom (- w 340) 43 14 d/sub)
+    (d/control "reset" 0 (z/t :study-again) (- (+ x w) 314) bottom 141 43 "quiet")
+    (d/control "copy" 0 (z/t :study-copy) (- (+ x w) 160) bottom 160 43 "primary")))
+(fn page [state x w h]
+  (let [trial (s/study state)]
+    (cond (not trial) (intro x w h) (human/active trial) (question trial x w h)
+          :else (results state trial x w h))))
+(export page)

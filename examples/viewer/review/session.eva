@@ -1,0 +1,178 @@
+; Pure event reducer shared by the native window and command-line inspection.
+; Session storage is a bounded JSON value. It contains no source code or paths.
+(import "std/json" :as wire)
+(import "./evidence.eva" :as e)
+(import "./human.eva" :as human)
+(import "./history.eva" :as history)
+(import "./records.eva" :as log)
+
+(def stages ["broken" "fixed" "late" "flat" "restored" "reverse" "repeat" "report"])
+(def pages ["summary" "orders" "repair" "question" "study"])
+(def paths [[0 1] [2 3 4] [0 5 6]])
+(fn route [stage] (get [0 0 1 1 1 2 2 3] stage))
+(fn external [s] (= (get s "stage") 7))
+(fn data [s] (get s "data"))
+(fn stage [s] (get s "stage"))
+(fn selected [s] (get s "case"))
+(fn fee [s i] (get (get (data s) "fees") i))
+(fn kind [s i] (get (get (data s) "kinds") i))
+(fn failed [s] (get (data s) "failed"))
+(fn checked [s] (count (get (data s) "present")))
+(fn subset [s] (= (get (data s) "operation") "replay"))
+(fn passed [s] (and (= (checked s) 404) (not (subset s)) (empty? (failed s))))
+(fn eligible [s]
+  (and (not (external s)) (passed s) (not (get s "draft")) (not (get s "pending"))
+       (not (= (get s "message") "invalid"))))
+(fn group [s] (get s "group"))
+(fn rows [s]
+  (match (group s) 0 (failed s) 1 (get (data s) "changed") 2 (get s "prior")
+    _ (get (data s) "present")))
+(fn position [items i n]
+  (cond (= n (count items)) -1 (= (get items n) i) n :else (position items i (+ n 1))))
+(fn at [s] (position (rows s) (selected s) 0))
+(fn window-start [amount]
+  (cond (<= 38 amount 50) 38 (< amount 3) 0 (> amount 90) 88 :else (- amount 2)))
+(fn offset [s] (get s "offset" (window-start (e/amount (selected s)))))
+(fn choose [s i]
+  (if (= (fee s i) nil) s
+    (let [amount (e/amount i) start (offset s)]
+      (assoc s "case" i "group" (if (< (position (rows s) i 0) 0) 3 (group s)) "replay" nil
+               "offset" (if (<= start amount (+ start 12)) start (window-start amount))))))
+(fn move [s delta]
+  (let [items (rows s) end (count items)]
+    (if (= end 0) s (choose s (get items (% (+ end (at s) delta) end))))))
+(fn change-group [s n]
+  (let [next (assoc s "group" n) items (rows next)]
+    (if (empty? items) s (choose next (first items)))))
+(fn load-stage [n snapshot page path]
+  (let [data (if snapshot snapshot (e/measure n))
+        prior (if snapshot [] (get (e/record n) :cases []))
+        bad (get data "failed") present (get data "present")
+        group (cond (not (empty? bad)) 0 (not (empty? prior)) 2 :else 3)
+        i (cond (not (empty? bad)) (first bad) (not (empty? prior)) (first prior)
+                (get (get data "fees") 162) 162 :else (first present))]
+    {"stage" n "path" path "page" page "data" data "prior" prior
+     "case" i "group" group "message" "" "source" false "decision" nil
+     "pending" false "draft" nil "replay" nil "trial" nil}))
+(fn initial [] (load-stage 3 nil 0 1))
+(fn timeline [s] (get s "history"))
+(fn current [s] (history/step (timeline s) (get s "round")))
+(fn series [s]
+  (let [i (selected s) h (timeline s)]
+    (cond h (map (lambda [n] (get (get (history/step h n) "fees") i))
+                 (filter (lambda [n] (<= n (get s "round"))) [0 1 2 3 4 5]))
+          (external s) []
+          :else (map (lambda [n] (e/cost n i))
+                  (filter (lambda [n] (<= (e/number n) (e/number (stage s))))
+                          (get paths (get s "path")))))))
+(fn draft-fee [s]
+  (let [draft (get s "draft")]
+    (if draft (human/target (first (get draft "candidate")) (selected s)) nil)))
+(fn historical [s h n page]
+  (let [r (history/step h n) next (load-stage 7 (history/snapshot r) page 3)]
+    (assoc (recall s next) "history" h "round" n "prior" (get r "cases"))))
+(fn view [s page] (assoc s "page" page "source" false))
+(fn recall [s next]
+  (let [draft (get s "draft")
+        memory (if (external s) (get s "memory" {})
+                 (assoc (get s "memory" {}) (get stages (stage s))
+                   [(get s "decision") (get s "pending") (if draft (get draft "answer") nil)]))
+        prior (get memory (get stages (stage next))) restored (assoc next "memory" memory)]
+    (if prior
+      (assoc restored "decision" (first prior) "pending" (get prior 1)
+             "draft" (if (= nil (get prior 2)) nil (human/decide (data next) (get prior 2))))
+      restored)))
+(fn switch [s n]
+  (let [path (if (and (= n 0) (= (get s "path") 2)) 2 (route n))]
+    (recall s (load-stage n nil (get s "page") path))))
+(fn again [s mode]
+  (let [indices (match mode 0 [(selected s)] 1 (get s "prior") 2 (rows s) _ (get (data s) "present"))
+        result (if (or (external s) (empty? indices)) nil (e/replay (stage s) indices))
+        failures (if result (get result :violations)
+                   (count (filter (lambda [i] (e/failure (kind s i))) indices)))
+        first-id (first indices)]
+    (if (empty? indices) s
+      (assoc (cond (= mode 1) (change-group s 2) (= mode 3) (assoc s "group" 3) :else s) "replay"
+        {"mode" mode "source" (if result "compiled" "report") "checked" (count indices)
+         "first" first-id "violations" failures "unreviewed" (- 404 (count indices))
+         "actual" (if result (e/fee (get (first (get result :rows)) :actual)) (fee s first-id))
+         "accepted" false}))))
+(fn clarify [s answer]
+  (let [snapshot (if (external s) (data s) (e/measure (stage s)))
+        draft (human/decide snapshot answer)]
+    (if draft (assoc s "data" snapshot "draft" draft "pending" true "decision" nil "message" "compared")
+      (assoc s "message" "conflict"))))
+(fn verdict [s action]
+  (cond (= action "ask") (view (assoc s "pending" true "decision" "ask" "draft" nil) 3)
+        (and (= action "accept") (not (eligible s))) (assoc s "message" "blocked")
+        :else (assoc s "decision" action "message" "recorded")))
+(fn study [s] (get s "trial"))
+(fn testing [s] (and (= (get s "page") 4) (human/active (study s))))
+(fn answer-key [n] (get ["return" "ask" "accept"] n))
+(fn respond [s n now]
+  (let [next (human/submit (study s) (answer-key n) now)]
+    (assoc s "trial" next "source" false)))
+(fn study-action [s event arg now]
+  (cond (= event "respond") (respond s arg now)
+        (= event "peek") (assoc s "source" (not (get s "source"))
+                             "trial" (assoc (study s) "usedSource" true))
+        (= event "cancel") (assoc s "trial" nil "source" false)
+        :else s))
+(fn reduce-event [s event arg now]
+  (cond
+    (testing s) (study-action s event arg now)
+    (= event "page") (view s arg)
+    (= event "stage") (switch s arg)
+    (= event "round") (choose (switch s arg) (selected s))
+    (= event "historical") (choose (historical s (timeline s) arg (get s "page")) (selected s))
+    (= event "history") (let [h (wire/decode arg)] (historical s h (get h "total") 2))
+    (= event "path") (recall s (load-stage (get [1 3 6] arg) nil 2 arg))
+    (= event "case") (choose s arg)
+    (= event "pick") (view (choose s arg) 1)
+    (= event "group") (change-group s arg)
+    (= event "move") (move s arg)
+    (= event "range") (assoc s "offset" arg)
+    (= event "replay") (again s arg)
+    (= event "answer") (clarify s arg)
+    (= event "undo") (assoc s "draft" nil "pending" false "decision" nil "message" "undone")
+    (= event "verdict") (verdict s (answer-key arg))
+    (= event "start") (assoc (view s 4) "trial" (human/begin now))
+    (= event "reset") (assoc s "trial" nil "source" false)
+    (= event "source") (assoc s "source" (not (get s "source")))
+    (= event "dismiss") (assoc s "source" false)
+    (= event "home") (recall s (initial))
+    (= event "report")
+      (let [snapshot (e/read-report arg)]
+        (if snapshot (recall s (load-stage 7 snapshot 0 3)) (assoc s "source" false "message" "invalid")))
+    (= event "copied") (assoc s "message" (if (= arg 1) "copied" "copy-error"))
+    :else s))
+(fn decode [raw] (if (= raw "") (initial) (wire/decode raw)))
+(fn update [raw event arg now]
+  (let [s (if (= raw "") (initial) (wire/decode raw))]
+    (json (reduce-event (assoc s "message" "") event arg now))))
+(fn receipt [s]
+  (let [i (selected s) draft (get s "draft") meta (e/record (stage s))]
+    {:schema "evaview.decision/v1" :pin log/pin :proposalHash (get (data s) "hash")
+     :origin (if (external s) "unverified-report" "recorded-shipping")
+     :stage (get stages (stage s)) :operation (get (data s) "operation")
+     :checked (checked s) :unreviewed (- 404 (checked s)) :violations (count (failed s))
+     :affectedOrders (get (data s) "affected") :counts (get (data s) "counts")
+     :case i :input (e/input i) :before (e/original i) :expected (e/expected i)
+     :actual (fee s i) :kind (kind s i) :replay (get s "replay")
+     :attemptFees (series s) :draftExpected (draft-fee s)
+     :model (if (and meta (> (e/number (stage s)) 0)) log/model nil) :round meta
+     :externalRound (get s "round") :retainedRound (if (timeline s) (get (timeline s) "best") nil)
+     :question (get human/prompt :input) :pending (get s "pending") :draft draft
+     :decision (get s "decision") :canConfirm (eligible s) :accepted false}))
+(fn export-data [raw]
+  (let [s (decode raw)]
+    (json (if (= (get s "page") 4) (if (study s) (human/score (study s)) nil) (receipt s)))))
+(fn inspect [raw]
+  (let [s (decode raw)]
+    (json (assoc (receipt s) :view "review" :page (get pages (get s "page"))
+                 :sourceVisible (get s "source") :message (get s "message")
+                 :cases (get (data s) "present") :fees (get (data s) "fees")
+                 :kinds (get (data s) "kinds") :prior (get s "prior")
+                 :path (get s "path") :failed (failed s)))))
+(export paths stages pages stage selected data fee kind failed checked subset passed eligible offset timeline current series draft-fee
+        external group rows at study testing initial decode update inspect export-data)

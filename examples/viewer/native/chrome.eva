@@ -12,7 +12,7 @@
 (fn button-slot [i] (+ (m32 BUTTONS) (* i 24)))
 (fn button [cmd arg x y w h]
   (let [i (m32 BUTTON-COUNT) slot (button-slot i)]
-    (if (>= i 128) (rt-fail (z "Too many toolbar controls")) 0)
+    (if (>= i MAX-BUTTONS) (rt-fail (z "Too many toolbar controls")) 0)
     (set-int slot 0 cmd) (set-int slot 1 arg) (set-int slot 2 x) (set-int slot 3 y)
     (set-int slot 4 (+ x w)) (set-int slot 5 (+ y h))
     (increase BUTTON-COUNT)
@@ -64,8 +64,8 @@
     (box 0 0 (screen-w) TOP-H 0 (z "#123A37"))
     (draw-app-mark 13 10 48)
     (caption (z "EvaView") 68 0 112 TOP-H 22 true ALIGN-LEFT (z "#FFFFFF"))
-    (caption (z "1.3.2") 167 3 48 TOP-H 12 false ALIGN-LEFT (z "#A8CEC5"))
-    (paint-group tabs 0 218 6 false)
+    (caption (z "1.9") 167 3 48 TOP-H 12 false ALIGN-LEFT (z "#A8CEC5"))
+    (paint-group tabs 0 198 6 false)
     (paint-group actions 0 (- (- (screen-w) 20) (group-width actions 0 8)) 8 false)))
 (fn search-count []
   (cond (= (m8 (m32 QUERY)) 0) (z "")

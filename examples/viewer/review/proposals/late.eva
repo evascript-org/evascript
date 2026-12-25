@@ -1,0 +1,5 @@
+(def policy {:verified true :thresholds {:member 40 :regular 50}})
+(fn quote-order [amount member]
+  (let [fee (if (>= amount (if member 40 51)) 0 8)]
+    {:amount amount :member member :shipping fee :total (+ amount fee) :currency "CNY"}))
+(export policy quote-order)

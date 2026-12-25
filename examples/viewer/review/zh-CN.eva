@@ -1,0 +1,130 @@
+; Localized business copy. Candidate source is shown only on request.
+(def labels
+  {:product "行为审查" :project "运费 API" :feature "会员包邮"
+   :demo "内置复现" :external "外部报告 · 来源未验证" :readonly "只读" :study "独立判断"
+   :open "打开报告" :back "回到查看器" :code "查看候选源码" :hide "收起源码"
+   :nav "审查步骤" :evidence "证据" :switch "切换修复记录"
+   :headings ["行为差异" "反例重放" "AI 修复过程" "需求追问" "无源码盲测"]
+   :headnotes ["哪些订单的收费变了" "逐笔核对运费" "还原模型的每次尝试" "由人决定临界值" "先判断，再看结果"]
+   :stages ["原始提交" "第 1 轮" "第 2 轮"]
+   :paths ["一次修好" "返工后修好" "连续两次失败"]
+   :titles ["普通顾客提前包邮，会员却要多付钱" "两处收费错误都已修正"
+            "普通顾客满 50 元，仍被收取 8 元" "会员满 40 元，仍被收取 8 元"
+            "会员满 40 元包邮，普通顾客规则不变"
+            "运费收反了，原来的方案被保留" "同一个错误出现两次，修复已停止"]
+   :rule "会员满 40 元包邮，普通顾客满 50 元包邮。未达门槛时收 8 元。"
+   :need "已批准的需求" :confirm "符合需求" :reject "需要退回" :partial "仅局部" :untrusted "仅供核对"
+   :stats ["原有反例" "原反例已修好" "全量核对相符" "受影响的订单" "已核对的请求" "符合的请求"]
+   :fail-count "不符合需求的请求" :prior-count "修复时优先重放的请求" :full "独立验收覆盖 404 个请求"
+   :local "按报告内的明细重新统计" :scope "0 至 100 元，整数金额" :unit "种" :amount-unit "元"
+   :range "运费对照" :range-hint "按订单金额查看实际运费，单位为元" :table-hint "点选格子查看订单" :amount "金额"
+   :member "会员" :regular "普通顾客" :orders "全部订单" :issues "异常订单" :go-cases "逐笔核对  ›"
+   :kinds {"intended" "按计划变更" "unexpected" "误改" "missed" "漏改" "wrong" "错值"
+           "unchanged" "保持不变"}
+   :legend ["保持不变" "按计划变更" "漏改" "误改或错值"]
+   :summary-info ["普通顾客 40–49 元少付 8 元。会员刚满 40 元多付 8 元。"
+                  "只有 40–49 元的会员运费从 8 元降到 0 元。"
+                  "只影响刚满 50 元的普通顾客，每笔多收 8 元。"
+                  "40–49 元的会员每笔多付 8 元，普通顾客已恢复正常。"
+                  "只有 40–49 元的会员运费从 8 元降到 0 元。"
+                  "原反例都修好了，其他 191 种订单却出现错误。"
+                  "失败方案已丢弃，保留的原始提交仍有 22 个请求不符。"]
+   :receipt "订单详情" :old "原规则" :expected "应收" :actual "实收" :freight "运费" :total "含运费合计"
+   :draft-expected "草案应收" :attempts "修复起点" :scope-approved "原批准规则" :recorded-fee "只读记录"
+   :matched "收费符合需求" :rerun "重放这笔订单" :recheck "核对这条记录"
+   :verified "重放相符" :still-wrong "重放仍有差异" :same "记录相符" :different "记录有差异"
+   :record "报告明细" :rerun-all "重新核对全部" :prior "重放原反例" :batch "核对当前组"
+   :groups ["不符合" "有变化" "原反例" "全部"] :method "方式" :row "编号" :result "结果"
+   :judgement "你的判断" :session "仅本次会话有效，不会改写验收规则或部署服务。"
+   :return "退回修改" :ask "先追问" :accept "确认符合" :copy "复制决定" :undo "撤回决定" :close "返回审查"
+   :approved "已记录 · 符合需求" :returned "已记录 · 退回修改" :pending "等待澄清" :draft "需求草案 · 待审批"
+   :blocked "暂不能确认。请先处理差异、缺少的证据或待审批的草案。"
+   :invalid "未导入。请选择同一规则下的完整运费报告或重放报告，原内容已保留。"
+   :bad-file "报告未通过核对" :choose-file "重新选择" :return-file "回到原内容"
+   :formats "支持运费 API 的完整报告、反例重放报告和带有逐轮证据的 result.json。"
+   :format-note "请检查规则指纹、订单范围、各轮明细和统计结果是否一致。"
+   :copied "已复制到剪贴板" :copy-error "剪贴板不可用" :undone "已撤回，恢复原验收规则"
+   :unconfirmed "外部报告只核对数据，无法确认来源。" :never-live "内置记录 · 不联网" :review "审查"
+   :no-code "默认隐藏源码" :info "仅查看，不执行外部文件" :question "需求追问"
+   :ext-info "外部报告仅核对已提供的记录，无法验证执行来源。"
+   :missing "未覆盖" :report-only "外部报告没有模型记录" :builtin "打开内置修复记录" :declared "报告所述结果"
+   :no-evidence "无法仅凭一份运费报告推断 AI 的修改过程。"
+   :label "候选版本" :locked "已批准的规则" :source-id "候选指纹" :file "只读快照 · 运费函数"
+   :choose-path "选择一次真实运行" :model-label "本地模型 · 历史记录" :elapsed "总耗时" :time-unit "毫秒"
+   :retained "保留" :discarded "已丢弃" :passed "已通过" :start "起点" :recorded "记录"
+   :retry-title ["一次修正两个边界" "两笔反例通过，为什么还要返工？" "连续两次修反，为什么叫停？"]
+   :steps ["普通顾客提前包邮，会员刚满 40 元却没有包邮。"
+           "分开两类顾客的包邮门槛，同时修复两处错误。"
+           "普通顾客要到 51 元才包邮，刚好 50 元会被多收费。"
+           "把所有人都改成满 50 元包邮，会员的优惠消失了。"
+           "收到会员 40 元和 49 元的反例后，恢复两种门槛。"
+           "把收费和免邮的结果颠倒，新增了 382 个错误。"
+           "补充 8 个反例后，模型再次提交相同方案。"]
+   :details "本轮证据" :feedback "反馈给模型" :no-feedback "首次尝试，使用原反例" :counter "重放原反例"
+   :review-full "独立全量验收" :to-summary "查看本轮影响" :to-next "查看下一轮" :stop "已停止，保留原始提交"
+   :all-matched "全部符合" :model-wait "模型用时" :click-order "点击反例，查看这次如何收费" :no-model "原始提交，未调用模型"
+   :original-fee "上次收费" :incomplete "只覆盖部分请求" :other-cases "尚未重放" :actions "本轮结果"
+   :overlap "反例重放只能证明这些订单已修复。" :timer "耗时" :question-count "待澄清的订单"
+   :back-report "返回报告" :initial-check "初次验收" :prior-success "原反例重放通过" :remaining "未核对"
+   :other-change "已核对全部请求" :match-scope "当前记录" :boundary-order "会员刚满 40 元"
+   :repair-record "修复记录核对" :model-report "报告标注为模型调用" :fixture-report "离线重放 · 未调用模型"
+   :round-desc "轮次" :replay-ok "原反例相符" :full-ok "全量相符" :remaining-bad "错误请求"
+   :report-warning "已核对各轮明细和保留版本。文件来源仍需独立确认。"
+   :feedback-more "其他反馈可在决定记录中核对" :audit "未通过的候选不会覆盖原始提交。"
+   :question-title "会员刚好买 40 元，该收多少运费？"
+   :question-note "试拟一份新需求。已知会员买 39 元收 8 元，买 41 元免邮。普通顾客的规则不变。"
+   :options ["免邮，收 0 元" "仍收 8 元"] :option-hints ["会员从 40 元起包邮" "会员从 41 元起包邮"]
+   :unknown "待回答" :choose-answer "选择一个结果，查看会排除哪条规则。" :compare "重新核对草案"
+   :candidate "保留规则" :excluded "排除规则" :impact "影响范围" :narrow "只剩一条候选规则"
+   :impact-content "仅涉及会员 40 元的 GET 和 POST 两个请求。"
+   :consistent "草案与已批准的规则一致。" :conflict "草案与已批准的规则冲突，需另行审批。"
+   :question-explain "两个方案都符合已有示例，只有这一笔订单能把它们区分开。"
+   :original "按原规则核对" :draft-check "按草案核对" :orders-verified "已验证 202 种订单" :examine "查看相关订单"
+   :draft-note "草案只用于比较，已批准的验收规则保持不变。" :undo-answer "撤回回答"
+   :study-title "不看源码，能判断 AI 改对了吗？"
+   :study-note "独立审查三份变更。每次只展示业务需求与订单，回答完再揭晓结果。"
+   :study-start "开始三题盲测" :study-stop "放弃本轮" :study-again "重新测试" :study-copy "复制匿名结果"
+   :study-rules ["需求满足就确认，出现错误就退回，信息不足时选择追问。"
+                 "每题单独计时。可选看源码，系统会记录这一步。"
+                 "结果只留在当前窗口，不收集姓名，不自动上传。"]
+   :study-brief "会员买 39 元收 8 元，41 元起免邮。40 元的运费还没有决定。普通顾客满 50 元免邮。"
+   :study-candidate "这次提交的实际运费" :study-tip "请根据上面的需求独立判断。回答后进入下一题。"
+   :study-coverage "已测完 0–100 元的所有整数金额。每种订单的两种请求结果一致。"
+   :study-source "查看本题源码" :study-time "每题耗时" :study-source-viewed "已查看源码"
+   :study-private "本题未看源码" :study-summary "试用记录" :study-rule "这次的需求"
+   :study-done "盲测结果" :stats-study ["判断正确" "误批次数" "判断中位耗时" "查看源码"]
+   :study-decision ["退回修改" "需要追问" "确认符合"] :study-right "正确" :study-wrong "需复核"
+   :study-notes {"return" "会员 40–49 元本该免邮，却被收取 8 元。" "ask" "会员 40 元的运费尚未确定。"
+                 "accept" "会员从 40 元、普通顾客从 50 元起包邮。"}
+   :pilot "单次练习结果，不能代表所有使用者。" :money "订单金额" :answer "你的判断" :target "参考判断"
+   :amounts ["普通顾客 49 元" "普通顾客 50 元" "会员 39 元" "会员 40 元" "会员 49 元" "会员 50 元"]})
+(fn t [name] (get labels name))
+(fn item [name i] (get (t name) i))
+(fn customer [member] (t (if member :member :regular)))
+(fn money [amount] (str amount " 元"))
+(fn price [x] (if (= x nil) "—" (str "¥" x)))
+(fn order [amount member] (str (customer member) "  ·  " (money amount)))
+(fn outcome [expected actual]
+  (cond (= actual expected) "运费符合要求"
+        (> actual expected) (str "多收 " (- actual expected) " 元")
+        :else (str "少收 " (- expected actual) " 元")))
+(fn plan [threshold] (str "会员满 " threshold " 元包邮"))
+(fn fraction [a b] (str a " / " b))
+(fn issue [n] (str n " 个请求不符"))
+(fn evidence [n matches] (str n " 个请求中，" matches " 个符合"))
+(fn orders [n] (str n " 种订单，每种含两种请求"))
+(fn missing [n] (str "仍有 " n " 个请求未覆盖"))
+(fn read-result [n] (str "报告中有 " n " 个请求不符合需求"))
+(fn verified [n bad local]
+  (str (if local "重新执行" "核对记录") "  " n " 个请求   ·   " bad " 个不符"))
+(fn count-name [name n] (str name "  " n))
+(fn duration [ms] (str ms " 毫秒"))
+(fn round-name [n] (if (= n 0) (t :start) (str "第 " n " 轮")))
+(fn history-title [n] (str "最终保留    " (if (= n 0) (first (t :stages)) (round-name n))))
+(fn seconds [ms] (str (/ (- ms (% ms 100)) 1000) " 秒"))
+(fn band [threshold] (str "0–" (- threshold 1) " 元收 8 元     ·     " threshold "–100 元免邮"))
+(fn prompt [n] (str "第 " (+ n 1) " 题    /    3"))
+(fn result [expected actual]
+  (str "你的判断   " actual "      参考判断   " expected))
+(export t item customer money price order outcome plan fraction issue evidence orders missing
+        read-result verified count-name duration seconds band prompt result round-name history-title)

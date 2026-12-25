@@ -10,7 +10,9 @@ EvaScript is a self-hosted, Lisp-style language for writing small native program
 
 When an AI agent misunderstands a requirement, it can carry the same mistake into both the code and the tests. Our goal is for agents to verify their own work against rules people set. Given what should change and what must stay the same, an agent could write code, fix failures using EvaScript’s counterexamples, and rerun the checks on its own. People resolve ambiguity and decide what may ship.
 
-**EvaScript 1.8 can ask a local model to repair a failing module.** A reviewer pins the rules, baseline and inputs. The model proposes line edits. EvaScript replays the original counterexamples and independently checks the entire approved scope, including cases the model never saw. Ambiguous requirements are [questions for a person](examples/intent.eva).
+**EvaScript 1.9 lets a reviewer judge a shipping change in [EvaView](docs/evaview.md) with the source hidden.** The model fixed both reports of an overcharge. Should we accept the change? A full check caught ten kinds of member orders that would still pay 8 CNY too much. Open a receipt, compare attempts and decide whether to return the change, ask a question or confirm a match.
+
+The [repair controller](docs/repair.md) can ask a local model to fix a failing module. A reviewer pins the rules, baseline and inputs. The model proposes line edits. EvaScript replays the original counterexamples and independently checks the entire approved scope, including cases the model never saw.
 
 [Protected acceptance and replay](docs/guard.md) · [Behavior review](docs/review.md) · [Development roadmap through v2.0, in Chinese](docs/roadmap.zh-CN.md)
 
@@ -58,6 +60,23 @@ Set-Location evascript
 
 The compiler, runtime and application build tools are written in EvaScript. The compiler embeds the SDK. You can build and run these examples offline without Go, Python or Node.js.
 
+## Review an AI change without reading code
+
+```powershell
+.\eva.exe run --tools tools/build-viewer.eva
+.\EvaView.exe --review
+```
+
+The native window opens a recorded shipping trial in Chinese. **Select order #162**, a member spending 40 CNY. The approved requirement makes shipping free. Switch from the first attempt to the second to see the fee fall from 8 to 0. Each order has GET and POST coverage.
+
+| Recorded attempt | Old failures fixed | All requests matching | Orders charged incorrectly |
+| --- | ---: | ---: | ---: |
+| Original proposal | — | 402 / 404 | 1 / 202 |
+| First model edit, discarded | 2 / 2 | 384 / 404 | 10 / 202 |
+| Second model edit, retained | 2 / 2 | 404 / 404 | 0 / 202 |
+
+Open **需求追问** to try an alternative rule for the 40 CNY boundary. **无源码盲测** hides the verdicts until you judge three changes. Decisions stay local. The exercise measures individual performance. The [independent user pilot](docs/roadmap.zh-CN.md) is still pending.
+
 ## Can a patch fix every counterexample and still be wrong?
 
 Yes. In one shipping trial, a local model swapped the two possible fees. All **22 old failures** matched the expected answers. The independent review caught **382 new errors** in the other requests and discarded the patch. The same approved rules also let us check the model's successful repair.
@@ -66,7 +85,7 @@ EvaRepair opens with a [real two-attempt run](examples/shipping-repair/record/re
 
 ```powershell
 .\eva.exe run --tools examples/shipping-repair/build.eva
-.\bin\v1.8.0\EvaRepair.exe
+.\bin\v1.9.0\EvaRepair.exe
 .\eva.exe run --tools examples/shipping-repair/experiment.eva -- bin/recheck retry
 ```
 
@@ -78,10 +97,10 @@ In the [shipping demo](examples/shipping-guard/README.md), deleting the two fail
 
 ```powershell
 .\eva.exe run --tools examples/shipping-guard/build.eva
-.\bin\v1.8.0\EvaGuard.exe
+.\bin\v1.9.0\EvaGuard.exe
 ```
 
-The build records five comparisons and four single-case replays. EvaGuard displays the captured evidence on the desktop or in `bin/v1.8.0/EvaGuard.html`. [Run the verifier directly](docs/guard.md#try-the-shipping-check) to check another implementation. Keep the verifier and the expected approval digest outside the proposing agent's control. A single matching replay cannot pass the full check.
+The build records five comparisons and four single-case replays. EvaGuard displays the captured evidence on the desktop or in `bin/v1.9.0/EvaGuard.html`. [Run the verifier directly](docs/guard.md#try-the-shipping-check) to check another implementation. Keep the verifier and the expected approval digest outside the proposing agent's control. A single matching replay cannot pass the full check.
 
 ## Catch an incorrect change and a missing change
 
@@ -102,7 +121,7 @@ The first command **should fail** with exit 1. It finds 20 unexpected changes an
 | [Explore a policy with ambiguous examples](examples/intent.eva) | `.\eva.exe run examples/intent.eva` |
 | [Verify 404 quotes without a socket](examples/server/check.eva) | `.\eva.exe run examples/server/check.eva` |
 | [Run a calculator](examples/calculator/eva06.eva) | `.\eva.exe run examples/calculator/eva06.eva` |
-| [Build the EvaView source viewer](examples/viewer/README.md) | `.\eva.exe run --tools tools/build-viewer.eva` |
+| [Build EvaView for source and behavior review](examples/viewer/README.md) | `.\eva.exe run --tools tools/build-viewer.eva` |
 | [Build Flux Drop as offline HTML](examples/fluxdrop/main.eva) | `.\eva.exe build --web examples/fluxdrop/main.eva -o bin/FluxDrop.html` |
 | [Build a Linux HTTP server](runtime/http-linux.eva) | `.\eva.exe build --linux examples/server/main.eva -o bin/shipping.elf` |
 

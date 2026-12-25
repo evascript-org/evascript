@@ -1,0 +1,114 @@
+; A complete native repair directory has fixed filenames. Verify each
+; independently produced guard report before making the timeline visible.
+; The caller reads exactly one bounded JSON value at a time. No report
+; field is used as a filename, command, model name or source string.
+(import "std/json" :as wire)
+(import "./records.eva" :as log)
+(import "./evidence.eva" :as e)
+(fn equal-cases [a b]
+  (and (e/vector a) (= (count a) (count b)) (e/same-ids a b 0)))
+(fn indices [ns]
+  (and (e/vector ns) (<= (count ns) 404)
+       (reduce (lambda [ok i] (and ok (e/integer i) (< i 404))) true ns)))
+(fn valid-stats [fields]
+  (and (e/object fields) (= (count fields) 6)
+       (reduce (lambda [ok key] (and ok (e/integer (get fields key))))
+         true ["unchanged" "intended" "unexpected" "missed" "wrong" "needs_decision"])))
+(fn summary [r full]
+  (if (and (e/object r) (e/digest (get r "proposalHash"))
+           (e/integer (get r "violations")) (e/integer (get r "checked"))
+           (<= 1 (get r "checked") 404) (= (get r "unreviewed") (- 404 (get r "checked")))
+           (or (not full) (= (get r "checked") 404)) (valid-stats (get r "counts"))
+           (= (get r "status") (cond (> (get r "violations") 0) "fail" full "pass" :else "matched"))
+           (= (get r "accepted") (and full (= 0 (get r "violations")))))
+    {"hash" (get r "proposalHash") "count" (get r "checked")
+     "bad" (get r "violations") "counts" (get r "counts")} nil))
+(fn row [r n live]
+  (if (and (e/object r) (= n (get r "number")) (= (get r "modelCalled") live)
+           (e/integer (get r "modelMs")) (e/digest (get r "startHash"))
+           (e/integer (get r "failuresBefore")) (indices (get r "feedbackCases"))
+           (indices (get r "cases")) (e/digest (get r "proposalHash"))
+           (= (type (get r "discarded")) :bool)
+           (match (get r "outcome")
+             "new_regression" true "no_progress" true "fewer_violations" true "repaired" true _ false))
+    (let [partial (summary (get r "replay") false) full (summary (get r "full") true)]
+      (if (and partial full (= (get r "proposalHash") (get full "hash"))
+               (= (get full "hash") (get partial "hash")))
+        {"round" n "full" full "replay" partial "from" (get r "startHash")
+         "cases" (get r "cases") "feedback" (get r "feedbackCases")
+         "before" (get r "failuresBefore") "ms" (get r "modelMs")
+         "outcome" (get r "outcome") "discarded" (get r "discarded")} nil))
+    nil))
+(fn steps [out list n live]
+  (if (> n (count list)) out
+    (let [next (row (get list (- n 1)) n live)]
+      (if next (steps (assoc out (str n) next) list (+ n 1) live) nil))))
+(fn project [best] (if (= best 0) "original" (str "round-" best "/project")))
+(fn reported-best [name n]
+  (cond (< n 0) nil (= name (project n)) n :else (reported-best name (- n 1))))
+(fn header [text]
+  (let [r (get (wire/parse text) :value)]
+    (if (and (e/object r) (= (get r "schema") "evascript.repair/v1") (= (get r "operation") "repair")
+             (= (get r "pin") log/pin) (= (get r "version") "shipping-1")
+             (= (get r "scopeSize") 404) (= (get r "proposal") "examples/server/policy.eva")
+             (e/vector (get r "rounds")) (<= 1 (count (get r "rounds")) 5)
+             (or (= (get r "mode") "fixture") (= (get r "mode") "model")))
+      (let [live (= (get r "mode") "model") list (get r "rounds") n (count list)
+            best (reported-best (get r "bestProject") n)
+            initial (summary (get r "initial") true) final (summary (get r "final") true)]
+        (if (and initial final (not (= best nil)) (= (get r "modelCalls") (if live n 0))
+                 (> (get initial "bad") 0)
+                 (= (get r "accepted") (= (get final "bad") 0))
+                 (= (get r "status") (if (= (get final "bad") 0) "pass" "stopped")))
+          (steps {"total" n "live" live "best" 0 "reported" best "final" final
+                  "0" {"round" 0 "full" initial "cases" [] "feedback" [] "ms" 0}}
+                 list 1 live) nil)) nil)))
+(fn step [history n] (get history (str n)))
+(fn consistent [brief data]
+  (and (= (get brief "hash") (get data "hash"))
+       (= (get brief "bad") (count (get data "failed")))
+       (= (get brief "count") (count (get data "present")))
+       (reduce (lambda [ok key] (and ok (= (get (get brief "counts") key)
+                                          (get (get data "counts") key))))
+         true ["unchanged" "intended" "unexpected" "missed" "wrong" "needs_decision"])))
+(fn verify-replay [history n data]
+  (let [r (step history n) before (step history (get history "best"))]
+    (if (and (= (get data "operation") "replay")
+             (consistent (get r "replay") data)
+             (= (get r "from") (get (get before "full") "hash"))
+             (= (get r "before") (count (get before "failed")))
+             (equal-cases (get r "cases") (get before "failed"))
+             (equal-cases (get r "cases") (get data "present")))
+      (assoc history "pending" (get data "fees")) nil)))
+(fn outcome [r data]
+  (let [failed (get data "failed") prior (get r "cases")]
+    (cond (empty? failed) "repaired"
+          (not (reduce (lambda [ok i]
+                         (and ok (not (empty? (filter (lambda [id] (= id i)) prior))))) true failed))
+            "new_regression"
+          (< (count failed) (count prior)) "fewer_violations" :else "no_progress")))
+(fn verify-full [history n data]
+  (let [r (step history n) fees (get data "fees") replay (get history "pending")
+        result (if (= n 0) "initial" (outcome r data))
+        discarded (or (= result "new_regression") (= result "no_progress"))]
+    (if (and (= (get data "operation") "review") (consistent (get r "full") data)
+             (or (= n 0) (and (= result (get r "outcome")) (= discarded (get r "discarded"))
+                 (reduce (lambda [ok i] (and ok (= (get fees i) (get replay i)))) true (get r "cases"))))
+             (or (= n (get history "total")) (not (= result "repaired"))))
+      (let [best (if discarded (get history "best") n)
+            next (assoc history (str n) (assoc r "fees" fees "failed" (get data "failed"))
+                                 "pending" nil "best" best)]
+        (if (or (< n (get history "total"))
+                (and (= (get next "reported") best)
+                     (consistent (get next "final")
+                       (e/summarize (get (get (step next best) "full") "hash")
+                                    (get (step next best) "fees") "review")))) next nil)) nil)))
+(fn part [raw n full text]
+  (let [prev (wire/decode raw) data (e/read-report text)]
+    (if data
+      (let [next (if full (verify-full prev n data) (verify-replay prev n data))]
+        (if next (json next) nil)) nil)))
+(fn start [text]
+  (let [h (header text)] (if h [(get h "total") (json h)] nil)))
+(fn snapshot [r] (e/summarize (get (get r "full") "hash") (get r "fees") "review"))
+(export start part step snapshot)

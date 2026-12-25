@@ -12,5 +12,16 @@
    "examples/viewer/native/navigation.eva"
    "examples/viewer/native/launch.eva" "examples/viewer/native/chrome.eva"
    "examples/viewer/native/render.eva" "examples/viewer/native/actions.eva"
-   "examples/viewer/native/window.eva" "examples/viewer/native/smoke.eva"])
+   "examples/viewer/native/window.eva" "examples/viewer/native/smoke.eva"
+   "examples/viewer/native/review.eva" "examples/viewer/native/review-smoke.eva"
+   "examples/viewer/review/evidence.eva" "examples/viewer/review/records.eva"
+   "examples/viewer/review/session.eva" "examples/viewer/review/human.eva" "examples/viewer/review/history.eva"
+   "examples/viewer/review/design.eva" "examples/viewer/review/zh-CN.eva"
+   "examples/viewer/review/frame.eva" "examples/viewer/review/view.eva"
+   "examples/viewer/review/summary.eva" "examples/viewer/review/orders.eva"
+   "examples/viewer/review/repair.eva" "examples/viewer/review/question.eva"
+   "examples/viewer/review/study.eva"
+   "examples/viewer/review/proposals/broken.eva" "examples/viewer/review/proposals/fixed.eva"
+   "examples/viewer/review/proposals/late.eva" "examples/viewer/review/proposals/flat.eva"
+   "examples/viewer/review/proposals/restored.eva" "examples/viewer/review/proposals/reversed.eva"])
 (export sources)

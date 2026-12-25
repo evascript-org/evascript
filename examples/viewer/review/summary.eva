@@ -1,0 +1,76 @@
+(import "./design.eva" :as d)
+(import "./zh-CN.eva" :as z)
+(import "./evidence.eva" :as e)
+(import "./session.eva" :as s)
+(import "./orders.eva" :as orders)
+
+(fn column [state n x y step]
+  (let [amount (+ (s/offset state) n) i (* amount 4) w (- step 3)]
+    (d/center amount x y w 27 13 (if (= amount (e/amount (s/selected state))) d/teal d/sub))
+    (map (lambda [offset]
+      (let [a (+ i offset) prefer (+ a (% (s/selected state) 2))
+            id (if (= nil (s/fee state prefer)) (e/twin prefer) prefer)
+            t (+ y (if (= offset 2) 34 81)) k (s/kind state id) palette (d/mark k)
+            active (= id (s/selected state)) hot (and k (review-hit "case" id x t w 42))]
+        (if (or active hot)
+          (d/box (- x 1) (- t 1) (+ w 2) 44 8 (if active d/navy d/teal)) nil)
+        (d/box (+ x 1) (+ t 1) (- w 2) 40 6 (first palette))
+        (d/center (cond (not k) "–" (> (s/fee state id) 99) "…" :else (s/fee state id))
+                  x t w 42 14 (get palette 1)))) [2 0])))
+(fn legend [x y w]
+  (let [step (d/divide w 4)]
+    (map (lambda [n]
+      (let [left (+ x (* step n))]
+        (d/box left (+ y 8) 13 13 4 (get [d/fog d/mint d/sand d/rose] n))
+        (d/text (z/item :legend n) (+ left 20) y (- step 22) 28 13 d/sub))) [0 1 2 3])))
+(fn band [state x y w h]
+  (let [a (+ x 22) width (- w 44) r (+ x w) start (s/offset state)
+        step (d/divide (- width 69) 13) gap (d/divide (- h 310) 4)
+        top (+ y 76 gap) bottom (- (+ y h) 76) ext (s/external state)]
+    (d/panel x y w h)
+    (d/strong (z/t :range) a (+ y 16) 168 29 18 d/ink)
+    (d/text (z/t :range-hint) a (+ y 43) (- width 100) 25 13 d/sub)
+    (d/control "range" (d/max 0 (- start 13)) "‹" (- r 102) (+ y 22) 36 34 (if (= start 0) "off" "quiet"))
+    (d/control "range" (d/min 88 (+ start 13)) "›" (- r 61) (+ y 22) 36 34 (if (= start 88) "off" "quiet"))
+    (d/text (z/t :amount) a top 66 27 13 d/muted)
+    (d/strong (z/t :member) a (+ top 34) 66 42 14 d/ink)
+    (d/strong (z/t :regular) a (+ top 81) 66 42 14 d/ink)
+    (map (lambda [n] (column state n (+ a 69 (* step n)) top step))
+         [0 1 2 3 4 5 6 7 8 9 10 11 12])
+    (legend a (+ top 132 gap) width)
+    (d/divider a bottom width)
+    (d/text (if ext (if (s/subset state) (z/missing (- 404 (s/checked state))) (z/t :local))
+              (z/item :summary-info (s/stage state))) a (+ bottom 6) width 29 14 d/ink)
+    (d/text (z/t :table-hint) a (+ bottom 33) (- width 138) 30 13 d/muted)
+    (d/control "page" 1 (z/t :go-cases) (- r 139) (+ bottom 33) 120 30 "link")))
+(fn metrics [state x y w]
+  (let [prior (get state "prior") n (count prior) checked (s/checked state)
+        bad (count (s/failed state)) data (s/data state) affected (get data "affected")
+        cell (d/divide (- w 12) 3) a (+ x 25) b (+ a cell) c (+ b cell) ext (s/external state)
+        restored (count (filter (lambda [i] (not (e/failure (s/kind state i)))) prior))]
+    (d/panel x y w 112)
+    (d/box (- b 25) (+ y 22) 1 68 0 d/line)
+    (d/box (- c 25) (+ y 22) 1 68 0 d/line)
+    (cond ext (d/metric a (+ y 11) (- cell 34) (z/item :stats 4) (z/fraction checked 404)
+                  (if (s/subset state) (z/missing (- 404 checked)) (z/t :local)) d/ink)
+          (> n 0) (d/metric a (+ y 11) (- cell 34) (z/item :stats 1) (z/fraction restored n)
+                     (z/t :prior-count) d/teal)
+          :else (d/metric a (+ y 11) (- cell 34) (z/item :stats 0) bad (z/t :fail-count) d/red))
+    (d/metric b (+ y 11) (- cell 34) (z/item :stats (if (s/subset state) 5 2))
+              (z/fraction (- checked bad) checked) (z/issue bad) (if (> bad 0) d/red d/teal))
+    (d/metric c (+ y 11) (- cell 34) (z/item :stats 3) (z/fraction affected (get data "orders"))
+              (if (= checked 404) (z/orders (get data "orders")) (z/t :local)) d/ink)))
+(fn page [state x w h]
+  (let [report (s/external state) done (s/passed state) stage (s/stage state)
+        tag (cond (s/subset state) :partial report :untrusted done :confirm :else :reject)
+        short (< h 780) y (if short 147 165) top (+ y (if short 126 132))
+        body (- h (+ top 117)) side (d/max 360 (d/divide (* w 39) 100))]
+    (d/badge (z/t tag) x (if short 74 84) 98 35
+             (cond report d/sand done d/mint :else d/rose) (cond report d/amber done d/teal :else d/red))
+    (d/strong (if report (z/read-result (count (s/failed state))) (z/item :titles stage))
+              (+ x 114) (if short 66 76) (- w 115) 46 27 d/ink)
+    (d/text (str (z/t :need) "    " (z/t :rule)) x (if short 110 124) w 28 15 d/sub)
+    (metrics state x y w)
+    (band state x top (- w side 18) body)
+    (orders/receipt state (- (+ x w) side) top side body)))
+(export page)

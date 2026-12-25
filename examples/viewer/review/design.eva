@@ -1,0 +1,61 @@
+; Presentation primitives shared by all review pages. Logical pixels are
+; mapped to the viewer's double-buffered native canvas by the desktop host.
+(def ink "#122F38")
+(def sub "#49646C")
+(def muted "#60777C")
+(def line "#DFE7E8")
+(def canvas "#F3F6F6")
+(def paper "#FFFFFF")
+(def navy "#112E35")
+(def teal "#006C5C")
+(def green "#087560")
+(def mint "#DDF5EB")
+(def blue "#2D54A2")
+(def ice "#E7EEFF")
+(def red "#AC3425")
+(def rose "#FFE4DE")
+(def amber "#91500D")
+(def sand "#FFF0D0")
+(def fog "#ECF1F2")
+(def side 206)
+(def left 236)
+(fn half [n] (/ (- n (% n 2)) 2))
+(fn divide [n d] (/ (- n (% n d)) d))
+(fn max [a b] (if (> a b) a b))
+(fn min [a b] (if (< a b) a b))
+(fn box [x y w h r color] (review-box x y w h r color))
+(fn panel [x y w h]
+  (box x (+ y 2) w h 16 "#E8EEEE")
+  (box x y w h 16 line)
+  (box (+ x 1) (+ y 1) (- w 2) (- h 2) 15 paper))
+(fn text [s x y w h size color] (review-text (str s) x y w h size false 0 color))
+(fn strong [s x y w h size color] (review-text (str s) x y w h size true 0 color))
+(fn right [s x y w h size color] (review-text (str s) x y w h size false 2 color))
+(fn center [s x y w h size color] (review-text (str s) x y w h size true 1 color))
+(fn badge [s x y w h bg fg]
+  (box x y w h (half h) bg)
+  (center s x y w h 13 fg))
+(fn control [event arg title x y w h style]
+  (let [hot (if (= style "off") false (review-hit event arg x y w h))
+        pair (match style
+               "primary" [(if hot "#00594C" teal) paper]
+               "return" [(if hot "#932819" red) paper]
+               "ask" [(if hot "#F9E1AB" sand) amber]
+               "selected" [(if hot "#C5EEDD" mint) teal]
+               "off" ["#EEF2F3" "#819297"]
+               "link" [(if hot mint paper) teal]
+               "white" [(if hot "#F6FAFA" paper) ink]
+               "dark" [(if hot "#244852" navy) paper]
+               _ [(if hot "#DCE8EA" fog) sub])]
+    (box x y w h 9 (first pair))
+    (center title x (- y 1) w h (if (< h 35) 13 15) (get pair 1))))
+(fn divider [x y w] (box x y w 1 0 line))
+(fn mark [k]
+  (match k "intended" [mint teal] "unexpected" [rose red] "missed" [sand amber]
+           "wrong" [rose red] "unchanged" [fog sub] _ ["#F6F7F8" "#9EAFB2"]))
+(fn metric [x y w name value detail fg]
+  (text name x y w 23 14 sub)
+  (strong value x (+ y 25) w 38 28 fg)
+  (text detail x (+ y 66) w 22 13 muted))
+(export ink sub muted line canvas paper navy teal green mint blue ice red rose amber sand fog
+        side left half divide max min box panel text strong right center badge control divider mark metric)

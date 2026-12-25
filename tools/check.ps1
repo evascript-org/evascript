@@ -50,7 +50,7 @@ try {
              'tests/aot/sequence.eva', 'tests/aot/json.eva', 'tests/aot/router.eva',
              'tests/aot/intents.eva', 'tests/aot/optimizer.eva', 'tests/aot/parallel.eva',
              'tests/aot/review.eva', 'tests/aot/review-api.eva', 'tests/aot/guard-protocol.eva',
-             'tests/aot/repair-core.eva') {
+             'tests/aot/repair-core.eva', 'tests/aot/viewer-session.eva') {
         Invoke-EvaCheck $eva @('run', $script)
     }
     Invoke-EvaCheck $eva @('review', 'examples/shipping-review/api.eva')
@@ -85,6 +85,8 @@ try {
         Invoke-EvaCheck $node @('tests/aot/review-ui.cjs', 'bin/check')
         Invoke-EvaCheck $node @('tests/aot/guard-ui.cjs', 'bin/check')
         Invoke-EvaCheck $node @('tests/aot/repair-ui.cjs', 'bin/check')
+        Invoke-EvaCheck $node @('tests/aot/viewer.cjs', $eva, 'bin/check/EvaView.exe')
+        Invoke-EvaCheck $node @('tests/aot/viewer-review.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/server.cjs', 'bin/check/EvaLocal.exe')
         & .\tests\aot\isolated.ps1 -Release bin/check
     }

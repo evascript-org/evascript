@@ -48,6 +48,13 @@
 (fn option-pair [name value]
   (cond
     (= value 0) false
+    (equal-z name (z "report")) (s32 CLI-REPORT value)
+    (equal-z name (z "stage")) (s32 CLI-STAGE value)
+    (equal-z name (z "round")) (s32 CLI-ROUND value)
+    (equal-z name (z "page")) (s32 CLI-PAGE value)
+    (equal-z name (z "case")) (s32 CLI-CASE value)
+    (equal-z name (z "answer")) (s32 CLI-ANSWER value)
+    (equal-z name (z "replay")) (s32 CLI-REPLAY value)
     (equal-z name (z "folder")) (and (set-file-arg value) (s32 CLI-FOLDER 1))
     (equal-z name (z "view"))
       (cond (equal-z value (z "eva")) (do (s32 CLI-VIEW RAW) true)
@@ -73,6 +80,7 @@
           (and (= (+ i 2) (arg-count)) (set-file-arg (arg-at (+ i 1))) (parse-options (+ i 2)))
         (equal-z name (z "demo")) (do (s32 CLI-DEMO 1) (parse-options (+ i 1)))
         (equal-z name (z "self")) (do (s32 CLI-SELF 1) (parse-options (+ i 1)))
+        (equal-z name (z "review")) (do (s32 CLI-REVIEW 1) (parse-options (+ i 1)))
         (equal-z name (z "inspect")) (do (s32 CLI-INSPECT 1) (parse-options (+ i 1)))
         (equal-z name (z "dump")) (do (s32 CLI-DUMP 1) (parse-options (+ i 1)))
         (equal-z name (z "window-test")) (do (s32 CLI-TEST 1) (parse-options (+ i 1)))
@@ -97,8 +105,52 @@
           (reveal (map-row (clamp (- (m32 CLI-LINE) 1) 0 (- (lines (m32 DOC-RAW)) 1))) 0) 0)
         (= (m32 ERROR-TEXT) 0))
       false)))
+(fn review-index [items name n]
+  (cond (>= n (rt-size items)) -1 (equal-z name (text-at items n)) n
+        :else (review-index items name (+ n 1))))
+(fn require-option [ok] (if (not ok) (startup-failure (label (z ":invalid-option")) 2) 0))
+(fn prepare-request []
+  (let [file (m32 CLI-FILE) path (m32 CLI-REPORT)
+        report (if path path (if (and file (not (m32 CLI-FOLDER)) (report-path file)) file 0))
+        requested (or report (m32 CLI-REVIEW)) stage (m32 CLI-STAGE) page (m32 CLI-PAGE)
+        id (m32 CLI-CASE) answer (m32 CLI-ANSWER) replay (m32 CLI-REPLAY)]
+    (if (not requested)
+      (do (require-option (not (or stage page id answer replay (m32 CLI-ROUND)))) (prepare-view))
+      (do
+        (require-option (not (or (m32 CLI-DEMO) (m32 CLI-SELF) (and file (not (= file report)))
+                                 (m32 CLI-FOLDER) (>= (m32 CLI-VIEW) 0) (>= (m32 CLI-TRIAL) 0)
+                                 (m32 CLI-LINE) (m32 CLI-FIND) (and stage report))))
+        (s32 MODE VISUAL)
+        (source-ready (z "examples/calculator/arithmetic.eva") DEMO-SOURCE (rt-zlen DEMO-SOURCE) 1 false)
+        (enter-review)
+        (if (and report (not (import-report report))) (startup-failure (label (z ":bad-report")) 1) 0)
+        (if (m32 CLI-ROUND)
+          (let [r (number-argument (m32 CLI-ROUND)) h (review-prop (z "history"))]
+            (require-option (and h (>= r 0) (<= r (rt-integer (rt-lookup h (rt-str (z "total")) 0)))))
+            (review-step (z "historical") r)) 0)
+        (if stage (let [n (review-index (cfg (z ":review-stages")) stage 0)]
+                    (require-option (within n 0 7)) (review-step (z "stage") n)) 0)
+        (if page (let [n (review-index (cfg (z ":review-pages")) page 0)]
+                   (require-option (within n 0 5)) (review-step (z "page") n)) 0)
+        (if id (let [n (number-argument id)]
+                 (require-option (within n 0 404)) (review-step (z "case") n)
+                 (require-option (= n (rt-integer (review-prop (z "case")))))) 0)
+        (if answer
+          (let [n (number-argument answer)]
+            (require-option (or (= n 0) (= n 8))) (review-step (z "page") 3)
+            (review-step (z "answer") n)) 0)
+        (if replay
+          (let [n (cond (equal-z replay (z "selected")) 0 (equal-z replay (z "prior")) 1
+                        (equal-z replay (z "group")) 2 (equal-z replay (z "all")) 3 :else -1)]
+            (require-option (>= n 0)) (review-step (z "replay") n)
+            (require-option (review-prop (z "replay")))) 0)
+        true))))
 (fn viewer-usage []
-  (write-z (z "EvaView 1.3.2 | EvaScript source viewer\n"))
+  (write-z (z "EvaView 1.9 | EvaScript source and behavior viewer\n"))
+  (write-z (z "  EvaView --review [--stage broken|fixed|late|flat|restored|reverse|repeat | --report guard.json]\n"))
+  (write-z (z "  EvaView --report path/to/result.json [--round 0..5]\n"))
+  (write-z (z "          [--page summary|orders|repair|question|study] [--case 0..403] [--answer 0|8]\n"))
+  (write-z (z "          [--replay selected|prior|group|all] [--inspect | --dump | --window-test | --snapshot file.png]\n"))
   (write-z (z "  EvaView [file.eva | folder | --folder path | --demo | --self] [--view eva|clean|visual]\n"))
   (write-z (z "          [--trial 0..5] [--find text] [--line n] [--scale 1|1.25|1.5|1.75|2]\n"))
   (write-z (z "          [--snapshot preview.png] [--dump | --inspect | --window-test]\n")))

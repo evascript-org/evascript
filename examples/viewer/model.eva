@@ -29,6 +29,7 @@
     (and ctrl (= key 49)) :eva
     (and ctrl (= key 50)) :clean
     (and ctrl (= key 51)) :visual
+    (and ctrl (= key 52)) :review
     (and ctrl (or (= key 187) (= key 107))) :larger
     (and ctrl (or (= key 189) (= key 109))) :smaller
     (and ctrl (= key 48)) :reset-size

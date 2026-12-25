@@ -1,0 +1,68 @@
+; A proposed clarification has its own evidence. It cannot edit the frozen
+; shipping rules, the current proposal or a guard result.
+(import "./evidence.eva" :as e)
+(fn price [amount threshold] (if (>= amount threshold) 0 8))
+(def orders (map (lambda [i] [(e/amount i) (e/member i)])
+                 (filter (lambda [i] (= (% i 2) 0)) e/ids)))
+(intent boundary
+  (candidates plan [[40 50] [41 50]])
+  (input [amount member] orders)
+  (predict (price amount (get plan (if member 0 1))))
+  (example [39 true] 8)
+  (example [41 true] 0)
+  (preserve :regular-unchanged (not member) (price amount 50)))
+(def prompt (ask boundary))
+(fn target [threshold i] (price (e/amount i) (if (e/member i) threshold 50)))
+(def affected (filter (lambda [i] (not (= (target 40 i) (target 41 i)))) e/ids))
+(fn decide [data answer]
+  (let [revised (observe boundary (get prompt :input) answer) next (ask revised)
+        plan (get next :candidate)]
+    (if (and (= (get next :status) :solved) (verify revised plan))
+      (let [threshold (first plan) fees (get data "fees")
+            failures (filter (lambda [i] (not (= (target threshold i) (get fees i))))
+                             (get data "present"))
+            different (filter (lambda [i] (not (= (target threshold i) (e/expected i)))) e/ids)]
+        {"answer" answer "candidate" plan "excluded" (if (= threshold 40) [41 50] [40 50])
+         "affected" affected "differsFromApproval" different "verifiedOrders" (count orders)
+         "compared" (count (get data "present")) "failures" failures "requiresApproval" true})
+      nil)))
+
+; A local comprehension exercise. The common reviewer sees no verdict until
+; all three judgements are in. A separate optional source peek is measured.
+(def tasks [[3 "return"] [4 "accept"] [1 "ask"]])
+(def permutations [[0 1 2] [1 2 0] [2 0 1] [0 2 1] [1 0 2] [2 1 0]])
+(fn task [trial] (get tasks (get (get trial "order") (count (get trial "answers")))))
+(fn active [trial] (and trial (< (count (get trial "answers")) 3)))
+(fn first-free [fees member]
+  (e/amount (first (filter (lambda [i] (and (= member (e/member i)) (= (get fees i) 0))) e/ids))))
+(fn prepare [trial]
+  (if (active trial)
+    (let [data (e/measure (first (task trial))) fees (get data "fees")
+          m (first-free fees true) r (first-free fees false)]
+      ; Show a compact range only if it accounts for every measured request.
+      (if (reduce (lambda [ok i]
+             (and ok (= (get fees i) (price (e/amount i) (if (e/member i) m r))))) true e/ids)
+        (assoc trial "fees" fees "member" m "regular" r)
+        (fail "Cannot summarize a non-monotone trial"))) trial))
+(fn begin [now]
+  (prepare {"order" (get permutations (% (/ (- now (% now 16)) 16) 6))
+            "answers" [] "start" now "usedSource" false}))
+(fn elapsed [start now] (% (+ (- now start) 268435456) 268435456))
+(fn submit [trial choice now]
+  (let [answers (get trial "answers") current (task trial) goal (get current 1)
+        item {"stage" (first current) "expected" goal "decision" choice
+              "correct" (= goal choice) "falseApproval" (and (= choice "accept") (not (= goal "accept")))
+              "usedSource" (get trial "usedSource") "ms" (elapsed (get trial "start") now)}
+        out (match (count answers) 0 [item] 1 [(first answers) item] _ [(first answers) (get answers 1) item])]
+    (prepare (assoc trial "answers" out "usedSource" false "start" now))))
+(fn median [a b c]
+  (cond (or (<= b a c) (<= c a b)) a (or (<= a b c) (<= c b a)) b :else c))
+(fn score [trial]
+  (let [answers (get trial "answers") times (map (lambda [item] (get item "ms")) answers)]
+    (if (= (count answers) 3)
+      {"schema" "evaview.study/v1" "answers" answers
+       "correct" (count (filter (lambda [r] (get r "correct")) answers))
+       "falseApprovals" (count (filter (lambda [r] (get r "falseApproval")) answers))
+       "sourceViews" (count (filter (lambda [r] (get r "usedSource")) answers))
+       "medianMs" (median (get times 0) (get times 1) (get times 2))} nil)))
+(export prompt affected decide begin task active submit score target)

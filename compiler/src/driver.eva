@@ -1,4 +1,4 @@
-(fn version [] (say (z "EvaScript 1.8.0 (self-hosted, windows-x64 + linux-x64 + wasm32)\n")))
+(fn version [] (say (z "EvaScript 1.9.0 (self-hosted, windows-x64 + linux-x64 + wasm32)\n")))
 (fn usage []
   (version)
   (say (z "  eva self -o eva.exe [--sdk directory]\n"))
@@ -13,7 +13,7 @@
   (say (z "  eva check [--tools|--kernel] [--stats] file.eva\n"))
   (say (z "  eva sdk -o new-directory\n"))
   (say (z "  SDK modules: std/review, std/json, std/router, std/parallel, std/http and std/http/client (Windows)\n"))
-  (say (z "  eva --view [file.eva|folder]\n"))
+  (say (z "  eva --view [file.eva|folder|report.json]\n"))
   (say (z "  eva build --host trusted-desktop.eva file.eva -o window.exe\n"))
   (say (z "  eva build --linux file.eva -o app.elf (console and std/http)\n"))
   (say (z "  eva build [--kernel|--ui] [--stats] [--tools] [--windows|--wasm|--web] file.eva -o output\n"))

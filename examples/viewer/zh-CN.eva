@@ -1,12 +1,13 @@
 ; User-facing strings only.
-(def title "EvaView 1.3.2   ·   EvaScript 源码查看器")
+(def title "EvaView 1.9   ·   EvaScript 查看器")
+(def review "审查   4")
 (def eva "Eva  源码   1")
 (def clean "Clean  简洁   2")
 (def visual "Visual  图解   3")
 (def demo "计算器示例")
 (def self "查看器源码")
 (def reload "刷新   F5")
-(def open "打开文件   Ctrl+O")
+(def open "打开文件")
 (def folder "打开文件夹")
 (def copy "复制全文")
 (def files "同目录文件")
@@ -14,6 +15,8 @@
 (def trials "运行示例")
 (def labels
   {:readonly "只读" :search "查找  Ctrl+F" :placeholder "输入关键词"
+   :review-title "运费 API   ·   行为审查" :pick-report "打开运费验收或反例重放报告"
+   :bad-report "无法核对这份报告。请选择完整的运费验收报告或反例重放报告。"
    :no-hits "无匹配" :copy-view "复制视图" :copied "已复制到剪贴板"
    :copy-error "无法访问剪贴板" :no-selection "请先拖动选择文字，或按 Ctrl+A 全选"
    :built-in "内置示例" :trial "内置计算器实测" :source "源文件"
@@ -33,4 +36,4 @@
    :trial-unavailable "仅内置计算器原文件支持试算" :truncated "文件列表已截断"
    :builtin-only "正在查看程序内置的只读副本"})
 
-(export title labels eva clean visual demo self reload open folder copy files definitions trials)
+(export title labels eva clean visual review demo self reload open folder copy files definitions trials)

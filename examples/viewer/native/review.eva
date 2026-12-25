@@ -1,0 +1,154 @@
+; Windows glue for the review application. All decisions and presentation
+; logic live in ordinary EvaScript. No imported file is evaluated.
+(extern ReviewClock "kernel32.dll" "GetTickCount64" 0)
+(embed REVIEW-BROKEN "../review/proposals/broken.eva")
+(embed REVIEW-FIXED "../review/proposals/fixed.eva")
+(embed REVIEW-LATE "../review/proposals/late.eva")
+(embed REVIEW-FLAT "../review/proposals/flat.eva")
+(embed REVIEW-RESTORED "../review/proposals/restored.eva")
+(embed REVIEW-REVERSED "../review/proposals/reversed.eva")
+(def MAX-BUTTONS 320)
+(def MAX-SESSION 131072)
+(def REVIEWING 2544)
+(def REVIEW-STATE 2548)
+(def REVIEW-EVENTS 2552)
+(def CLI-REVIEW 2556)
+(def CLI-REPORT 2560)
+(def CLI-STAGE 2564)
+(def CLI-PAGE 2568)
+(def CLI-CASE 2572)
+(def CLI-ANSWER 2576)
+(def CLI-REPLAY 2580)
+(def REVIEW-LOCK 2584)
+(def REVIEW-SOURCE 2588)
+(def CLI-ROUND 2592)
+(fn init-review []
+  (s32 REVIEW-EVENTS (rt-alloc (* MAX-BUTTONS 32)))
+  (s32 REVIEW-STATE (rt-blob RT-STRING MAX-SESSION))
+  (s32 (+ (m32 REVIEW-STATE) 4) 0)
+  (s32 SCRATCH-START (m32 RT-HEAP)))
+(fn review-call [key] (rt-call (cfg key) (rt-one (m32 REVIEW-STATE))))
+(fn review-state [] (review-call (z ":review-decode")))
+(fn review-prop [key] (rt-lookup (review-state) (rt-str key) 0))
+(fn review-print [key]
+  (write-z (rt-data (rt-text (review-call key)))) (write-z (z "\n")))
+(fn review-update [event arg]
+  (let [mark (m32 RT-HEAP) args (rt-new-seq RT-VEC 4) dst (m32 REVIEW-STATE)]
+    (rt-set args 0 dst) (rt-set args 1 (rt-str event)) (rt-set args 2 arg)
+    (rt-set args 3 (rt-small (band (ReviewClock) 268435455)))
+    (let [next (rt-text (rt-call (cfg (z ":review-update")) args)) n (rt-size next)]
+      (if (> n MAX-SESSION) (rt-fail (z "Review session too large")) 0)
+      (text-copy (rt-data dst) (rt-data next) n) (s32 (+ dst 4) n))
+    (s32 RT-HEAP mark)))
+(fn review-step [event arg] (review-update event (rt-small arg)))
+(fn enter-review []
+  (s32 REVIEWING 1) (s32 HOVER 0) (s32 DRAG 0)
+  (if (= (rt-size (m32 REVIEW-STATE)) 0) (review-step (z "init") 0) 0)
+  (if (hwnd) (do (SetFocus (hwnd)) (display-field 0)) 0))
+(fn leave-review []
+  (s32 REVIEWING 0) (s32 HOVER 0) (s32 REVIEW-LOCK 0)
+  (if (hwnd) (place-search) 0))
+(fn review-box [a]
+  (box (small-at a 0) (small-at a 1) (small-at a 2) (small-at a 3)
+       (small-at a 4) (text-at a 5)) 0)
+(fn review-text [a]
+  (caption (text-at a 0) (small-at a 1) (small-at a 2) (small-at a 3) (small-at a 4)
+           (clamp (small-at a 5) 1 32) (rt-truth (rt-nth a 6))
+           (small-at a 7) (text-at a 8)) 0)
+(fn review-icon [a] (draw-app-mark (small-at a 0) (small-at a 1) (small-at a 2)) 0)
+(fn review-hit [a]
+  ; Button names must outlive the frame's scratch storage.
+  (let [i (m32 BUTTON-COUNT) name (text-at a 0) n (rt-zlen name)
+        saved (+ (m32 REVIEW-EVENTS) (* i 32))]
+    (if (or (> n 31) (>= i MAX-BUTTONS)) (rt-fail (z "Invalid review button")) 0)
+    (rt-bool (button (text-copy saved name n) (small-at a 1) (small-at a 2)
+                     (small-at a 3) (small-at a 4) (small-at a 5)))))
+(fn review-code [a]
+  (let [n (small-at a 0)]
+    (rt-str (cond (= n 0) REVIEW-BROKEN (= n 1) REVIEW-FIXED (= n 2) REVIEW-LATE
+                  (= n 3) REVIEW-FLAT (= n 4) REVIEW-RESTORED
+                  (within n 5 7) REVIEW-REVERSED :else (z "")))))
+(expose review-box review-box 6)
+(expose review-text review-text 9)
+(expose review-icon review-icon 3)
+(expose review-hit review-hit 6)
+(expose review-code review-code 1)
+(fn render-review []
+  (let [mark (m32 RT-HEAP) args (rt-new-seq RT-VEC 3)]
+    (s32 BUTTON-COUNT 0)
+    (rt-set args 0 (review-state)) (rt-set args 1 (rt-small (screen-w)))
+    (rt-set args 2 (rt-small (screen-h)))
+    (let [flags (rt-call (cfg (z ":review-draw")) args)]
+      (s32 REVIEW-LOCK (rt-truth (rt-a flags)))
+      (s32 REVIEW-SOURCE (rt-truth (rt-b flags))))
+    (s32 RT-HEAP mark) (s32 FRAME-READY 1)))
+(fn report-path [path]
+  (let [n (rt-zlen path) p (+ path (- n 5))]
+    (and (>= n 5) (= (m8 p) 46) (= (lower-byte (m8 (+ p 1))) 106)
+         (= (lower-byte (m8 (+ p 2))) 115) (= (lower-byte (m8 (+ p 3))) 111)
+         (= (lower-byte (m8 (+ p 4))) 110))))
+(fn read-report-file [p]
+  (let [src (m32 INCOMING)
+        h (if (and p (report-path p) (= 0 (band (win-attributes p) 1040))) (win-open p) -1)
+        n (if (= h -1) -1 (try-read h))]
+    (if (not (= h -1)) (WClose h) 0)
+    (if (and (> n 0) (= (rt-zlen src) n) (rt-valid-utf8 src (+ src n)))
+      (rt-str (+ src (bom-length src))) 0)))
+(fn history-save [buffer value]
+  (if (or (= value 0) (> (rt-size (rt-text value)) MAX-SESSION)) false
+    (do (text-copy (rt-data buffer) (rt-data value) (rt-size value))
+        (s32 (+ buffer 4) (rt-size value)) true)))
+(fn history-read [buffer n full path]
+  (let [mark (m32 RT-HEAP) text (read-report-file path) args (rt-new-seq RT-VEC 4)]
+    (rt-set args 0 buffer) (rt-set args 1 (rt-small n))
+    (rt-set args 2 (rt-bool full)) (rt-set args 3 text)
+    (let [ok (and text (history-save buffer (rt-call (cfg (z ":history-part")) args)))]
+      (s32 RT-HEAP mark) ok)))
+(fn history-rounds [buffer dir n last]
+  (if (> n last) true
+    (let [sub (join3 dir (z "round-") (digits n))]
+      (and (= (band (win-attributes sub) 1040) 16)
+           (history-read buffer n false (join2 sub (z "/replay.json")))
+           (history-read buffer n true (join2 sub (z "/full.json")))
+           (history-rounds buffer dir (+ n 1) last)))))
+(fn import-history [p header]
+  (let [dir (directory p) buffer (rt-blob RT-STRING MAX-SESSION) n (small-at header 0)]
+    (if (and (within n 1 6) (= (m8 (+ p 1)) 58)
+             (history-save buffer (rt-b header))
+             (history-read buffer 0 true (join2 dir (z "initial.json")))
+             (history-rounds buffer dir 1 n))
+      (review-update (z "history") buffer)
+      (review-update (z "report") (rt-str (z ""))))))
+(fn import-report [path]
+  (let [p (absolute-path path) text (read-report-file p)
+        header (if (and text (equal-z (basename p) (z "result.json")))
+                 (rt-call (cfg (z ":history-start")) (rt-one text)) 0)]
+    (enter-review)
+    (if header (import-history p header)
+      (review-update (z "report") (if text text (rt-str (z "")))))
+    (if (rt-text-eq (review-prop (z "message")) (z "invalid"))
+      (report-error (z ":bad-report")) true)))
+(fn choose-report []
+  (let [path (pick-document (label (z ":pick-report")) (z "EvaScript (*.json)") (z "*.json") (z "json"))]
+    (cond (= path -1) (report-error (z ":dialog-error")) (> path 0) (import-report path) :else 0)))
+(fn copy-decision []
+  (let [s (rt-text (review-call (z ":review-export"))) start (rt-data s)]
+    (review-step (z "copied") (if (copy-utf8 start (+ start (rt-size s))) 1 0))))
+(fn review-command [cmd arg]
+  (cond
+    (equal-z cmd (z ":escape"))
+      (cond (m32 REVIEW-SOURCE) (review-step (if (m32 REVIEW-LOCK) (z "peek") (z "dismiss")) 0)
+            (m32 REVIEW-LOCK) (review-step (z "cancel") 0) :else (leave-review))
+    (m32 REVIEW-LOCK) (review-step cmd arg)
+    (or (equal-z cmd (z "exit")) (equal-z cmd (z ":review"))) (leave-review)
+    (or (equal-z cmd (z ":open")) (equal-z cmd (z "import"))) (choose-report)
+    (equal-z cmd (z "copy")) (copy-decision)
+    (or (equal-z cmd (z ":left")) (equal-z cmd (z ":up"))) (review-step (z "move") -1)
+    (or (equal-z cmd (z ":right")) (equal-z cmd (z ":down"))) (review-step (z "move") 1)
+    (equal-z cmd (z ":reload")) (review-step (z "replay") 3)
+    (or (equal-z cmd (z ":eva")) (equal-z cmd (z ":clean")) (equal-z cmd (z ":visual")))
+      (do (leave-review)
+          (if (not (m32 TREE-HOME))
+            (switch-mode (cond (equal-z cmd (z ":eva")) RAW (equal-z cmd (z ":clean")) CLEAN :else VISUAL)) 0))
+    :else (review-step cmd arg))
+  (s32 HOVER 0))

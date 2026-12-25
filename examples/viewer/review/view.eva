@@ -1,0 +1,27 @@
+(import "./session.eva" :as session)
+(import "./design.eva" :as d)
+(import "./frame.eva" :as frame)
+(import "./summary.eva" :as summary)
+(import "./orders.eva" :as orders)
+(import "./repair.eva" :as repair)
+(import "./question.eva" :as question)
+(import "./study.eva" :as study)
+(fn draw [state w h]
+  (let [x d/left width (- w x 30) page (get state "page")]
+    (d/box 0 0 w h 0 d/canvas)
+    (cond
+      (= (get state "message") "invalid") (frame/invalid 90 (- w 180) h)
+      (get state "source") (frame/source state 30 (- w 60) h)
+      :else (do
+        (frame/rail state h)
+        (frame/heading state x width)
+        (match page
+          0 (summary/page state x width h)
+          1 (orders/page state x width h)
+          2 (repair/page state x width h)
+          3 (question/page state x width h)
+          4 (study/page state x width h)
+          _ nil)
+        (if (< page 4) (frame/footer state x width h) nil)))
+    [(session/testing state) (get state "source")]))
+(export draw)

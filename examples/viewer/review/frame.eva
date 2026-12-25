@@ -1,0 +1,119 @@
+(import "./design.eva" :as d)
+(import "./zh-CN.eva" :as z)
+(import "./session.eva" :as s)
+(import "./evidence.eva" :as e)
+(import "./records.eva" :as log)
+(import "./human.eva" :as human)
+
+(fn nav [state n y]
+  (let [on (= n (get state "page")) hot (review-hit "page" n 14 y 178 60)]
+    (if (or hot on) (d/box 14 y 178 60 11 (if on "#22514E" "#1B4149")) nil)
+    (if on (d/box 14 (+ y 16) 4 28 2 "#7BEAC3") nil)
+    (d/strong (str "0" (+ n 1)) 28 (+ y 9) 26 22 13 (if on "#86F1D1" "#91ABA9"))
+    (d/strong (z/item :headings n) 57 (+ y 8) 132 24 16 (if on "#A6F9D9" "#F1F8F8"))
+    (d/text (z/item :headnotes n) 57 (+ y 32) 135 21 12 (if on "#C0DFD5" "#A3BCBE"))))
+(fn foot-link [name glyph title y]
+  (let [hot (review-hit name 0 14 y 178 38)]
+    (if hot (d/box 14 y 178 38 9 "#214750") nil)
+    (d/center glyph 26 y 25 38 17 "#91CEBF")
+    (d/text title 60 y 128 38 14 "#E4F0F1")))
+(fn logo []
+  (review-icon 18 22 44)
+  (d/strong "EvaView" 69 20 126 32 22 d/paper)
+  (d/text (str (z/t :product) "   /   1.9") 70 48 126 21 13 "#A0C8C3"))
+(fn rail [state height]
+  (let [locked (s/testing state) end (- height 175)]
+    (d/box 0 0 d/side height 0 d/navy)
+    (logo)
+    (d/box 24 93 158 1 0 "#315056")
+    (if locked
+      (do
+        (d/strong (z/t :study) 28 124 158 32 18 "#9BF3D1")
+        (d/text (z/prompt (count (get (s/study state) "answers"))) 28 164 158 26 15 d/paper)
+        (foot-link "cancel" "×" (z/t :study-stop) (- height 74)))
+      (do
+        (d/text (z/t :nav) 28 111 140 21 12 "#9AB7BA")
+        (map (lambda [n] (nav state n (+ 143 (* n 65)))) [0 1 2 3 4])
+        (if (not (s/external state))
+          (foot-link "source" "‹›" (z/t :code) (- end 50)) nil)
+        (d/box 24 (- end 1) 158 1 0 "#315056")
+        (foot-link "import" "+" (z/t :open) (+ end 10))
+        (foot-link "exit" "←" (z/t :back) (+ end 53))
+        (d/text (if (s/external state) (z/t :info) (z/t :never-live)) 28 (+ end 118) 165 23 12 "#A4BFC1")))))
+(fn selector [state x y]
+  (let [path (get state "path") stages (get s/paths path)]
+    (d/box x y 288 42 12 "#E3EBEB")
+    (map (lambda [n]
+      (let [i (e/number n)]
+        (d/control "round" n (z/item :stages i) (+ x 4 (* i 94)) (+ y 4) 92 34
+                   (if (= (s/stage state) n) "white" "quiet")))) stages)))
+(fn heading [state x w]
+  (let [page (get state "page") report (s/external state) study (= page 4)]
+    (d/strong (z/t :project) x 22 87 36 18 d/ink)
+    (d/text "/" (+ x 88) 22 23 36 17 d/muted)
+    (d/text (if study (z/t :study) (z/t :feature)) (+ x 108) 22 76 36 15 d/sub)
+    (if study (d/badge (z/t :no-code) (+ x 192) 26 122 29 d/ice d/blue)
+      (if report
+        (do
+          (d/badge (z/t :external) (+ x 192) 26 170 29 d/sand d/amber)
+          (if (s/timeline state)
+            (let [i (get state "round") total (get (s/timeline state) "total") r (+ x w)]
+              (d/control "historical" (- i 1) "‹" (- r 192) 23 36 34 (if (= i 0) "off" "quiet"))
+              (d/center (z/round-name i) (- r 150) 23 106 34 15 d/ink)
+              (d/control "historical" (+ i 1) "›" (- r 36) 23 36 34 (if (= i total) "off" "quiet"))) nil))
+        (do
+          (d/badge (z/t :demo) (+ x 192) 26 83 29 d/mint d/teal)
+          (d/text (str "  /   " (z/item :paths (get state "path"))) (+ x 284) 22 147 36 14 d/sub)
+          (selector state (- (+ x w) 288) 19))))))
+(fn notice [state]
+  (let [m (get state "message") d (get state "decision")]
+    (cond (= m "invalid") (z/t :invalid) (= m "copied") (z/t :copied)
+          (= m "copy-error") (z/t :copy-error) (= m "undone") (z/t :undone)
+          (= m "blocked") (z/t :blocked) (get state "draft") (z/t :draft-note)
+          (s/external state) (z/t :unconfirmed)
+          :else (z/t :session))))
+(fn footer [state x w h]
+  (let [y (- h 95) r (+ x w) verdict (get state "decision") draft (get state "draft")
+        done (or verdict draft (get state "pending")) confirm (s/eligible state)
+        error (= (get state "message") "invalid")]
+    (d/divider x (- y 3) w)
+    (d/strong (cond error (z/t :open) draft (z/t :draft)
+                    (= verdict "return") (z/t :returned) (= verdict "accept") (z/t :approved)
+                    (= verdict "ask") (z/t :pending) :else (z/t :judgement))
+              x (+ y 13) 400 27 17 (if error d/red d/ink))
+    (d/text (notice state) x (+ y 43) (- w (if done 279 392)) 26 13 (if error d/red d/sub))
+    (if done
+      (do
+        (d/control "undo" 0 (z/t :undo) (- r 257) (+ y 21) 119 43 "quiet")
+        (d/control "copy" 0 (z/t :copy) (- r 128) (+ y 21) 128 43 "primary"))
+      (do
+        (d/control "verdict" 1 (z/t :ask) (- r 369) (+ y 21) 100 43 "quiet")
+        (d/control "verdict" 0 (z/t :return) (- r 258) (+ y 21) 119 43
+                   (if (or (s/passed state) (s/subset state)) "quiet" "return"))
+        (d/control "verdict" 2 (z/t :accept) (- r 128) (+ y 21) 128 43 (if confirm "primary" "off"))))))
+(fn source [state x w h]
+  (let [blind (s/testing state)
+        n (if blind (first (human/task (s/study state))) (s/stage state))
+        lines (split (replace (review-code n) "\r" "") "\n")]
+    (d/box 0 0 (+ w 60) h 0 d/canvas)
+    (d/strong (z/t :file) x 40 450 40 26 d/ink)
+    (d/control (if blind "peek" "dismiss") 0 (z/t :hide) (- (+ x w) 135) 40 135 43 "primary")
+    (d/panel x 126 w 344)
+    (map (lambda [i]
+           (let [y (+ 158 (* 38 i))]
+             (d/right (+ i 1) (+ x 10) y 34 32 14 d/muted)
+             (d/text (get lines i "") (+ x 65) y (- w 78) 32 15 d/ink))) [0 1 2 3 4 5 6])
+    (d/strong (z/t :source-id) x 503 136 29 15 d/ink)
+    (d/text (get (e/record n) :hash) (+ x 142) 503 (- w 152) 29 15 d/sub)
+    (d/strong (z/t :locked) x 548 136 29 15 d/ink)
+    (d/text log/pin (+ x 142) 548 (- w 152) 29 15 d/sub)))
+(fn invalid [x w h]
+  (let [y (- (d/half h) 160)]
+    (d/panel x y w 320)
+    (d/strong (z/t :bad-file) (+ x 42) (+ y 36) (- w 84) 44 26 d/red)
+    (d/text (z/t :invalid) (+ x 42) (+ y 100) (- w 84) 31 16 d/ink)
+    (d/text (z/t :formats) (+ x 42) (+ y 141) (- w 84) 31 15 d/sub)
+    (d/text (z/t :format-note) (+ x 42) (+ y 175) (- w 84) 31 15 d/sub)
+    (d/control "dismiss" 0 (z/t :return-file) (+ x 42) (+ y 235) 147 44 "quiet")
+    (d/control "import" 0 (z/t :choose-file) (+ x 202) (+ y 235) 147 44 "primary")))
+(export rail heading footer source invalid)

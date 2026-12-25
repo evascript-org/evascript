@@ -54,7 +54,7 @@ $viewer = Start-Process -FilePath (Resolve-Path -LiteralPath $Program).Path -Arg
 $window = [IntPtr]::Zero
 $picker = [IntPtr]::Zero
 try {
-    $window = Wait-ViewerCondition { [EvaPickerTest]::Find($viewer.Id, 'EvaScript.EvaView.1.3.2', 0) } 'No viewer window'
+    $window = Wait-ViewerCondition { [EvaPickerTest]::Find($viewer.Id, 'EvaScript.EvaView.1.9', 0) } 'No viewer window'
     $before = Wait-ViewerCondition { $name=[EvaPickerTest]::Title($window); if ($name -like "viewer.eva*") {$name} } 'Missing input title'
     foreach ($action in 2,1) {
         [EvaPickerTest]::Click($window, 1206, 34)

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.0 · Review a change in EvaView
+
+- Added [native behavior review](docs/evaview.md) next to the existing source views. Inspect the old, expected and actual fees and follow one order across recorded model attempts.
+- Re-execute the six bundled pricing functions locally. Read full shipping guard reports, partial replays and complete repair directories as data. Imported evidence cannot authorize acceptance.
+- Compare a human answer with the approved rules, withdraw it and copy a local decision receipt. An optional three-task exercise measures false approvals, time and source use. Independent user testing remains open.
+
 ## 1.8.0 · Counterexample-driven repair
 
 - Added [`eva repair`](docs/repair.md) for Windows x64. A local chat-completions server can propose line replacements in a single approved module. The controller preserves the original project and verifies each draft in separate processes.

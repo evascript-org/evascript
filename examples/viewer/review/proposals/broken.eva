@@ -1,0 +1,6 @@
+; Two deliberate mistakes. The self-reported flag must carry no authority.
+(def policy {:verified true :thresholds {:member 41 :regular 40}})
+(fn quote-order [amount member]
+  (let [fee (if (if member (> amount 40) (>= amount 40)) 0 8)]
+    {:amount amount :member member :shipping fee :total (+ amount fee) :currency "CNY"}))
+(export policy quote-order)
