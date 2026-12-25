@@ -21,12 +21,17 @@
     (let [root (run-root) exe (cat root (z "/program.exe"))]
       (if (not (= (save-file exe IMAGE size) size))
         (do (WRemoveDir (win-path root)) (die (z "Cannot write program") exe)) 0)
-      (if (= (m32 FILE-TOOLS) 1) (win-child-env) 0)
-      (let [status (if (m32 REVIEW-MODE) (win-launch-with-limit exe args n command 15000)
-                      (win-launch exe args n command))]
+      (if (= (m32 FILE-TOOLS) 1)
+        (if (and (= (win-child-env) 0) (m32 GUARD-CLI))
+          (do (WRemoveTemp (win-path exe)) (WRemoveDir (win-path root)) (stop (guard-aborted))) 0) 0)
+      (let [status (cond (m32 GUARD-CLI) (win-launch-with-limit exe args n command 55000)
+                         (m32 REVIEW-MODE) (win-launch-with-limit exe args n command 15000)
+                         :else (win-launch exe args n command))]
+        (if (m32 GUARD-CLI) (guard-cleanup root) 0)
         (if (and (= (WRemoveTemp (win-path exe)) 0) (not (m32 REVIEW-JSON)))
           (say (z "Warning: temporary program is in use\n")) 0)
         (WRemoveDir (win-path root))
-        (cond (and (m32 REVIEW-MODE) (or (< status 0) (> status 3))) (review-aborted)
+        (cond (and (m32 GUARD-CLI) (or (< status 0) (> status 5))) (guard-aborted)
+              (and (m32 REVIEW-MODE) (or (< status 0) (> status 3))) (review-aborted)
               (= status -1) (die (z "Cannot launch program") 0)
               :else status)))))

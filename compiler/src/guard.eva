@@ -1,0 +1,100 @@
+; The controller is compiled from the embedded SDK only. A probe is compiled
+; in another process from an explicit in-memory set of modules. Neither role
+; resolves a local import against the compiler's working directory.
+(def GUARD-CLI 896)
+(def EVIDENCE 900)
+(def EV-PROPOSAL 904)
+(def EV-REQUEST 908)
+(def EV-END 912)
+(def EV-POS 916)
+(fn guard-flag [i]
+  (if (>= i (arg-count)) false
+    (let [a (arg-at i)]
+      (or (same a (z "--approved")) (same a (z "--pin"))
+          (same a (z "--case")) (same a (z "--root")) (guard-flag (+ i 1))))))
+(fn guard-operation [op]
+  (or (same op (z "approve")) (same op (z "replay"))
+      (and (same op (z "review")) (guard-flag 1))))
+(fn guard-options []
+  (s32 GUARD-CLI 1) (s32 FILE-TOOLS 1) (s32 RUN 1) (s32 RUN-ARGS 0)
+  (s32 REVIEW-JSON (review-has-json 1))
+  (s32 INPUT (z "stdlib/guard.eva")))
+; Never expose a workstation path or switch to the legacy report schema if
+; creating the temporary controller fails before it can format a response.
+(fn guard-aborted []
+  (if (m32 REVIEW-JSON)
+    (do (say (z "{\"schema\":\"evascript.guard/v1\",\"operation\":\""))
+        (say (arg-at 0))
+        (say (z "\",\"status\":\"incomplete\",\"accepted\":false,\"error\":{\"stage\":\"controller\",\"code\":\"aborted\"}}\n")))
+    (say (z "INCOMPLETE  Acceptance controller unavailable or interrupted.\n")))
+  3)
+(fn guard-cleanup [root]
+  (WRemoveTemp (win-path (cat root (z "/batch.bin"))))
+  (WRemoveTemp (win-path (cat root (z "/probe.exe"))))
+  (WRemoveTemp (win-path (cat root (z "/result.json")))))
+
+; The transport is a sequence of uint32 lengths and UTF-8 payloads. Reject
+; malformed lengths, NULs and duplicate module names before parsing source.
+(fn ev-read []
+  (let [p (m32 EV-POS) left (- (m32 EV-END) p)]
+    (if (< left 4) (die (z "Truncated evidence packet") 0) 0)
+    (let [n (m32 p)]
+      (if (or (< n 0) (> n (- left 4))) (die (z "Invalid evidence field size") 0) 0)
+      (let [s (copy-text (+ p 4) n)]
+        (s32 EV-POS (+ (+ p 4) n))
+        (if (or (not (= (z-len s) n)) (not (rt-valid-utf8 s (+ s n))))
+          (die (z "Invalid evidence field") 0) s)))))
+(fn ev-files [count]
+  (if (= (m32 EV-POS) (m32 EV-END)) 0
+    (let [name (ev-read) source (ev-read)]
+      (if (or (>= count 64) (lookup (m32 EVIDENCE) name)
+              (not (has-suffix name (z ".eva"))) (not (same name (canonical name))))
+        (die (z "Invalid evidence module") 0) 0)
+      (bind-name (m32 EVIDENCE) name source)
+      (ev-files (+ count 1)))))
+(fn evidence-options []
+  (s32 REVIEW-MODE 1) (s32 REVIEW-JSON 1)
+  (if (not (= (arg-count) 3)) (die (z "Invalid evidence invocation") 0) 0)
+  (let [file (arg-at 1) n (file-length file)]
+    (if (or (< n 12) (> n 4194304)) (die (z "Invalid evidence size") 0) 0)
+    (let [p (alloc n)]
+      (if (not (= (load-file file p n) n)) (die (z "Incomplete evidence packet") 0) 0)
+      (s32 EV-POS p) (s32 EV-END (+ p n))
+      (s32 EVIDENCE (table 128))
+      (s32 INPUT (ev-read)) (s32 EV-PROPOSAL (ev-read)) (s32 EV-REQUEST (ev-read))
+      (ev-files 0)
+      (s32 OUTPUT (arg-at 2)))))
+(fn evidence-image [dst size]
+  (if (and (= (win-attributes dst) -1) (= (save-file dst IMAGE size) size)) 0 3))
+(fn guard-forms [path scope]
+  (cond
+    (m32 EVIDENCE)
+      (let [source (lookup (m32 EVIDENCE) path)]
+        (if (= source 0) (die (z "Unapproved module") 0) 0)
+        (let [forms (parse-memory path scope source)]
+          (if (and (same path (m32 EV-PROPOSAL)) (form-is forms (z "import")))
+            (problem forms (z "The proposal must be self-contained") 0) forms)))
+    (m32 GUARD-CLI)
+      (if (or (same path (z "stdlib/guard.eva")) (same path (z "stdlib/evidence.eva")))
+        (parse-memory path scope (sdk-source path))
+        (die (z "Unexpected controller module") 0))
+    :else (parse path scope)))
+
+; Record the actual function declaration, including comments/blank lines.
+; Only names present in the closed module set can appear in a report.
+(fn ev-locations [table i]
+  (if (>= i (m32 FUNCTION-IDS)) 0
+    (let [b (nth (m32 DISPATCH) i) f (at b 4) n (at f 8)]
+      (if (and (= (m32 b) USER) n (lookup (m32 EVIDENCE) (node-src n)))
+        (let [path (node-src n) dest (+ table (* i 8))]
+          (s32 dest (static-text 1 path (z-len path))) (put dest 4 (node-line n))) 0)
+      (ev-locations table (+ i 1)))))
+(fn emit-measure []
+  (let [b (lookup (m32 (m32 REVIEW-NS)) (z "measure"))
+        table (data-object (* 8 (m32 FUNCTION-IDS))) req (m32 EV-REQUEST)]
+    (if (or (= b 0) (not (= (at b 24) ABI-DIRECT)) (not (= (at b 12) 2)))
+      (die (z "Invalid measurement entry") 0) 0)
+    (put DATA 368 1) (put DATA 372 table)
+    (ev-locations (+ DATA table) 0)
+    (c-int (static-text 1 req (z-len req)))
+    (call-fn (at b 4))))

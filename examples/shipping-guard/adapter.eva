@@ -1,0 +1,8 @@
+; Only the measured implementation and the approved HTTP adapter are here.
+(import "../server/policy.eva" :as pricing)
+(import "../server/routes.eva" :as api)
+(import "../shipping-review/request.eva" :as transport)
+(fn adapt [quote-order]
+  (let [handler (api/routes-with quote-order)]
+    (lambda [input] (handler (transport/request input)))))
+{:implementation pricing/quote-order :adapt adapt}

@@ -4,6 +4,8 @@
 
 [Run the shipping demo](../examples/shipping-review/README.md) · [Read the library](../stdlib/review.eva) · [See the test cases](../tests/aot/review.eva)
 
+This page covers `eva review file.eva`, which reads its inputs from the local project. For independently approved inputs and single-case replay, see [protected acceptance in EvaScript 1.7](guard.md).
+
 ## A minimal review
 
 Save this as `fee.eva`. The last expression is a suite. The CLI supplies the verifier and determines the exit code.

@@ -1,0 +1,5 @@
+; No candidate code is loaded into the process evaluating this definition.
+(import "../shipping-review/baseline.eva" :as baseline)
+(import "../shipping-review/spec.eva" :as spec)
+(import "./cases.eva" :as cases)
+{:inputs cases/inputs :baseline baseline/http :spec spec/http}

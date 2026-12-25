@@ -1,0 +1,52 @@
+; Decode the untrusted transport as data. A worker can report a value or
+; controlled failure, never an approval. Do not reflect arbitrary error text.
+(import "std/json" :as wire)
+(fn array? [x] (= (type x) :vector))
+(fn object? [x] (= (type x) :map))
+(fn integer? [x] (and (= (type x) :number) (= (% x 1) 0)))
+(fn message [stage code] {:stage stage :code code})
+(fn invalid [stage code] {:error (message stage code)})
+(fn listed? [key options] (not (empty? (filter (lambda [s] (= s key)) options))))
+(fn allowed-error? [stage err]
+  (or (= err nil)
+      (and (object? err)
+           (if (= stage "oracle")
+             (listed? (get err "stage") ["baseline" "spec" "inputs"])
+             (= (get err "stage") "proposal"))
+           (listed? (get err "code")
+             ["invalid_input" "duplicate_input" "invalid_rule" "domain_mismatch"
+              "budget_exceeded" "execution_error" "unsupported_value"])
+           (or (and (= (count err) 3) (integer? (get err "index")) (<= 0 (get err "index") 4095))
+               (and (= (count err) 2) (= (get err "code") "domain_mismatch"))))))
+(fn decode [stage bytes-in]
+  (let [parsed (wire/parse bytes-in) r (get parsed :value)]
+    (cond (not (and (get parsed :ok) (object? r))) (invalid stage "invalid_output")
+          (not (and (= (get r "format") "eva-evidence/1") (= (count r) 5)
+                    (array? (get r "rows")) (object? (get r "sources"))
+                    (integer? (get r "count")) (<= 0 (get r "count") 4096)
+                    (allowed-error? stage (get r "error" :missing))))
+            (invalid stage "invalid_envelope")
+          :else {:rows (get r "rows") :count (get r "count") :sources (get r "sources")
+                 :error (get r "error")})))
+(fn locate? [location path]
+  (and (array? location) (= (count location) 2)
+       (= (first location) path) (integer? (get location 1)) (> (get location 1) 0)))
+(fn line-up [expected observed i]
+  (if (>= i (count observed)) true
+    (let [x (get expected i) y (get observed i)]
+      (and (array? y) (= (count y) 3) (= (first x) (first y)) (= (get x 1) (get y 1))
+           (line-up expected observed (+ i 1))))))
+(fn validate-execution [evidence observed path]
+  (let [items (get evidence :rows) rows (get observed :rows) err (get observed :error)]
+    (cond
+      (and err (not rows)) err
+      (not (and (= (count (get observed :sources)) 1)
+                (locate? (get (get observed :sources) "proposal") path))) (message "proposal" "wrong_source")
+      (or (not (= (get observed :count) (count items)))
+          (if err (or (>= (count rows) (count items))
+                      (not (= (get err "index") (first (get items (count rows))))))
+            (not (= (count rows) (count items)))))
+        (message "proposal" "coverage_mismatch")
+      (not (line-up items rows 0)) (message "proposal" "record_mismatch")
+      :else nil)))
+(export decode locate? validate-execution)

@@ -1,0 +1,6 @@
+; This table exists only for a probe compiled from approved relative names.
+(fn p-review-location [args]
+  (let [f (rt-require (rt-a args) RT-FN (z "Expected measured function"))
+        entry (+ (m32 372) (* 8 (rt-a f)))]
+    (if (m32 entry)
+      (rt-two (m32 entry) (rt-small (m32 (+ entry 4)))) 0)))

@@ -41,7 +41,15 @@ runtime/review-wasm.eva
 runtime/review-console.eva
 runtime/review.def
 stdlib/review.eva
+runtime/guard.eva
+runtime/guard.def
+runtime/measure.eva
+runtime/measure.def
+stdlib/measure.eva
+stdlib/guard.eva
+stdlib/evidence.eva
 stdlib/zip.eva
+tools/application.eva
 tools/build.eva
 tools/build-viewer.eva
 tools/build-server.eva

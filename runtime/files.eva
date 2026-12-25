@@ -75,6 +75,28 @@
     (if (= h -1)
       (if (= (WLastError) 2) (rt-new-seq 3 0) (fs-error (z "Cannot list") (rt-data pattern)))
       (fs-list h (rt-new-seq 3 32) 0))))
+; Capture only a new file. Do not let a report replace an earlier approval.
+(fn fs-capture [path]
+  (let [security (rt-alloc 24)]
+    (mem-fill security 0 24) (s32 security 24) (s32 (+ security 16) 1)
+    (WCreate (win-path path) 1073741824 0 (ptr security) 1 128 0)))
+(fn fs-review-args [items p i]
+  (if (>= i (rt-size items)) (s32 p (z "--json"))
+    (do (s32 p (fs-path (rt-nth items i)))
+        (fs-review-args items (+ p 4) (+ i 1)))))
+(fn p-review-file [args]
+  (let [items (rt-seq (rt-a args)) n (rt-size items) dst (fs-path (rt-b args))]
+    (if (or (< n 2) (> n 32) (not (or (rt-text-eq (rt-a items) (z "review"))
+                                       (rt-text-eq (rt-a items) (z "replay")))))
+      (rt-fail (z "Expected review or replay arguments")) 0)
+    (let [argv (rt-alloc (* 4 (+ n 1))) cmd (rt-alloc 131072) compiler (win-compiler-path)]
+      (if (= compiler 0) (rt-fail (z "review-file needs eva run --tools")) 0)
+      (fs-review-args items argv 0)
+      (let [exe (rt-str compiler) output (fs-capture dst)]
+        (if (= output -1) (rt-fail (z "Choose a new report path")) 0)
+        (let [status (win-launch-to (rt-data exe) argv (+ n 1) cmd 65000 output)]
+          (WClose output)
+          (if (or (< status 0) (> status 5)) (rt-fail (z "Review process failed")) (rt-small status)))))))
 ; Invoke only the compiler selected by the parent tool session.
 (fn p-compile [args]
   (let [src (fs-path (rt-a args)) target (rt-b args) dst (fs-path (rt-c args))

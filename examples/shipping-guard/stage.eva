@@ -1,0 +1,2 @@
+(import "./setup.eva" :as setup)
+(setup/stage (first (args)))

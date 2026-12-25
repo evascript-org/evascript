@@ -1,0 +1,305 @@
+; Private, embedded controller.
+(import "std/json" :as wire)
+(import "std/review" :as review)
+(import "./evidence.eva" :as protocol)
+(fn field [value] (let [v (utf8 value)] (bytes (u32le (count v)) v)))
+(fn probe [entry proposal request files]
+  (let [packet (bytes (field entry) (field proposal) (field (json request))
+                 (map (lambda [item] (bytes (field (first item)) (field (get item 1)))) files))
+        response (__guard-run packet)]
+    response))
+
+(def schema "evascript.guard/v1")
+(def roles ["spec" "baseline" "cases" "scope" "oracle" "adapter"])
+(def limit 1048576)
+(fn text? [x] (= (type x) :string))
+(fn array? [x] (= (type x) :vector))
+(fn object? [x] (= (type x) :map))
+(fn tag? [x] (and (text? x) (> (count x) 0) (<= (count x) 160)))
+(fn member? [values v] (not (empty? (filter (lambda [x] (= v x)) values))))
+(fn integer? [x] (and (= (type x) :number) (= (% x 1) 0)))
+(fn message [stage code] {:stage stage :code code})
+(fn bad [stage code] {:error (message stage code)})
+(fn problem [code path role line]
+  {:error {:stage "integrity" :code code :path path :role role :line line}})
+(fn digest [s] (__guard-hash s))
+(fn lf [s] (replace s "\r\n" "\n"))
+(fn safe-byte? [b]
+  (or (<= 97 b 122) (<= 48 b 57) (= b 45) (= b 95) (= b 46)))
+(fn valid-segment? [s]
+  (and (not (empty? s)) (not (starts? s ".")) (not (ends? s "."))
+       (safe-bytes? (utf8 s) 0)))
+(fn safe-bytes? [s i]
+  (or (>= i (count s)) (and (safe-byte? (get s i)) (safe-bytes? s (+ i 1)))))
+(fn valid-path? [path ext]
+  (and (text? path) (<= 1 (count path) 240) (ends? path ext)
+       (reduce (lambda [ok part] (and ok (valid-segment? part))) true (split path "/"))))
+(fn project-file [base path]
+  (reduce (lambda [parent name]
+            (if parent (let [p (path-join parent name)] (if (__guard-safe-file? p) p nil)) nil))
+          base (split path "/")))
+(fn read-source [base path]
+  (let [p (project-file base path) source (if p (__guard-read p limit) nil)]
+    (if source (lf source) nil)))
+(fn difference [s t]
+  (let [a (split s "\n") b (split t "\n")]
+    (first-difference a b 0)))
+(fn first-difference [a b i]
+  (cond (or (>= i (count a)) (>= i (count b))) (+ i 1)
+        (= (get a i) (get b i)) (first-difference a b (+ i 1))
+        :else (+ i 1)))
+
+; These paths and roles come from the approved manifest. The worktree is
+; never allowed to supply a new inventory during a review.
+(fn valid-files? [files i seen found]
+  (if (= i (count files))
+    (reduce (lambda [ok r] (and ok (get found r))) true roles)
+    (let [pair (get files i)]
+      (and (array? pair) (= (count pair) 2)
+        (let [role (first pair) path (get pair 1)]
+          (and (or (= role "shared") (and (member? roles role) (not (get found role))))
+               (valid-path? path ".eva") (not (get seen path))
+               (valid-files? files (+ i 1) (assoc seen path true) (assoc found role true))))))))
+(fn policy? [policy]
+  (and (object? policy) (= (count policy) 8)
+       (= (get policy "schema") "evascript.acceptance/v1")
+       (tag? (get policy "name")) (tag? (get policy "version")) (tag? (get policy "domain"))
+       (member? ["synthetic" "redacted"] (get policy "disclosure"))
+       (let [n (get policy "count") path (get policy "proposal") files (get policy "files")]
+         (and (integer? n) (<= 1 n 4096) (valid-path? path ".eva")
+              (array? files) (<= 6 (count files) 63)
+              (valid-files? files 0 (assoc {} path true) {})))))
+(fn capture [base pair]
+  (let [path (get pair 1)] [(first pair) path (read-source base path)]))
+(fn inspect-files [base approved i]
+  (if (>= i (count approved)) nil
+    (let [entry (get approved i) role (first entry) path (get entry 1) trusted (get entry 2)
+          current (read-source base path)]
+      (cond (not current) (problem "missing_or_unsafe_file" path role nil)
+            (not (= current trusted))
+              (problem (str role "_changed") path role (difference trusted current))
+            :else (inspect-files base approved (+ i 1))))))
+(fn role-path [files role]
+  (get (first (filter (lambda [x] (= (first x) role)) files)) 1))
+(fn modules [files enabled]
+  (map (lambda [e] [(get e 1) (get e 2)])
+       (filter (lambda [e] (member? enabled (first e))) files)))
+
+; A nonzero exit, an error object, missing data or out-of-order rows never
+; produce a positive verdict. Only structured evidence crosses processes.
+(fn invoke [stage entry proposal request files]
+  (let [raw (probe entry proposal request files)]
+    (if (first raw) (bad stage (first raw)) (protocol/decode stage (get raw 1)))))
+(fn oracle [files n target]
+  (invoke "oracle" (role-path files "oracle") "" {:role "oracle" :count n :case target}
+          (modules files ["spec" "baseline" "cases" "scope" "oracle" "shared"])))
+(fn candidate [files path source rows]
+  (invoke "proposal" (role-path files "adapter") path
+          {:role "proposal" :items (map (lambda [item] [(first item) (get item 1)]) rows)}
+          (cons [path source] (modules files ["adapter" "shared"]))))
+(fn row-id [i target] (if (= target nil) i target))
+(fn fingerprint [row] (digest (json row)))
+(fn validate-plan [rows hashes target i]
+  (if (= i (count rows)) nil
+    (let [row (get rows i) id (row-id i target)]
+      (cond (not (and (array? row) (= (count row) 4) (= (first row) id)
+                      (array? (get row 1)) (object? (get row 3))))
+              (bad "oracle" "invalid_record")
+            (and hashes (not (= (get hashes id) (fingerprint row))))
+              {:error {:stage "integrity" :code "approved_result_changed" :index id}}
+            :else (validate-plan rows hashes target (+ i 1))))))
+(fn plan [files n hashes target]
+  (let [result (oracle files n target) sources (get result :sources) rows (get result :rows)]
+    ; A failed oracle may have emitted a prefix of private observations.
+    ; Never treat those raw records as public comparison rows.
+    (cond (get result :error) {:error (get result :error)}
+          (or (not (= (get result :count) n))
+              (not (= (count rows) (if (= target nil) n 1))))
+            (bad "oracle" "coverage_mismatch")
+          (not (and (= (count sources) 2)
+                    (protocol/locate? (get sources "spec") (role-path files "spec"))
+                    (protocol/locate? (get sources "baseline") (role-path files "baseline"))))
+            (bad "oracle" "wrong_source")
+          :else (let [invalid (validate-plan rows hashes target 0)] (if invalid invalid result)))))
+
+; Approval records both the reviewed sources and the ordered result of each
+; trusted observation. The pin must come from outside the candidate checkout.
+(fn seal [manifest text policy files evidence output]
+  (let [rows (get evidence :rows)
+        document (json {:format "eva-approval/1" :manifest manifest :policy text :sources files
+                        :records (map fingerprint rows)})
+        pin (digest document)]
+    (cond (> (count (utf8 document)) 4194304) (bad "approval" "snapshot_too_large")
+          (not (__guard-create output document)) (bad "approval" "new_file_required")
+          :else {:status :approved :pin pin :version (get policy "version") :scopeSize (count rows)})))
+(fn approve [base path output]
+  (let [text (if (valid-path? path ".json") (read-source base path) nil)
+        parsed (if text (wire/parse text) {}) policy (get parsed :value)]
+    (if (not (policy? policy)) (bad "approval" "invalid_manifest")
+      (let [files (map (lambda [pair] (capture base pair)) (get policy "files"))
+            missing (first (filter (lambda [e] (not (get e 2))) files))]
+        (if missing (problem "missing_or_unsafe_file" (get missing 1) (first missing) nil)
+          (let [r (plan files (get policy "count") nil nil)]
+            (if (get r :error) r (seal path text policy files r output))))))))
+(fn approved-file? [entry]
+  (and (array? entry) (= (count entry) 3) (text? (get entry 2))))
+(fn read-approval [path pin]
+  (let [raw (__guard-read path 4194304)]
+    (cond
+      (not raw) (bad "integrity" "approval_unavailable")
+      (not (= (digest raw) pin)) (bad "integrity" "approval_pin_mismatch")
+      :else
+        (let [doc (get (wire/parse raw) :value)
+              original (if (object? doc) (get doc "policy") nil)
+              policy (if (text? original) (get (wire/parse original) :value) nil)
+              files (if policy (get doc "sources") nil) hashes (if policy (get doc "records") nil)]
+          (if (and (policy? policy) (= (count doc) 5) (= (get doc "format") "eva-approval/1")
+                   (valid-path? (get doc "manifest") ".json")
+                   (array? files) (= (count files) (count (get policy "files")))
+                   (array? hashes) (= (count hashes) (get policy "count"))
+                   (reduce (lambda [ok r] (and ok (approved-file? r))) true files)
+                   (= (map (lambda [item] [(first item) (get item 1)]) files) (get policy "files")))
+            {:policy policy :files files :hashes hashes :manifest (get doc "manifest")
+             :original original :pin pin}
+            (bad "integrity" "invalid_approval"))))))
+(fn inspect [base lock]
+  (let [path (get lock :manifest) trusted (get lock :original) actual (read-source base path)]
+    (cond (not actual) (problem "missing_or_unsafe_file" path "manifest" nil)
+          (not (= actual trusted)) (problem "manifest_changed" path "manifest" (difference trusted actual))
+          :else (inspect-files base (get lock :files) 0))))
+
+; Parse only documented options. A replay has its own command and cannot
+; silently turn into a whole-suite check if the index is missing or invalid.
+(fn parse-options [args i options]
+  (if (>= i (count args)) options
+    (let [key (get args i) value (get args (+ i 1)) op (first args)]
+      (cond
+        (or (not (starts? key "--")) (= key "--"))
+          (if (and (= op "approve") (= key "-o") value (not (get options "-o")))
+            (parse-options args (+ i 2) (assoc options key value)) nil)
+        (get options key) nil
+        (or (= key "--json") (and (= key "--all") (= op "review")))
+          (parse-options args (+ i 1) (assoc options key true))
+        (and value (not (starts? value "-"))
+          (or (= key "--root") (and (not (= op "approve")) (member? ["--approved" "--pin"] key))
+              (and (= op "replay") (= key "--case"))))
+          (parse-options args (+ i 2) (assoc options key value))
+        :else nil))))
+(fn case-id [s]
+  (let [value (if (and s (<= 1 (count s) 4)) (get (wire/parse s) :value) nil)]
+    (if (and (integer? value) (<= 0 value 4095) (= s (str value))) value nil)))
+(fn options [argv]
+  (let [op (first argv) create (= op "approve") args (parse-options argv (if create 2 1) {})
+        id (if args (case-id (get args "--case")) nil)]
+    (cond
+      (not args) (bad "usage" "invalid_arguments")
+      (and create (or (not (get argv 1)) (not (get args "-o")))) (bad "usage" "manifest_and_output_required")
+      (and (not create) (not (and (get args "--approved") (get args "--pin"))))
+        (bad "usage" "approval_and_pin_required")
+      (and (= op "replay") (= id nil)) (bad "usage" "case_index_required")
+      :else (assoc args :operation op :case id :manifest (if create (get argv 1) nil)
+                       :base (absolute (get args "--root" "."))))))
+
+; Verify the entire envelope before handing any values to the comparison
+; engine. The probe cannot choose a verdict, an index or an expected value.
+(fn expected [item]
+  (let [answer (get item 3) rule (get answer "rule")]
+    (if (get answer "question") (review/question rule (get answer "question"))
+      (review/expect rule (get answer "expected")))))
+(fn witnessed [row items sources public]
+  (let [item (get items (get row :index)) id (first item)
+        visible (if public (assoc row :input (get item 1))
+                  {:kind (get row :kind) :rule (get row :rule) :redacted true})]
+    (assoc visible :index id :sources sources :replay {:case id})))
+(fn compare-rows [policy evidence observed target]
+  (let [items (get evidence :rows) rows (get observed :rows) err (get observed :error)
+        start (if (= target nil) 0 target)
+        sources (assoc (get evidence :sources) "proposal" (get (get observed :sources) "proposal"))
+        suite {:name (get policy "name") :domain (get policy "domain")
+               :inputs (map (lambda [r] [(- (first r) start)]) rows)
+               :baseline (lambda [r] (get (get items (first r)) 2))
+               :proposal (lambda [r] (get (get rows (first r)) 2))
+               :spec (lambda [r] (expected (get items (first r))))}
+        checked (review/check suite) public (= (get policy "disclosure") "synthetic")
+        report (assoc checked :sources sources :redacted (not public)
+                 :rows (map (lambda [r] (witnessed r items sources public)) (get checked :rows)))]
+    (cond
+      err (assoc report :status :incomplete :planned (count items)
+                        :remaining (- (count items) (count rows)) :error err)
+      (not (= (get report :completed) (count items))) (bad "verifier" "unverified_results")
+      (and (not (= target nil)) (= (get report :status) :pass)) (assoc report :status :matched)
+      :else report)))
+(fn execute [base lock target]
+  (let [policy (get lock :policy) n (get policy "count") path (get policy "proposal")
+        files (get lock :files) evidence (plan files n (get lock :hashes) target)]
+    (if (get evidence :error) {:error (get evidence :error)}
+      (let [source (read-source base path)]
+        (if (not source) (problem "missing_or_unsafe_file" path "proposal" nil)
+          (let [observed (candidate files path source (get evidence :rows))
+                error (protocol/validate-execution evidence observed path)
+                result (if error {:error error} (compare-rows policy evidence observed target))]
+            (assoc result :proposalHash (digest source) :candidateStarted
+              (not (and error (member? ["packet_error" "compiler_missing" "invalid_program"
+                                        "compiler_timeout" "capture_failed"] (get error :code)))))))))))
+(fn protected [base lock target]
+  (let [policy (get lock :policy) n (get policy "count") invalid (inspect base lock)
+        out (cond invalid invalid
+                  (and (not (= target nil)) (>= target n)) (bad "usage" "case_out_of_range")
+                  :else (execute base lock target))]
+    (assoc out :pin (get lock :pin) :version (get policy "version") :scopeSize n
+               :checked (get out :checked 0) :unreviewed (- n (get out :checked 0)))))
+(fn run [opts]
+  (cond (get opts :error) opts
+        (= (get opts :operation) "approve") (approve (get opts :base) (get opts :manifest) (get opts "-o"))
+        :else
+          (let [lock (read-approval (get opts "--approved") (get opts "--pin"))]
+            (if (get lock :error) lock (protected (get opts :base) lock (get opts :case))))))
+(fn enrich [op out]
+  (let [error (get out :error)
+        status (get out :status (if (and error (= (get error :stage) "integrity")) :blocked :incomplete))
+        accepted (and (= op "review") (= status :pass) (not error)
+                      (= (get out :scopeSize) (get out :checked)) (= (get out :unreviewed) 0)
+                      (= (get out :violations) 0) (get out :candidateStarted))]
+    (if (and (= status :pass) (not accepted)) (fail "Incomplete acceptance evidence") nil)
+    (assoc out :schema schema :operation op :status status :accepted accepted
+               :candidateStarted (get out :candidateStarted false))))
+(fn code [status]
+  (match status :approved 0 :pass 0 :fail 1 :needs_decision 2 :blocked 4 :matched 5 _ 3))
+(fn source-label [source] (str (first source) ":" (get source 1)))
+(fn replay-line [out]
+  (let [row (first (get out :rows))]
+    (str (match (get out :status) :matched "MATCHED" :needs_decision "QUESTION" _ "COUNTEREXAMPLE")
+         "  #" (get row :index) "  rule=" (json (get row :rule))
+         "\n  input=" (json (get row :input)) "  kind=" (json (get row :kind))
+         "\n  before=" (json (get row :before))
+         "\n  actual=" (json (get row :actual))
+         (if (get row :question) (str "\n  question=" (json (get row :question)))
+           (str "\n  expected=" (json (get row :expected)))))))
+(fn render [out all]
+  (let [status (get out :status) sources (get out :sources) replay (= (get out :operation) "replay")]
+    (cond
+      (= status :approved)
+        (str "APPROVED  " (json (get out :version)) "  cases=" (get out :scopeSize)
+             "\n  Keep this pin outside the candidate checkout.\n  " (get out :pin))
+      (not (get out :counts))
+        (str (if (= status :blocked) "BLOCKED" "INCOMPLETE") "  " (json (get out :error))
+             (if (get out :candidateStarted) "" "\n  Candidate not executed."))
+      :else
+        (str (if replay (str "REPLAY  1 of " (get out :scopeSize) " cases selected. Full acceptance required.\n") "")
+             (if (get out :redacted)
+               (str (get out :status) "  checked=" (get out :checked) "  violations=" (get out :violations)
+                    "\n  Values redacted.")
+               (if (and replay (not (= status :incomplete)))
+                 (replay-line out)
+                 (review/summary out (or all replay))))
+             "\n  spec=" (source-label (get sources "spec"))
+             "  baseline=" (source-label (get sources "baseline"))
+             "  proposal=" (source-label (get sources "proposal"))))))
+(fn command [argv]
+  (let [opts (options argv) op (first argv) result (enrich op (run opts))
+        all (or (get opts "--all") (= op "replay"))
+        exported (if (get result :rows) (review/export-report result all) result)
+        output (if (= op "replay") (assoc exported :selection "single" :case (get opts :case)) exported)]
+    [(code (get result :status))
+     (if (member? argv "--json") (json output) (render result all))]))
+(command (args))

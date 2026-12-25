@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.0 · Protected acceptance and counterexample replay
+
+- Added [`eva approve`, `eva review --approved` and `eva replay`](docs/guard.md) on Windows x64. An independently pinned approval freezes the manifest, source inventory and ordered observations.
+- Separated the baseline and specification from the proposed implementation. The controller validates worker output, reports source locations and refuses incomplete or altered checks. A single replay can never grant full acceptance.
+- Added [EvaGuard](examples/shipping-guard/README.md), an offline EvaUI demonstration of changed rules, deleted cases and reduced scope. The build records both ordinary and protected results from the shipping API.
+- Added a base-revision shipping check for pull requests, regression fixtures, redaction and timeout tests, and evidence decoder tests on Windows, WebAssembly and Linux. Existing `eva review file.eva` commands keep their original behavior.
+
 ## 1.6.0 · Behavior review and acceptance
 
 - Added [`eva review` and `std/review`](docs/review.md) for comparing a baseline and a proposal with an independent expectation over a finite domain.

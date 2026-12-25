@@ -1,0 +1,20 @@
+; One trusted build gathers evidence and embeds it as inert JSON. The
+; packaged inspection app has no access to the filesystem or the verifier.
+(import "../../tools/application.eva" :as app)
+(import "./record.eva" :as recorder)
+(fn fresh [base n]
+  (let [dir (path-join base (str "guard-" n))]
+    (if (exists? dir) (fresh base (+ n 1)) dir)))
+(fn entry [data]
+  (str "(import \"../../../examples/shipping-guard/panel.eva\" :as panel)\n"
+       "(import \"std/json\" :as json)\n"
+       "(def snapshot (json/decode " (json data) "))\n"
+       "{:state (panel/start snapshot) :view panel/view :update panel/update :bind panel/bind}\n"))
+(let [base (get (args) 0 "bin/v1.7.0") parts (split base "/")]
+  (if (not (and (= (count parts) 2) (= (first parts) "bin")
+                (= base (path-join "bin" (path-name base))) (not (= (path-name base) ".."))))
+    (fail "Use a bin/<name> output directory") nil)
+  (let [dir (fresh base 1) data (recorder/capture dir) path (path-join dir "main.eva")]
+    (write-text path (entry data))
+    (app/release path (path-join base "EvaGuard"))
+    (print "Reports and staged examples" dir)))

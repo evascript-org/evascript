@@ -200,6 +200,9 @@
             (sdk-include (z "runtime/review.eva"))
             (sdk-include (if (wasm) (z "runtime/review-wasm.eva") (z "runtime/review-native.eva")))
             (primitive-file (z "runtime/review.def"))
+            (if (m32 EVIDENCE)
+              (do (sdk-include (z "runtime/measure.eva"))
+                  (primitive-file (z "runtime/measure.def"))) 0)
             (z "stdlib/review.eva"))
       (same name (z "std/json"))
         (do (s32 JSON-NS u)
@@ -233,7 +236,11 @@
             (primitive-file (z "runtime/http-client.def"))
             (z "stdlib/http/client.eva"))
       :else (problem owner (z "Unknown standard module") name))]
-    (parse-memory file u (sdk-source file))))
+    (parse-memory file u
+      (if (and (m32 EVIDENCE) (= u (m32 REVIEW-NS)))
+        (cat3 (z "(import \"std/json\" :as wire)\n") (sdk-source file)
+          (cat (z "\n") (sdk-source (z "stdlib/measure.eva"))))
+        (sdk-source file)))))
 (fn load-unit [path owner]
   (let [old (lookup (m32 MODULES) path)]
     (cond
@@ -244,7 +251,7 @@
           (inc MODULE-DEPTH)
           (let [forms (import-units u
                          (if (and (or owner (m32 REVIEW-MODE)) (has-prefix path (z "std/")) (not (has-suffix path (z ".eva"))))
-                           (standard-unit path owner u) (parse path u)))]
+                           (standard-unit path owner u) (guard-forms path u)))]
             (dec MODULE-DEPTH)
             (finish-unit u forms))))))
 (fn api-member [n name]

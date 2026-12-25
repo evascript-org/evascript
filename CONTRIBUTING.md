@@ -25,6 +25,9 @@ The first command verifies the seed and compiles a fresh compiler under `bin/che
 | Language or compiler | `node tests/aot/suite.cjs bin/check/eva.exe` |
 | Behavior review and shipping routes | `node tests/aot/review.cjs bin/check/eva.exe` |
 | Review UI and CLI evidence | `node tests/aot/review-ui.cjs bin/check` |
+| Protected acceptance, tampering and replay | `node tests/aot/guard.cjs bin/check/eva.exe` |
+| EvaGuard and captured evidence | `node tests/aot/guard-ui.cjs bin/check` |
+| Approved shipping policy | From a trusted checkout, run `.\tools\check-approval.ps1 -Project <proposed-directory>` |
 | JSON | `node tests/aot/json.cjs bin/check/eva.exe` |
 | Parallel workers | `node tests/aot/workers.cjs bin/check/eva.exe` |
 | Server | `node tests/aot/server.cjs bin/check/EvaLocal.exe` |
@@ -33,6 +36,8 @@ The first command verifies the seed and compiles a fresh compiler under `bin/che
 | Linux target | [Build the local image](examples/server/docker/README.md) and run `.\tests\aot\linux.ps1` |
 
 For a runtime or compiler change, add a regression test. Include both native and WebAssembly coverage when both support the feature. If you add an SDK input, update [compiler/sdk.txt](compiler/sdk.txt) or [compiler/sources.txt](compiler/sources.txt). Keep the seed source frozen unless intentionally replacing the bootstrap compiler.
+
+The [protected shipping check](docs/guard.md) uses the base revision's approval on pull requests. Keep policy implementation changes separate from changes to the specification, scope and examples. If the requirements change, document the new expectation for independent review before updating the approved snapshot and pin. Do not regenerate the lock in order to make a failing implementation pass.
 
 ## Before opening a pull request
 

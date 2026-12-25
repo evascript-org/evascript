@@ -47,12 +47,17 @@ function reject(code,message,opts=[],mode="check"){
 }
 try{
   const version=run(exe,["--version"]);
-  assert.match(version,/EvaScript 1\.(?:3\.[012]|[456]\.0)\b/);
-  if(version.includes("1.6.0")){
+  assert.match(version,/EvaScript 1\.(?:3\.[012]|[4567]\.0)\b/);
+  if(version.includes("1.7.0")){
+    compare("tests/aot/guard-protocol.eva",/Guard protocol checks passed/);
+    reject('(review-file ["review" "fake.eva"] "output.json")',/--tools/);
+    reject('(__guard-hash "abc")',/Unknown name/);
+  }
+  if(/1\.[67]\.0/.test(version)){
     compare("tests/aot/review.eva",/Review semantics passed/);
     compare("tests/aot/review-api.eva",/Shipping review passed/);
   }
-  if(/1\.[56]\.0/.test(version)){
+  if(/1\.[567]\.0/.test(version)){
     assert.match(run(compile("tests/aot/parallel.eva","--windows"),[]),/Parallel checks passed/);
     reject('(import "std/parallel" :as p) (__parallel-index)',/Unknown name/);
     reject('(import "std/parallel" :as p)',/requires a Windows console application/,["--wasm"]);
@@ -62,7 +67,7 @@ try{
     reject('(import "std/parallel" :as p) (p/map 33 (lambda [n] n) [1])',/Expected 0..32 workers/,[],"run");
     reject('(import "std/parallel" :as p) (p/map 1 (lambda [n] (/ 4 n)) [1 0])',/Division by zero/i,[],"run");
   }
-  if(/1\.[456]\.0/.test(version)){
+  if(/1\.[4567]\.0/.test(version)){
     compare("tests/aot/json.eva",/JSON checks passed/);
     compare("tests/aot/router.eva",/Router checks passed/);
     compare("examples/server/check.eva",/202 GET and 202 POST orders and route checks passed/);

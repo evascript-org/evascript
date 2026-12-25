@@ -1,6 +1,6 @@
-# EvaScript 1.6 · 运费 API
+# EvaScript 1.7 · 运费 API
 
-从源码开始时，先按[项目首页](../../README.zh-CN.md)编译 `eva.exe`，再运行 `.\eva.exe run --tools tools/build-server.eva` 生成 `bin/v1.6.0/Shipping.zip`。也可直接试用 [Linux 容器版本](docker/README.md)。
+从源码开始时，先按[项目首页](../../README.zh-CN.md)编译 `eva.exe`，再运行 `.\eva.exe run --tools tools/build-server.eva` 生成 `bin/v1.7.0/Shipping.zip`。也可直接试用 [Linux 容器版本](docker/README.md)。
 
 订单金额为 0 到 100 的整数元。会员满 40 元免运费，普通用户满 50 元免运费，其余订单收 8 元。下面用同一笔 42 元订单分别验证两种身份。
 
@@ -27,7 +27,7 @@
 200 {"amount":42,"member":false,"shipping":8,"total":50,"currency":"CNY"}
 ```
 
-在完整开发包中，两个 EXE 位于 `bin/v1.6.0`。它们可以独立运行。示例客户端使用固定端口 8787。服务端的四个可选参数依次是端口、请求数上限、无连接时自动退出的秒数和工作线程数，默认 `8787 0 60 0`。请求数 0 表示不限次数，空闲秒数 0 表示持续监听。线程数 0 会按逻辑处理器数量自动选择，最多 8 个。手动指定时可填 1 至 32。
+在完整开发包中，两个 EXE 位于 `bin/v1.7.0`。它们可以独立运行。示例客户端使用固定端口 8787。服务端的四个可选参数依次是端口、请求数上限、无连接时自动退出的秒数和工作线程数，默认 `8787 0 60 0`。请求数 0 表示不限次数，空闲秒数 0 表示持续监听。线程数 0 会按逻辑处理器数量自动选择，最多 8 个。手动指定时可填 1 至 32。
 
 ## 看源码和重新构建
 
@@ -42,15 +42,15 @@
 单独编译服务端只需一条命令。最后两条会打包服务端、客户端、WASM 业务验证程序和源码，并检查服务端的原生导入表。
 
 ```powershell
-.\eva.exe build examples/server/main.eva -o bin/v1.6.0/EvaLocal.exe
+.\eva.exe build examples/server/main.eva -o bin/v1.7.0/EvaLocal.exe
 .\eva.exe run --tools tools/build-server.eva
-.\eva.exe run --tools tools/verify.eva -- bin/v1.6.0 EvaLocal
+.\eva.exe run --tools tools/verify.eva -- bin/v1.7.0 EvaLocal
 ```
 
 ## 观察多核调度
 
 ```powershell
-.\bin\v1.6.0\EvaLocal.exe 8787 0 60 8
+.\bin\v1.7.0\EvaLocal.exe 8787 0 60 8
 ```
 
 服务用 8 个原生线程处理最多 128 条已接纳的连接。每条连接固定由同一线程处理。一个客户端在一条长连接上串行请求时，只会占用一个工作线程。多条连接可在不同核心上同时执行。最后一条连接关闭后空闲 60 秒，服务输出 `STOP` 行，`workers` 显示已启动的线程数，`busyWorkers` 显示处理过请求的线程数。
@@ -88,4 +88,4 @@ curl.exe --noproxy "*" "http://127.0.0.1:8787/policy"
 
 Windows 服务监听本机 IPv4，支持单条连接多次顺序请求和基本分块上传。请求头上限 8 KiB，正文上限 64 KiB。处理器同步执行，慢任务会影响同一线程上的其他连接。未捕获的普通语言错误返回 500 并关闭对应连接。适合桌面应用、本机自动化和小型规则服务。Linux 容器使用工作进程，Compose 只向宿主机回环地址发布端口。示例未提供服务端 TLS、身份认证或数据库层。
 
-[client.eva](client.eva) 演示原生客户端。Windows 服务端使用系统 Winsock，客户端使用系统 WinHTTP。编译与运行均无需 Go、Python、Node 或浏览器。详细接口见 `docs/http.md`。在仓库根目录运行 `node tests/aot/server.cjs bin/v1.6.0/EvaLocal.exe --bench` 可在本机测量吞吐量和延迟。
+[client.eva](client.eva) 演示原生客户端。Windows 服务端使用系统 Winsock，客户端使用系统 WinHTTP。编译与运行均无需 Go、Python、Node 或浏览器。详细接口见 `docs/http.md`。在仓库根目录运行 `node tests/aot/server.cjs bin/v1.7.0/EvaLocal.exe --bench` 可在本机测量吞吐量和延迟。

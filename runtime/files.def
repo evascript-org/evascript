@@ -12,3 +12,4 @@
 (mkdir p-mkdir 1 1)
 (list-dir p-list-dir 1 1)
 (compile-file p-compile 3 4)
+(review-file p-review-file 2 2)

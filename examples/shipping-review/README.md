@@ -1,5 +1,7 @@
 # 运费变更验收
 
+本页演示普通行为比较。如果提交者也能改动规则或测试输入，请看 [v1.7 验收保护与反例重放](../shipping-guard/README.md)。
+
 **需求只有一句。会员满 40 元包邮，普通用户仍然满 50 元包邮。** 之前两类用户都满 50 元包邮，其余订单付 8 元运费。
 
 [候选实现](proposal.eva)刻意模拟 AI 可能写出的两处错误。它把普通用户的门槛也降到了 40 元，又把会员条件写成了严格大于 40 元。演示用合成订单，错误实现仅用于验收和本机测试。正常启动的[运费服务](../server/main.eva)始终调用[已验证的计价策略](../server/policy.eva)。
@@ -70,10 +72,10 @@ $report.rows | Where-Object { $_.kind -in 'unexpected', 'missed', 'wrong' } |
 ## 打包与独立复核
 
 ```powershell
-.\eva.exe run --tools tools/build.eva -- examples/shipping-review/demo.eva bin/v1.6.0/EvaReview
-.\eva.exe run --tools tools/verify.eva -- bin/v1.6.0 EvaReview
+.\eva.exe run --tools tools/build.eva -- examples/shipping-review/demo.eva bin/v1.7.0/EvaReview
+.\eva.exe run --tools tools/verify.eva -- bin/v1.7.0 EvaReview
 node tests/aot/review.cjs eva.exe
-node tests/aot/review-ui.cjs bin/v1.6.0
+node tests/aot/review-ui.cjs bin/v1.7.0
 ```
 
 前两条使用 EvaScript 构建并核对桌面 EXE、WASM、离线 HTML 和 ZIP。界面由 [EvaUI](../../evaui/ui.eva) 绘制，[数据模型](model.eva)在启动时运行两次 `review/check`，界面直接读取两份结果。

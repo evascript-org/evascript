@@ -30,15 +30,21 @@
 (extern WEndChild "kernel32.dll" "TerminateProcess" 2)
 (fn win-launch [exe args n cmd] (win-launch-with-limit exe args n cmd -1))
 (fn win-launch-with-limit [exe args n cmd timeout]
+  (win-launch-to exe args n cmd timeout -1))
+; -1 uses normal console handles, 0 discards output, and a file handle
+; captures only the worker's protocol. Never attach the worker to a terminal.
+(fn win-launch-to [exe args n cmd timeout output]
   (let [limit (+ cmd 131070)]
     (s8 cmd 34)
     (if (= 0 (win-command args n (win-quote exe (+ cmd 1) limit 0) limit)) -1
       (let [command (win-wide cmd 1966080 32768) app (win-path exe)]
         (mem-fill 1600 0 144) (s32 1600 104)
         (s32 1660 256)
-        (s64 1680 (WGetStd -10)) (s64 1688 (WGetStd -11)) (s64 1696 (WGetStd -12))
+        (if (= output -1)
+          (do (s64 1680 (WGetStd -10)) (s64 1688 (WGetStd -11)) (s64 1696 (WGetStd -12)))
+          (s64 1688 output))
         (if (or (= command 0) (= app 0)
-                (= (WLaunch app command 0 0 1 0 0 0 (ptr 1600) (ptr 1712)) 0)) -1
+                (= (WLaunch app command 0 0 (not (= output 0)) 0 0 0 (ptr 1600) (ptr 1712)) 0)) -1
           (let [process (m64 1712)]
             (WClose (m64 1720))
             (let [wait (WWait process timeout)]
@@ -46,4 +52,6 @@
                 (do (WEndChild process 3) (WWait process 1500)) 0)
               (let [ok (WStatus process (ptr 1744))]
                 (WClose process)
-                (if (or (not (= wait 0)) (= ok 0)) -1 (m32 1744))))))))))
+                (cond (= wait 258) -2
+                      (or (not (= wait 0)) (= ok 0)) -1
+                      :else (m32 1744))))))))))

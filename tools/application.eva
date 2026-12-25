@@ -1,0 +1,13 @@
+; Build the same application for both platforms and archive the exact files.
+(import "../stdlib/zip.eva" :as zip)
+(fn target [src base kind extension]
+  (let [path (compile-file src kind (str base extension))]
+    [(path-name path) (read-bytes path)]))
+(fn release [src base]
+  (let [desktop (target src base :windows ".exe")
+        wasm (target src base :wasm ".wasm")
+        web (target src base :web ".html")
+        path (str base ".zip")
+        size (write-bytes path (zip/archive [desktop wasm web]))]
+    (print "Packaged" path size "bytes")))
+(export release)

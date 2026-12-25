@@ -27,5 +27,6 @@ compiler/src/web.eva
 runtime/process.eva
 compiler/src/run.eva
 compiler/src/review.eva
+compiler/src/guard.eva
 compiler/src/host.eva
 compiler/src/driver.eva

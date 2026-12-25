@@ -1,0 +1,4 @@
+; Approved range of integer order amounts, inclusive.
+(def minimum 0)
+(def maximum 100)
+(export minimum maximum)

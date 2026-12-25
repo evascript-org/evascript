@@ -15,6 +15,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  acceptance:
+    name: Protected shipping acceptance
+    if: github.event.repository.private == false || github.event_name == 'workflow_dispatch'
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - name: Check out the approved compiler and shipping policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: approved
+          persist-credentials: false
+      - name: Check out the proposed project separately
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: proposed
+          persist-credentials: false
+      - name: Use only the approved verifier, rules and pin
+        shell: pwsh
+        run: .\approved\tools\check-approval.ps1 -Project .\proposed
+
   windows:
     name: Windows x64 and WebAssembly
     if: github.event.repository.private == false || github.event_name == 'workflow_dispatch'
@@ -36,6 +57,7 @@ jobs:
             bin/check/shipping.elf
             bin/check/orders.elf
             bin/check/review-api.elf
+            bin/check/guard-protocol.elf
           if-no-files-found: error
           retention-days: 1
 
@@ -52,9 +74,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          chmod +x orders.elf shipping.elf review-api.elf
+          chmod +x orders.elf shipping.elf review-api.elf guard-protocol.elf
           ./orders.elf | grep -F '202 GET and 202 POST orders and route checks passed'
           ./review-api.elf | grep -F 'Shipping review passed'
+          ./guard-protocol.elf | grep -F 'Guard protocol checks passed'
           ./shipping.elf 18787 3 20 4 > server.log &
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT

@@ -1,4 +1,4 @@
-# EvaScript 1.6 · 并行任务与并发服务
+# EvaScript 1.7 · 并行任务与并发服务
 
 如果已经有一批互不依赖、计算量足够大的输入，用 `std/parallel`。如果要同时处理许多 HTTP 连接，给 `std/http` 设置 `:workers` 即可。两者都编译成 Windows x64 控制台程序，不需要另起解释器或常驻守护进程。现阶段不支持 WASM、浏览器、GUI 或 `--host` 桌面程序。
 
@@ -23,8 +23,8 @@
 
 ```powershell
 .\eva.exe run examples/parallel.eva
-.\eva.exe build examples/parallel.eva -o bin/v1.6.0/Parallel.exe
-.\bin\v1.6.0\Parallel.exe
+.\eva.exe build examples/parallel.eva -o bin/v1.7.0/Parallel.exe
+.\bin\v1.7.0\Parallel.exe
 ```
 
 ### 标准库接口
@@ -71,7 +71,7 @@
 [运费服务](../examples/server/main.eva) 的第四个命令行参数可调节线程数。下面的命令启动 8 个线程，空闲 60 秒自动退出。总连接上限是 128。
 
 ```powershell
-.\bin\v1.6.0\EvaLocal.exe 8787 0 60 8
+.\bin\v1.7.0\EvaLocal.exe 8787 0 60 8
 ```
 
 配置、超时、错误响应和停止统计见 [HTTP 手册](http.md)。

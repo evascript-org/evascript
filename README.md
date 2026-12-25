@@ -10,9 +10,9 @@ EvaScript is a self-hosted, Lisp-style language for writing small native program
 
 When an AI agent misunderstands a requirement, it can carry the same mistake into both the code and the tests. Our goal is for agents to verify their own work against rules people set. Given what should change and what must stay the same, an agent could write code, fix failures using EvaScript’s counterexamples, and rerun the checks on its own. People resolve ambiguity and decide what may ship.
 
-**EvaScript 1.6 checks a proposed implementation against a baseline and an independent specification.** It can also [pick a question that distinguishes remaining choices](examples/intent.eva). If a member pays for shipping at 39 CNY and gets it free at 42 CNY, *should shipping be free at exactly 40 CNY?*
+**EvaScript 1.7 checks a proposal against a reviewer-approved specification, baseline and input set.** It blocks changes to those inputs before running the proposal. You can replay an individual counterexample against the original rule. If a requirement is ambiguous, EvaScript can also [pick a question that distinguishes remaining choices](examples/intent.eva).
 
-[Behavior review guide](docs/review.md) · [Development roadmap through v2.0, in Chinese](docs/roadmap.zh-CN.md)
+[Protected acceptance and replay](docs/guard.md) · [Behavior review](docs/review.md) · [Development roadmap through v2.0, in Chinese](docs/roadmap.zh-CN.md)
 
 ## A rule that looks right until you test it
 
@@ -57,6 +57,17 @@ Set-Location evascript
 ```
 
 The compiler, runtime and application build tools are written in EvaScript. The compiler embeds the SDK. You can build and run these examples offline without Go, Python or Node.js.
+
+## What if the agent edits the tests?
+
+In the [shipping demo](examples/shipping-guard/README.md), deleting the two failing boundary cases makes all 402 remaining checks pass. Lowering the maximum order to 39 CNY makes all 160 remaining checks pass too. Both proposals are blocked before execution, as is a third proposal that rewrites the rule to match its own mistake.
+
+```powershell
+.\eva.exe run --tools examples/shipping-guard/build.eva
+.\bin\v1.7.0\EvaGuard.exe
+```
+
+The build records five comparisons and four single-case replays. EvaGuard displays the captured evidence on the desktop or in `bin/v1.7.0/EvaGuard.html`. [Run the verifier directly](docs/guard.md#try-the-shipping-check) to check another implementation. Keep the verifier and the expected approval digest outside the proposing agent's control. A single matching replay cannot pass the full check.
 
 ## Catch an incorrect change and a missing change
 

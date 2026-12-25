@@ -10,9 +10,9 @@ EvaScript 是一门采用 Lisp 风格语法的自举语言，支持用示例和�
 
 AI 写代码时误解了需求，写测试时也可能犯同一个错。我们希望让 AI 智能体根据人制定的验收标准，自主验证和修复代码。人先明确哪些行为应该改变、哪些必须保持不变。理想情况下，AI 会编写代码，利用 EvaScript 找出的反例修复错误，再运行检查。需求有歧义时如何取舍、哪些改动可以上线，最终由人决定。
 
-**EvaScript v1.6 能同时比较旧实现、候选实现和独立验收规则。** 它可以在声明的输入范围内检查候选方案、找出反例，还能[挑出一个能区分剩余方案的问题](examples/intent.eva)。比如，已知会员买 39 元的商品要付运费，买 42 元的商品包邮，**那正好买 40 元呢？**
+**EvaScript v1.7 能在执行候选程序前，检查 AI 是否改了规则、删了用例或缩小了范围。** 它同时比较旧实现、候选实现和独立的验收规则，可以按原规则重放一笔出错的订单。需求有歧义时，还能[挑出一个能区分剩余方案的问题](examples/intent.eva)。
 
-[开发计划 · v1.6 至 v2.0](docs/roadmap.zh-CN.md) · [运费演示](examples/shipping-review/README.md) · [验收接口与报告格式](docs/review.md)
+[开发计划 · v1.6 至 v2.0](docs/roadmap.zh-CN.md) · [保护验收标准与重放反例](examples/shipping-guard/README.md) · [行为差异](examples/shipping-review/README.md) · [验收接口与报告格式](docs/review.md)
 
 ## 两个例子都通过了，为什么还会算错运费？
 
@@ -36,6 +36,17 @@ Set-Location evascript
 ```
 
 编译器、运行时和打包工具都用 EvaScript 实现。构建应用不需要 Go、Python 或 Node.js。编译器修改后，用 `self --sdk .` 从当前源码重新构建。单独运行 `self` 会使用已有编译器内嵌的 SDK。
+
+## 如果 AI 连测试也改了呢？
+
+删掉 40 元会员的两条失败用例，剩下的 402 条全部通过。把金额上限缩到 39 元，剩下的 160 条也全部通过。按人确认的版本验收时，这两种改动和直接重写规则都会在执行候选程序前被拦截。
+
+```powershell
+.\eva.exe run --tools examples/shipping-guard/build.eva
+.\bin\v1.7.0\EvaGuard.exe
+```
+
+点击上方五个场景比较两种验收结果，点击下方的普通用户、会员和修正版查看反例。桌面程序和 `bin/v1.7.0/EvaGuard.html` 都展示本次构建实际采集的记录。[按命令行逐步复现](examples/shipping-guard/README.md)时，单条重放正确仍需完成 404 条全量验收。实际使用时，审核人要把验证器和预期的批准摘要保存在提交者无权修改的地方。
 
 ## 看 AI 改错和漏改的地方
 

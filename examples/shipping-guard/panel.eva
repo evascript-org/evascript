@@ -1,0 +1,131 @@
+; EvaUI presentation of the latest captured command results.
+(import "../../evaui/ui.eva" :as ui)
+(import "./zh-CN.eva" :as msg)
+(def ink "#132B38")
+(def muted "#476270")
+(def green "#006953")
+(def red "#AD341E")
+(def white "#FFFFFF")
+(def paper "#F0F5F5")
+(def line "#D6E3E4")
+(def mint "#D9F4E8")
+(def rose "#FFE8DE")
+(def tabs ["rules" "deleted" "short" "regression" "fixed"])
+(def positions {"rules" 0 "deleted" 1 "short" 2 "regression" 3 "fixed" 4})
+(fn label [id s size color align] (ui/label id s size color align))
+(fn bold [id s size color align] (assoc (label id s size color align) :bold true))
+(fn button [id s]
+  (assoc (ui/button id s id) :fg muted :bg white :bold true :size 16 :radius 10))
+(fn tab [i] (button (get tabs i) (get msg/names i)))
+(fn option [active chosen]
+  (if active {:fg white :bg chosen} {:fg muted :bg white}))
+(fn metric [id caption]
+  (ui/column [22 36] 2
+    [(label (str id "-label") caption 14 muted :center)
+     (bold id "" 23 ink :center)]))
+(fn verdict [id title]
+  (ui/panel ink 14 [22 14]
+    (ui/column [24 0 23] 2
+      [(label (str id "-label") title 15 "#CDDEE4" :left)
+       (bold id "" 26 white :left)
+       (label (str id "-detail") "" 14 "#CDDEE4" :left)])))
+(fn header []
+  (ui/row [0 340] 0
+    [(bold "title" msg/title 29 ink :left)
+     (label "pin" "" 14 muted :right)]))
+(fn context []
+  (ui/panel white 13 [20 10]
+    (ui/column [32 27] 0
+      [(bold "detail" "" 17 ink :left)
+       (label "location" "" 14 muted :left)])))
+(fn replay []
+  (ui/panel white 15 [20 15]
+    (ui/column [24 0 24] 5
+      [(ui/row [0 370] 12
+        [(bold "request" "" 15 ink :left)
+         (label "rule" "" 14 muted :right)])
+       (ui/row [0 0 0 1 260] 10
+         [(metric "before" msg/before) (metric "actual" msg/actual) (metric "expected" msg/expected)
+          (ui/panel line 0 0 nil) (assoc (bold "difference" "" 20 ink :center) :radius 10)])
+       (ui/row [0 344] 8
+        [(label "proposal" "" 14 muted :left)
+         (label "limit" msg/one 14 muted :right)])])))
+(fn view [state]
+  {:title (str "EvaScript   /   " msg/title) :width 954 :height 696
+   :keys {"1" "rules" "2" "deleted" "3" "short" "4" "regression" "5" "fixed"
+          "Left" "160" "ArrowLeft" "160" "Right" "162" "ArrowRight" "162"
+          "Space" "toggle" " " "toggle"}
+   :body (ui/panel paper 0 [27 20]
+     (ui/column [23 42 48 129 81 1 44 0] 14
+       [(ui/row [0 300] 0
+         [(bold "brand" "EvaScript    /    ACCEPTANCE      1.7" 15 green :left)
+          (label "source" msg/source 14 muted :right)])
+        (header)
+        (ui/row [0 0 0 0 0] 8 (map tab [0 1 2 3 4]))
+        (ui/row [0 0] 12 [(verdict "local" msg/mutable) (verdict "locked" msg/trusted)])
+        (context)
+        (ui/panel line 0 0 nil)
+        (ui/row [0 159 136 14 123 123] 8
+          [(bold "replay" msg/replay 21 ink :left)
+           (button "160" msg/regular) (button "162" msg/member) nil
+           (button "before-fix" msg/patch) (button "after-fix" msg/fixed)])
+        (replay)]))})
+(fn start [snapshot] {:snapshot snapshot :tab 0 :member false :fixed false})
+(fn update [state event]
+  (let [pos (get positions event)]
+    (cond
+      (not (= pos nil)) (assoc state :tab pos :fixed (= pos 4) :member (= pos 1))
+      (= event "160") (assoc state :member false)
+      (= event "162") (assoc state :member true)
+      (= event "toggle") (assoc state :fixed (not (get state :fixed)))
+      (= event "before-fix") (assoc state :fixed false)
+      (= event "after-fix") (assoc state :fixed true)
+      :else state)))
+(fn location [where] (str (first where) ":" (get where 1)))
+(fn fee [row key] (get (get (get row key) "body") "shipping"))
+(fn replay-nodes [state nodes]
+  (let [fixed (get state :fixed) member (get state :member)
+        idx (+ (if fixed 2 0) (if member 1 0))
+        single (get (get (get state :snapshot) "replays") idx)
+        row (get single "row") sources (get row "sources")
+        actual (fee row "actual") expected (fee row "expected")
+        matched (= (get single "status") "matched")
+        tone (if matched green red)]
+    (assoc nodes
+      "160" (option (not member) ink) "162" (option member ink)
+      "before-fix" (option (not fixed) green) "after-fix" (option fixed green)
+      "request" {:text (str "GET   /shipping     ·     " msg/amount "     ·     #" (get single "case"))}
+      "rule" {:text (str msg/rule "   " (get row "rule"))}
+      "before" {:text (str (fee row "before") msg/money)}
+      "actual" {:text (str actual msg/money) :fg tone}
+      "expected" {:text (str expected msg/money)}
+      "difference" {:text (cond matched msg/matched
+                                (< actual expected) (str msg/bad " " (- expected actual) msg/money)
+                                :else (str msg/missed " " (- actual expected) msg/money))
+                    :bg (if matched mint rose) :fg tone}
+      "proposal" {:text (str (location (get sources "proposal")) "    /    "
+                             (location (get sources "spec")))})))
+(fn summary-nodes [state]
+  (let [snapshot (get state :snapshot) i (get state :tab) record (get (get snapshot "checks") i)
+        size (get record "scope") local (get record "localCount")
+        blocked (= (get record "protected") "blocked") ok (= (get record "protected") "pass")
+        error (get record "error") code (get record "code")
+        nodes
+          {"pin" {:text (str msg/pin "     " (slice (get snapshot "pin") 0 16) "…")}
+           "local" {:text (str (if (= (get record "local") "pass") msg/pass msg/fail)
+                               "     " (get record "localPassed") " / " local)}
+           "local-detail" {:text (str msg/count-label " " size msg/checks "     ·     "
+                                      "unchecked.eva")}
+           "locked" {:text (cond blocked msg/blocked ok (str msg/pass "     " size " / " size)
+                                :else (str (get record "violations") msg/errors))
+                     :fg (if ok "#94EFCD" "#FFB7A1")}
+           "locked-detail" {:text (str msg/code code "     ·     "
+                                  (if (get record "started") msg/started msg/stopped))}
+           "detail" {:text (get msg/details i)}
+           "location" {:text (if blocked
+                        (str (get error "path") ":" (get error "line") "      ·      " (get error "code"))
+                        (str "examples/server/policy.eva     ·     " msg/counter))
+                       :fg (if blocked red green)}}]
+    (reduce (lambda [m id] (assoc m id (option (= id (get tabs i)) ink))) nodes tabs)))
+(fn bind [state] {:nodes (replay-nodes state (summary-nodes state))})
+(export start view update bind)

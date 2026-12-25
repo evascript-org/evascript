@@ -1,5 +1,5 @@
 # Test harness only. All compilations and archive writing are done by eva.exe.
-param([string]$Release="bin/v1.6.0")
+param([string]$Release="bin/v1.7.0")
 $ErrorActionPreference = "Stop"
 $project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "../..")).Path
 $build = (Resolve-Path -LiteralPath $Release).Path
@@ -39,7 +39,7 @@ try {
     $files = "examples/parallel.eva","tests/aot/parallel.eva","evaui/ui.eva","examples/fluxdrop/game.eva","examples/fluxdrop/layout.eva",
              "examples/fluxdrop/main.eva","examples/fluxdrop/zh-CN.eva",
              "examples/shipping-review/cases.eva","examples/shipping-review/spec.eva",
-             "examples/shipping-review/api.eva","examples/shipping-review/baseline.eva",
+             "examples/shipping-review/api.eva","examples/shipping-review/baseline.eva","examples/shipping-review/request.eva",
              "examples/server/main.eva","examples/server/policy.eva","examples/server/routes.eva",
              "examples/server/check.eva","examples/server/client.eva","examples/server/README.md"
     foreach ($file in $files) {

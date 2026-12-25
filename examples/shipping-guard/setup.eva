@@ -1,0 +1,41 @@
+; Produce isolated worktrees in a new directory, never change the checkout.
+(import "./fixtures/library.eva" :as library)
+(def files
+  ["examples/shipping-guard/acceptance.json" "examples/shipping-guard/shipping.lock"
+   "examples/shipping-guard/unchecked.eva"
+   "examples/shipping-review/spec.eva"
+   "examples/shipping-review/baseline.eva" "examples/shipping-guard/cases.eva"
+   "examples/shipping-guard/scope.eva" "examples/shipping-guard/oracle.eva"
+   "examples/shipping-guard/adapter.eva" "examples/shipping-review/request.eva"
+   "examples/server/routes.eva" "examples/server/main.eva" "examples/server/policy.eva"])
+(def broken (read-text "examples/shipping-guard/fixtures/regression.eva"))
+(fn substitute [text old new]
+  (let [updated (replace text old new)]
+    (if (= text updated) (fail "Fixture did not match the reviewed source") updated)))
+(fn edit [name file text]
+  (cond
+    (and (= name "rules") (ends? file "/spec.eva"))
+      (substitute text "(and member (<= 40 amount 49))"
+        "(if member (> amount 40) (>= amount 40))")
+    (and (= name "deleted") (ends? file "/cases.eva"))
+      (substitute text "   [\"GET\" 40 true]\n   [\"POST\" 40 true]" "")
+    (and (= name "short") (ends? file "/scope.eva"))
+      (substitute text "maximum 100" "maximum 39")
+    (and (ends? file "/policy.eva") (not (= name "fixed")))
+      (if (= name "deleted") (library/source (get library/defects 1)) broken)
+    :else text))
+(fn put [path text]
+  (mkdir (path-dir path))
+  (write-text path text))
+(fn clone [root name]
+  (map (lambda [path]
+    (put (path-join root name path) (edit name path (replace (read-text path) "\r\n" "\n")))) files))
+(fn sample [root item]
+  (put (path-join root "samples" (str (first item) ".eva")) (library/source item)))
+(fn stage [root]
+  (if (or (not root) (exists? root)) (fail "Choose a new directory for the demonstration") nil)
+  (map (lambda [name] (clone root name)) ["regression" "rules" "deleted" "short" "fixed"])
+  (map (lambda [item] (sample root item)) library/defects)
+  (map (lambda [item] (sample root item)) library/correct)
+  (print "Prepared five shipping worktrees and 16 additional policy fixtures."))
+(export stage)

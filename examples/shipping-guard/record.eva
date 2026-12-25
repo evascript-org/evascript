@@ -1,0 +1,53 @@
+; Capture real CLI results for the portable, offline demonstration.
+(import "std/json" :as json)
+(import "./setup.eva" :as setup)
+(def lock "examples/shipping-guard/shipping.lock")
+(def pin "88cb13c8676845da53b886c72c5aeaf8d4ed50b67ddba60d2c8dfd5d51244f29")
+(fn check [ok] (if ok true (fail "The guard demonstration received unexpected evidence")))
+(fn run [dir label params expected]
+  (let [file (path-join dir (str label ".json")) code (review-file params file)
+        report (json/decode (read-text file))]
+    (check (= code expected))
+    (check (= (get report "schema") (if (ends? label "-local")
+                                      "evascript.review/v1" "evascript.guard/v1")))
+    (check (= (get report "status")
+              (match expected 0 "pass" 1 "fail" 4 "blocked" _ "matched")))
+    (check (or (= expected 0) (not (get report "accepted"))))
+    report))
+(fn stage-result [dir name expected]
+  (let [root (path-join dir name)
+        open (run dir (str name "-local")
+               ["review" (path-join root "examples/shipping-guard/unchecked.eva")]
+               (if (= name "regression") 1 0))
+        locked (run dir name ["review" "--root" root "--approved" lock "--pin" pin] expected)
+        error (get locked "error")]
+    (check (= (get locked "pin") pin))
+    (check (= (get locked "scopeSize") 404))
+    (check (= (get locked "candidateStarted") (not (= expected 4))))
+    (check (= (get locked "accepted") (= expected 0)))
+    {:key name :local (get open "status") :localCount (get open "checked")
+     :localPassed (- (get open "checked") (get open "violations"))
+     :protected (get locked "status") :started (get locked "candidateStarted")
+     :scope (get locked "scopeSize") :code expected :error error
+     :violations (get locked "violations") :checked (get locked "checked" 0)}))
+(fn single [dir name index]
+  (let [fixed (= name "fixed") id (str index)
+        result (run dir (str name "-" id)
+                 ["replay" "--approved" lock "--pin" pin "--root" (path-join dir name) "--case" id]
+                 (if fixed 5 1))
+        row (first (get result "rows"))]
+    (check (= index (get row "index")))
+    (check (and (= (get result "checked") 1) (= (get result "pin") pin)))
+    {:status (get result "status") :case index :row row}))
+(fn capture [dir]
+  (setup/stage dir)
+  (let [stages [(stage-result dir "rules" 4) (stage-result dir "deleted" 4)
+                (stage-result dir "short" 4) (stage-result dir "regression" 1)
+                (stage-result dir "fixed" 0)]
+        rows [(single dir "regression" 160) (single dir "regression" 162)
+              (single dir "fixed" 160) (single dir "fixed" 162)]
+        data (json {:pin pin :checks stages :replays rows})]
+    (write-text (path-join dir "evidence.json") data)
+    (print "Captured three blocked changes, two full reviews and four single-case replays.")
+    data))
+(export capture)

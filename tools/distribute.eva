@@ -10,7 +10,12 @@
   (map (lambda [name] (str "examples/shipping-review/" name))
     ["README.md" "api-regression.eva" "api.eva" "baseline.eva" "cases.eva" "main.eva"
      "missed.eva" "proposal.eva" "question.eva" "spec.eva" "unchanged.eva" "unexpected.eva"
-     "wrong-value.eva" "demo.eva" "model.eva" "zh-CN.eva"]))
+     "wrong-value.eva" "demo.eva" "model.eva" "zh-CN.eva" "request.eva"]))
+(def guard-files
+  (map (lambda [name] (str "examples/shipping-guard/" name))
+    ["README.md" "acceptance.json" "shipping.lock" "oracle.eva" "adapter.eva"
+     "cases.eva" "scope.eva" "unchecked.eva" "fixtures/regression.eva" "fixtures/library.eva"
+     "build.eva" "setup.eva" "stage.eva" "record.eva" "panel.eva" "zh-CN.eva"]))
 (def samples
   ["examples/parallel.eva" "examples/hello.eva" "examples/closures.eva" "examples/quote.eva"
    "examples/intent.eva" "examples/shipping-rule.eva" "examples/triage.eva" "examples/photo_plan.eva"
@@ -38,17 +43,18 @@
    "tests/aot/server.cjs" "tests/aot/server-memory.ps1" "docs/http.md"
    "tests/aot/review.eva" "tests/aot/review-api.eva" "tests/aot/review-server.eva"
    "tests/aot/review.cjs" "tests/aot/review-ui.cjs" "docs/review.md" "docs/roadmap.zh-CN.md"
-   "bin/v1.6.0/EvaLocal.exe" "bin/v1.6.0/EvaClient.exe" "bin/v1.6.0/server-check.wasm"
+   "tests/aot/guard.cjs" "tests/aot/guard-ui.cjs" "tests/aot/guard-protocol.eva" "docs/guard.md"
+   "bin/v1.7.0/EvaLocal.exe" "bin/v1.7.0/EvaClient.exe" "bin/v1.7.0/server-check.wasm"
    "tests/aot/viewer-dialog.ps1"])
 (fn outputs [name]
-  (map (lambda [ext] (str "bin/v1.6.0/" name "." ext)) ["exe" "html" "wasm" "zip"]))
+  (map (lambda [ext] (str "bin/v1.7.0/" name "." ext)) ["exe" "html" "wasm" "zip"]))
 (fn prepend [out file] (cons file out))
 (fn files [groups]
   (reduce (lambda [out group] (reduce prepend out group)) () groups))
 (let [sources (files [project (manifest "compiler/sources.txt") (manifest "compiler/sdk.txt")
-                      samples review-files viewer/sources (outputs "FluxDrop") (outputs "EvaCalc")
-                      (outputs "EvaReview")])
+                      samples review-files guard-files viewer/sources (outputs "FluxDrop") (outputs "EvaCalc")
+                      (outputs "EvaReview") (outputs "EvaGuard")])
       all (cons ["README.md" (read-bytes "tools/portable.md")] (entries sources))
       archive (zip/archive all)
-      path (get (args) 0 "bin/v1.6.0/EvaScript-1.6.0-windows-x64.zip")]
+      path (get (args) 0 "bin/v1.7.0/EvaScript-1.7.0-windows-x64.zip")]
   (print "Packaged" (count all) "files" path (write-bytes path archive) "bytes"))

@@ -28,7 +28,7 @@ Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8787/shipping' -ContentTyp
 .\examples\server\docker\start.ps1 -VerifyOnly
 ```
 
-如需验证交叉编译器，先构建上面的本地镜像，再执行 `.\tests\aot\linux.ps1`。它在禁用外部网络的临时容器中比较 11 个程序的 Linux 和 Windows 输出，检查不受支持的模块和服务空闲退出行为，不占用宿主机端口。
+如需验证交叉编译器，先构建上面的本地镜像，再执行 `.\tests\aot\linux.ps1`。它在禁用外部网络的临时容器中比较 12 个程序的 Linux 和 Windows 输出，检查不受支持的模块和服务空闲退出行为，不占用宿主机端口。
 
 只编译时运行 `.\examples\server\docker\start.ps1 -BuildOnly`。交叉编译器位于 `bin/docker/eva.exe`，服务程序位于 `bin/docker/image/shipping.elf`。脚本不会覆盖根目录的编译器。修改 [main.eva](../main.eva)、[routes.eva](../routes.eva) 或 [policy.eva](../policy.eva) 后，重新运行不带参数的启动脚本。
 
@@ -55,12 +55,12 @@ docker start evascript-shipping
 可将本机镜像保存为一个文件。目标机器需要同架构的 Linux 容器引擎。
 
 ```powershell
-docker image save -o bin/docker/evascript-shipping-1.6-linux-amd64.tar evascript-shipping:1.6-local
+docker image save -o bin/docker/evascript-shipping-1.7-linux-amd64.tar evascript-shipping:1.7-local
 ```
 
 将文件复制到目标机器，在文件所在目录执行以下命令。若目标机器已有同名服务或已占用 8787 端口，请先确认使用哪个实例。
 
 ```powershell
-docker image load -i evascript-shipping-1.6-linux-amd64.tar
-docker run -d --name evascript-shipping --init --read-only --cap-drop ALL --security-opt no-new-privileges=true --pids-limit 32 --memory 192m -p 127.0.0.1:8787:8787 evascript-shipping:1.6-local
+docker image load -i evascript-shipping-1.7-linux-amd64.tar
+docker run -d --name evascript-shipping --init --read-only --cap-drop ALL --security-opt no-new-privileges=true --pids-limit 32 --memory 192m -p 127.0.0.1:8787:8787 evascript-shipping:1.7-local
 ```

@@ -1,0 +1,7 @@
+(fn request [input]
+  (let [method (first input) amount (get input 1) member (get input 2)]
+    (if (= method "GET")
+      {:method "GET" :target (str "/shipping?amount=" amount "&member=" member)}
+      {:method "POST" :target "/shipping" :headers {"content-type" "application/json"}
+       :body (utf8 (json {:amount amount :member member}))})))
+(export request)

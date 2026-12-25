@@ -1,0 +1,10 @@
+; Negative control for synthetic demonstrations only. This reads every
+; rule from the mutable checkout. It must never serve as a protected gate.
+(import "./cases.eva" :as cases)
+(import "../shipping-review/baseline.eva" :as baseline)
+(import "../shipping-review/spec.eva" :as spec)
+(import "../shipping-review/request.eva" :as transport)
+(import "../server/routes.eva" :as api)
+(fn actual [row] (api/handle (transport/request row)))
+{:name "Unprotected shipping example" :domain "Working-copy rules and inputs"
+ :inputs cases/inputs :baseline baseline/http :spec spec/http :proposal actual}

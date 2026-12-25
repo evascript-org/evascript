@@ -1,0 +1,20 @@
+{
+  "schema": "evascript.acceptance/v1",
+  "name": "Shipping API",
+  "version": "shipping-1",
+  "domain": "GET + POST /shipping x amount 0..100 CNY x regular/member",
+  "count": 404,
+  "disclosure": "synthetic",
+  "proposal": "examples/server/policy.eva",
+  "files": [
+    ["spec", "examples/shipping-review/spec.eva"],
+    ["baseline", "examples/shipping-review/baseline.eva"],
+    ["cases", "examples/shipping-guard/cases.eva"],
+    ["scope", "examples/shipping-guard/scope.eva"],
+    ["oracle", "examples/shipping-guard/oracle.eva"],
+    ["adapter", "examples/shipping-guard/adapter.eva"],
+    ["shared", "examples/shipping-review/request.eva"],
+    ["shared", "examples/server/routes.eva"],
+    ["shared", "examples/server/main.eva"]
+  ]
+}

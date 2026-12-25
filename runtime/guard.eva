@@ -1,0 +1,94 @@
+; Windows controller boundary. These primitives are present only in the
+; SDK controller. Neither probe links disk tools or process creation.
+(extern GOpen "bcrypt.dll" "BCryptOpenAlgorithmProvider" 4)
+(extern GHash "bcrypt.dll" "BCryptHash" 7)
+(extern GClose "bcrypt.dll" "BCryptCloseAlgorithmProvider" 2)
+(fn guard-nibble [n] (if (< n 10) (+ 48 n) (+ 87 n)))
+(fn guard-hex [src dst n]
+  (if (> n 0)
+    (let [v (m8 src)]
+      (s8 dst (guard-nibble (shr v 4))) (s8 (+ dst 1) (guard-nibble (band v 15)))
+      (guard-hex (+ src 1) (+ dst 2) (- n 1))) 0))
+(fn p-guard-hash [args]
+  (let [s (rt-text (rt-a args)) alg (rt-alloc 8) digest (rt-alloc 32)
+        wide (rt-alloc 32) value (rt-blob RT-STRING 64)]
+    (if (not (= (GOpen (ptr alg) (win-wide (z "SHA256") wide 16) 0 0) 0))
+      (rt-fail (z "Cannot open SHA-256 provider")) 0)
+    (let [status (GHash (m64 alg) 0 0 (ptr (rt-data s)) (rt-size s) (ptr digest) 32)]
+      (GClose (m64 alg) 0)
+      (if (not (= status 0)) (rt-fail (z "Cannot compute approval digest")) 0)
+      (guard-hex digest (rt-data value) 32) value)))
+(fn p-guard-safe [args]
+  (let [attrs (win-attributes (fs-path (rt-a args)))]
+    (rt-bool (and (not (= attrs -1)) (= (band attrs 1024) 0)))))
+; Invalid UTF-8 and unreadable sources are integrity failures. Check the
+; size at the read boundary and return no text on failure.
+(fn p-guard-read [args]
+  (let [path (fs-path (rt-a args)) limit (rt-integer (rt-b args))
+        attrs (win-attributes path)]
+    (if (or (= attrs -1) (not (= (band attrs 1040) 0))) 0
+      (let [n (file-length path)]
+        (if (or (< n 0) (> n limit)) 0
+          (let [v (rt-blob RT-STRING n) p (rt-data v)]
+            (if (and (= (load-file path p n) n) (= (rt-zlen p) n)
+                     (rt-valid-utf8 p (+ p n))) v 0)))))))
+; An approval always creates a new file, even if another writer raced us.
+(fn p-guard-create [args]
+  (let [name (fs-path (rt-a args)) text (rt-text (rt-b args))
+        out (WCreate (win-path name) 1073741824 0 0 1 128 0)]
+    (if (= out -1) 2
+      (let [n (rt-size text) ok (WWrite out (ptr (rt-data text)) n (ptr 1040) 0)
+            closed (WClose out)]
+        (rt-bool (and ok closed (= n (m32 1040))))))))
+
+; Compile the evidence packet and capture exactly one bounded output file.
+; The invoking compiler owns the temporary directory and also cleans up
+; after a timeout. Compiler diagnostics never enter the public report.
+(fn guard-reject [code] (rt-two (rt-str code) 0))
+(fn guard-result [path]
+  (let [n (file-length path)]
+    (if (or (<= n 0) (> n 4194304)) (guard-reject (z "invalid_size"))
+      (let [v (rt-blob RT-BYTES n)]
+        (if (= (load-file path (rt-data v) n) n) (rt-two 0 v)
+          (guard-reject (z "partial_output")))))))
+(fn guard-execute [program output cmd]
+  (let [handle (fs-capture output)]
+    (if (= handle -1) (guard-reject (z "capture_failed"))
+      (let [status (win-launch-to program 0 0 cmd 10000 handle)]
+        (WClose handle)
+        (cond (= status -2) (guard-reject (z "timeout"))
+              (not (= status 0)) (guard-reject (z "execution_error"))
+              :else (guard-result output))))))
+(fn guard-build [data packet program output]
+  (let [n (rt-size data) argv (rt-alloc 16) cmd (rt-alloc 131072)]
+    (if (or (> n 4194304) (not (= (save-file packet (rt-data data) n) n)))
+      (guard-reject (z "packet_error"))
+      (let [path (win-compiler-path)]
+        (if (= path 0) (guard-reject (z "compiler_missing"))
+          (let [exe (rt-str path)]
+            (s32 argv (z "__evidence")) (s32 (+ argv 4) packet) (s32 (+ argv 8) program)
+            (let [status (win-launch-to (rt-data exe) argv 3 cmd 10000 0)]
+              (cond (= status -2) (guard-reject (z "compiler_timeout"))
+                    (not (= status 0)) (guard-reject (z "invalid_program"))
+                    :else (guard-execute program output cmd)))))))))
+(fn guard-path [dir suffix] (rt-data (rt-cat dir (rt-str suffix))))
+(fn p-guard-run [args]
+  (rt-effect)
+  (let [dir (rt-path-dir (rt-str (exe-path)))
+        packet (guard-path dir (z "/batch.bin")) program (guard-path dir (z "/probe.exe"))
+        output (guard-path dir (z "/result.json"))
+        result (guard-build (rt-octets (rt-a args)) packet program output)]
+    (WRemoveTemp (win-path packet)) (WRemoveTemp (win-path program))
+    (WRemoveTemp (win-path output)) result))
+
+(fn guard-entry [unused]
+  (let [result (rt-init) message (rt-text (rt-b result))]
+    (if (not (= (stdout (rt-data message) (rt-size message)) (rt-size message))) (stop 3) 0)
+    (rt-say (z "\n")) (stop (rt-integer (rt-a result)))))
+(fn main []
+  (rt-memory 0)
+  (guard-call guard-entry 0)
+  (rt-say (z "{\"schema\":\"evascript.guard/v1\",\"operation\":\""))
+  (rt-say (arg-at 0))
+  (rt-say (z "\",\"status\":\"incomplete\",\"accepted\":false,\"error\":{\"stage\":\"controller\",\"code\":\"invalid_data_or_io\"}}\n"))
+  3)

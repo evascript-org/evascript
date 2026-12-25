@@ -1,0 +1,5 @@
+(__guard-hash p-guard-hash 1 1)
+(__guard-create p-guard-create 2 2)
+(__guard-run p-guard-run 1 1)
+(__guard-safe-file? p-guard-safe 1 1)
+(__guard-read p-guard-read 2 2)

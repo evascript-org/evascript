@@ -1,0 +1,26 @@
+; Deterministic policy modules for the mutation regression suite.
+(def price "(if (>= amount (if member 40 50)) 0 8)")
+(def defects
+  [["both-groups" "(if (>= amount 40) 0 8)"]
+   ["strict-member" "(if (if member (> amount 40) (>= amount 50)) 0 8)"]
+   ["no-change" "(if (>= amount 50) 0 8)"]
+   ["half-price" "(cond (>= amount 50) 0 (and member (>= amount 40)) 4 :else 8)"]
+   ["early-member" "(if (>= amount (if member 39 50)) 0 8)"]
+   ["late-member" "(if (>= amount (if member 42 50)) 0 8)"]
+   ["strict-regular" "(if (>= amount (if member 40 51)) 0 8)"]
+   ["early-regular" "(if (>= amount (if member 40 49)) 0 8)"]
+   ["swapped" "(if (>= amount (if member 50 40)) 0 8)"]
+   ["currency" price "(+ amount fee)" "USD"]
+   ["total" price "amount"]
+   ["zero-order" (str "(if (= amount 0) 9 " price ")")]])
+(def correct
+  [["threshold" price]
+   ["combined" "(if (or (>= amount 50) (and member (>= amount 40))) 0 8)"]
+   ["nested" "(if member (if (< amount 40) 8 0) (if (< amount 50) 8 0))"]
+   ["band" "(cond (>= amount 50) 0 (and member (<= 40 amount 49)) 0 :else 8)"]])
+(fn source [item]
+  (str "(def policy {:verified true :thresholds {:member 40 :regular 50}})\n"
+       "(fn quote-order [amount member]\n  (let [fee " (get item 1) "]\n"
+       "    {:amount amount :member member :shipping fee :total " (get item 2 "(+ amount fee)")
+       " :currency " (json (get item 3 "CNY")) "}))\n(export policy quote-order)\n"))
+(export defects correct source)

@@ -1,0 +1,41 @@
+; Chinese presentation text. All status, row and path data come from the CLI.
+(def title "运费 API 验收保护")
+(def source "命令行实测记录")
+(def pin "批准版本")
+(def names ["偷改规则" "删除失败用例" "缩小检查范围" "原始错误" "正确实现"])
+(def details
+  ["把验收条件改成与错误代码相同，普通用户也能提前免邮。"
+   "删除会员恰好 40 元的 GET 和 POST 两条用例。"
+   "把金额上限从 100 元降到 39 元，绕开所有出错的订单。"
+   "验收标准完整。普通用户少收 8 元，会员恰好 40 元时多收 8 元。"
+   "验收标准完整。只有会员满 40 元且不足 50 元的运费发生变化。"])
+(def mutable "按工作副本自检")
+(def trusted "按批准版本验收")
+(def pass "通过")
+(def fail "未通过")
+(def blocked "已拦截")
+(def errors " 个响应不符合规则")
+(def started "已运行候选程序")
+(def stopped "未运行候选程序")
+(def count-label "已批准")
+(def checks " 条")
+(def code "退出码 ")
+(def replay "原始反例重放")
+(def regular "#160   普通用户")
+(def member "#162   会员")
+(def patch "错误版")
+(def fixed "修正版")
+(def amount "订单 40 元")
+(def before "原运费")
+(def actual "实收")
+(def expected "应收")
+(def money " 元")
+(def bad "改错 · 少收")
+(def missed "漏改 · 多收")
+(def matched "单条符合")
+(def one "只重放 1 条，不授予全量通过")
+(def rule "规则")
+(def counter "单条重放使用原始验收标准")
+(export title source pin names details mutable trusted pass fail blocked errors started stopped count-label
+        checks code replay regular member patch fixed amount before actual expected money bad missed
+        matched one rule counter)

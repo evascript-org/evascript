@@ -2,4 +2,6 @@
 (fn quote-order [amount member]
   (let [fee (if (< amount 50) 8 0)]
     {:amount amount :member member :shipping fee :total (+ amount fee) :currency "CNY"}))
-(export quote-order)
+(fn http [input]
+  {:status 200 :body (quote-order (get input 1) (get input 2))})
+(export quote-order http)

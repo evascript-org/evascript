@@ -48,6 +48,7 @@
 (fn say [p] (stdout p (z-len p)))
 (fn nl [] (say (z "\n")))
 (fn fail-at [path ln message item]
+  (if (m32 GUARD-CLI) (stop (guard-aborted)) 0)
   (if (and (m32 REVIEW-MODE) (m32 REVIEW-JSON)) (review-compile-error ln) 0)
   (if (> path 0) (do (say path) (say (z ":")) (say (itoa ln)) (say (z ": "))) 0)
   (say message)

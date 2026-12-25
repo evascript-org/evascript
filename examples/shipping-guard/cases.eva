@@ -1,0 +1,18 @@
+; The boundary has four explicit regression cases. Preserve their order.
+(import "./scope.eva" :as scope)
+(def boundary
+  [["GET" 40 false]
+   ["POST" 40 false]
+   ["GET" 40 true]
+   ["POST" 40 true]])
+(fn at-amount [n]
+  (if (= n 40) boundary
+    [["GET" n false] ["POST" n false] ["GET" n true] ["POST" n true]]))
+(fn prepend [items i rest]
+  (if (< i 0) rest (prepend items (- i 1) (cons (get items i) rest))))
+(fn orders [n out]
+  (if (< n scope/minimum) out
+    (let [rows (at-amount n)]
+      (orders (- n 1) (prepend rows (- (count rows) 1) out)))))
+(def inputs (orders scope/maximum []))
+(export inputs)
