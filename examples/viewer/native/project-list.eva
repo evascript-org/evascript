@@ -1,0 +1,116 @@
+; Side list, two paginated neighbourhoods, and all sites for a grouped edge.
+; Membership is computed independently of the visible page.
+(def PG-LIST 16384)
+(def PG-A 120000)
+(def PG-B 520000)
+(def PG-C 920000)
+(def PG-DAG 1320000)
+(fn pg-item [array i] (int-at (pg-addr array) i))
+(fn pg-append [array count item]
+  (let [i (pg count)] (set-int (pg-addr array) i item) (pg! count (+ i 1))))
+(fn pg-prefix [s q]
+  (cond (not (m8 q)) true (not (= (ix-lower (m8 s)) (ix-lower (m8 q)))) false
+        :else (pg-prefix (+ s 1) (+ q 1))))
+(fn pg-match [s q]
+  (cond (pg-prefix s q) true (not (m8 s)) false :else (pg-match (+ s 1) q)))
+(fn pg-list-row [p]
+  (if (= p (pg-current)) (pg! PG-POS (pg PG-COUNT)) 0)
+  (pg-append PG-LIST PG-COUNT p))
+(fn pg-files [i]
+  (if (< i (ix IX-FILES))
+    (let [m (ix-file i)]
+      (if (pg-match (m32 m) (pg-q)) (pg-list-row m) 0)
+      (pg-files (+ i 1))) 0))
+(fn pg-functions [i]
+  (if (< i (ix IX-DEFS))
+    (let [d (ix-def i)]
+      (if (and (or (pg-candidate d) (and (= (ig d 8) IX-ENTRY) (ig (m32 d) 76)))
+               (or (pg-match (ig d 4) (pg-q)) (pg-match (m32 (m32 d)) (pg-q))))
+        (pg-list-row d) 0)
+      (pg-functions (+ i 1))) 0))
+(fn pg-symbols [m i kind]
+  (if (< i (ig m 20))
+    (let [d (ix-def i)]
+      (if (= (pg-candidate d) kind) (pg-append PG-B PG-OUT d) 0)
+      (pg-symbols m (+ i 1) kind)) 0))
+(fn pg-imports [m i]
+  (if (< i (ix IX-LINKS))
+    (let [l (ix-link i)]
+      (if (= (ig l 12) m) (pg-append PG-A PG-IN l) 0)
+      (if (= (m32 l) m) (pg-append PG-B PG-OUT l) 0)
+      (pg-imports m (+ i 1))) 0))
+(fn pg-target [u left]
+  (if left (m32 u) (if (= (ig u 20) IX-INDIRECT) 0 (ig u 4))))
+(fn pg-pair [a b left]
+  (and (= (ig a 20) (ig b 20)) (= (ig a 24) (ig b 24))
+       (= (pg-target a left) (pg-target b left))
+       (or (pg-target a left) (same (ig a 8) (ig b 8)))))
+(fn pg-repeat [arr u left i end]
+  (cond (or (>= i end) (>= i 128)) 0
+        (pg-pair (pg-item arr i) u left) (pg-item arr i)
+        :else (pg-repeat arr u left (+ i 1) end)))
+(fn pg-add-use [u left]
+  (let [arr (if left PG-A PG-B) len (if left PG-IN PG-OUT)
+        first (pg-repeat arr u left 0 (pg len))]
+    (if first (ix-inc first 36)
+      (do (ip u 36 1) (pg-append arr len u)))))
+(fn pg-uses [d i pass]
+  (if (< i (ix IX-USES))
+    (let [u (ix-use i) kind (ig u 20)
+          priority (cond (= kind IX-DIRECT) 0 (= kind IX-CALLBACK) 1
+                         (and (= kind IX-REFERENCE) (pg-candidate (ig u 4))) 1
+                         (or (ix-is-call u) (ig u 24)) 2 :else 3)]
+      (if (= pass priority)
+        (do (if (and (= (ig u 4) d) (not (= kind IX-INDIRECT))) (pg-add-use u true) 0)
+            (if (= (m32 u) d) (pg-add-use u false) 0)) 0)
+      (pg-uses d (+ i 1) pass)) 0))
+(fn pg-site-rows [first i]
+  (if (< i (ix IX-USES))
+    (let [u (ix-use i)]
+      (if (and (= (m32 first) (m32 u)) (pg-pair first u false))
+        (pg-append PG-C PG-TOTAL u) 0)
+      (pg-site-rows first (+ i 1))) 0))
+(fn pg-file-issues [m i]
+  (if (< i (ix IX-ERRORS))
+    (let [e (ix-error i)]
+      (if (or (not m) (= m (m32 e))) (pg-append PG-B PG-OUT e) 0)
+      (pg-file-issues m (+ i 1))) 0))
+(fn pg-list-size [] (n-max 4 (quot (- (screen-h) 354) 47)))
+(fn pg-last-page [count size] (page-start (n-max 0 (- count 1)) size))
+(fn pg-list-focus []
+  (pg! PG-PAGE
+    (if (>= (pg PG-POS) 0) (page-start (pg PG-POS) (pg-list-size))
+      (clamp (pg PG-PAGE) 0 (pg-last-page (pg PG-COUNT) (pg-list-size))))))
+(fn pg-filter []
+  (pg! PG-COUNT 0) (pg! PG-POS -1)
+  (if (= (pg PG-MODE) PG-CALLS) (pg-functions 0) (pg-files 0))
+  (pg-list-focus))
+(fn pg-relist []
+  (pg-filter) (pg! PG-IN 0) (pg! PG-OUT 0)
+  (let [m (pg PG-FILE) d (pg PG-DEF) mode (pg PG-MODE)]
+    (cond
+      (= mode PG-ISSUES) (pg-file-issues m 0)
+      (not m) 0
+      (= mode PG-STRUCTURE)
+        (do (pg-tree-at (- (ix-basename (m32 m)) (m32 m)))
+            (pg-symbols m (ig m 16) true) (pg-symbols m (ig m 16) false))
+      (= mode PG-MODULES) (pg-imports m 0)
+      d (do (pg-uses d 0 0) (pg-uses d 0 1) (pg-uses d 0 2))
+      :else 0)))
+(fn pg-search [text]
+  (let [len (rt-zlen text)]
+    (if (<= len MAX-QUERY)
+      (do (text-copy (pg-q) text len) (pg! PG-PAGE 0) (pg-filter)
+          (if (m8 (pg-q)) (pg! PG-PAGE 0) 0)) 0)))
+(fn pg-bytes [s] (piece s (rt-zlen s)))
+(fn pg-label [d]
+  (if (= (ig d 8) IX-ENTRY) (pg-text (z ":entry")) (ig d 4)))
+(fn pg-short [m] (ix-basename (m32 m)))
+(fn pg-site [u] (pg-source (m32 (m32 u)) (ig u 12) (ig u 16)))
+(fn pg-show-sites [u]
+  (if (<= (ig u 36) 1) (pg-site u)
+    (do (pg! PG-TOTAL 0) (pg! PG-SITES u) (pg! PG-SITE-PAGE 0) (pg-site-rows u 0))))
+(fn pg-open-symbol [d]
+  (cond (not d) 0
+        (or (pg-candidate d) (= (ig d 8) IX-ENTRY)) (pg-open PG-CALLS (m32 d) d)
+        :else (pg-jump d)))

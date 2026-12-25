@@ -1,0 +1,60 @@
+; Shared by the compiler and the read-only project index. These rules do
+; not open files or touch the compiler's symbol tables.
+(fn digit [x] (and (>= x 48) (<= x 57)))
+(fn space [x] (or (<= x 32) (= x 44)))
+(fn same [a b]
+  (if (= a b) true
+    (if (not (= (m8 a) (m8 b))) false
+      (if (= (m8 a) 0) true (same (+ a 1) (+ b 1))))))
+(fn has-prefix [p q]
+  (cond (= (m8 q) 0) true
+        (not (= (m8 p) (m8 q))) false
+        :else (has-prefix (+ p 1) (+ q 1))))
+(fn separator [ch] (or (= ch 47) (= ch 92)))
+(fn closer [c] (or (= c 41) (= c 93) (= c 125)))
+(fn opener [c] (or (= c 40) (= c 91) (= c 123)))
+(fn newline [c] (or (= c 10) (= c 13)))
+(fn wide-space [p]
+  (let [a (m8 p) b (m8 (+ p 1))]
+    (cond
+      (and (= a 194) (or (= b 133) (= b 160))) 2
+      (and (= a 225) (= b 154) (= (m8 (+ p 2)) 128)) 3
+      (and (= a 227) (= b 128) (= (m8 (+ p 2)) 128)) 3
+      (= a 226)
+        (let [c (m8 (+ p 2))]
+          (if (or (and (= b 128) (or (and (>= c 128) (<= c 138)) (= c 168) (= c 169) (= c 175)))
+                  (and (= b 129) (= c 159))) 3 0))
+      :else 0)))
+(fn slash [p]
+  (cond (= (m8 p) 0) 0 (= (m8 p) 47) p :else (slash (+ p 1))))
+(fn module-path-end [p]
+  (if (or (= (m8 p) 0) (separator (m8 p))) p (module-path-end (+ p 1))))
+(fn path-step [start dst end min]
+  (let [p (module-path-end start) n (- p start) last (= (m8 p) 0)
+        parent (and (= n 2) (= (m8 start) 46) (= (m8 (+ start 1)) 46))]
+    (cond
+      (or (= n 0) (and (= n 1) (= (m8 start) 46)))
+        (if last end (path-step (+ p 1) dst end min))
+      (and parent (> end min))
+        (let [prev (path-prev (- end 2) min)]
+          (if last prev (path-step (+ p 1) dst prev min)))
+      :else
+        (do (mem-copy end start n)
+            (s8 (+ end n) 47)
+            (let [after (+ (+ end n) 1)]
+              (if last after (path-step (+ p 1) dst after (if parent after min))))))))
+(fn path-prev [p min]
+  (if (or (< p min) (= (m8 p) 47)) (+ p 1) (path-prev (- p 1) min)))
+(fn reserved-name [s]
+  (or (same s (z "def")) (same s (z "fn")) (same s (z "lambda"))
+      (same s (z "let")) (same s (z "do")) (same s (z "if"))
+      (same s (z "and")) (same s (z "or")) (same s (z "cond"))
+      (same s (z "match")) (same s (z "quote")) (same s (z "->"))
+      (same s (z "intent")) (same s (z "import")) (same s (z "export"))))
+(fn number-sign [c] (or (= c 43) (= c 45)))
+(fn after-sign [p] (if (number-sign (m8 p)) (+ p 1) p))
+(fn member-slash [name]
+  (let [sep (slash name)] (if (> sep name) sep 0)))
+(fn valid-import-path [path standard suffix]
+  (and (not (separator (m8 path))) (not (= (m8 (+ path 1)) 58))
+       (or standard suffix)))

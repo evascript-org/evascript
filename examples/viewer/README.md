@@ -6,7 +6,7 @@ EvaView 是用 EvaScript 编写的 Windows x64 桌面程序。可按订单审查
 
 ## 开始
 
-首次从本仓库构建时，按[项目首页](../../README.zh-CN.md)生成 `eva.exe`，再运行 `.\eva.exe run --tools tools/build-viewer.eva`。
+首次从本仓库构建时，按[项目首页](../../README.md)生成 `eva.exe`，再运行 `.\eva.exe run --tools tools/build-viewer.eva`。便携开发包已包含编译器和查看器。
 
 双击 `EvaView.exe`，或从仓库和完整开发包的根目录运行下面的命令。单独复制查看器 EXE 也能阅读内置的计算器函数和查看器入口。
 
@@ -58,9 +58,20 @@ EvaView 是用 EvaScript 编写的 Windows x64 桌面程序。可按订单审查
 
 点击右上角的「打开文件夹」或按 Ctrl+Shift+O，选择本地目录。也可以把文件夹拖进窗口，或直接将路径传给 `EvaView.exe`。取消选择会保留当前文档。
 
-左侧先列出子目录，再列出 `.eva` 文件。点击文件夹可展开或折叠，点击文件可切换文档。根目录有源码时会打开按名称排序的第一份，没有源码时显示目录路径和操作提示。打开其他文件、查看器源码或计算器示例会退出目录树。
+打开目录即进入「项目结构」。点击子目录、文件和定义逐层查看，或切换到「模块依赖」「函数调用」。小型无环项目可总览完整依赖，大项目和有循环的项目按选中模块查看上下游。图中箭头从导入方指向目标，函数图把直接调用、引用、回调注册和无法确定目标的调用分开。点击重复调用的次数可展开位置列表。
 
-F5 重新读取当前文件和已经展开的目录，保留仍存在的分支。文件读取失败时保留最后一次成功显示的内容，并在底栏提示原因。目录树按需枚举，跳过重解析点，最多显示 4,096 个条目，最多展开 64 层。
+```powershell
+.\EvaView.exe --folder examples/calculator --graph dependencies
+.\EvaView.exe --folder examples/fluxdrop --graph calls --focus game.eva::play
+.\eva.exe inspect examples/calculator --json
+```
+
+- **计算器**有 7 个文件、49 个函数。沿 `eva06.eva` → `session.eva` → `model.eva` → `arithmetic.eva` 查看按键如何到达计算逻辑。到函数图搜索 `evaluate`，点第 41 行查看调用 `calculate` 的位置。
+- **FluxDrop** 有 4 个文件、44 个函数。选择 `game.eva` 的 `play`，可以看到左右移动共用 `move`，旋转的两个方向共用 `rotate`，点第 157 行可定位到直接落底的 `drop` 调用。
+
+两例的 EvaUI 都位于选定目录外，图中保留边界。项目图只反映源码中的静态关系。调用点数与程序运行次数无关。遇到错误可打开「诊断」定位，仍可阅读其他文件。详见[索引格式与范围](../../docs/project-index.md)。
+
+项目图在窗口重新获得焦点和跳转前检查文件变化。提示过期时按 F5 全量重新分析。进入源码后，左侧目录树按需展开，F5 重新读取当前文档和已展开的目录。读取失败时保留最后一次成功显示的内容，并在底栏提示原因。
 
 应用图标已内嵌在 EXE 中。单独复制 `EvaView.exe` 即可使用。重新构建时，编译器从 [EvaView.ico](assets/EvaView.ico) 写入 16 至 256 像素的十个图像，资源管理器、任务栏和窗口共用这组图标。
 
@@ -79,6 +90,8 @@ F5 重新读取当前文件和已经展开的目录，保留仍存在的分支�
 | 切换 Eva、Clean、Visual | Ctrl+1、Ctrl+2、Ctrl+3 |
 | 进出行为审查 | Ctrl+4。审查页按 Ctrl+O 选报告，F5 重新核对已载入的请求 |
 | 打开文件夹 | Ctrl+Shift+O，或拖入文件夹 |
+| 项目图切换、筛选、回到上一个节点 | 左右方向键、Ctrl+F、Backspace |
+| 定位源码、返回项目图、重新分析 | F12、Ctrl+5、项目图中按 F5 |
 | 打开单个文件、刷新 | Ctrl+O、F5。可拖入窗口或拖至 EXE 图标 |
 | 切换同目录文件、跳转定义 | 左侧列表、翻页按钮或侧栏滚轮 |
 | 搜索当前视图 | Ctrl+F。按 Enter、F3 搜索下一项，按住 Shift 搜索上一项 |
@@ -102,6 +115,7 @@ Clean 用缩进和中缀运算表示结构，保留减法、除法等操作的�
 | [layout.eva](layout.eva) · [model.eva](model.eva) | 可点击控件、快捷键、实例计算 |
 | [syntax.eva](syntax.eva) · [zh-CN.eva](zh-CN.eva) | 关键字、颜色和本地化文案 |
 | [desktop.eva](desktop.eva) | 显式声明原生桌面宿主，嵌入受信任的两个样本 |
+| [项目索引](../../compiler/src/index.eva) · [图形导航](native/project-actions.eva) · [项目绘制](native/project-frame.eva) | 模块、符号、调用关系和定位 |
 | [tree.eva](native/tree.eva) · [folder.eva](../../evaui/native/folder.eva) | 目录枚举、展开与选中状态、Windows 文件夹选择器 |
 | [reader.eva](native/reader.eva) · [format.eva](native/format.eva) · [projection.eva](native/projection.eva) | 只读语法树、表达式排版和双视图投影 |
 | [document.eva](native/document.eva) · [navigation.eva](native/navigation.eva) · [files.eva](native/files.eva) | 行索引、UTF-8、搜索、选区和本地文件 |
@@ -110,7 +124,7 @@ Clean 用缩进和中缀运算表示结构，保留减法、除法等操作的�
 
 ## 构建
 
-在有 `eva.exe` 的目录执行。单独的查看器源码压缩包也可以配合 2.0.0 编译器使用。更新原地 EXE 前先关闭它。
+在有 `eva.exe` 的目录执行。单独的查看器源码压缩包也可以配合 2.1.0 编译器使用。更新原地 EXE 前先关闭它。
 
 ```powershell
 .\eva.exe check --host examples/viewer/desktop.eva examples/viewer/viewer.eva
@@ -118,7 +132,7 @@ Clean 用缩进和中缀运算表示结构，保留减法、除法等操作的�
 .\eva.exe run --tools tools/build-viewer.eva
 ```
 
-第三条命令同时更新根目录的 EXE，生成 `bin/v2.0.0/EvaView.exe` 和带源码的 `EvaView.zip`。指定 `-- out/EvaView` 即可只写自定义路径。`--host` 是有系统调用权限的可信模块，只能用于可信源码。
+第三条命令同时更新根目录的 EXE，生成 `bin/v2.1.0/EvaView.exe` 和带源码的 `EvaView.zip`。指定 `-- out/EvaView` 即可只写自定义路径。`--host` 是有系统调用权限的可信模块，只能用于可信源码。
 
 ## 无界面验证
 

@@ -1,12 +1,4 @@
 ; Diagnostics are issued against source nodes before either backend emits code.
-(fn reserved-name [s]
-  (or (same s (z "def")) (same s (z "fn")) (same s (z "lambda"))
-      (same s (z "let")) (same s (z "do")) (same s (z "if"))
-      (same s (z "and")) (same s (z "or")) (same s (z "cond"))
-      (same s (z "match")) (same s (z "quote")) (same s (z "->"))
-      (same s (z "intent")) (same s (z "import")) (same s (z "export"))))
-(fn number-sign [c] (or (= c 43) (= c 45)))
-(fn after-sign [p] (if (number-sign (m8 p)) (+ p 1) p))
 (fn after-digits [p] (if (digit (m8 p)) (after-digits (+ p 1)) p))
 (fn digit-section [n p]
   (if (digit (m8 p)) (after-digits p) (problem n (z "Expected decimal digits in") (token n))))

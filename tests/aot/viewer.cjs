@@ -97,14 +97,15 @@ try {
   const arithmetic = path.join(root,"examples/calculator/arithmetic.eva");
   run(compiler,["check","--host",desktop,entry]);
   run(compiler,["build","--host",desktop,entry,"-o",view]);
-  assert.deepEqual(fs.readFileSync(view),fs.readFileSync(packaged));
+  // Byte-for-byte comparison without building an enormous textual binary diff on failure.
+  assert.ok(fs.readFileSync(view).equals(fs.readFileSync(packaged)), "Rebuilt EvaView.exe differs from the packaged viewer");
   const pe=fs.readFileSync(view);
   const header=pe.readUInt32LE(60);
   assert.equal(pe.readUInt16LE(header+4),0x8664);
   assert.equal(pe.readUInt16LE(header+24+68),2);
   const ico=fs.readFileSync(path.join(root,"examples/viewer/assets/EvaView.ico"));
   verifyAppIcon(pe,header,ico);
-  assert.match(invoke(["--help"]),/EvaView 2\.0/);
+  assert.match(invoke(["--help"]),/EvaView 2\.1/);
   assert.match(invoke(["--window-test"]),/native window passed/);
   const otherDriveCase = dir.replace(/^[a-z]:/i, drive =>
     drive === drive.toUpperCase() ? drive.toLowerCase() : drive.toUpperCase());

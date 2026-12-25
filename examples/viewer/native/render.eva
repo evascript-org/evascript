@@ -197,5 +197,13 @@
           (scrollbars)))
     (status-bar)
     (s32 RT-HEAP mark) (s32 FRAME-READY 1)))
+(fn render-project []
+  (let [mark (m32 RT-HEAP)]
+    (s32 BUTTON-COUNT 0)
+    (box 0 0 (screen-w) (screen-h) 0 (z "#EFF5F3"))
+    (pg-top) (pg-heading) (pg-sidebar) (pg-surface)
+    (pg-paint)
+    (pg-footer)
+    (s32 RT-HEAP mark) (s32 FRAME-READY 1)))
 (fn render-frame []
-  (if (m32 REVIEWING) (render-review) (render-document)))
+  (cond (m32 REVIEWING) (render-review) (graphing) (render-project) :else (render-document)))

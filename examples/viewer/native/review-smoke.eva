@@ -104,4 +104,6 @@
   (write-z (z "EvaView review window passed\n")))
 (fn run-window-check []
   (cond (m32 CLI-RELEASE) (run-release-check)
-        (m32 REVIEWING) (run-review-check) :else (run-source-check)))
+        (m32 REVIEWING) (run-review-check)
+        (and (graphing) (m32 CLI-GRAPH)) (pg-test-window)
+        :else (do (pg! PG-MODE 0) (refresh-frame) (run-source-check))))

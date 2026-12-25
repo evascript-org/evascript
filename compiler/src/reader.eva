@@ -29,31 +29,17 @@
 (fn last-node [n] (if (= (next n) 0) n (last-node (next n))))
 (fn append-chain [list more]
   (if (= list 0) more (do (put (last-node list) 12 more) list)))
-(fn closer [c] (or (= c 41) (= c 93) (= c 125)))
-(fn opener [c] (or (= c 40) (= c 91) (= c 123)))
 (def DELIMITERS 768)
 (fn init-delimiters [c]
   (if (< c 128)
     (do (s8 (+ DELIMITERS c)
           (or (space c) (closer c) (opener c) (= c 34) (= c 39) (= c 59)))
         (init-delimiters (+ c 1))) 0))
-(fn newline [c] (or (= c 10) (= c 13)))
 (fn bump [p]
   (if (newline (m8 p)) (inc LINE) 0)
   (if (and (= (m8 p) 13) (= (m8 (+ p 1)) 10)) (+ p 2) (+ p 1)))
 (fn comment-end [p]
   (if (or (= (m8 p) 0) (newline (m8 p))) p (comment-end (+ p 1))))
-(fn wide-space [p]
-  (let [a (m8 p) b (m8 (+ p 1))]
-    (cond
-      (and (= a 194) (or (= b 133) (= b 160))) 2
-      (and (= a 225) (= b 154) (= (m8 (+ p 2)) 128)) 3
-      (and (= a 227) (= b 128) (= (m8 (+ p 2)) 128)) 3
-      (= a 226)
-        (let [c (m8 (+ p 2))]
-          (if (or (and (= b 128) (or (and (>= c 128) (<= c 138)) (= c 168) (= c 169) (= c 175)))
-                  (and (= b 129) (= c 159))) 3 0))
-      :else 0)))
 (fn skip [p]
   (let [c (m8 p)]
     (cond (= c 0) p

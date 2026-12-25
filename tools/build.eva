@@ -2,6 +2,6 @@
 (import "./application.eva" :as app)
 (let [options (args)]
   (cond
-    (empty? options) (app/release "examples/fluxdrop/main.eva" "bin/v2.0.0/FluxDrop")
+    (empty? options) (app/release "examples/fluxdrop/main.eva" "bin/v2.1.0/FluxDrop")
     (= (count options) 2) (app/release (first options) (get options 1))
     :else (fail "Usage: eva run --tools tools/build.eva -- [entry.eva output-base]")))

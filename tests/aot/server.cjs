@@ -10,7 +10,7 @@ const {once} = require("node:events");
 const {performance} = require("node:perf_hooks");
 const {setTimeout:delay} = require("node:timers/promises");
 const exe = path.resolve(process.argv.slice(2).find(s=>!s.startsWith("--")) ||
-                          path.join(__dirname,"../../bin/v2.0.0/EvaLocal.exe"));
+                          path.join(__dirname,"../../bin/v2.1.0/EvaLocal.exe"));
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
   !["PATH","EVASCRIPT_COMPILER"].includes(name.toUpperCase())));
 env.Path="";

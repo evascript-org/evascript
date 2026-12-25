@@ -3,7 +3,7 @@
 // tamper location against the evidence captured during the application build.
 const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
 const {spawnSync}=require("node:child_process");
-const dir=path.resolve(process.argv[2]||"bin/v2.0.0");
+const dir=path.resolve(process.argv[2]||"bin/v2.1.0");
 const newest=fs.readdirSync(dir).filter(s=>/^guard-\d+$/.test(s))
   .sort((a,b)=>Number(b.slice(6))-Number(a.slice(6)))[0];
 const snapshot=JSON.parse(fs.readFileSync(path.join(dir,newest,"evidence.json"),"utf8"));

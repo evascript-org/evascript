@@ -33,7 +33,9 @@
         (form-is n (z "embed"))
           (do (arity-check n 2)
               (let [id (record CONST (check-name (second n)) n 0)
-                    src (load-text (host-path n (third n)))]
+                    arg (third n)
+                    src (load-text (if (and (= (tag arg) STRING) (has-suffix (token arg) (z ".def")))
+                                     (host-file n arg (z ".def")) (host-path n arg)))]
                 (put id 16 (literal-address src))))
         (form-is n (z "expose")) (host-expose n)
         :else (declare n))

@@ -1,0 +1,112 @@
+; Resolve after collecting all declarations. Only a function in a matching
+; lexical scope (or a public member of the selected module) gets a direct edge.
+(fn ix-read-unit [m n]
+  (ip m 48 n)
+  (cond (< n 0) (ix-issue m (cond (= n -2) (z "E_FILE_LIMIT") (= n -3) (z "E_ENCODING")
+                                :else (z "E_READ")) 1 1 1)
+        (> (+ n (ix IX-SIZE)) 16777216) (ix-bad)
+        :else
+          (let [digest (ix-digest (ix-input) n) root (ix-parse (ix-input))]
+            (ix! IX-SIZE (+ (ix IX-SIZE) n)) (ip m 8 (ix IX-LINE))
+            (if digest (ip m 4 (ix-store digest)) (ix-issue m (z "E_DIGEST") 1 1 1))
+            (cond
+              (ix IX-PARSE-ERROR)
+                (ix-issue m (ix IX-PARSE-ERROR) (ix IX-LINE)
+                          (+ 1 (- (ix IX-PARSE-AT) (ix IX-BOL))) 1)
+              (> (ix IX-LINE) 32000) (ix-issue m (z "E_LINES") 1 1 1)
+              :else (do (ix-top m root (ix-child root) true)
+                        (ix-walk m root (ix-child root))
+                        (ip m 88 (not (ix IX-LIMIT))))))))
+(fn ix-read-units [i]
+  (if (or (>= i (ix IX-FILES)) (ix IX-LIMIT)) 0
+    (let [m (ix-file i)]
+      (ip m 24 (ix IX-LINKS)) (ip m 28 (ix IX-LINKS))
+      (ip m 40 (ix-define m IX-ENTRY (z "<entry>") 0 0))
+      (ip m 16 (ix IX-DEFS))
+      (if (ig m 40) (ix-read-unit m (ix-read m)) 0)
+      (ix-read-units (+ i 1)))))
+(fn ix-cycle [l]
+  (if (ig l 28) 0
+    (do (ip l 28 1)
+        (ix-issue (m32 l) (z "E_CYCLE") (ig l 20) (ig l 24) (ig l 36)))))
+(fn ix-backpath [l target]
+  (if (or (not l) (= (ig l 12) target)) 0
+    (do (ix-cycle l) (ix-backpath (ig (m32 l) 84) target))))
+(fn ix-traverse [m i depth]
+  (if (or (>= i (ig m 28)) (ix IX-LIMIT)) 0
+    (let [l (ix-link i) to (ig l 12)]
+      (cond (not to) 0
+            (= (ig to 72) 1) (do (ix-cycle l) (ix-backpath (ig m 84) to))
+            (= (ig to 72) 0) (do (ip to 84 l) (ix-visit to (+ depth 1)))
+            :else 0)
+      (ix-traverse m (+ i 1) depth))))
+(fn ix-visit [m depth]
+  (cond (ig m 72) 0
+        (> depth 128) (ix-issue m (z "E_DEPTH") 1 1 1)
+        :else (do (ip m 72 1) (ix-traverse m (ig m 24) depth) (ip m 72 2))))
+(fn ix-entries [i]
+  (if (>= i (ix IX-FILES)) 0
+    (let [m (ix-file i) entry (or (and (ix IX-REQUEST) (= i 0))
+                                  (and (not (ix IX-REQUEST)) (not (ig m 32))
+                                       (or (ig m 76) (ix-lookup m (z "main")))))]
+      (if entry
+        (do (ip m 36 1) (ix-add IX-ROOTS)
+            (if (or (not (ix IX-PRIMARY)) (same (ix-basename (m32 m)) (z "main.eva")))
+              (ix! IX-PRIMARY m) 0)) 0)
+      (ix-visit m 0)
+      (ix-entries (+ i 1)))))
+(fn ix-unresolved [u code]
+  (ip u 20 IX-UNBOUND)
+  (if code (ix-issue (m32 (m32 u)) code (ig u 12) (ig u 16) (ig u 32)) 0))
+(fn ix-resolve-to [u target]
+  (let [tag (ig u 20) d (m32 u)]
+    (cond (ig target 52) (ix-unresolved u (z "E_AMBIGUOUS"))
+          (and (not (= tag IX-REFERENCE)) (not (= (ig target 8) IX-FUNCTION)))
+            (do (ip u 20 IX-INDIRECT) (ip u 4 target))
+          :else
+            (do (ip u 4 target)
+                (if (= tag IX-DIRECT)
+                  (do (ix-add IX-CALLS) (ix-inc d 36) (ix-inc target 32))
+                  (do (ix-inc d 48) (ix-inc target 44)))
+                (if (and (= tag IX-CALLBACK) (same (ig u 24) (z "update")))
+                  (ip (m32 d) 44 target) 0)))))
+(fn ix-link-use [u m s sep]
+  (s8 sep 0)
+  (let [l (ix-alias m s (ig m 24))]
+    (s8 sep 47)
+    (cond (not l) (ix-unresolved u (z "E_NAMESPACE"))
+          (= (ig l 16) IX-MISSING) (ix-unresolved u 0)
+          (not (ig l 12)) (ip u 20 IX-REMOTE)
+          :else
+            (let [target (ix-lookup (ig l 12) (+ sep 1))]
+              (if (and target (ig target 24)) (ix-resolve-to u target)
+                (ix-unresolved u (z "E_NOT_EXPORTED")))))))
+(fn ix-resolve [i]
+  (if (or (>= i (ix IX-USES)) (ix IX-LIMIT)) 0
+    (let [u (ix-use i) m (m32 (m32 u)) s (ig u 8) sep (member-slash s)]
+      (cond (= (ig u 20) IX-INDIRECT) 0
+            sep (ix-link-use u m s sep)
+            (not (ix-spend (- (ig m 20) (ig m 16)))) 0
+            :else
+              (let [target (ix-lookup m s)]
+                (if target (ix-resolve-to u target) (ix-unresolved u 0))))
+      (if (or (= (ig u 20) IX-INDIRECT) (and (= (ig u 20) IX-UNBOUND) (not (= (ig u 28) IX-REFERENCE))))
+        (do (ix-add IX-DYNAMIC) (ix-inc (m32 u) 40)) 0)
+      (ix-resolve (+ i 1)))))
+; A partial pass must never present an unresolved token as a direct call.
+(fn ix-pending [i]
+  (if (< i (ix IX-USES))
+    (let [u (ix-use i)]
+      (if (and (= (ig u 20) IX-DIRECT) (not (ig u 4))) (ip u 20 IX-UNBOUND) 0)
+      (ix-pending (+ i 1))) 0))
+(fn ix-build [arena input core binary files]
+  (if (not (ix-start arena input)) false
+    (let [partial (ix IX-LIMIT)]
+      ; A discovery limit still leaves a bounded, useful set of files to read.
+      (ix! IX-LIMIT 0)
+      (ix-primitives files (ix-primitives binary (ix-primitives core 0)))
+      (ix-read-units 0) (ix-close-hash) (ix-entries 0) (ix-resolve 0)
+      (if (ix IX-LIMIT) (ix-pending 0) 0)
+      (if partial (ix! IX-LIMIT 1) 0)
+      (if (and (not (ix IX-PRIMARY)) (ix IX-FILES)) (ix! IX-PRIMARY (ix-file 0)) 0)
+      true)))

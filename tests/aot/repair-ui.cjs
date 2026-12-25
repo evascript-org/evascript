@@ -2,7 +2,7 @@
 // Compare the app with the independently checked shipping repair trace.
 const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
 const {spawnSync}=require("node:child_process");
-const dir=path.resolve(process.argv[2]||"bin/v2.0.0");
+const dir=path.resolve(process.argv[2]||"bin/v2.1.0");
 const snapshot=JSON.parse(fs.readFileSync(path.resolve(process.argv[3]||
   path.join(__dirname,"../../examples/shipping-repair/record/trace.json")),"utf8"));
 const rejected=JSON.parse(fs.readFileSync(path.resolve(process.argv[4]||

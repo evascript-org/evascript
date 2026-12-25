@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.0 · Explore projects without running them
+
+- Open a folder in EvaView for a file and symbol tree, an import graph and a call graph. Follow call sites to source and return to the selected symbol.
+- Add `eva inspect <folder|entry.eva> --json` and `EvaView --folder <dir> --project-json`. The two programs use the same [versioned index](docs/project-index.md).
+- Surface ambiguous declarations, unresolved imports, cycles, truncated scans and stale locations. Keep dynamic calls and callback references separate from direct calls.
+- Add the [language and visualization roadmap](docs/roadmap-v3.md), calculator and FluxDrop walkthroughs, and native navigation tests.
+
 ## 2.0.0 · Review and rehearse two business services
 
 - Added [checkout and returns](examples/returns/README.md) with stacked vouchers, cumulative refund limits, role checks, retry keys, frozen orders and a local order journal.

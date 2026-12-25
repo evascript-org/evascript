@@ -1,6 +1,6 @@
 # Flux Drop · 星落方阵
 
-从[仓库根目录](../../README.zh-CN.md)运行 `.\eva.exe run --tools tools/build.eva`，即可在 `bin/v2.0.0` 中找到桌面版、WebAssembly 模块和离线网页。
+从[仓库根目录](../../README.zh-CN.md)运行 `.\eva.exe run --tools tools/build.eva`，即可在 `bin/v2.1.0` 中找到桌面版、WebAssembly 模块和离线网页。
 
 双击 `FluxDrop.exe` 运行 Windows 版。也可以在浏览器中打开 `FluxDrop.html` 离线玩。棋盘是 9 列 × 16 行，八种形状每轮各出现一次。首块是薄荷色拱门，深色圆点标出落点。准备状态直接按空格可以完成第一行并获得 128 分。
 
@@ -27,13 +27,13 @@
 - `zh-CN.eva` 保存中文界面文案。
 - `../../evaui/ui.eva` 提供通用控件。构建时只会跟随导入读取这五个模块。
 
-在仓库或 2.0.0 开发包的根目录运行。第一条直接启动游戏。第二条一次生成 EXE、WASM、HTML 和 ZIP。第三条核对二进制、浏览器接口和压缩包清单。
+在仓库或 2.1.0 开发包的根目录运行。第一条直接启动游戏。第二条一次生成 EXE、WASM、HTML 和 ZIP。第三条核对二进制、浏览器接口和压缩包清单。
 
 ```powershell
 .\eva.exe run examples/fluxdrop/main.eva
 .\eva.exe run --tools tools/build.eva
 .\eva.exe run --tools tools/verify.eva
-.\eva.exe build --web examples/fluxdrop/main.eva -o bin/v2.0.0/FluxDrop.html
+.\eva.exe build --web examples/fluxdrop/main.eva -o bin/v2.1.0/FluxDrop.html
 ```
 
 离线页测试使用 Playwright 独立无头浏览器。在 Node 能找到 `playwright-core` 且安装了匹配版本的 Headless Shell 后，运行 `node examples/fluxdrop/web_test.cjs`。同一个浏览器进程会分别验证桌面和窄屏布局。旧包可用 `FLUX_OUT` 指定输出目录。测试工具不参与应用编译。

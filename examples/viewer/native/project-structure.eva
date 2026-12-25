@@ -1,0 +1,110 @@
+; Folder branches are collapsed at the immediate child, including nested
+; projects without any .eva file in the top-level directory.
+(fn pg-dir-label [path depth]
+  (if depth (piece path (- depth 1)) (root-label)))
+(fn pg-subdir [m]
+  (let [p (+ (m32 m) (pg PG-GROUP)) q (module-path-end p)]
+    (if (m8 q) (+ (- q (m32 m)) 1) 0)))
+(fn pg-branch [m level]
+  (let [name (+ (m32 m) level)]
+    (piece name (- (module-path-end name) name))))
+(fn pg-children [i prefix last]
+  (if (< i (ix IX-FILES))
+    (let [m (ix-file i) path (m32 m)]
+      (if (has-prefix path prefix)
+        (let [depth (pg-subdir m)
+              repeat (and depth last (has-prefix path last))
+              next (if depth (if repeat last (piece path depth)) 0)]
+          (if (and (not repeat) (or (= m (pg PG-FILE)) (and depth (has-prefix (m32 (pg PG-FILE)) next))))
+            (pg! PG-CHOICE (pg PG-IN)) 0)
+          (if (not repeat) (pg-append PG-A PG-IN m) 0)
+          (pg-children (+ i 1) prefix next))
+        (pg-children (+ i 1) prefix last))) 0))
+(fn pg-tree-at [level]
+  (let [m (pg PG-FILE)]
+    (pg! PG-IN 0) (pg! PG-GROUP level) (pg! PG-CHOICE -1)
+    (pg-children 0 (piece (m32 m) level) 0)
+    (pg! PG-LEFT (page-start (n-max 0 (pg PG-CHOICE)) (pg-rows)))))
+(fn pg-tree-parent []
+  (let [level (pg PG-GROUP) path (m32 (pg PG-FILE))]
+    (if level (pg-tree-at (- (path-prev (+ path (- level 2)) path) path)) 0)))
+(fn pg-tree-child [m]
+  (let [depth (pg-subdir m)]
+    (pg-open PG-STRUCTURE m 0)
+    (if depth (pg-tree-at depth) 0)))
+(fn pg-location-y [count i]
+  (let [step (n-min 82 (quot (pg-space) (n-max 1 count)))]
+    (+ (- (pg-mid) (quot (* (- count 1) step) 2)) (* i step))))
+(fn pg-label-count [v key] (join3 (digits v) (z " ") (pg-text key)))
+(fn pg-root-width [] (quot (* (pg-w) 21) 100))
+(fn pg-file-x [] (+ PG-X (quot (* (pg-w) 32) 100)))
+(fn pg-file-w [] (quot (* (pg-w) 28) 100))
+(fn pg-def-x [] (+ PG-X (quot (* (pg-w) 69) 100)))
+(fn pg-def-w [] (- (pg-right) (pg-def-x)))
+(fn pg-branch-box [m y active]
+  (let [x (pg-file-x) w (pg-file-w) depth (pg-subdir m)
+        hot (button (z ":pg-tree") m x (- y 25) w 50)
+        title (if depth (join2 (pg-branch m (pg PG-GROUP)) (z "/")) (pg-short m))
+        note (cond depth (pg-text (z ":folder")) (ig m 60) (pg-label-count (ig m 60) (z ":issuesTitle"))
+                   (ig m 36) (pg-text (z ":entryShort")) (ig m 12) (pg-label-count (ig m 12) (z ":fn"))
+                   :else (pg-label-count (- (ig m 20) (ig m 16)) (z ":definitions")))]
+    (pg-card x (- y 25) w 50 10
+      (cond active (z "#047661") hot (z "#2AAB8C") :else (z "#D5E4DF"))
+      (cond active (z "#05745F") hot (z "#E7F6F1") :else (z "#FFFFFF")))
+    (pg-left title (+ x 15) (- y 25) (- w 93) 50 16 true (if active (z "#FFFFFF") (z "#1B4242")))
+    (pg-right-text note (- (+ x w) 82) (- y 25) 69 50 12 true
+      (cond active (z "#ADF2D9") (ig m 60) (z "#A05522") :else (z "#557674")))))
+(fn pg-branch-boxes [i count]
+  (if (< i count)
+    (let [index (+ (pg PG-LEFT) i) m (pg-item PG-A index) y (pg-location-y count i)
+          active (= index (pg PG-CHOICE)) x1 (+ (+ PG-X 21) (pg-root-width))]
+      (pg-wire x1 (pg-mid) (pg-file-x) y (if active (z "#16997B") (z "#ABCAC1")) (if active 5 3))
+      (pg-branch-box m y active)
+      (pg-branch-boxes (+ i 1) count)) 0))
+(fn pg-symbol-box [d y from]
+  (let [x (pg-def-x) w (pg-def-w) fn (pg-candidate d) exported (ig d 24)
+        hot (button (z ":pg-def") d x (- y 24) w 48)]
+    (pg-wire (+ (pg-file-x) (pg-file-w)) from x y (z "#77BCA8") 3)
+    (pg-card x (- y 24) w 48 9 (if hot (z "#168D73") (z "#D3E6DF"))
+      (if hot (z "#E3F5EF") (z "#FFFFFF")))
+    (pg-pill (if fn (z "fn") (if (= (ig d 8) IX-VALUE) (z "def") (z "•")))
+      (+ x 10) (- y 13) 37 26 (if fn (z "#295C9A") (z "#706143")) (if fn (z "#E7F0FC") (z "#FBF1D8")))
+    (pg-left (pg-label d) (+ x 56) (- y 24) (- w 126) 48 15 true (z "#163F40"))
+    (let [site (- (+ x w) 63) jump (button (z ":pg-jump") d site (- y 18) 55 36)]
+      (pg-right-text (join2 (z "L") (digits (ig d 12))) site (- y 18) 49 36 13 true
+        (if jump (z "#007651") (z "#5D777A"))))
+    (if exported (pg-dot (- (+ x w) 63) y (z "#4A87BF")) 0)))
+(fn pg-symbol-boxes [i count from]
+  (if (< i count)
+    (do (pg-symbol-box (pg-item PG-B (+ (pg PG-RIGHT) i)) (pg-location-y count i) from)
+        (pg-symbol-boxes (+ i 1) count from)) 0))
+(fn pg-structure []
+  (let [m (pg PG-FILE) level (pg PG-GROUP) parent (pg-dir-label (m32 m) level)
+        x (+ PG-X 21) w (pg-root-width) y (pg-mid) size (pg-rows)
+        start (pg! PG-LEFT (clamp (pg PG-LEFT) 0 (pg-last-page (pg PG-IN) size)))
+        finish (pg! PG-RIGHT (clamp (pg PG-RIGHT) 0 (pg-last-page (pg PG-OUT) size)))
+        count (n-min size (- (pg PG-IN) start))
+        n (n-min size (- (pg PG-OUT) finish))
+        current (- (pg PG-CHOICE) (pg PG-LEFT)) visible (within current 0 count)]
+    (pg-title (join3 (pg-text (z ":structure")) (z "     /     ") (m32 m)))
+    (pg-nav (z ":pg-mode") PG-MODULES (pg-text (z ":showDeps")) (- (pg-right) 250) 167 120 35 false)
+    (pg-source-action)
+    (pg-branch-boxes 0 count)
+    (pg-card x (- y 65) w 130 14 (z "#143C3C") (z "#143C3C"))
+    (folder-glyph (+ x 17) (- y 44) (z "#8DEBC8"))
+    (pg-left (pg-text (if level (z ":folder") (z ":root"))) (+ x 42) (- y 52) (- w 50) 28 13 true (z "#B9E7D9"))
+    (pg-left (if level (ix-basename parent) parent) (+ x 16) (- y 23) (- w 31) 43 21 true (z "#FFFFFF"))
+    (pg-left (if level (pg-text (z ":goUp")) (pg-label-count (ix IX-FILES) (z ":modulesCount")))
+      (+ x 16) (+ y 21) (- w 31) 29 14 false (z "#BDE8DA"))
+    (if level (button (z ":pg-up") 0 x (- y 65) w 130) 0)
+    (if visible
+      (if n (pg-symbol-boxes 0 n (pg-location-y count current))
+        (pg-center-text (pg-text (z ":noSymbols")) (pg-def-x) (- y 21) (pg-def-w) 42 14 false (z "#627C7A")))
+      (pg-nav (z ":pg-recenter") 0 (pg-short m) (pg-def-x) (- y 20) (pg-def-w) 40 false))
+    (pg-left (pg-text (z ":catalog")) x (- (pg-bottom) 50) w 50 14 true (z "#52716B"))
+    (pg-page-control PG-LEFT (pg PG-IN) size (pg-file-x) (- (pg-bottom) 38) (pg-file-w))
+    (if (<= (pg PG-OUT) size)
+      (pg-right-text (join3 (pg-label-count (ig m 12) (z ":fn")) (z "   ·   ")
+                      (join3 (pg-text (z ":public")) (z " ") (digits (ig m 68))))
+        (pg-def-x) (- (pg-bottom) 50) (pg-def-w) 50 14 false (z "#50716A"))
+      (pg-page-control PG-RIGHT (pg PG-OUT) size (pg-def-x) (- (pg-bottom) 38) (pg-def-w)))))

@@ -1,0 +1,118 @@
+; Shared read-only project model. No compiled code, host includes or project
+; metadata are loaded. A single allocation survives source-document changes.
+; Layout in bytes from IX: header, module/import/symbol/use/diagnostic tables,
+; persistent strings, then one reusable lexer, input buffer and Win32 scratch.
+(def IX 2640)
+(def IX-BYTES 20971520)
+(def IX-FILES 0)
+(def IX-LINKS 4)
+(def IX-DEFS 8)
+(def IX-USES 12)
+(def IX-ERRORS 16)
+(def IX-STRINGS 20)
+(def IX-LIMIT 24)
+(def IX-ROOT 28)
+(def IX-SEEN 32)
+(def IX-SIZE 36)
+(def IX-FNS 40)
+(def IX-CALLS 44)
+(def IX-DYNAMIC 48)
+(def IX-OUTSIDE 52)
+(def IX-REQUEST 56)
+(def IX-PRIMARY 60)
+(def IX-SOURCE 64)
+(def IX-LINE 68)
+(def IX-BOL 72)
+(def IX-CURSOR 76)
+(def IX-PARSE-ERROR 80)
+(def IX-PARSE-AT 84)
+(def IX-NEXT 88)
+(def IX-CHECKING 92)
+(def IX-STALE 96)
+(def IX-FILE-COUNT 100)
+(def IX-ROOTS 104)
+(def IX-CHARS 108)
+(def IX-BUDGET 112)
+(def IX-MAX-FILES 1024)
+(def IX-MAX-LINKS 8192)
+(def IX-MAX-DEFS 24576)
+(def IX-MAX-USES 98304)
+(def IX-MAX-ERRORS 2048)
+(def IX-MAX-SOURCE 524288)
+(fn ix-base [off] (+ (m32 IX) off))
+(fn ig [p off] (m32 (+ p off)))
+(fn ip [p off v] (s32 (+ p off) v))
+(fn ix [off] (m32 (ix-base off)))
+(fn ix! [off v] (s32 (ix-base off) v))
+(fn ix-inc [p off] (ip p off (+ (ig p off) 1)))
+(fn ix-add [off] (ix! off (+ (ix off) 1)))
+; M: path, digest, lines, function count, symbol range, import range, incoming,
+; entry, synthetic root, focus, size, mtime pair, status, id, exports, visit,
+; application, hash chain, entry hint, reserved, reserved, reserved, reserved.
+(fn ix-file [i] (+ (ix-base 4096) (* i 104)))
+; L: owner, path, alias, target, kind, line, byte column, cycle, include, length.
+(fn ix-link [i] (+ (ix-base 114688) (* i 40)))
+; D: module, name, kind, line, byte column, end row, exported, id, direct in,
+; direct out, dynamic, references in, references out, duplicate, name length.
+(fn ix-def [i] (+ (ix-base 458752) (* i 60)))
+; U: source, target, spelling, line, byte column, kind, role, position, length, reserved.
+(fn ix-use [i] (+ (ix-base 1966080) (* i 40)))
+; E: module, code, line, byte column, length, reserved.
+(fn ix-error [i] (+ (ix-base 5963776) (* i 24)))
+(fn ix-text [] (ix-base 6100000))
+(fn ix-nodes [] (ix-base 12582912))
+(fn ix-input [] (ix-base 16777216))
+(fn ix-path [] (ix-base 17367040))
+(fn ix-work [] (ix-base 17432576))
+(fn ix-out [] (ix-base 17563648))
+(fn ix-prims [] (ix-base 17694720))
+(fn ix-stack [depth] (+ (ix-base 17825792) (* depth 18432)))
+(fn ix-bad [] (if (ix IX-CHECKING) (ix! IX-STALE 1) (ix! IX-LIMIT 1)) 0)
+(fn ix-spend [n]
+  (if (< (ix IX-BUDGET) n) (ix-bad)
+    (do (ix! IX-BUDGET (- (ix IX-BUDGET) n)) true)))
+(fn ix-zend [p] (if (m8 p) (ix-zend (+ p 1)) p))
+(fn ix-len [p] (- (ix-zend p) p))
+(fn ix-dup [dst p n] (mem-copy dst p n) (s8 (+ dst n) 0) dst)
+(fn ix-keep [p n]
+  (let [dst (ix IX-STRINGS) end (+ dst (+ n 1))]
+    (if (or (< n 0) (>= end (ix-nodes))) (do (ix-bad) (z ""))
+      (do (ix! IX-STRINGS end) (ix-dup dst p n)))))
+(fn ix-store [p] (ix-keep p (ix-len p)))
+(fn ix-cat [dst a b]
+  (let [n (ix-len a)]
+    (mem-copy dst a n) (ix-dup (+ dst n) b (ix-len b)) dst))
+(fn ix-lower [c] (if (and (>= c 65) (<= c 90)) (+ c 32) c))
+(fn ix-order [p q]
+  (let [x (ix-lower (m8 p)) y (ix-lower (m8 q))]
+    (cond (not (= x y)) (- x y) (= x 0) 0 :else (ix-order (+ p 1) (+ q 1)))))
+(fn ix-suffix [p s]
+  (let [d (- (ix-len p) (ix-len s))] (and (>= d 0) (= (ix-order (+ p d) s) 0))))
+(fn ix-filename [p last]
+  (cond (= (m8 p) 0) last (separator (m8 p)) (ix-filename (+ p 1) (+ p 1))
+        :else (ix-filename (+ p 1) last)))
+(fn ix-basename [p] (ix-filename p p))
+(fn ix-file-id [m] (ig m 64))
+(fn ix-def-id [d] (ig d 28))
+(fn ix-file-by-name [path i]
+  (cond (>= i (ix IX-FILES)) 0
+        (= (ix-order (m32 (ix-file i)) path) 0) (ix-file i)
+        :else (ix-file-by-name path (+ i 1))))
+(fn ix-symbol [m name i]
+  (cond (>= i (ig m 20)) 0
+        (same (ig (ix-def i) 4) name) (ix-def i)
+        :else (ix-symbol m name (+ i 1))))
+(fn ix-lookup [m name] (ix-symbol m name (ig m 16)))
+(fn ix-alias [m name i]
+  (cond (>= i (ig m 28)) 0
+        (same (ig (ix-link i) 8) name) (ix-link i)
+        :else (ix-alias m name (+ i 1))))
+(fn ix-issue [m code line col width]
+  (if m (ix-inc m 60) 0)
+  (if (>= (ix IX-ERRORS) IX-MAX-ERRORS) (ix-bad)
+    (let [e (ix-error (ix IX-ERRORS))]
+      (ix-add IX-ERRORS) (s32 e m) (ip e 4 code) (ip e 8 line)
+      (ip e 12 col) (ip e 16 width))) 0)
+(fn ix-clear [arena]
+  (s32 IX arena) (mem-fill arena 0 4096)
+  (ix! IX-STRINGS (ix-text)) (ix! IX-BUDGET 20000000))

@@ -1,0 +1,111 @@
+; Both relationship views are directed left to right. Each port represents
+; one adjacent node. A separate source target keeps every call site accessible.
+(fn pg-module-mode [] (= (pg PG-MODE) PG-MODULES))
+(fn pg-fan-w [] (quot (* (pg-w) 286) 1000))
+(fn pg-fan-x [left] (if left (+ PG-X 21) (- (pg-right) (pg-fan-w))))
+(fn pg-middle-w [] (quot (* (pg-w) 264) 1000))
+(fn pg-middle-x [] (- (pg-center) (quot (pg-middle-w) 2)))
+(fn pg-fan-y [n i]
+  (let [step (n-min 81 (quot (- (pg-space) 33) (n-max 1 n)))]
+    (+ (+ (- (pg-mid) (quot (* (- n 1) step) 2)) (* i step)) 16)))
+(fn pg-relation [u]
+  (let [k (ig u 20)]
+    (cond (= k IX-CALLBACK) (join3 (pg-text (z ":callback")) (z "  :") (ig u 24))
+          (= k IX-REFERENCE) (pg-text (z ":reference"))
+          (= k IX-REMOTE) (pg-text (z ":external"))
+          (= k IX-INDIRECT) (pg-text (z ":dynamic"))
+          (= k IX-UNBOUND) (pg-text (z ":unknown"))
+          (= (m32 u) (ig u 4)) (pg-text (z ":self")) :else 0)))
+(fn pg-import-kind [l]
+  (cond (ig l 28) (pg-text (z ":cycle"))
+        (= (ig l 16) IX-STANDARD) (pg-text (z ":stdlib"))
+        (= (ig l 16) IX-EXTERNAL) (pg-text (z ":outside"))
+        (= (ig l 16) IX-MISSING) (pg-text (z ":missing"))
+        (ig l 32) (pg-text (z ":include")) :else 0))
+(fn pg-adjacent [item left]
+  (if (pg-module-mode) (if left (m32 item) (ig item 12)) (pg-target item left)))
+(fn pg-wire-ink [item]
+  (if (pg-module-mode)
+    (cond (or (ig item 28) (= (ig item 16) IX-MISSING)) (z "#C35732")
+          (not (ig item 12)) (z "#D7A755") :else (z "#379781"))
+    (cond (= (ig item 20) IX-DIRECT) (z "#379781")
+          (ig item 4) (z "#6B8FC5") :else (z "#C68939"))))
+(fn pg-connect [left y ink]
+  (let [x (pg-fan-x left) center (pg-middle-x) cy (+ (pg-mid) 16)
+        a (if left (+ x (pg-fan-w)) (+ center (pg-middle-w)))
+        b (if left center x)]
+    (pg-wire a (if left y cy) (- b 5) (if left cy y) ink 3)
+    (pg-arrow b (if left cy y) ink)))
+(fn pg-neighbor [item left y]
+  (let [mod (pg-module-mode) target (pg-adjacent item left)
+        x (pg-fan-x left) w (pg-fan-w) right (+ x w) top (- y 27)
+        link (if mod (pg-import-kind item) (pg-relation item))
+        name (if target (if mod (pg-short target) (pg-label target))
+               (if mod (ix-basename (ig item 4)) (ig item 8)))
+        ink (pg-wire-ink item)
+        source (if mod (ig item 20) (ig item 12)) multi (and (not mod) (> (ig item 36) 1))
+        location (if multi (join3 (z "× ") (digits (ig item 36)) (z "  ›")) (join2 (z "L") (digits source)))
+        sub (cond mod (if link (if target link (join3 link (z "  ·  ") (ig item 4)))
+                        (join3 (pg-text (z ":alias")) (z "   ") (ig item 8)))
+                  (not target) link
+                  link (join3 (pg-short (m32 target)) (z "  ·  ") link)
+                  :else (m32 (m32 target)))
+        hot (button (if left (z ":pg-in") (z ":pg-out")) item x top w 54)
+        site (button (if mod (z ":pg-import-site") (z ":pg-site")) item (- right 66) top 66 54)]
+    (pg-connect left y ink)
+    (pg-card x top w 54 10 (if hot ink (z "#D2E2DE")) (if hot (z "#E1F4EE") (z "#FFFFFF")))
+    (box (+ x 1) (- y 14) 4 28 2 ink)
+    (pg-left name (+ x 14) (+ top 4) (- w 88) 24 16 true (z "#1D3F40"))
+    (pg-left sub (+ x 14) (+ top 27) (- w 85) 22 13 false
+      (if (not target) (z "#945921") (z "#577470")))
+    (pg-pill location (- right 61) (- y 14) 52 28
+       (if site (z "#FFFFFF") (z "#226454")) (if site (z "#008267") (z "#E6F4EF")))))
+(fn pg-neighbors [arr left first i count]
+  (if (< i count)
+    (do (pg-neighbor (pg-item arr (+ first i)) left (pg-fan-y count i))
+        (pg-neighbors arr left first (+ i 1) count)) 0))
+(fn pg-side [left]
+  (let [mod (pg-module-mode) x (pg-fan-x left) w (pg-fan-w)
+        total (if left (pg PG-IN) (pg PG-OUT)) size (pg-rows)
+        off (if left PG-LEFT PG-RIGHT) pos (pg! off (clamp (pg off) 0 (pg-last-page total size)))
+        heading (if mod (if left (z ":upstream") (z ":downstream"))
+                  (if left (z ":callers") (z ":callees")))
+        empty (if mod (if left (z ":noUsers") (z ":noDeps"))
+                (if left (z ":noIncoming") (z ":noOutgoing")))]
+    (pg-left (pg-text heading) x 222 (- w 60) 33 14 true (z "#54716D"))
+    (pg-right-text (digits total) (- (+ x w) 56) 222 56 33 14 true (z "#007159"))
+    (if total
+      (pg-neighbors (if left PG-A PG-B) left pos 0 (n-min size (- total pos)))
+      (pg-center-text (pg-text empty) x (pg-mid) w 33 14 false (z "#5F7D77")))
+    (pg-page-control off total size x (- (pg-bottom) 38) w)))
+(fn pg-focus-node []
+  (let [m (pg PG-FILE) d (pg PG-DEF) mod (pg-module-mode)
+        x (pg-middle-x) w (pg-middle-w) y (- (pg-mid) 80)
+        title (if mod (pg-short m) (pg-label d))
+        sub (if mod (pg-label-count (ig m 12) (z ":fn"))
+              (join3 (pg-short m) (z "   ·   L") (digits (ig d 12))))
+        tag (if mod (if (ig m 36) (z ":app") (z ":local"))
+              (cond (= (ig d 8) IX-ENTRY) (z ":app") (ig d 24) (z ":public") :else (z ":private")))]
+    (pg-center-text (pg-text (if mod (z ":selected") (z ":focus"))) x 222 w 33 14 true (z "#54716D"))
+    (box x y w 192 15 (z "#123F3D"))
+    (pg-center-text (pg-text tag) (+ x 12) (+ y 12) (- w 24) 27 13 true (z "#A1EBD0"))
+    (pg-center-text title (+ x 10) (+ y 43) (- w 20) 40
+        (if (> (rt-zlen title) 16) 18 23) true (z "#FFFFFF"))
+    (pg-center-text sub (+ x 10) (+ y 86) (- w 20) 25 14 false (z "#C2E9DE"))
+    (let [hot (button (z ":pg-source") 0 (+ x 15) (+ y 133) (- w 30) 42)]
+      (box (+ x 15) (+ y 133) (- w 30) 42 8 (if hot (z "#BEF5DB") (z "#8DEBC8")))
+      (pg-center-text (pg-text (if mod (z ":read") (z ":openDefinition")))
+        (+ x 15) (+ y 133) (- w 30) 42 15 true (z "#10473B")))))
+(fn pg-fan []
+  (let [mod (pg-module-mode) m (pg PG-FILE) d (pg PG-DEF)
+        title (if mod (m32 m) (if d (join3 (m32 m) (z "    /    ") (pg-label d)) (m32 m)))]
+    (pg-title title)
+    (if mod (if (pg-dag-ready)
+              (pg-nav (z ":pg-scope") 0 (pg-text (z ":full")) (- (pg-right) 240) 167 116 35 false) 0)
+      (pg-nav (z ":pg-mode") PG-MODULES (pg-text (z ":showDeps")) (- (pg-right) 240) 167 116 35 false))
+    (pg-nav (z ":pg-mode") (if mod PG-CALLS PG-STRUCTURE)
+      (pg-text (if mod (z ":showCalls") (z ":structure"))) (- (pg-right) 113) 167 113 35 false)
+    (if (or mod d) (do (pg-side true) (pg-side false) (pg-focus-node))
+      (pg-void (pg-text (z ":noTarget"))))
+    (pg-center-text (if mod (pg-text (z ":link")) (pg-text (z ":scope")))
+       (- (pg-center) 144) (- (pg-bottom) 50) 288 50 13 false (z "#5B7674"))))

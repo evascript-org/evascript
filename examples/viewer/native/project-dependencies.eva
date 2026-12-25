@@ -1,0 +1,159 @@
+; A longest-path layering of the import DAG. Small projects get a whole
+; graph. Switch to the paged neighbourhood for cycles or dense layers.
+(def PG-VERTICES 92)
+(def PG-LEVELS 96)
+(def PG-DENSE 100)
+(def PG-NODE-W 104)
+(fn pg-node [i] (pg-addr (+ PG-DAG (* i 40))))
+(fn pg-layer [i] (pg-addr (+ PG-DAG (+ 1024 (* i 4)))))
+(fn pg-destination [i] (pg-addr (+ PG-DAG (+ 1200 (* i 4)))))
+(fn pg-vertex [m l path]
+  (let [i (pg PG-VERTICES)]
+    (if (>= i 18) (do (pg! PG-DENSE 1) 0)
+      (let [v (pg-node i)]
+        (mem-fill v 0 40) (s32 v m) (ip v 4 l) (ip v 8 path)
+        (pg! PG-VERTICES (+ i 1)) v))))
+(fn pg-locals [i]
+  (if (< i (ix IX-FILES))
+    (do (pg-vertex (ix-file i) 0 (m32 (ix-file i))) (pg-locals (+ i 1))) 0))
+(fn pg-remote [l i]
+  (cond (>= i (pg PG-VERTICES)) (pg-vertex 0 l (ig l 4))
+        (same (ig (pg-node i) 8) (ig l 4)) (pg-node i)
+        :else (pg-remote l (+ i 1))))
+(fn pg-dag-edges [i]
+  (if (and (< i (ix IX-LINKS)) (not (pg PG-DENSE)))
+    (let [l (ix-link i) target (ig l 12)]
+      (if (ig l 28) (pg! PG-DENSE 1) 0)
+      (s32 (pg-destination i) (if target (pg-node (ix-file-id target))
+                                  (pg-remote l (ix IX-FILES))))
+      (pg-dag-edges (+ i 1))) 0))
+(fn pg-layers [i changed]
+  (if (>= i (ix IX-LINKS)) changed
+    (let [l (ix-link i) a (pg-node (ix-file-id (m32 l))) b (m32 (pg-destination i))
+          min (+ 1 (ig a 12)) move (> min (ig b 12))]
+      (if move (do (ip b 12 min) (pg! PG-LEVELS (n-max (pg PG-LEVELS) (+ min 1)))) 0)
+      (pg-layers (+ i 1) (or changed move)))))
+(fn pg-rank []
+  (cond (pg PG-DENSE) 0
+        (> (pg PG-LEVELS) 4) (pg! PG-DENSE 1)
+        (pg-layers 0 false) (pg-rank) :else true))
+(fn pg-count-rank [i]
+  (if (< i (pg PG-VERTICES))
+    (let [v (pg-node i) counter (pg-layer (ig v 12))]
+      (ip v 16 (m32 counter)) (increase counter)
+      (if (> (* (m32 counter) 82) (- (pg-space) 35)) (pg! PG-DENSE 1) 0)
+      (pg-count-rank (+ i 1))) 0))
+; Within each layer, preserve the previous layer's order and break ties
+; by the original import order. Distinct landing points keep fan-in visible.
+(fn pg-preference [v i best]
+  (if (>= i (ix IX-LINKS)) best
+    (let [a (pg-node (ix-file-id (m32 (ix-link i))))
+          adjacent (and (= (m32 (pg-destination i)) v) (= (+ (ig a 12) 1) (ig v 12)))
+          score (+ (* 32 (ig a 16)) i)]
+      (pg-preference v (+ i 1) (if adjacent (n-min score best) best)))))
+(fn pg-prior [v j count]
+  (if (>= j (pg PG-VERTICES)) count
+    (let [other (pg-node j) before (or (< (ig other 28) (ig v 28))
+                       (and (= (ig other 28) (ig v 28)) (< other v)))]
+      (pg-prior v (+ j 1)
+        (if (and before (= (ig other 12) (ig v 12))) (+ 1 count) count)))))
+(fn pg-order [rank i assign]
+  (cond (>= rank (pg PG-LEVELS)) 0
+        (>= i (pg PG-VERTICES)) (if assign (pg-order (+ rank 1) 0 false) (pg-order rank 0 true))
+        :else (let [v (pg-node i)]
+                (if (= rank (ig v 12))
+                  (if assign (ip v 16 (pg-prior v 0 0)) (ip v 28 (pg-preference v 0 9999))) 0)
+                (pg-order rank (+ i 1) assign))))
+(fn pg-port-rank [v a i total before]
+  (if (>= i (ix IX-LINKS))
+    (if (< total 2) 0 (- (quot (* 44 before) (- total 1)) 22))
+    (let [other (pg-node (ix-file-id (m32 (ix-link i))))
+          hit (= (m32 (pg-destination i)) v)
+          farther (< (ig other 12) (ig a 12))
+          first (cond (= (ig other 12) (ig a 12)) (< other a)
+                      (> (ig v 24) (pg-mid)) (not farther)
+                      :else farther)]
+      (pg-port-rank v a (+ i 1) (if hit (+ total 1) total)
+        (if (and hit first) (+ before 1) before)))))
+(fn pg-position [i]
+  (if (< i (pg PG-VERTICES))
+    (let [v (pg-node i) rank (ig v 12) rows (m32 (pg-layer rank))
+          gap (n-min 124 (quot (- (pg-space) 35) (n-max 1 rows)))
+          span (- (- (pg-w) 46) (pg PG-NODE-W))]
+      (ip v 20 (if (= (pg PG-LEVELS) 1) (- (pg-center) (quot (pg PG-NODE-W) 2))
+                 (+ (+ PG-X 23) (quot (* rank span) (- (pg PG-LEVELS) 1)))))
+      (ip v 24 (+ (- (pg-mid) (quot (* (- rows 1) gap) 2)) (* (ig v 16) gap)))
+      (pg-position (+ i 1))) 0))
+(fn pg-dag-ready []
+  (cond
+    (or (> (ix IX-FILES) 18) (> (ix IX-LINKS) 32) (not (ix IX-FILES)) (ix IX-LIMIT)) false
+    :else
+      (do (pg! PG-DENSE 0) (pg! PG-VERTICES 0) (pg! PG-LEVELS 1)
+          (mem-fill (pg-layer 0) 0 32)
+          (pg-locals 0) (pg-dag-edges 0) (pg-rank)
+          (if (not (pg PG-DENSE)) (pg-count-rank 0) 0)
+          (if (pg PG-DENSE) false
+            (let [levels (pg PG-LEVELS)]
+              (pg! PG-NODE-W (n-min 230 (quot (- (- (pg-w) 46) (* 70 (- levels 1))) levels)))
+              (pg-order 1 0 false) (pg-position 0) true)))))
+(fn pg-long-edge [x y end bottom lane ink width]
+  (let [r (+ x 29) l (- end 29)]
+    (pg-curve x y r y (- r 15) lane (+ r 6) lane ink width)
+    (pg-curve (+ r 6) lane (+ r 6) lane (- l 6) lane (- l 6) lane ink width)
+    (pg-curve (- l 6) lane (+ l 15) lane l bottom (- end 5) bottom ink width)))
+(fn pg-draw-edges [i pass]
+  (if (< i (ix IX-LINKS))
+    (let [l (ix-link i) a (pg-node (ix-file-id (m32 l))) b (m32 (pg-destination i))
+          hot (or (= (pg PG-FILE) (m32 a)) (= (pg PG-FILE) (m32 b)))]
+      (if (= pass hot)
+        (let [x (+ (ig a 20) (pg PG-NODE-W)) y (ig a 24)
+              end (ig b 20) bottom (ig b 24) long (> (- (ig b 12) (ig a 12)) 1)
+              ink (cond (not (m32 b)) (pg-wire-ink l) hot (z "#008566") :else (z "#9DB6B1"))
+              width (if hot 5 3)
+              lane (if (> bottom (pg-mid)) (- (pg-stage-end) (+ 2 (* 6 (% i 4))))
+                     (+ (pg-stage-top) (+ 2 (* 6 (% i 4)))))
+              port (+ bottom (pg-port-rank b a 0 0 0))]
+          (if long
+            (pg-long-edge x (+ y (if (> bottom (pg-mid)) 22 -22)) end port lane ink width)
+            (pg-wire x y (- end 5) port ink width))
+          (pg-arrow end port ink)) 0)
+      (pg-draw-edges (+ i 1) pass)) 0))
+(fn pg-draw-vertex [v]
+  (let [m (m32 v) l (ig v 4) path (ig v 8) selected (= (pg PG-FILE) m)
+        x (ig v 20) y (- (ig v 24) 35) w (pg PG-NODE-W)
+        hot (button (if m (z ":pg-vertex") (z ":pg-import-site")) (if m m l) x y w 70)
+        title (if (and m (not (= path (ix-basename path)))) path (ix-basename path))
+        edge (cond selected (z "#076A57") hot (z "#1E9277")
+                   (not m) (pg-wire-ink l) :else (z "#BCCFCB"))
+        bg (cond selected (z "#086F5D") hot (z "#E2F6EF")
+                 (not m) (z "#FFF5DF") :else (z "#FFFFFF"))
+        text (cond selected (z "#FFFFFF") (not m) (z "#754416") :else (z "#193E3F"))
+        note (cond (not m) (pg-import-kind l)
+                   (ig m 36) (join3 (pg-text (z ":entryShort")) (z "  ·  ") (pg-label-count (ig m 12) (z ":fn")))
+                   (ig m 60) (pg-label-count (ig m 60) (z ":issuesTitle"))
+                   :else (join3 (pg-label-count (ig m 12) (z ":fn")) (z "  ·  ")
+                                (join3 (pg-text (z ":public")) (z " ") (digits (ig m 68)))))]
+    (pg-card x y w 70 12 edge bg)
+    (pg-center-text title (+ x 6) (+ y 7) (- w 12) 30 16 true text)
+    (pg-center-text note (+ x 5) (+ y 36) (- w 10) 25 13 false
+      (cond selected (z "#BBF7DE") m (z "#54716A") :else (z "#8A5F21")))))
+(fn pg-draw-vertices [i]
+  (if (< i (pg PG-VERTICES))
+    (do (pg-draw-vertex (pg-node i)) (pg-draw-vertices (+ i 1))) 0))
+(fn pg-dependencies []
+  (pg-title (join3 (pg-text (z ":full")) (z "    /    ") (m32 (pg PG-FILE))))
+  (pg-nav (z ":pg-scope") 0 (pg-text (z ":near")) (- (pg-right) 237) 167 106 35 false)
+  (pg-source-action)
+  (pg-draw-edges 0 false) (pg-draw-edges 0 true) (pg-draw-vertices 0)
+  (let [x (+ PG-X 28) y (- (pg-bottom) 25)]
+    (pg-dot x y (z "#008566"))
+    (pg-left (pg-text (z ":selected")) (+ x 13) (- y 18) 111 36 13 true (z "#416C63"))
+    (pg-dot (+ x 119) y (z "#9DB6B1"))
+    (pg-left (pg-text (z ":link")) (+ x 133) (- y 18) 105 36 13 false (z "#59716E"))
+    (if (> (pg PG-VERTICES) (ix IX-FILES))
+      (do (pg-dot (+ x 231) y (z "#C58B3A"))
+          (pg-left (pg-text (z ":external")) (+ x 244) (- y 18) 134 36 13 false (z "#805D2A"))) 0)
+    (pg-right-text
+      (join3 (join3 (pg-text (z ":upstream")) (z "  ") (digits (pg PG-IN))) (z "    /    ")
+        (join3 (pg-text (z ":downstream")) (z "  ") (digits (pg PG-OUT))))
+      (- (pg-right) 440) (- y 18) 440 36 14 false (z "#436963"))))

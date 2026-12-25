@@ -1,5 +1,6 @@
 compiler/src/core.eva
 runtime/utf8.eva
+compiler/src/syntax.eva
 compiler/src/reader.eva
 compiler/src/emit.eva
 compiler/src/ops.eva
@@ -29,4 +30,11 @@ compiler/src/run.eva
 compiler/src/review.eva
 compiler/src/guard.eva
 compiler/src/host.eva
+compiler/src/index.eva
+compiler/src/index-files.eva
+compiler/src/index-reader.eva
+compiler/src/index-modules.eva
+compiler/src/index-uses.eva
+compiler/src/index-resolve.eva
+compiler/src/index-json.eva
 compiler/src/driver.eva

@@ -1,6 +1,6 @@
 # EvaScript
 
-**AI 编写，EvaScript 验证，人类决策。**
+**AI 编写 EvaScript，人通过可视化理解程序。**
 
 [English](README.md) · [编译与运行](docs/native.md) · [并行任务](docs/parallel.md) · [HTTP 与 JSON](docs/http.md) · [MIT 许可](LICENSE)
 
@@ -8,7 +8,23 @@ EvaScript 是一门采用 Lisp 风格语法的自举语言，支持用示例和�
 
 ## 我们的愿景
 
-AI 写代码时误解了需求，写测试时也可能犯同一个错。我们希望让 AI 智能体根据人制定的验收标准，自主验证和修复代码。人先明确哪些行为应该改变、哪些必须保持不变。理想情况下，AI 会编写代码，利用 EvaScript 找出的反例修复错误，再运行检查。需求有歧义时如何取舍、哪些改动可以上线，最终由人决定。
+我们希望把 EvaScript 做成一门适合 AI 编写、方便人理解的高性能通用语言。你或你正在使用的编程助手直接编写 `.eva` 程序。EvaScript 负责原生编译和独立验收，EvaView 帮你核对程序行为。需求有歧义时如何取舍、哪些改动可以上线，最终由人决定。
+
+[v2.1 到 v3.0 的开发计划](docs/roadmap-v3.zh-CN.md)以语言能力和可视化为主线。日常编程和审查无需另外接入模型。
+
+## 用 EvaView 2.1 打开项目
+
+在 Windows 上构建后，打开任意 EvaScript 项目目录，即可查看**项目结构图、模块依赖图、函数调用图**。分析在本机完成，浏览时不执行项目代码。
+
+```powershell
+.\eva.exe --view examples/calculator
+.\EvaView.exe --folder examples/fluxdrop --graph calls --focus game.eva::play
+.\eva.exe inspect examples/calculator --json
+```
+
+在计算器里选中 `model.eva` 的 `evaluate`，沿箭头追到 `arithmetic.eva` 的 `calculate`。在 FluxDrop 里选中 `play`，可以看到移动、旋转、落底等六个去向。点行号查看调用位置，按 Ctrl+5 返回图中。静态关系表示可能的调用，回调引用、未知目标和目录外依赖会单独标明。详见[操作指南](examples/viewer/README.md)和[索引格式与限制](docs/project-index.md)。
+
+## 审查业务变更
 
 **EvaScript v2.0 可以在运费和售后两个项目中，按业务结果决定是否部署。** 一笔订单已退 25 元，客服又申请退 49.99 元。DeepSeek 首个可运行版本只看本次金额，错误放行了。客服每单累计退款超过 50 元需要主管处理。EvaScript 找到 7 个这样的漏改，模型修复后 680 项验收全部通过。
 
@@ -20,7 +36,7 @@ AI 写代码时误解了需求，写测试时也可能犯同一个错。我们�
 
 在 EvaView 选择“逐笔核对”，打开第 200 项，比较修改前后的结果，再决定退回、追问或批准本机演练。批准后会自动切换服务并回滚。新订单恢复旧价，已经按优惠价成交的订单仍按实付退款。[查看完整售后演示](examples/returns/README.md)或将 `returns` 换成 `shipping` 复核运费项目的 404 项验收。
 
-[自动修复引擎](docs/repair.md)支持离线重放、本机模型和显式启用的 [DeepSeek API](docs/release.md)。审核人预先确认规则、基线和检查范围。AI 只提交业务模块的逐行修改。EvaScript 自动重放反例，再用独立进程检查全部输入。
+可选的[自动修复引擎](docs/repair.md)支持离线重放、本机模型和显式启用的 [DeepSeek API](docs/release.md)。审核人预先确认规则、基线和检查范围。AI 只提交业务模块的逐行修改。EvaScript 自动重放反例，再用独立进程检查全部输入。
 
 [开发计划 · v1.6 至 v2.0](docs/roadmap.zh-CN.md) · [保护验收标准与重放反例](examples/shipping-guard/README.md) · [行为差异](examples/shipping-review/README.md) · [验收接口与报告格式](docs/review.md)
 
@@ -72,7 +88,7 @@ Set-Location evascript
 
 ```powershell
 .\eva.exe run --tools examples/shipping-repair/build.eva
-.\bin\v2.0.0\EvaRepair.exe
+.\bin\v2.1.0\EvaRepair.exe
 .\eva.exe run --tools examples/shipping-repair/experiment.eva -- bin/recheck retry
 ```
 
@@ -84,10 +100,10 @@ Set-Location evascript
 
 ```powershell
 .\eva.exe run --tools examples/shipping-guard/build.eva
-.\bin\v2.0.0\EvaGuard.exe
+.\bin\v2.1.0\EvaGuard.exe
 ```
 
-点击上方五个场景比较两种验收结果，点击下方的普通用户、会员和修正版查看反例。桌面程序和 `bin/v2.0.0/EvaGuard.html` 都展示本次构建实际采集的记录。[按命令行逐步复现](examples/shipping-guard/README.md)时，单条重放正确仍需完成 404 条全量验收。实际使用时，审核人要把验证器和预期的批准摘要保存在提交者无权修改的地方。
+点击上方五个场景比较两种验收结果，点击下方的普通用户、会员和修正版查看反例。桌面程序和 `bin/v2.1.0/EvaGuard.html` 都展示本次构建实际采集的记录。[按命令行逐步复现](examples/shipping-guard/README.md)时，单条重放正确仍需完成 404 条全量验收。实际使用时，审核人要把验证器和预期的批准摘要保存在提交者无权修改的地方。
 
 ## 看 AI 改错和漏改的地方
 

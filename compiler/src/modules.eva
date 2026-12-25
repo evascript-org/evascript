@@ -31,26 +31,6 @@
             (same name (z "true")) (same name (z "false")) (same name (z "nil"))
             (> (slash name) 0) (reserved-name name))
       (problem n (z "Invalid name") name) name)))
-(fn slash [p]
-  (cond (= (m8 p) 0) 0 (= (m8 p) 47) p :else (slash (+ p 1))))
-(fn module-path-end [p]
-  (if (or (= (m8 p) 0) (separator (m8 p))) p (module-path-end (+ p 1))))
-(fn path-step [start dst end min]
-  (let [p (module-path-end start) n (- p start) last (= (m8 p) 0)
-        parent (and (= n 2) (= (m8 start) 46) (= (m8 (+ start 1)) 46))]
-    (cond
-      (or (= n 0) (and (= n 1) (= (m8 start) 46)))
-        (if last end (path-step (+ p 1) dst end min))
-      (and parent (> end min))
-        (let [prev (path-prev (- end 2) min)]
-          (if last prev (path-step (+ p 1) dst prev min)))
-      :else
-        (do (mem-copy end start n)
-            (s8 (+ end n) 47)
-            (let [after (+ (+ end n) 1)]
-              (if last after (path-step (+ p 1) dst after (if parent after min))))))))
-(fn path-prev [p min]
-  (if (or (< p min) (= (m8 p) 47)) (+ p 1) (path-prev (- p 1) min)))
 (fn canonical [path]
   (let [n (z-len path) dst (alloc (+ n 4))
         base (cond
@@ -66,8 +46,8 @@
   (let [arg (second n) path (token arg)
         standard (and (has-prefix path (z "std/")) (not (has-suffix path (z ".eva"))))]
     (if (or (not (= (length (child n)) 4)) (not (= (tag arg) STRING))
-            (not (word-is (third n) (z ":as"))) (separator (m8 path))
-            (= (m8 (+ path 1)) 58) (not (or standard (has-suffix path (z ".eva"))))
+            (not (word-is (third n) (z ":as")))
+            (not (valid-import-path path standard (has-suffix path (z ".eva"))))
             (not (= (z-len path) (at arg 28))))
       (problem n (z "Expected relative .eva import with :as") path) 0)
     (if standard path (canonical (cat (dirname (node-src n)) path)))))
@@ -262,11 +242,11 @@
       (problem n (z "File access requires a trusted Windows build with --tools:") name)
       (problem n (z "Unknown name") name))))
 (fn resolve-binding [n]
-  (let [scope (node-module n) name (token n) sep (slash name)
+  (let [scope (node-module n) name (token n) sep (member-slash name)
         local (lookup (m32 scope) name)]
     (cond
       (> local 0) local
-      (> sep name)
+      (> sep 0)
         (let [alias (copy-text name (- sep name)) mod (lookup (at scope 4) alias)]
           (if (= mod 0) (problem n (z "Unknown namespace") alias) 0)
           (let [member (lookup (at mod 8) (+ sep 1))]

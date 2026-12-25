@@ -1,8 +1,14 @@
-# Review a shipping change in EvaView
+# EvaView
+
+## Explore an EvaScript project
+
+Open a folder using **Ctrl+Shift+O**, drag a folder onto the viewer, or run `.\eva.exe --view examples/calculator`. The structure, dependency and call views share one read-only [index](project-index.md). Use the left and right arrow keys to switch views, Ctrl+F to narrow the list, F12 to read a definition, Ctrl+5 to return, and F5 to refresh. The [Chinese guide](../examples/viewer/README.md) covers the native controls and examples.
+
+## Review a shipping change
 
 For the 2.0 release workflow, see [rehearsing a release](release.md). Run `.\eva.exe run --tools tools/release.eva -- demo returns auto recorded` to open a supervised review. `EvaView.exe --release plan.json` and `--release result.json` open read-only views. The earlier shipping study and report viewer below remain independent of the release gate.
 
-EvaView 2.0 is a native Windows x64 application with Chinese labels. It works offline with the source hidden. The shipping example covers integer CNY amounts from 0 through 100, two membership states, and GET and POST requests. The 404 requests represent **202 distinct orders**. This says nothing about traffic volumes or money actually lost.
+EvaView 2.1 is a native Windows x64 application with Chinese labels. The shipping review can hide source and runs offline. The example covers integer CNY amounts from 0 through 100, two membership states and GET and POST requests, for 404 requests across 202 distinct orders. These counts do not measure traffic or money lost.
 
 From the repository root with a [built compiler](../README.md#build-on-windows-x64), run the following commands.
 

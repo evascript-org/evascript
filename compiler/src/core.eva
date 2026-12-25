@@ -65,8 +65,6 @@
 (fn slot [p i] (+ p (* i 4)))
 (fn nth [p i] (m32 (slot p i)))
 (fn update-slot [p i v] (s32 (slot p i) v))
-(fn digit [x] (and (>= x 48) (<= x 57)))
-(fn space [x] (or (<= x 32) (= x 44)))
 (fn write-decimal [p n]
   (s8 p (+ 48 (% n 10)))
   (if (< n 10) p (write-decimal (- p 1) (quot n 10))))
@@ -82,14 +80,6 @@
   (cond (= (m8 p) 45) (- 0 (atoi-rest (+ p 1) 0))
         (= (m8 p) 43) (atoi-rest (+ p 1) 0)
         :else (atoi-rest p 0)))
-(fn same [a b]
-  (if (= a b) true
-    (if (not (= (m8 a) (m8 b))) false
-      (if (= (m8 a) 0) true (same (+ a 1) (+ b 1))))))
-(fn has-prefix [p q]
-  (cond (= (m8 q) 0) true
-        (not (= (m8 p) (m8 q))) false
-        :else (has-prefix (+ p 1) (+ q 1))))
 (fn has-suffix [p q]
   (let [n (- (z-len p) (z-len q))]
     (and (>= n 0) (same (+ p n) q))))
@@ -137,7 +127,6 @@
     (die (z "Cannot create output directory for") path) 0)
   (if (not (= (save-file path p n) n)) (die (z "Cannot write") path) 0)
   (say (z "Built ")) (say path) (say (z "  ")) (say (itoa n)) (say (z " bytes\n")) 0)
-(fn separator [ch] (or (= ch 47) (= ch 92)))
 (fn dir-end [p result]
   (if (= (m8 p) 0) result
     (dir-end (+ p 1) (if (separator (m8 p)) (+ p 1) result))))

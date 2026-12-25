@@ -1,0 +1,119 @@
+; Link imports using the same lexical path normalization as a native build.
+; Untrusted path literals are never opened outside the selected directory.
+(def IX-LOCAL 1)
+(def IX-STANDARD 2)
+(def IX-EXTERNAL 3)
+(def IX-MISSING 4)
+(def IX-ENTRY 1)
+(def IX-FUNCTION 2)
+(def IX-VALUE 3)
+(def IX-INTENT 4)
+(def IX-HOST 5)
+(fn ix-decode-code [dst u]
+  (cond (or (< u 32) (and (>= u 55296) (<= u 57343))) 0
+        (< u 128) (do (s8 dst u) 1)
+        (< u 2048) (do (s8 dst (+ 192 (shr u 6))) (s8 (+ dst 1) (+ 128 (band u 63))) 2)
+        :else (do (s8 dst (+ 224 (shr u 12))) (s8 (+ dst 1) (+ 128 (band (shr u 6) 63)))
+                  (s8 (+ dst 2) (+ 128 (band u 63))) 3)))
+(fn ix-decode-path [p end dst]
+  (let [c (m8 p)]
+    (cond (>= p end) (do (s8 dst 0) true)
+          (< c 32) false
+          (= c 92)
+            (let [b (m8 (+ p 1))]
+              (cond (= b 92) (do (s8 dst 47) (ix-decode-path (+ p 2) end (+ dst 1)))
+                    (= b 117)
+                      (let [n (ix-decode-code dst (ix-four (+ p 2) 4 0))]
+                        (and n (ix-decode-path (+ p 6) end (+ dst n))))
+                    :else false))
+          :else (do (s8 dst c) (ix-decode-path (+ p 1) end (+ dst 1))))))
+(fn ix-standard [s]
+  (or (same s (z "std/review")) (same s (z "std/http")) (same s (z "std/parallel"))
+      (same s (z "std/json")) (same s (z "std/http/client")) (same s (z "std/router"))))
+(fn ix-normal [m path]
+  (let [src (m32 m) base (- (ix-basename src) src) tmp (+ (ix-work) 16384)
+        dst (+ (ix-work) 32768)]
+    (mem-copy tmp src base) (ix-dup (+ tmp base) path (ix-len path))
+    (let [end (path-step tmp dst dst dst)]
+      (s8 (if (> end dst) (- end 1) dst) 0) dst)))
+(fn ix-target [path]
+  (let [found (ix-file-by-name path 0)]
+    (cond found found
+          (and (ix IX-REQUEST) (ix-readable path)) (ix-add-file path false)
+          :else 0)))
+(fn ix-import-record [m form arg alias inc path std]
+  (let [file (if std path (ix-normal m path))
+        external (and (not std) (not (ix-relative file)))
+        target (if (or external std) 0 (ix-target file))
+        kind (cond (and std (ix-standard file)) IX-STANDARD std IX-MISSING
+                   external IX-EXTERNAL target IX-LOCAL :else IX-MISSING)
+        l (ix-link (ix IX-LINKS))]
+    (mem-fill l 0 40)
+    (ix-add IX-LINKS) (ip m 28 (ix IX-LINKS))
+    (s32 l m) (ip l 4 (ix-store file)) (ip l 8 (if inc (z "") (ix-store (ix-word alias))))
+    (ip l 12 target) (ip l 16 kind) (ip l 20 (ig arg 8)) (ip l 24 (ig arg 12))
+    (ip l 32 inc) (ip l 36 (ig arg 4))
+    (if target (ix-inc target 32) 0)
+    (if external (ix-add IX-OUTSIDE) 0)
+    (if (= kind IX-MISSING) (ix-report m (if std (z "E_STANDARD_MODULE") (z "E_MISSING_IMPORT")) arg) 0)))
+(fn ix-import [m form inc]
+  (let [arg (ix-second form) keyword (ix-third form) alias (ix-after form keyword)
+        path (ix-work)]
+    (cond
+      (>= (ix IX-LINKS) IX-MAX-LINKS) (ix-bad)
+      (or (not (= (ix-kind arg) 34)) (< (ig arg 4) 3) (> (ig arg 4) 4096)
+          (if inc keyword (or (not (same (ix-word keyword) (z ":as")))
+                              (not (ix-local-name alias)) (ix-after form alias)))
+          (not (ix-decode-path (+ (m32 arg) 1) (- (+ (m32 arg) (ig arg 4)) 1) path))
+          (not (ix-plain path)))
+        (ix-report m (z "E_IMPORT") form)
+      (and (not inc) (ix-alias m (ix-word alias) (ig m 24))) (ix-report m (z "E_ALIAS") alias)
+      :else
+        (let [suffix (ix-suffix path (z ".eva"))
+              std (and (not inc) (has-prefix path (z "std/")) (not suffix))]
+          (if (valid-import-path path std suffix)
+            (ix-import-record m form arg alias inc path std)
+            (ix-report m (z "E_IMPORT") arg))))))
+(fn ix-define [m kind name at form]
+  (let [id (ix IX-DEFS) d (ix-def id)]
+    (if (>= id IX-MAX-DEFS) (ix-bad)
+      (do (mem-fill d 0 60) (ix-add IX-DEFS)
+          (s32 d m) (ip d 4 (ix-store name)) (ip d 8 kind)
+          (ip d 12 (if at (ig at 8) 1)) (ip d 16 (if at (ig at 12) 1))
+          (ip d 20 (if form (ig form 24) 1)) (ip d 28 id) (ip d 56 (if at (ig at 4) 0))
+          (if (= kind IX-FUNCTION) (do (ix-inc m 12) (ix-add IX-FNS)) 0)
+          (if form (ip form 28 d) 0)
+          (ip m 20 (ix IX-DEFS)) d))))
+(fn ix-declare [m form kind]
+  (let [n (ix-second form) body (ix-third form) name (ix-word n)]
+    (cond
+      (or (not (ix-local-name n)) (not body)
+          (and (= kind IX-FUNCTION) (or (not (= (ix-kind body) 91)) (not (ix-after form body))))
+          (and (= kind IX-VALUE) (ix-after form body))) (ix-report m (z "E_DECLARATION") form)
+      (not (ix-spend (- (ig m 20) (ig m 16)))) 0
+      :else
+        (let [old (ix-lookup m name)]
+          (if old (do (ip old 52 1) (ix-report m (z "E_DUPLICATE") n))
+            (ix-define m kind name n form))))))
+(fn ix-top [m root n preamble]
+  (if (or (not n) (ix IX-LIMIT)) 0
+    (let [h (ix-head n) is-import (same h (z "import"))]
+      (cond
+        is-import (do (if (not preamble) (ix-report m (z "E_IMPORT_ORDER") n) 0) (ix-import m n false))
+        (same h (z "include")) (ix-import m n true)
+        (same h (z "fn")) (ix-declare m n IX-FUNCTION)
+        (same h (z "def")) (ix-declare m n IX-VALUE)
+        (same h (z "intent")) (ix-declare m n IX-INTENT)
+        (or (same h (z "extern")) (same h (z "embed")) (same h (z "callback")))
+          (ix-declare m n IX-HOST)
+        (or (same h (z "export")) (same h (z "expose")) (same h (z "app-icon"))) 0
+        :else (do (if (not (ig m 76)) (ip (ig m 40) 12 (ig n 8)) 0)
+                  (ip m 76 1) (ip (ig m 40) 20 (ig n 24))))
+      (ix-top m root (ix-after root n) (and preamble is-import)))))
+(fn ix-public [m n item]
+  (if (or (not item) (ix IX-LIMIT)) 0
+    (let [d (ix-lookup m (ix-word item))]
+      (cond (or (not d) (not (ix-local-name item))) (ix-report m (z "E_EXPORT") item)
+            (ig d 24) (ix-report m (z "E_EXPORT_DUPLICATE") item)
+            :else (do (ip d 24 1) (ix-inc m 68)))
+      (ix-public m n (ix-after n item)))))

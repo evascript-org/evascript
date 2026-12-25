@@ -64,11 +64,14 @@
    "tests/aot/review.cjs" "tests/aot/review-ui.cjs" "docs/review.md" "docs/roadmap.zh-CN.md"
    "tests/aot/guard.cjs" "tests/aot/guard-ui.cjs" "tests/aot/guard-protocol.eva" "docs/guard.md"
    "tests/aot/repair.cjs" "tests/aot/repair-ui.cjs" "tests/aot/repair-core.eva" "docs/repair.md"
-   "docs/evaview.md"
-   "bin/v2.0.0/EvaLocal.exe" "bin/v2.0.0/EvaClient.exe" "bin/v2.0.0/server-check.wasm"
+   "docs/evaview.md" "docs/tour.md" "docs/roadmap-v3.md" "docs/roadmap-v3.zh-CN.md" "docs/project-index.md"
+   "examples/server/docker/README.md" "examples/server/docker/compose.yaml" "examples/server/docker/Dockerfile"
+   "examples/server/docker/start.ps1" "examples/server/docker/verify.eva"
+   "tests/aot/project.cjs" "tests/aot/project-files.ps1"
+   "bin/v2.1.0/EvaLocal.exe" "bin/v2.1.0/EvaClient.exe" "bin/v2.1.0/server-check.wasm"
    "tests/aot/viewer-dialog.ps1"])
 (fn outputs [name]
-  (map (lambda [ext] (str "bin/v2.0.0/" name "." ext)) ["exe" "html" "wasm" "zip"]))
+  (map (lambda [ext] (str "bin/v2.1.0/" name "." ext)) ["exe" "html" "wasm" "zip"]))
 (fn prepend [out file] (cons file out))
 (fn files [groups]
   (reduce (lambda [out group] (reduce prepend out group)) () groups))
@@ -78,5 +81,5 @@
                       (outputs "EvaGuard") (outputs "EvaRepair")])
       all (cons ["README.md" (read-bytes "tools/portable.md")] (entries sources))
       archive (zip/archive all)
-      path (get (args) 0 "bin/v2.0.0/EvaScript-2.0.0-windows-x64.zip")]
+      path (get (args) 0 "bin/v2.1.0/EvaScript-2.1.0-windows-x64.zip")]
   (print "Packaged" (count all) "files" path (write-bytes path archive) "bytes"))

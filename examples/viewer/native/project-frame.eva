@@ -1,0 +1,111 @@
+; Graphs share the native high-DPI canvas, keyboard focus and hit regions.
+(extern GraphPen "gdi32.dll" "CreatePen" 3)
+(extern GraphCurve "gdi32.dll" "PolyBezier" 3)
+(extern GraphPolygon "gdi32.dll" "Polygon" 3)
+(def PG-X 265)
+(def PG-TOP 154)
+(fn pg-w [] (- (screen-w) (+ PG-X 20)))
+(fn pg-bottom [] (- (screen-h) 57))
+(fn pg-height [] (- (pg-bottom) PG-TOP))
+(fn pg-right [] (- (screen-w) 40))
+(fn pg-center [] (+ PG-X (quot (pg-w) 2)))
+(fn pg-stage-top [] 235)
+(fn pg-stage-end [] (- (pg-bottom) 59))
+(fn pg-space [] (- (pg-stage-end) (pg-stage-top)))
+(fn pg-mid [] (+ (pg-stage-top) (quot (pg-space) 2)))
+(fn pg-rows [] (clamp (quot (pg-space) 64) 4 11))
+(fn pg-mod-count [] (n-max 1 (- (pg-rows) 1)))
+(fn pg-point [p i x y]
+  (set-int p (* i 2) (* 2 x)) (set-int p (+ (* i 2) 1) (* 2 y)))
+(fn pg-curve [x y x1 y1 x2 y2 end bottom ink width]
+  (let [dc (screen) p (rt-alloc 32) pen (GraphPen 0 width (color ink))
+        old (SelectObject dc pen)]
+    (pg-point p 0 x y) (pg-point p 1 x1 y1) (pg-point p 2 x2 y2) (pg-point p 3 end bottom)
+    (GraphCurve dc (ptr p) 4) (SelectObject dc old) (DeleteObject pen)))
+(fn pg-wire [x y end bottom ink width]
+  (let [middle (quot (+ x end) 2)]
+    (pg-curve x y middle y middle bottom end bottom ink width)))
+(fn pg-arrow [x y ink]
+  (let [p (rt-alloc 24)]
+    (pg-point p 0 (- x 7) (- y 4)) (pg-point p 1 (+ x 1) y)
+    (pg-point p 2 (- x 7) (+ y 4)) (SetDCBrushColor (screen) (color ink))
+    (GraphPolygon (screen) (ptr p) 3)))
+(fn pg-dot [x y hex] (box (- x 4) (- y 4) 9 9 5 hex))
+(fn pg-rule [x y w] (box x y w 1 0 (z "#E2EBE9")))
+(fn pg-card [x y w h r edge bg]
+  (box x y w h r edge) (box (+ x 1) (+ y 1) (- w 2) (- h 2) (- r 1) bg))
+(fn pg-left [s x y w h size bold fg] (caption s x y w h size bold ALIGN-LEFT fg))
+(fn pg-center-text [s x y w h size bold fg] (caption s x y w h size bold ALIGN-CENTER fg))
+(fn pg-right-text [s x y w h size bold fg] (caption s x y w h size bold ALIGN-RIGHT fg))
+(fn pg-pill [s x y w h fg bg]
+  (box x y w h 7 bg) (pg-center-text s x y w h 13 true fg))
+(fn pg-nav [cmd arg s x y w h primary]
+  (let [hot (button cmd arg x y w h)
+        bg (if primary (if hot (z "#06866A") (z "#006D58"))
+             (if hot (z "#CCEBE1") (z "#EAF3F1")))
+        fg (if primary (z "#FFFFFF") (z "#26534E"))]
+    (box x y w h 8 bg)
+    (pg-center-text s x y w h 14 true fg)))
+(fn pg-tab [key mode x]
+  (let [selected (= (pg PG-MODE) mode) hot (button (z ":pg-mode") mode x 13 118 42)]
+    (if (or selected hot) (box x 13 118 42 9 (if selected (z "#8AEBC8") (z "#295751"))) 0)
+    (pg-center-text (pg-text key) x 13 118 42 16 true
+      (if selected (z "#0B423B") (z "#E0F4EE")))))
+(fn pg-top []
+  (box 0 0 (screen-w) 68 0 (z "#103B38"))
+  (draw-app-mark 15 11 46)
+  (pg-left (z "EvaView") 69 0 106 68 22 true (z "#FFFFFF"))
+  (pg-left (z "2.1") 167 3 37 68 13 false (z "#BADBD3"))
+  (pg-tab (z ":structure") PG-STRUCTURE 207)
+  (pg-tab (z ":dependencies") PG-MODULES 333)
+  (pg-tab (z ":calls") PG-CALLS 459)
+  (let [x (- (screen-w) 370)]
+    (if (or (pg PG-DEPTH) (pg PG-SITES) (m8 (pg-q)))
+      (nav-button (z ":pg-back") (pg-text (z ":back")) x 85) 0)
+    (nav-button (z ":pg-source") (pg-text (z ":fileTree")) (+ x 94) 111)
+    (nav-button (z ":open-folder") (pg-text (z ":open")) (+ x 215) 135)))
+(fn pg-counter [n key x w]
+  (let [s (digits n) span (+ 6 (* 13 (rt-zlen s)))]
+    (box (- x 16) 94 1 21 0 (z "#DDE9E5"))
+    (pg-left s x 70 span 66 21 true (z "#153F3E"))
+    (pg-left (pg-text key) (+ x span) 72 (- w span) 66 14 false (z "#54716F"))))
+(fn pg-heading []
+  (box 0 68 (screen-w) 70 0 (z "#FFFFFF"))
+  (pg-rule 0 137 (screen-w))
+  (folder-glyph 25 96 (z "#078168"))
+  (pg-left (root-label) 53 68 187 70 23 true (z "#163B3C"))
+  (pg-counter (ix IX-FILES) (z ":files") 270 100)
+  (pg-counter (ix IX-FNS) (z ":functions") 386 112)
+  (pg-counter (ix IX-LINKS) (z ":imports") 514 106)
+  (pg-counter (ix IX-CALLS) (z ":sites") 643 172)
+  (let [right (- (screen-w) 20) bad (or (ix IX-ERRORS) (ix IX-LIMIT))
+        diagnostics (join3 (pg-text (z ":issues")) (z "   ") (digits (ix IX-ERRORS)))]
+    (if bad
+      (let [hot (button (z ":pg-issues") 0 (- right 243) 85 93 36)]
+        (pg-pill diagnostics (- right 243) 85 93 36 (z "#8A430F")
+          (if hot (z "#FFDCAB") (z "#FFF0DA"))))
+      (pg-nav (z ":pg-issues") 0 diagnostics (- right 243) 85 93 36 false))
+    (pg-nav (z ":pg-refresh") 0 (pg-text (z ":refresh")) (- right 139) 85 139 36 (ix IX-STALE))))
+(fn pg-tip []
+  (cond (= (pg PG-MODE) PG-ISSUES) (pg-text (z ":tapIssues"))
+        (= (pg PG-MODE) PG-CALLS) (pg-text (z ":tapCalls"))
+        (= (pg PG-MODE) PG-MODULES) (pg-text (z ":tapDeps"))
+        :else (pg-text (z ":tap"))))
+(fn pg-footer []
+  (let [y (- (screen-h) 40) bad (or (ix IX-STALE) (ix IX-LIMIT) (m32 ERROR-TEXT))
+        state (cond (ix IX-STALE) (pg-text (z ":stale"))
+                    (m32 ERROR-TEXT) (m32 ERROR-TEXT)
+                    (ix IX-LIMIT) (pg-text (z ":limit"))
+                    :else (join3 (pg-text (z ":explain")) (z "   ·   ") (pg-text (z ":safe"))))]
+    (box 0 y (screen-w) 40 0 (if bad (z "#FDE3BC") (z "#DDEDE8")))
+    (pg-dot 26 (+ y 20) (if bad (z "#B65421") (z "#0D8B68")))
+    (pg-left state 39 y 271 40 14 true (if bad (z "#833E17") (z "#12654E")))
+    (pg-left (pg-tip) 318 y (- (screen-w) 714) 40 14 false (z "#365E59"))
+    (pg-right-text (pg-text (z ":key")) (- (screen-w) 390) y 369 40 13 false (z "#42635E"))))
+(fn pg-page-control [off count size x y w]
+  (let [pos (pg off) last (pg-last-page count size)]
+    (if last
+      (do (if (> pos 0) (pg-nav (z ":pg-prev") off (z "‹") x y 30 27 false) 0)
+          (pg-center-text (join3 (digits (+ 1 (quot pos size))) (z " / ") (digits (+ 1 (quot last size))))
+             (+ x 30) y (- w 60) 27 13 true (z "#456762"))
+          (if (< pos last) (pg-nav (z ":pg-next") off (z "›") (- (+ x w) 30) y 30 27 false) 0)) 0)))

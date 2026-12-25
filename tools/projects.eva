@@ -13,7 +13,7 @@
      "examples/shipping-review/request.eva" "examples/calculator/arithmetic.eva"
      "examples/shipping-review/baseline.eva" "examples/shipping-review/spec.eva"
      "examples/shipping-guard/cases.eva" "examples/shipping-guard/scope.eva"]
-    viewer/sources))
+    viewer/dependencies))
 (def shipping
   {:id "shipping" :lock "examples/shipping-guard/shipping.lock"
    :pin "88cb13c8676845da53b886c72c5aeaf8d4ed50b67ddba60d2c8dfd5d51244f29"

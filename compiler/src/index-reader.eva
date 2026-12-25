@@ -1,0 +1,109 @@
+; Recover per file instead of aborting compilation on a broken edit. Tokens
+; use the compiler's character and name rules. Source strings stay in the
+; temporary buffer. Only identifier spellings and module paths are retained.
+; Node: byte start, token bytes, line, byte column, next sibling boundary,
+; atom spelling, last line, scratch binding. Children follow their parent.
+(def IX-NODE 32)
+(def IX-ATOMS 16121856)
+(fn ix-kind [n] (if n (m8 (m32 n)) 0))
+(fn ix-word [n] (if n (ig n 20) (z "")))
+(fn ix-child [n] (if (and n (< (+ n IX-NODE) (ig n 16))) (+ n IX-NODE) 0))
+(fn ix-after [parent n]
+  (if (and n (< (ig n 16) (ig parent 16))) (ig n 16) 0))
+(fn ix-second [n] (ix-after n (ix-child n)))
+(fn ix-third [n] (ix-after n (ix-second n)))
+(fn ix-head [n] (if (= (ix-kind n) 40) (ix-word (ix-child n)) (z "")))
+(fn ix-name [n]
+  (let [s (ix-word n)]
+    (and (m8 s) (not (= (m8 s) 58)) (not (digit (m8 (after-sign s))))
+         (not (same s (z "true"))) (not (same s (z "false"))) (not (same s (z "nil")))
+         (not (reserved-name s)))))
+(fn ix-binding-name [n]
+  (let [s (ix-word n)] (and (or (ix-name n) (reserved-name s)) (not (slash s)))))
+(fn ix-local-name [n] (and (ix-name n) (not (slash (ix-word n)))))
+(fn ix-report [m code n]
+  (if n (ix-issue m code (ig n 8) (ig n 12) (ig n 4)) (ix-issue m code 1 1 1)))
+(fn ix-parse-stop [p code]
+  (if (not (ix IX-PARSE-ERROR))
+    (do (ix! IX-PARSE-ERROR code) (ix! IX-PARSE-AT p)) 0) p)
+(fn ix-bump [p]
+  (let [q (if (and (= (m8 p) 13) (= (m8 (+ p 1)) 10)) (+ p 2) (+ p 1))]
+    (if (newline (m8 p)) (do (ix-add IX-LINE) (ix! IX-BOL q)) 0) q))
+(fn ix-comment [p]
+  (if (or (not (m8 p)) (newline (m8 p))) p (ix-comment (+ p 1))))
+(fn ix-blank [p]
+  (let [c (m8 p)]
+    (cond (not c) p
+          (space c) (ix-blank (ix-bump p))
+          (and (> c 127) (wide-space p)) (ix-blank (+ p (wide-space p)))
+          (= c 59) (ix-blank (ix-comment (+ p 1))) :else p)))
+(fn ix-atom-end [p]
+  (let [c (m8 p)]
+    (cond (or (space c) (opener c) (closer c) (= c 34) (= c 39) (= c 59)
+              (and (> c 127) (wide-space p))) p
+          (or (= c 96) (= c 126)) (ix-parse-stop p (z "E_TOKEN"))
+          :else (ix-atom-end (+ p 1)))))
+(fn ix-four [p n value]
+  (if (= n 0) value
+    (let [c (ix-lower (m8 p))]
+      (cond (digit c) (ix-four (+ p 1) (- n 1) (+ (* value 16) (- c 48)))
+            (and (>= c 97) (<= c 102)) (ix-four (+ p 1) (- n 1) (+ (* value 16) (- c 87)))
+            :else -1))))
+(fn ix-string-end [p]
+  (let [c (m8 p)]
+    (cond (not c) (ix-parse-stop p (z "E_STRING"))
+          (= c 34) (+ p 1)
+          (= c 92)
+            (let [b (m8 (+ p 1))]
+              (cond (or (= b 34) (= b 92) (= b 110) (= b 114) (= b 116) (= b 98) (= b 102))
+                      (ix-string-end (+ p 2))
+                    (= b 117)
+                      (let [u (ix-four (+ p 2) 4 0)]
+                        (if (or (< u 0) (and (>= u 55296) (<= u 57343)))
+                          (ix-parse-stop p (z "E_ESCAPE")) (ix-string-end (+ p 6))))
+                    :else (ix-parse-stop p (z "E_ESCAPE"))))
+          :else (ix-string-end (ix-bump p)))))
+(fn ix-atom [p n]
+  (let [end (ix-atom-end p) len (- end p) dst (ix IX-CHARS)]
+    (if (or (> len 1024) (>= (+ dst (+ len 1)) (ix-input)))
+      (ix-parse-stop p (z "E_TOKEN_LIMIT"))
+      (do (ip n 20 (ix-dup dst p len)) (ix! IX-CHARS (+ dst (+ len 1))) end))))
+(fn ix-group [p close depth count]
+  (if (ix IX-PARSE-ERROR) p
+    (let [q (ix-blank p) c (m8 q)]
+      (cond (= c close)
+              (if (and (= close 125) (= (% count 2) 1)) (ix-parse-stop q (z "E_MAP"))
+                (if c (+ q 1) q))
+            (or (not c) (closer c)) (ix-parse-stop q (z "E_DELIMITER"))
+            :else (ix-group (ix-item q depth) close depth (+ count 1))))))
+(fn ix-item [p depth]
+  (let [n (ix IX-NEXT) c (m8 p)]
+    (cond (or (> depth 256) (>= n (ix-base IX-ATOMS))) (ix-parse-stop p (z "E_PARSE_LIMIT"))
+          (or (= c 0) (closer c)) (ix-parse-stop p (z "E_EXPRESSION"))
+          :else
+            (do (ix! IX-NEXT (+ n IX-NODE))
+                (s32 n p) (ip n 8 (ix IX-LINE)) (ip n 12 (+ (- p (ix IX-BOL)) 1))
+                (ip n 20 (z "")) (ip n 28 0)
+                (let [end (cond (opener c) (ix-group (+ p 1) (if (= c 40) 41 (+ c 2)) (+ depth 1) 0)
+                                 (= c 39) (ix-item (ix-blank (+ p 1)) (+ depth 1))
+                                 (= c 34) (ix-string-end (+ p 1))
+                                 :else (ix-atom p n))]
+                  (ip n 4 (- end p)) (ip n 16 (ix IX-NEXT)) (ip n 24 (ix IX-LINE)) end)))))
+(fn ix-parse [src]
+  (let [root (ix-nodes)
+        start (if (and (= (m8 src) 239) (= (m8 (+ src 1)) 187) (= (m8 (+ src 2)) 191))
+                (+ src 3) src)]
+    (ix! IX-PARSE-ERROR 0) (ix! IX-CHARS (ix-base IX-ATOMS))
+    (ix! IX-LINE 1) (ix! IX-BOL start) (ix! IX-NEXT (+ root IX-NODE))
+    (ix-group start 0 0 0)
+    (ip root 16 (ix IX-NEXT)) root))
+(fn ix-primitive-list [root n i]
+  (if (or (not n) (>= i 512)) i
+    (do (s32 (+ (ix-prims) (* i 4)) (ix-store (ix-head n)))
+        (ix-primitive-list root (ix-after root n) (+ i 1)))))
+(fn ix-primitives [text i]
+  (let [root (ix-parse text) end (ix-primitive-list root (ix-child root) i)]
+    (s32 (+ (ix-prims) (* end 4)) 0) end))
+(fn ix-builtin [s i]
+  (let [v (m32 (+ (ix-prims) (* i 4)))]
+    (cond (not v) false (same v s) true :else (ix-builtin s (+ i 1)))))

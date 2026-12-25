@@ -1,0 +1,176 @@
+; The index and graph selections live outside the document arena. Loading a
+; definition, changing source projections and returning do not rescan a tree.
+(def PG 2644)
+(def CLI-GRAPH 2648)
+(def CLI-FOCUS 2652)
+(def CLI-INDEX 2656)
+(def PG-MODE 0)
+(def PG-LAST 4)
+(def PG-FILE 8)
+(def PG-DEF 12)
+(def PG-COUNT 16)
+(def PG-PAGE 20)
+(def PG-IN 24)
+(def PG-OUT 28)
+(def PG-LEFT 32)
+(def PG-RIGHT 36)
+(def PG-DEPTH 40)
+(def PG-SITES 44)
+(def PG-SITE-PAGE 48)
+(def PG-ISSUE 52)
+(def PG-LOCAL 56)
+(def PG-GROUP 60)
+(def PG-SOURCE 64)
+(def PG-ROW 68)
+(def PG-READY 72)
+(def PG-TOTAL 76)
+(def PG-FILTER 80)
+(def PG-POS 84)
+(def PG-CHOICE 88)
+(def PG-STRUCTURE 1)
+(def PG-MODULES 2)
+(def PG-CALLS 3)
+(def PG-ISSUES 4)
+(fn pg-addr [off] (+ (m32 PG) off))
+(fn pg [off] (m32 (pg-addr off)))
+(fn pg! [off value] (s32 (pg-addr off) value))
+(fn pg-q [] (pg-addr 1024))
+(fn pg-ready [] (and (tree-active) (pg PG-READY)))
+(fn graphing [] (and (pg-ready) (pg PG-MODE)))
+(fn pg-text [key] (text-of (cfg (z ":project-labels")) key))
+(fn pg-init []
+  (let [p (rt-alloc 1500000) arena (rt-alloc IX-BYTES)]
+    (s32 PG p) (mem-fill p 0 1024) (ix-clear arena)
+    (s32 SCRATCH-START (m32 RT-HEAP))))
+(fn pg-mode-name [mode]
+  (cond (= mode PG-MODULES) (z "dependencies") (= mode PG-CALLS) (z "calls")
+        (= mode PG-ISSUES) (z "issues") :else (z "structure")))
+(fn pg-mode-number [s]
+  (cond (same s (z "structure")) PG-STRUCTURE (same s (z "dependencies")) PG-MODULES
+        (same s (z "calls")) PG-CALLS (same s (z "issues")) PG-ISSUES :else 0))
+(fn pg-analyze []
+  (mem-fill (m32 PG) 0 1024) (s8 (pg-q) 0)
+  (if (ix-build (m32 IX) (m32 TREE-ROOT) IX-CORE-TABLE IX-BINARY-TABLE IX-FILES-TABLE)
+    (do (pg! PG-READY 1) (pg! PG-FILE (ix IX-PRIMARY))
+        (pg! PG-MODE PG-STRUCTURE) (pg! PG-LAST PG-STRUCTURE)
+        (pg! PG-POS -1) (pg-relist) true)
+    (report-error (z ":folder-error"))))
+(fn pg-candidate [d] (and d (= (ig d 8) IX-FUNCTION)))
+(fn pg-first-fn [m i any]
+  (cond (>= i (ig m 20)) 0
+        (and (pg-candidate (ix-def i)) (or any (ig (ix-def i) 24))) (ix-def i)
+        :else (pg-first-fn m (+ i 1) any)))
+(fn pg-start-def [m]
+  (if (not m) 0
+    (let [focus (ig m 44) fn1 (pg-first-fn m (ig m 16) false)]
+      (cond focus focus fn1 fn1 (ig m 12) (pg-first-fn m (ig m 16) true)
+            (ig m 76) (ig m 40) :else 0))))
+(fn pg-current [] (if (= (pg PG-MODE) PG-CALLS) (pg PG-DEF) (pg PG-FILE)))
+(fn pg-reset-page []
+  (pg! PG-SITES 0) (pg! PG-LEFT 0) (pg! PG-RIGHT 0) (pg! PG-SITE-PAGE 0)
+  (pg! PG-ISSUE 0) (pg! PG-POS -1) (s32 HOVER 0))
+(fn pg-select [mode m d]
+  (let [switch (not (= (pg PG-MODE) mode))
+        sym (if (and (= mode PG-CALLS) (not d)) (pg-start-def m) d)]
+    (if switch (do (s8 (pg-q) 0) (pg! PG-PAGE 0)) 0)
+    (pg! PG-MODE mode) (pg! PG-LAST mode)
+    (pg! PG-FILE (if sym (m32 sym) m)) (pg! PG-DEF sym)
+    (pg-reset-page) (pg-relist)))
+(fn pg-history [i] (pg-addr (+ 8192 (* i 24))))
+(fn pg-save []
+  (let [i (pg PG-DEPTH)]
+    (if (and (graphing) (< i 96))
+      (let [slot (pg-history i)]
+        (s32 slot (pg PG-MODE)) (ip slot 4 (pg PG-FILE)) (ip slot 8 (pg PG-DEF))
+        (ip slot 12 (pg PG-LEFT)) (ip slot 16 (pg PG-RIGHT)) (ip slot 20 (pg PG-LOCAL))
+        (pg! PG-DEPTH (+ i 1))) 0)))
+(fn pg-open [mode m d]
+  (pg-save) (pg-select mode m d))
+(fn pg-back []
+  (cond (pg PG-SITES) (pg! PG-SITES 0)
+        (m8 (pg-q)) (do (s8 (pg-q) 0) (pg-relist))
+        (pg PG-DEPTH)
+          (let [slot (pg-history (pg! PG-DEPTH (- (pg PG-DEPTH) 1)))]
+            (pg-select (m32 slot) (ig slot 4) (ig slot 8))
+            (pg! PG-LEFT (ig slot 12)) (pg! PG-RIGHT (ig slot 16)) (pg! PG-LOCAL (ig slot 20)))
+        :else (pg-select PG-STRUCTURE (ix IX-PRIMARY) 0)))
+(fn pg-find-id [s p]
+  (cond (not (m8 p)) 0
+        (and (= (m8 p) 58) (= (m8 (+ p 1)) 58))
+          (let [m (ix-file-by-name (piece s (- p s)) 0)]
+            (if m (ix-lookup m (+ p 2)) 0))
+        :else (pg-find-id s (+ p 1))))
+(fn pg-focus [mode s]
+  (let [m (if s (ix-file-by-name s 0) (if (= mode PG-ISSUES) 0 (pg PG-FILE)))
+        d (if (and s (not m)) (pg-find-id s s) 0)]
+    (if (and s (not (or m d))) false
+      (do (pg-select mode m d) true))))
+(fn pg-inspect []
+  (print-pair (z "graph") (if (graphing) (pg-mode-name (pg PG-MODE)) (z "source")))
+  (print-number (z "project-files") (ix IX-FILES))
+  (print-number (z "project-imports") (ix IX-LINKS))
+  (print-number (z "project-functions") (ix IX-FNS))
+  (print-number (z "project-calls") (ix IX-CALLS))
+  (print-number (z "project-issues") (ix IX-ERRORS))
+  (print-number (z "project-matches") (pg PG-COUNT))
+  (if (pg PG-FILE) (print-pair (z "module") (m32 (pg PG-FILE))) 0)
+  (if (pg PG-DEF) (print-pair (z "symbol") (ig (pg PG-DEF) 4)) 0))
+(fn pg-line-def [m i line]
+  (if (>= i (ig m 20)) 0
+    (let [d (ix-def i)]
+      (if (and (>= line (ig d 12)) (<= line (ig d 20))) d
+        (pg-line-def m (+ i 1) line)))))
+(fn pg-slashes [p]
+  (if (m8 p) (do (if (= (m8 p) 92) (s8 p 47) 0) (pg-slashes (+ p 1))) 0))
+(fn pg-document-module []
+  (let [path (current-file) root (folder-prefix (m32 TREE-ROOT))]
+    (if (and (not (m32 TREE-HOME)) (pg-prefix path root))
+      (let [rel (pg-bytes (+ path (rt-zlen root)))]
+        (pg-slashes rel) (ix-file-by-name rel 0)) 0)))
+(fn pg-return []
+  (if (pg-ready)
+    (let [m (pg-document-module) line (if (>= (m32 SELECTED) 0) (+ 1 (origin (m32 SELECTED))) 0)]
+      (ix-recheck) (pg! PG-MODE (pg PG-LAST)) (s32 HOVER 0)
+      (if (and m (not (ix IX-STALE))
+               (or (not (= m (pg PG-SOURCE))) (not (= line (pg PG-ROW)))))
+        (let [d (pg-line-def m (ig m 16) line)]
+          (s8 (pg-q) 0)
+          (pg-open (if (pg-candidate d) PG-CALLS PG-STRUCTURE) m d))
+        (pg-relist))) 0))
+(fn pg-refresh []
+  (let [m (pg PG-FILE) d (pg PG-DEF) mode (pg PG-MODE)
+        path (if m (piece (m32 m) (ix-len (m32 m))) 0)
+        name (if d (piece (ig d 4) (ix-len (ig d 4))) 0)
+        root (m32 TREE-ROOT)
+        list (if (path-dir root) (scan-folder root 0 MAX-FILES) 0)]
+    (if (not list) (do (ix! IX-STALE 1) (report-error (z ":folder-error")))
+      (do (install-list list) (folder-home)
+          (if (pg-analyze)
+            (let [next (if path (ix-file-by-name path 0) 0)]
+              (pg-select mode (if next next (ix IX-PRIMARY)) (if (and next name) (ix-lookup next name) 0)))
+            0)))))
+(fn pg-expand-to [i path]
+  (cond
+    (>= i (m32 FILE-COUNT)) -1
+    :else
+      (let [mark (m32 RT-HEAP) node (tree-row i) p (tree-path i) n (rt-zlen p)
+            hit (equal-z p path) parent (and (tree-dir node) (has-prefix path p) (separator (m8 (+ path n))))]
+        (s32 RT-HEAP mark)
+        (if hit i
+          (do (if (and parent (not (tree-open node))) (expand-row i) 0)
+              (pg-expand-to (+ i 1) path))))))
+(fn pg-source [m line col]
+  (if (and m (ix-vet m) (>= (ig m 48) 0))
+    (let [path (absolute-path (ix-full (m32 m)))]
+      (if path
+        (do (pg! PG-SOURCE m) (pg! PG-ROW line) (pg! PG-MODE 0)
+            (s32 MODE RAW) (s32 HOVER 0)
+            (source-ready path (ix-input) (ig m 48) false true)
+            (s32 SELECTED-FILE (pg-expand-to 0 path))
+            (s32 FILE-OFFSET (page-start (n-max 0 (m32 SELECTED-FILE)) (m32 FILE-PAGE)))
+            (reveal (- line 1) (n-max 0 (- col 1))) (place-search))
+        (report-error (z ":unreadable"))))
+    (if (and m (not (ix IX-STALE))) (report-error (z ":unreadable")) 0)))
+(fn pg-jump [d]
+  (if d (pg-source (m32 d) (ig d 12) (ig d 16))
+    (if (pg PG-FILE) (pg-source (pg PG-FILE) 1 1) 0)))

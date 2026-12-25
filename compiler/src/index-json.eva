@@ -1,0 +1,112 @@
+; Both front ends serialize precisely the same index. IDs are local to one
+; snapshot. A relative file path and declaration name identify a symbol.
+(fn ix-flush []
+  (if (> (ix IX-CURSOR) 0) (stdout (ix-out) (ix IX-CURSOR)) 0)
+  (ix! IX-CURSOR 0))
+(fn ij-byte [v]
+  (if (>= (ix IX-CURSOR) 16384) (ix-flush) 0)
+  (s8 (+ (ix-out) (ix IX-CURSOR)) v) (ix-add IX-CURSOR))
+(fn ij [s] (if (m8 s) (do (ij-byte (m8 s)) (ij (+ s 1))) 0))
+(fn ij-chars [p]
+  (let [c (m8 p)]
+    (if (not c) 0
+      (do (cond (or (= c 34) (= c 92)) (do (ij-byte 92) (ij-byte c))
+                (< c 32) (do (ij (z "\\u00")) (ij-byte (ix-hex (shr c 4))) (ij-byte (ix-hex (band c 15))))
+                :else (ij-byte c))
+          (ij-chars (+ p 1))))))
+(fn ij-string [p]
+  (if p (do (ij-byte 34) (ij-chars p) (ij-byte 34)) (ij (z "null"))))
+(fn ij-n [n]
+  (if (< n 0) (do (ij-byte 45) (ij-n (- 0 n)))
+    (do (if (>= n 10) (ij-n (quot n 10)) 0) (ij-byte (+ 48 (% n 10))))))
+(fn ij-bool [n] (ij (if n (z "true") (z "false"))))
+(fn ij-comma [i] (if i (ij-byte 44) 0))
+(fn ij-location [line col length]
+  (ij (z ",\"line\":")) (ij-n line)
+  (ij (z ",\"column\":")) (ij-n col)
+  (ij (z ",\"byteLength\":")) (ij-n length))
+(fn ij-files [i]
+  (if (< i (ix IX-FILES))
+    (let [m (ix-file i)]
+      (ij-comma i) (ij (z "{\"id\":")) (ij-n i)
+      (ij (z ",\"path\":")) (ij-string (m32 m))
+      (ij (z ",\"sha256\":")) (ij-string (ig m 4))
+      (ij (z ",\"lines\":")) (ij-n (ig m 8))
+      (ij (z ",\"functions\":")) (ij-n (ig m 12))
+      (ij (z ",\"exports\":")) (ij-n (ig m 68))
+      (ij (z ",\"entry\":")) (ij-bool (ig m 36))
+      (ij (z ",\"indexed\":")) (ij-bool (ig m 88))
+      (ij (z ",\"issues\":")) (ij-n (ig m 60))
+      (ij-byte 125) (ij-files (+ i 1))) 0))
+(fn ij-links [i]
+  (if (< i (ix IX-LINKS))
+    (let [l (ix-link i) t (ig l 12) k (ig l 16)]
+      (ij-comma i) (ij (z "{\"from\":")) (ij-string (m32 (m32 l)))
+      (ij (z ",\"path\":")) (ij-string (ig l 4))
+      (ij (z ",\"as\":")) (ij-string (ig l 8))
+      (ij (z ",\"to\":")) (ij-string (if t (m32 t) 0))
+      (ij (z ",\"kind\":"))
+      (ij-string (cond (= k IX-LOCAL) (z "local") (= k IX-STANDARD) (z "standard")
+                       (= k IX-EXTERNAL) (z "external") :else (z "missing")))
+      (ij (z ",\"cycle\":")) (ij-bool (ig l 28))
+      (ij (z ",\"include\":")) (ij-bool (ig l 32))
+      (ij-location (ig l 20) (ig l 24) (ig l 36))
+      (ij-byte 125) (ij-links (+ i 1))) 0))
+(fn ij-defs [i]
+  (if (< i (ix IX-DEFS))
+    (let [d (ix-def i) k (ig d 8)]
+      (ij-comma i) (ij (z "{\"id\":")) (ij-n i)
+      (ij (z ",\"file\":")) (ij-string (m32 (m32 d)))
+      (ij (z ",\"name\":")) (ij-string (ig d 4))
+      (ij (z ",\"kind\":"))
+      (ij-string (cond (= k IX-FUNCTION) (z "fn") (= k IX-VALUE) (z "def")
+                       (= k IX-INTENT) (z "intent") (= k IX-ENTRY) (z "entry")
+                       :else (z "host")))
+      (ij (z ",\"exported\":")) (ij-bool (ig d 24))
+      (ij-location (ig d 12) (ig d 16) (ig d 56))
+      (ij (z ",\"endLine\":")) (ij-n (ig d 20))
+      (ij-byte 125) (ij-defs (+ i 1))) 0))
+(fn ij-use-item [u]
+  (let [t (ig u 4) k (ig u 20)]
+    (ij (z "{\"from\":")) (ij-n (ix-def-id (m32 u)))
+    (ij (z ",\"to\":")) (if (and t (not (= k IX-INDIRECT))) (ij-n (ix-def-id t)) (ij (z "null")))
+    (ij (z ",\"name\":")) (ij-string (ig u 8))
+    (ij (z ",\"kind\":"))
+    (ij-string (cond (= k IX-DIRECT) (z "direct") (= k IX-INDIRECT) (z "dynamic")
+                     (= k IX-REFERENCE) (z "reference") (= k IX-CALLBACK) (z "callback")
+                     (= k IX-REMOTE) (z "external") :else (z "unknown")))
+    (if (ig u 24) (do (ij (z ",\"role\":")) (ij-string (ig u 24))) 0)
+    (ij-location (ig u 12) (ig u 16) (ig u 32)) (ij-byte 125)))
+(fn ix-is-call [u] (and (not (ig u 24)) (or (= (ig u 28) IX-DIRECT) (= (ig u 28) IX-INDIRECT))))
+(fn ij-uses [i calls count]
+  (if (< i (ix IX-USES))
+    (let [u (ix-use i) show (= (ix-is-call u) calls)]
+      (if show (do (ij-comma count) (ij-use-item u)) 0)
+      (ij-uses (+ i 1) calls (if show (+ count 1) count))) 0))
+(fn ij-errors [i]
+  (if (< i (ix IX-ERRORS))
+    (let [e (ix-error i)]
+      (ij-comma i) (ij (z "{\"file\":")) (ij-string (if (m32 e) (m32 (m32 e)) 0))
+      (ij (z ",\"code\":")) (ij-string (ig e 4))
+      (ij-location (ig e 8) (ig e 12) (ig e 16))
+      (ij-byte 125) (ij-errors (+ i 1))) 0))
+(fn ix-complete [] (not (or (ix IX-ERRORS) (ix IX-STALE) (ix IX-LIMIT))))
+(fn ix-json []
+  (ix! IX-CURSOR 0)
+  (ij (z "{\"schema\":\"evascript.project/v1\",\"scope\":"))
+  (ij-string (if (ix IX-REQUEST) (z "entry") (z "folder")))
+  (ij (z ",\"complete\":")) (ij-bool (ix-complete))
+  (ij (z ",\"truncated\":")) (ij-bool (ix IX-LIMIT))
+  (ij (z ",\"skipped\":")) (ij-n (ix IX-SKIPS))
+  (ij (z ",\"externalImports\":")) (ij-n (ix IX-OUTSIDE))
+  (ij (z ",\"entries\":")) (ij-n (ix IX-ROOTS))
+  (ij (z ",\"functions\":")) (ij-n (ix IX-FNS))
+  (ij (z ",\"directCalls\":")) (ij-n (ix IX-CALLS))
+  (ij (z ",\"unresolvedCalls\":")) (ij-n (ix IX-DYNAMIC))
+  (ij (z ",\"files\":[")) (ij-files 0)
+  (ij (z "],\"imports\":[")) (ij-links 0)
+  (ij (z "],\"symbols\":[")) (ij-defs 0)
+  (ij (z "],\"calls\":[")) (ij-uses 0 true 0)
+  (ij (z "],\"references\":[")) (ij-uses 0 false 0)
+  (ij (z "],\"diagnostics\":[")) (ij-errors 0)
+  (ij (z "]}\n")) (ix-flush))

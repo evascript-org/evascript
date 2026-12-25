@@ -1,0 +1,44 @@
+(fn pg-row-size [] (n-max 4 (quot (pg-space) 57)))
+(fn pg-issue-text [code]
+  (let [msg (rt-lookup (cfg (z ":project-errors")) (rt-str code) 0)]
+    (if msg (rt-data msg) code)))
+(fn pg-details-row [item i site]
+  (let [x (+ PG-X 21) w (- (pg-w) 42) y (+ 232 (* i 57))
+        m (if site (m32 (m32 item)) (m32 item)) code (ig item 4)
+        line (if site (ig item 12) (ig item 8)) col (if site (ig item 16) (ig item 12))
+        hot (button (if site (z ":pg-call-location") (z ":pg-issue-location")) item x y w 49)
+        heading (if site (join3 (pg-label (m32 item)) (z "   →   ") (ig item 8))
+                  (pg-issue-text code))]
+    (pg-card x y w 49 9 (if hot (z "#41AD93") (z "#DFEAE6"))
+      (if hot (z "#DEF4EC") (z "#FFFFFF")))
+    (pg-left (m32 m) (+ x 13) y 218 49 14 true (z "#294644"))
+    (pg-pill (join3 (join2 (z "L") (digits line)) (z "  ·  ") (digits col))
+      (+ x 236) (+ y 10) 92 29 (z "#05664D") (z "#DEF4EB"))
+    (pg-left heading (+ x 344) y (- w 541) 49 15 true (z "#183D3D"))
+    (pg-right-text (if site (pg-text (z ":read")) code) (- (+ x w) 201) y 184 49 13 true
+      (if site (z "#067359") (z "#955521")))))
+(fn pg-details-rows [arr first i n site]
+  (if (< i n)
+    (do (pg-details-row (pg-item arr (+ first i)) i site)
+        (pg-details-rows arr first (+ i 1) n site)) 0))
+(fn pg-details []
+  (let [site (pg PG-SITES) total (if site (pg PG-TOTAL) (pg PG-OUT))
+        size (pg-row-size) off (if site PG-SITE-PAGE PG-RIGHT)
+        pos (pg! off (clamp (pg off) 0 (pg-last-page total size)))
+        title (if site (pg-text (z ":sitesTitle")) (pg-text (z ":diagnostics")))]
+    (pg-title (join3 title (z "    /    ") (if site (ig site 8)
+                 (if (pg PG-FILE) (m32 (pg PG-FILE)) (pg-text (z ":all"))))))
+    (if (and (not site) (pg PG-FILE))
+      (pg-nav (z ":pg-issues") 0 (pg-text (z ":all")) (- (pg-right) 214) 167 105 35 false) 0)
+    (pg-nav (z ":pg-back") 0 (pg-text (z ":back")) (- (pg-right) 96) 167 96 35 true)
+    (if total (pg-details-rows (if site PG-C PG-B) pos 0 (n-min size (- total pos)) site)
+      (pg-void (pg-text (if (ix IX-LIMIT) (z ":limit") (z ":clear")))))
+    (pg-summary (pg-label-count total (z ":counts")))
+    (pg-page-control off total size (- (pg-right) 158) (- (pg-bottom) 38) 158)))
+(fn pg-paint []
+  (cond
+    (or (pg PG-SITES) (= (pg PG-MODE) PG-ISSUES)) (pg-details)
+    (not (pg PG-FILE)) (pg-void (pg-text (z ":none")))
+    (= (pg PG-MODE) PG-STRUCTURE) (pg-structure)
+    (and (= (pg PG-MODE) PG-MODULES) (not (pg PG-LOCAL)) (pg-dag-ready)) (pg-dependencies)
+    :else (pg-fan)))

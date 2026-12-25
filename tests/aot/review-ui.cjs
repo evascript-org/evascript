@@ -5,7 +5,7 @@ const fs = require("node:fs"), path = require("node:path");
 const assert = require("node:assert/strict");
 const {spawnSync} = require("node:child_process");
 const root = path.resolve(__dirname, "../..");
-const out = path.resolve(process.argv[2] || "bin/v2.0.0");
+const out = path.resolve(process.argv[2] || "bin/v2.1.0");
 function run(name, args, code) {
   const dir = name==="eva" && !fs.existsSync(path.join(out,"eva.exe")) ? root : out;
   const child = spawnSync(path.join(dir, name+".exe"), args, {

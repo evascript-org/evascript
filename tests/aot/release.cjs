@@ -137,8 +137,9 @@ function integrity(dir,plan){
     assert(!exists(dir+"/decision.json"));assert(!exists(dir+"/run"));
   };
   for(const name of files)mutate(dir+"/"+name,blocked);
-  for(const name of ["examples/returns/policy.eva","tools/pilot/gateway.eva","examples/viewer/release/view.eva"])
-    mutate(name,blocked);
+  const sources=["examples/returns/policy.eva","tools/pilot/gateway.eva","examples/viewer/release/view.eva",
+                 "compiler/src/index-resolve.eva","runtime/core.def"];
+  for(const name of sources)mutate(name,blocked);
   assert.match(fail("verify","shipping",dir),/evidence/);
   mutate(dir+"/plan.json",()=>{
     call(file(dir+"/package/EvaView.exe"),["--release",dir+"/plan.json","--inspect"],1);
@@ -155,7 +156,7 @@ function integrity(dir,plan){
   write("refuse.eva",'(with-service "'+dir+'/package/candidate.exe" "'+"0".repeat(64)+
                      '" ["0"] (lambda [p] (print p)))\n');
   assert.match(call(exe,["run","--tools","refuse.eva"],1),/digest mismatch/);
-  console.log("Release integrity passed: "+(files.length+3)+" file changes, forged report and stale approval blocked");
+  console.log("Release integrity passed: "+(files.length+sources.length)+" file changes, forged report and stale approval blocked");
 }
 function validateRun(dir,size){
   const {rollout,decision,plan}=parsed(dir+"/result.json");
@@ -184,8 +185,13 @@ function validateRun(dir,size){
   assert.match(fail("exercise",size===680?"returns":"shipping",dir),/previous decision/);
 }
 try{
+  // The offline reviewer embeds the same parser, symbol index and primitive
+  // names as the compiler. Keep these inputs inside the approval boundary.
+  const indexFiles=fs.readFileSync(path.join(project,"compiler/sources.txt"),"utf8")
+    .split(/\r?\n/).filter(p=>/^compiler\/src\/index(-[a-z]+)?\.eva$/.test(p));
   for(const dir of ["stdlib","tools","examples/returns","examples/server","examples/shipping-guard",
                      "examples/shipping-review","examples/shipping-repair","examples/viewer","evaui/native",
+                     "runtime/core.def","runtime/binary.def","runtime/files.def","compiler/src/syntax.eva",...indexFiles,
                      "examples/calculator/arithmetic.eva","runtime/integrity.eva","runtime/win-api.eva"]){
     fs.cpSync(path.join(project,dir),file(dir),{recursive:true});
   }

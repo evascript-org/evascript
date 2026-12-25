@@ -3,7 +3,7 @@
 (import "./viewer-files.eva" :as viewer)
 (fn source [path] [path (read-bytes path)])
 (fn bundle [exe]
-  (let [files (map source viewer/sources)
+  (let [files (map source viewer/dependencies)
         support (map source ["runtime/win-api.eva" "runtime/integrity.eva" "examples/calculator/arithmetic.eva"
                              "examples/shipping-guard/cases.eva" "examples/shipping-guard/scope.eva"
                              "examples/shipping-review/baseline.eva" "examples/shipping-review/spec.eva"
@@ -17,6 +17,6 @@
     (print "Packaged" zip-path (write-bytes zip-path archive) "bytes")
     (if install (print "Installed EvaView.exe" (write-bytes "EvaView.exe" exe) "bytes") nil)))
 (let [options (args)]
-  (cond (empty? options) (build-viewer "bin/v2.0.0/EvaView" true)
+  (cond (empty? options) (build-viewer "bin/v2.1.0/EvaView" true)
         (= (count options) 1) (build-viewer (first options) false)
         :else (fail "Usage: eva run --tools tools/build-viewer.eva -- [output-base]")))

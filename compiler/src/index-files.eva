@@ -1,0 +1,150 @@
+; The folder enumerator admits ordinary .eva files only. Folder mode resolves
+; imports against that closed set. File mode follows in-directory imports only.
+(extern IXFirst "kernel32.dll" "FindFirstFileW" 2)
+(extern IXNext "kernel32.dll" "FindNextFileW" 2)
+(extern IXClose "kernel32.dll" "FindClose" 1)
+(extern IXLastError "kernel32.dll" "GetLastError" 0)
+(extern IXType "kernel32.dll" "GetFileType" 1)
+(extern IXInfo "kernel32.dll" "GetFileInformationByHandle" 2)
+(extern IXOpenHash "bcrypt.dll" "BCryptOpenAlgorithmProvider" 4)
+(extern IXHash "bcrypt.dll" "BCryptHash" 7)
+(extern IXCloseHash "bcrypt.dll" "BCryptCloseAlgorithmProvider" 2)
+(def IX-SKIPS 116)
+(def IX-DIRS 120)
+(def IX-NEW 124)
+(def IX-ALG 128)
+(fn ix-hex [v] (if (< v 10) (+ 48 v) (+ 87 v)))
+(fn ix-digest-hex [src dst i]
+  (if (= i 32) (s8 dst 0)
+    (let [b (m8 (+ src i))]
+      (s8 dst (ix-hex (shr b 4))) (s8 (+ dst 1) (ix-hex (band b 15)))
+      (ix-digest-hex src (+ dst 2) (+ i 1)))))
+(fn ix-digest [src n]
+  (let [area (ix-work) alg (ix-base IX-ALG) raw (+ area 64) text (+ area 128)]
+    (if (= (m64 alg) 0)
+      (if (not (= (IXOpenHash (ptr alg) (win-wide (z "SHA256") area 24) 0 0) 0)) (s64 alg 0) 0) 0)
+    (if (or (= (m64 alg) 0) (not (= (IXHash (m64 alg) 0 0 (ptr src) n (ptr raw) 32) 0))) 0
+      (do (ix-digest-hex raw text 0) text))))
+(fn ix-close-hash []
+  (let [p (ix-base IX-ALG)]
+    (if (m64 p) (do (IXCloseHash (m64 p) 0) (s64 p 0)) 0)))
+(fn ix-skip-dir [s]
+  (or (= (m8 s) 46) (= (ix-order s (z "node_modules")) 0)
+      (= (ix-order s (z "bin")) 0) (= (ix-order s (z "dist")) 0)
+      (= (ix-order s (z "target")) 0)))
+(fn ix-plain [s]
+  (let [c (m8 s)]
+    (cond (= c 0) true
+          (or (< c 32) (= c 58) (= c 42) (= c 63) (= c 34) (= c 60) (= c 62) (= c 124)) false
+          :else (ix-plain (+ s 1)))))
+(fn ix-relative [p]
+  (and (m8 p) (not (separator (m8 p))) (not (same p (z "..")))
+       (not (has-prefix p (z "../"))) (ix-plain p)))
+(fn ix-full [rel] (ix-cat (ix-path) (ix IX-ROOT) rel))
+(fn ix-ordinary [path p]
+  (let [sep (module-path-end p) last (= (m8 sep) 0) c (m8 sep)]
+    (if (or (= sep p) (= (m8 (- sep 1)) 46) (= (m8 (- sep 1)) 32)) false
+      (do (s8 sep 0)
+          (let [flags (win-attributes path)]
+            (s8 sep c)
+            (and (not (= flags -1)) (= (band flags 1024) 0)
+                 (if last (= (band flags 16) 0)
+                   (and (> (band flags 16) 0) (ix-ordinary path (+ sep 1))))))))))
+(fn ix-readable [rel]
+  (if (and (< (ix-len rel) 8192) (ix-relative rel)
+           (not (band (win-attributes (ix IX-ROOT)) 1024)))
+    (let [path (ix-full rel)] (ix-ordinary path (+ path (ix-len (ix IX-ROOT))))) false))
+(fn ix-read-bytes [h]
+  (let [info (ix-work) src (ix-input)]
+    (cond
+      (or (not (= (IXType h) 1)) (= (IXInfo h (ptr info)) 0)
+          (> (band (m32 info) 1040) 0) (= (WFileSize h (ptr 1048)) 0)) -1
+      (> (m64 1048) IX-MAX-SOURCE) -2
+      (or (= (WRead h (ptr src) (+ IX-MAX-SOURCE 1) (ptr 1040) 0) 0)
+          (not (= (m64 1048) (m32 1040)))) -1
+      :else (let [n (m32 1040)]
+              (s32 (+ src n) 0)
+              (if (and (= (ix-len src) n) (rt-valid-utf8 src (+ src n))) n -3)))))
+(fn ix-read [m]
+  (let [rel (m32 m)]
+    (if (not (ix-readable rel)) -1
+      (let [h (WCreate (win-path (ix-path)) -2147483648 7 0 3 2097152 0)]
+        (if (= h -1) -1 (let [n (ix-read-bytes h)] (WClose h) n))))))
+(fn ix-same-source [m]
+  (let [n (ix-read m)]
+    (if (< n 0) (= (ig m 48) n)
+      (let [value (ix-digest (ix-input) n)]
+        (and (= (ig m 48) n) value (ig m 4) (same value (ig m 4)))))))
+(fn ix-insert-file [p i]
+  (if (and (> i 0) (< (ix-order p (m32 (ix-file (- i 1)))) 0))
+    (do (s32 (ix-file i) (m32 (ix-file (- i 1)))) (ix-insert-file p (- i 1)))
+    (s32 (ix-file i) p)))
+(fn ix-add-file [path sorted]
+  (let [i (ix IX-FILES) m (ix-file i)]
+    ; A recheck only looks up existing records, even when the table is full.
+    (cond (ix IX-CHECKING)
+            (let [old (ix-file-by-name path 0)]
+              (ix-add IX-FILE-COUNT)
+              (if (or (= old 0) (not (ix-same-source old))) (ix! IX-STALE 1) 0))
+          (>= i IX-MAX-FILES) (ix-bad)
+          :else
+            (do (mem-fill m 0 104) (ip m 64 i) (ix-add IX-FILES)
+                (if sorted (ix-insert-file (ix-store path) i) (s32 m (ix-store path))) m))))
+(fn ix-note-skip [] (if (not (ix IX-CHECKING)) (ix-add IX-SKIPS) 0))
+(fn ix-dir-item [depth rel fd]
+  (let [flags (m32 fd) folder (> (band flags 16) 0) s (+ fd 640) full (+ fd 1712)
+        n (win-utf8 (ptr (+ fd 44)) s 1024)]
+    (cond
+      (= n 0) (ix-bad)
+      (or (same s (z ".")) (same s (z ".."))) 0
+      (or (> (band flags 1024) 0) (and folder (ix-skip-dir s))) (ix-note-skip)
+      (and (not folder) (not (ix-suffix s (z ".eva")))) 0
+      (or (> (+ (ix-len rel) n) 8188) (not (ix-plain s))) (ix-bad)
+      :else
+        (let [joined (ix-cat full rel s) end (ix-zend joined)]
+          (if folder
+            (do (s8 end 47) (s8 (+ end 1) 0) (ix-directory (+ depth 1) joined))
+            (ix-add-file joined true))))))
+(fn ix-dir-read [depth rel fd h]
+  (ix-dir-item depth rel fd)
+  (cond (or (ix IX-LIMIT) (ix IX-STALE)) 0
+        (= (IXNext h (ptr fd)) 0) (if (= (IXLastError) 18) 0 (ix-bad))
+        :else (ix-dir-read depth rel fd h)))
+(fn ix-directory [depth rel]
+  (if (or (> depth 48) (> (ix-add IX-DIRS) 4096)
+          (band (win-attributes (ix-full rel)) 1024)) (ix-bad)
+    (let [fd (ix-stack depth) path (ix-full rel) end (ix-zend path)]
+      (s8 end 42) (s8 (+ end 1) 0)
+      (let [h (IXFirst (win-path path) (ptr fd))]
+        (if (= h -1) (if (= (IXLastError) 2) 0 (ix-bad))
+          (do (ix-dir-read depth rel fd h) (IXClose h)))))))
+(fn ix-vet [m]
+  (if (or (= m 0) (not (ix-same-source m))) (ix! IX-STALE 1) 0)
+  (ix-close-hash) (not (ix IX-STALE)))
+(fn ix-check-files [i]
+  (if (or (ix IX-STALE) (>= i (ix IX-FILES))) 0
+    (do (ix-vet (ix-file i)) (ix-check-files (+ i 1)))))
+(fn ix-recheck []
+  (if (or (ix IX-STALE) (ix IX-LIMIT)) 0
+    (do (ix! IX-CHECKING 1) (ix! IX-DIRS 0) (ix! IX-FILE-COUNT 0)
+        (if (ix IX-REQUEST) (ix-check-files 0)
+          (do (ix-directory 0 (z ""))
+              (if (not (= (ix IX-FILE-COUNT) (ix IX-FILES))) (ix! IX-STALE 1) 0)))
+        (ix-close-hash) (ix! IX-CHECKING 0))))
+(fn ix-start [arena input]
+  (ix-clear arena)
+  (let [wide (ix-work) path (ix-path) n (win-absolute input wide)
+        bytes (if n (win-utf8 (ptr wide) path 32768) 0)
+        attr (if bytes (win-attributes path) -1)]
+    (if (or (= bytes 0) (> bytes 30000) (= attr -1) (> (band attr 1024) 0)) 0
+      (do (if (> (band attr 16) 0)
+            (let [end (ix-zend path)]
+              (if (not (separator (m8 (- end 1)))) (do (s8 end 92) (s8 (+ end 1) 0)) 0))
+            (let [base (ix-basename path)]
+              (if (and (< (ix-len base) 1024) (ix-suffix base (z ".eva")) (ix-plain base))
+                (ix! IX-REQUEST (ix-store base)) (ix! IX-REQUEST (z "")))
+              (s8 base 0)))
+          (ix! IX-ROOT (ix-store path))
+          (cond (not (ix IX-REQUEST)) (do (ix-directory 0 (z "")) true)
+                (= (m8 (ix IX-REQUEST)) 0) false
+                :else (do (ix-add-file (ix IX-REQUEST) false) true))))))

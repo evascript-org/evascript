@@ -1,6 +1,7 @@
 ; EvaView is a normal EvaScript application. The trusted desktop host
 ; provides the document control and a read-only view of local files.
 (import "./layout.eva" :as layout)
+(import "./project/zh-CN.eva" :as project)
 (import "./model.eva" :as model)
 (import "./syntax.eva" :as syntax)
 (import "./zh-CN.eva" :as text)
@@ -13,8 +14,12 @@
 (document-window
   {:title text/title
    :labels text/labels
+   :project-labels project/labels
+   :project-errors project/errors
    :tabs layout/tabs
    :actions layout/actions
+   :project-actions [[:project (get project/labels :return) 159] [:reload text/reload 72]
+                     [:open text/open 94] [:open-folder text/folder 114]]
    :tools layout/tools
    :sidebar layout/sidebar
    :keywords syntax/forms

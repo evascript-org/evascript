@@ -14,6 +14,17 @@
    "examples/viewer/release/view.eva" "examples/viewer/release/zh-CN.eva"
    "examples/viewer/native/launch.eva" "examples/viewer/native/chrome.eva"
    "examples/viewer/native/render.eva" "examples/viewer/native/actions.eva"
+   "examples/viewer/project/zh-CN.eva"
+   "examples/viewer/native/project.eva"
+   "examples/viewer/native/project-list.eva"
+   "examples/viewer/native/project-frame.eva"
+   "examples/viewer/native/project-sidebar.eva"
+   "examples/viewer/native/project-structure.eva"
+   "examples/viewer/native/project-connections.eva"
+   "examples/viewer/native/project-dependencies.eva"
+   "examples/viewer/native/project-details.eva"
+   "examples/viewer/native/project-actions.eva"
+   "examples/viewer/native/project-smoke.eva"
    "examples/viewer/native/window.eva" "examples/viewer/native/smoke.eva"
    "examples/viewer/native/review.eva" "examples/viewer/native/review-smoke.eva"
    "examples/viewer/review/evidence.eva" "examples/viewer/review/records.eva"
@@ -26,4 +37,16 @@
    "examples/viewer/review/proposals/broken.eva" "examples/viewer/review/proposals/fixed.eva"
    "examples/viewer/review/proposals/late.eva" "examples/viewer/review/proposals/flat.eva"
    "examples/viewer/review/proposals/restored.eva" "examples/viewer/review/proposals/reversed.eva"])
-(export sources)
+; Already in the compiler manifest when distributing the complete SDK.
+(def shared
+  ["runtime/core.def" "runtime/binary.def" "runtime/files.def"
+   "compiler/src/syntax.eva"
+   "compiler/src/index.eva"
+   "compiler/src/index-files.eva"
+   "compiler/src/index-reader.eva"
+   "compiler/src/index-modules.eva"
+   "compiler/src/index-uses.eva"
+   "compiler/src/index-resolve.eva"
+   "compiler/src/index-json.eva"])
+(def dependencies (reduce (lambda [out path] (cons path out)) sources shared))
+(export sources dependencies)

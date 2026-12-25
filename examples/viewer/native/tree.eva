@@ -175,7 +175,7 @@
     (s32 MODE RAW) (s32 ENDING (z "")) (select-document)))
 (fn open-folder [path]
   (let [root (folder-path path)
-        list (if (and root (path-dir root)) (scan-folder root 0 MAX-FILES) 0)]
+        list (if (and root (path-dir root) (not (band (win-attributes root) 1024))) (scan-folder root 0 MAX-FILES) 0)]
     (if (= list 0) (report-error (z ":folder-error"))
       (do
         (text-copy (m32 TREE-ROOT) root (rt-zlen root))
@@ -186,7 +186,7 @@
             (do (folder-home)
                 (if (m32 ERROR-TEXT)
                   (do (s32 STATUS (m32 ERROR-TEXT)) (s32 ERROR-TEXT 0)) 0)) 0))
-        true))))
+        (pg-analyze)))))
 (fn open-path [path]
   (if (path-dir path) (open-folder path) (disk-open path)))
 (fn refresh-tree []

@@ -1,0 +1,57 @@
+(fn pg-item-y [i] (+ 253 (* 47 i)))
+(fn pg-side-row [p y]
+  (let [fn-mode (= (pg PG-MODE) PG-CALLS) m (if fn-mode (m32 p) p)
+        on (= p (pg-current)) hot (button (z ":pg-pick") p 30 y 214 44)
+        name (if fn-mode (pg-label p) (pg-short m))
+        path (m32 m) prefix (- (ix-basename path) path)
+        sub (cond fn-mode (join3 (m32 m) (z "    L") (digits (ig p 12)))
+                  prefix (piece path (- prefix 1))
+                  :else (join3 (digits (ig m 12)) (z " ") (pg-text (z ":fn"))))]
+    (if (or hot on) (box 30 y 214 44 8 (if on (z "#D8F2E9") (z "#EDF6F3"))) 0)
+    (if on (box 30 (+ y 9) 4 26 2 (z "#00876C")) 0)
+    (pg-left name 44 (+ y 1) 151 23 15 true (if on (z "#00664F") (z "#244544")))
+    (pg-left sub 44 (+ y 22) 184 20 12 false (z "#577573"))
+    (cond (ig m 60) (pg-dot 224 (+ y 17) (z "#C96C28"))
+          (and (not fn-mode) (ig m 36))
+            (pg-center-text (pg-text (z ":entryShort")) 195 (+ y 2) 41 21 12 true (z "#057C60"))
+          (and fn-mode (ig p 24)) (pg-dot 224 (+ y 16) (z "#4682BE"))
+          :else 0)))
+(fn pg-side-rows [i count]
+  (if (< i count)
+    (do (pg-side-row (pg-item PG-LIST (+ (pg PG-PAGE) i)) (pg-item-y i))
+        (pg-side-rows (+ i 1) count)) 0))
+(fn pg-sidebar []
+  (let [fn-mode (= (pg PG-MODE) PG-CALLS) size (pg-list-size) total (pg PG-COUNT)
+        pos (pg! PG-PAGE (clamp (pg PG-PAGE) 0 (pg-last-page total size)))
+        focus (editing) query (pg-q)]
+    (pg-card 19 PG-TOP 236 (pg-height) 14 (z "#DDE9E5") (z "#FFFFFF"))
+    (pg-left (pg-text (if fn-mode (z ":callables") (z ":catalog"))) 38 160 132 38 16 true (z "#163B3C"))
+    (pg-right-text (digits total) 171 160 61 38 14 true (z "#567772"))
+    (s32 FIND-X 34) (s32 FIND-W 205)
+    (let [hot (button (z ":find") 0 34 203 205 36)]
+      (pg-card 34 203 205 36 8 (if (or hot focus) (z "#16A47F") (z "#DBE7E4"))
+        (if focus (z "#FFFFFF") (z "#F5F9F8"))))
+    (if (not focus)
+      (pg-left (if (m8 query) query (pg-text (if fn-mode (z ":find") (z ":search"))))
+               45 203 168 36 14 false (if (m8 query) (z "#173E38") (z "#667F7C"))) 0)
+    (if (m8 query)
+      (do (button (z ":pg-clear") 0 209 204 30 34)
+          (pg-center-text (z "×") 209 204 30 34 18 false (z "#205950"))) 0)
+    (if total (pg-side-rows 0 (n-min size (- total pos)))
+      (pg-center-text (pg-text (z ":empty")) 31 271 207 40 14 false (z "#69807E")))
+    (pg-rule 34 (- (pg-bottom) 45) 205)
+    (if (> total size) (pg-page-control PG-PAGE total size 44 (- (pg-bottom) 36) 183)
+      (pg-center-text (z "Ctrl + F") 33 (- (pg-bottom) 43) 205 41 13 false (z "#6D8783")))))
+(fn pg-surface []
+  (pg-card PG-X PG-TOP (pg-w) (pg-height) 14 (z "#DCE8E5") (z "#FBFDFC"))
+  (pg-rule (+ PG-X 19) 215 (- (pg-w) 38))
+  (pg-rule (+ PG-X 19) (- (pg-bottom) 50) (- (pg-w) 38)))
+(fn pg-title [s]
+  (pg-left s (+ PG-X 22) PG-TOP (- (pg-w) 312) 61 18 true (z "#163D3B")))
+(fn pg-summary [s]
+  (pg-left s (+ PG-X 22) (- (pg-bottom) 50) (- (pg-w) 190) 50 14 false (z "#476862")))
+(fn pg-source-action []
+  (if (pg PG-FILE)
+    (pg-nav (z ":pg-source") 0 (pg-text (z ":read")) (- (pg-right) 119) 167 119 35 true) 0))
+(fn pg-void [s]
+  (pg-center-text s (+ PG-X 25) (- (pg-mid) 34) (- (pg-w) 50) 68 19 true (z "#607B77")))
