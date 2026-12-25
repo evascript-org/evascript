@@ -86,15 +86,17 @@
         (fs-review-args items (+ p 4) (+ i 1)))))
 (fn p-review-file [args]
   (let [items (rt-seq (rt-a args)) n (rt-size items) dst (fs-path (rt-b args))]
-    (if (or (< n 2) (> n 32) (not (or (rt-text-eq (rt-a items) (z "review"))
-                                       (rt-text-eq (rt-a items) (z "replay")))))
-      (rt-fail (z "Expected review or replay arguments")) 0)
+      (if (or (< n 2) (> n 32) (not (or (rt-text-eq (rt-a items) (z "review"))
+                                         (rt-text-eq (rt-a items) (z "replay"))
+                                         (rt-text-eq (rt-a items) (z "repair")))))
+        (rt-fail (z "Expected review, replay or repair arguments")) 0)
     (let [argv (rt-alloc (* 4 (+ n 1))) cmd (rt-alloc 131072) compiler (win-compiler-path)]
       (if (= compiler 0) (rt-fail (z "review-file needs eva run --tools")) 0)
       (fs-review-args items argv 0)
       (let [exe (rt-str compiler) output (fs-capture dst)]
         (if (= output -1) (rt-fail (z "Choose a new report path")) 0)
-        (let [status (win-launch-to (rt-data exe) argv (+ n 1) cmd 65000 output)]
+          (let [timeout (if (rt-text-eq (rt-a items) (z "repair")) 610000 65000)
+                status (win-launch-to (rt-data exe) argv (+ n 1) cmd timeout output)]
           (WClose output)
           (if (or (< status 0) (> status 5)) (rt-fail (z "Review process failed")) (rt-small status)))))))
 ; Invoke only the compiler selected by the parent tool session.

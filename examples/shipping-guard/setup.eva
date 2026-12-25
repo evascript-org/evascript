@@ -38,4 +38,15 @@
   (map (lambda [item] (sample root item)) library/defects)
   (map (lambda [item] (sample root item)) library/correct)
   (print "Prepared five shipping worktrees and 16 additional policy fixtures."))
-(export stage)
+(fn broken-project [root]
+  (if (or (not root) (exists? root)) (fail "Choose a new directory for the demonstration") nil)
+  (map (lambda [path]
+         (put (path-join root path)
+              (if (ends? path "/policy.eva") broken (replace (read-text path) "\r\n" "\n"))))
+       (filter (lambda [path] (not (ends? path "/unchecked.eva"))) files))
+  (print "Prepared one project containing the faulty policy."))
+(fn defect [root sample]
+  (broken-project root)
+  (if sample
+    (write-text (path-join root "examples/server/policy.eva") (library/source sample)) nil))
+(export stage broken-project defect)

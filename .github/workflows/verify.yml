@@ -58,6 +58,7 @@ jobs:
             bin/check/orders.elf
             bin/check/review-api.elf
             bin/check/guard-protocol.elf
+            bin/check/repair-core.elf
           if-no-files-found: error
           retention-days: 1
 
@@ -74,10 +75,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          chmod +x orders.elf shipping.elf review-api.elf guard-protocol.elf
+          chmod +x orders.elf shipping.elf review-api.elf guard-protocol.elf repair-core.elf
           ./orders.elf | grep -F '202 GET and 202 POST orders and route checks passed'
           ./review-api.elf | grep -F 'Shipping review passed'
           ./guard-protocol.elf | grep -F 'Guard protocol checks passed'
+          ./repair-core.elf | grep -F 'Repair patch and scope checks passed'
           ./shipping.elf 18787 3 20 4 > server.log &
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT

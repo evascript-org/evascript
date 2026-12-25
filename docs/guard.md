@@ -64,6 +64,8 @@ The controller uses the SDK embedded in the invoking compiler. There is no live 
 
 ## Report and exit codes
 
+From 1.8 onward, `eva replay --cases 160,162` selects multiple original indices in one verifier run. Supply a strictly increasing, comma-separated list without spaces. The report records `selection: "subset"` and `cases`. The original `--case` still selects a single case. Neither form can grant full acceptance, even when the selection contains every index. See [automated repair](repair.md) for a caller that replays all current failures and then checks the full domain.
+
 Add `--json` for a single `evascript.guard/v1` document. Use `review --approved … --pin … --all --json` for every row. The default selection omits unchanged rows. `review file.eva` remains the [ordinary local comparison](review.md) and has a different schema.
 
 | Exit | Status | Meaning |

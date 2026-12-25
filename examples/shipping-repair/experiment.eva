@@ -1,0 +1,79 @@
+; The experiment runner supplies public domain context, never a reference implementation.
+; Its exit status is for the experiment. Inspect the verifier's result for approval.
+(import "std/json" :as json)
+(import "../shipping-guard/setup.eva" :as setup)
+(import "../shipping-guard/fixtures/library.eva" :as library)
+(def lock "examples/shipping-guard/shipping.lock")
+(def pin "88cb13c8676845da53b886c72c5aeaf8d4ed50b67ddba60d2c8dfd5d51244f29")
+(def group-context
+  (str "Each input is [method, amount, member]. Both methods use the same pricing. "
+       "For shipping, group by member. For true and false separately, find the first amount "
+       "where expected shipping becomes zero. That amount is the inclusive free shipping threshold. "
+       "Update both policy metadata and fee calculation if inconsistent with the evidence. "
+       "Preserve unrelated lines and all response fields."))
+(def pair-context
+  (str "Each input is [method, amount, member]. For body.shipping, read expectedTransitions. "
+       "In each pair the second amount is the minimum for free shipping. "
+       "The pair with member=true determines :member. The pair with member=false determines :regular. "
+       "Use the inferred values to correct both the policy thresholds and the comparison tests. "
+       "Keep the two possible fee values in their original branches. "
+       "Preserve the response structure, correcting other fields only when they disagree with the expected values."))
+(def context (if (or (= (get (args) 4) "pairs") (= (get (args) 1) "recorded"))
+               pair-context group-context))
+(fn live? [mode] (or (= mode "live") (= mode "suite")))
+(fn command [root trial mode model port]
+  (if (live? mode)
+    ["repair" "--approved" lock "--pin" pin "--root" root "-o" trial
+     "--model" model "--port" port "--focus" "body.shipping" "--context" context]
+    ["repair" "--approved" lock "--pin" pin "--root" root "-o" trial
+     "--fixture" (str "examples/shipping-repair/record/" (if (= mode "recorded") "replies" mode) ".json")
+     "--focus" "body.shipping" "--context" context]))
+(fn step [row]
+  {:outcome (get row "outcome") :modelMs (get row "modelMs")
+   :requestHash (get row "requestHash") :replyHash (get row "replyHash")
+   :checked (get (get row "replay" {}) "checked") :failedReplay (get (get row "replay" {}) "violations")
+   :failedFull (get (get row "full" {}) "violations") :discarded (get row "discarded")})
+(fn measure [dir mode model port defect]
+  (let [name (if defect (first defect) "regression")
+        base (path-join dir name) root (path-join base "original") out (path-join base "trial")
+        report (path-join base "controller.json")]
+    (setup/defect root defect)
+    (let [args (command root out mode model port) code (review-file args report)
+          r (json/decode (read-text report)) calls (get r "modelCalls")
+          passed (get r "accepted") first-run (get r "initial" {}) end (get r "final" {})]
+      (if (not (and (= (get r "schema") "evascript.repair/v1") (= (get r "operation") "repair")
+                    (= (get r "mode") (if (live? mode) "model" "fixture"))
+                    (= (get r "pin") pin) (= passed (= code 0))
+                    (= r (json/decode (read-text (path-join out "result.json"))))
+                    (if (live? mode) (and (= (get r "model") model) (> calls 0)) (= calls 0))
+                    (if passed (and (= (get end "checked") 404) (= (get end "violations") 0)
+                                    (= (get end "unreviewed") 0)) true)))
+        (fail "Unexpected experiment report. Inspect the new directory.") nil)
+      (print name (get r "reason") (get first-run "violations") "->" (get end "violations")
+             "retained violations," calls "model calls," (get r "elapsedMs") "ms")
+      {:name name :accepted passed :reason (get r "reason") :exit code :modelCalls calls
+       :elapsedMs (get r "elapsedMs") :before (get first-run "violations") :remaining (get end "violations")
+       :initialHash (get first-run "proposalHash") :retainedHash (get end "proposalHash")
+       :rounds (map step (get r "rounds"))})))
+(fn experiment [argv]
+  (let [dir (first argv) mode (get argv 1) model (get argv 2) port (get argv 3)
+        profile (get argv 4) single (and (= mode "live") (= profile "strict-regular"))]
+    (if (not (or (and (live? mode) (or (= (count argv) 4)
+                                       (and (= (count argv) 5) (or (= profile "pairs") single))))
+                 (and (or (= mode "recorded") (= mode "rejected") (= mode "retry")) (= (count argv) 2))))
+      (fail "Use a new directory and recorded, rejected, retry, live MODEL PORT [pairs|strict-regular] or suite MODEL PORT [pairs]") nil)
+    (if (exists? dir) (fail "Use a new output directory") nil)
+    (mkdir dir)
+    (let [tasks (cond (= mode "suite") (cons nil library/defects)
+                      (or single (= mode "retry")) (filter (lambda [x] (= (first x) "strict-regular")) library/defects)
+                      :else [nil])
+          rows (map (lambda [sample] (measure dir mode model port sample)) tasks)
+          passed (count (filter (lambda [row] (get row :accepted)) rows))
+          result {:schema "shipping.experiment/v1" :pin pin :mode mode :model model
+                  :passed passed :total (count rows) :trials rows}]
+      (write-text (path-join dir "summary.json") (json result))
+      (print mode passed "/" (count rows) "accepted. Evidence in" dir)
+      (if (= mode "rejected")
+        (if (not (= (get (first rows) :reason) "repeated_failure")) (fail "Expected a rejected patch") nil)
+        (if (and (not (= mode "suite")) (= passed 0)) (fail "No accepted repair") nil)))))
+(experiment (args))

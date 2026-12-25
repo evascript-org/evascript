@@ -10,7 +10,7 @@ EvaScript 是一门采用 Lisp 风格语法的自举语言，支持用示例和�
 
 AI 写代码时误解了需求，写测试时也可能犯同一个错。我们希望让 AI 智能体根据人制定的验收标准，自主验证和修复代码。人先明确哪些行为应该改变、哪些必须保持不变。理想情况下，AI 会编写代码，利用 EvaScript 找出的反例修复错误，再运行检查。需求有歧义时如何取舍、哪些改动可以上线，最终由人决定。
 
-**EvaScript v1.7 能在执行候选程序前，检查 AI 是否改了规则、删了用例或缩小了范围。** 它同时比较旧实现、候选实现和独立的验收规则，可以按原规则重放一笔出错的订单。需求有歧义时，还能[挑出一个能区分剩余方案的问题](examples/intent.eva)。
+**EvaScript v1.8 可以把反例交给本机模型修复代码。** 审核人预先确认规则、基线和检查范围。AI 只提交业务模块的逐行修改。EvaScript 自动重放反例，再用独立进程检查全部输入。遇到尚未明确的要求，系统停下来[请人做选择](examples/intent.eva)。
 
 [开发计划 · v1.6 至 v2.0](docs/roadmap.zh-CN.md) · [保护验收标准与重放反例](examples/shipping-guard/README.md) · [行为差异](examples/shipping-review/README.md) · [验收接口与报告格式](docs/review.md)
 
@@ -37,16 +37,30 @@ Set-Location evascript
 
 编译器、运行时和打包工具都用 EvaScript 实现。构建应用不需要 Go、Python 或 Node.js。编译器修改后，用 `self --sdk .` 从当前源码重新构建。单独运行 `self` 会使用已有编译器内嵌的 SDK。
 
+## AI 修好了所有已知错误，就能放行吗？
+
+一次本机实测中，模型把收运费和免邮的返回值对调了。**22 条旧反例全部重放正确，独立全量验收却查出 382 条新错误。** 系统丢弃了这次修改。用同一份批准规则，我们也验证了模型真正修好的版本。
+
+打开 EvaRepair，默认展示另一次[真实的两轮自动重试](examples/shipping-repair/record/retry-trace.json)。模型首轮修好了普通用户的运费，却引入 20 条会员错误。系统丢弃修改，把 #162 和 #199 反馈给模型。第二轮通过全部 404 条检查。窗口可以切换三个实测场景。第三条命令在新目录里重新应用这两轮补丁并执行验收，全程无需模型。
+
+```powershell
+.\eva.exe run --tools examples/shipping-repair/build.eva
+.\bin\v1.8.0\EvaRepair.exe
+.\eva.exe run --tools examples/shipping-repair/experiment.eva -- bin/recheck retry
+```
+
+[实测和本机模型接入](examples/shipping-repair/README.md) · [通过记录](examples/shipping-repair/record/trace.json) · [拒绝记录](examples/shipping-repair/record/rejected-trace.json) · [命令与信任边界](docs/repair.md)
+
 ## 如果 AI 连测试也改了呢？
 
 删掉 40 元会员的两条失败用例，剩下的 402 条全部通过。把金额上限缩到 39 元，剩下的 160 条也全部通过。按人确认的版本验收时，这两种改动和直接重写规则都会在执行候选程序前被拦截。
 
 ```powershell
 .\eva.exe run --tools examples/shipping-guard/build.eva
-.\bin\v1.7.0\EvaGuard.exe
+.\bin\v1.8.0\EvaGuard.exe
 ```
 
-点击上方五个场景比较两种验收结果，点击下方的普通用户、会员和修正版查看反例。桌面程序和 `bin/v1.7.0/EvaGuard.html` 都展示本次构建实际采集的记录。[按命令行逐步复现](examples/shipping-guard/README.md)时，单条重放正确仍需完成 404 条全量验收。实际使用时，审核人要把验证器和预期的批准摘要保存在提交者无权修改的地方。
+点击上方五个场景比较两种验收结果，点击下方的普通用户、会员和修正版查看反例。桌面程序和 `bin/v1.8.0/EvaGuard.html` 都展示本次构建实际采集的记录。[按命令行逐步复现](examples/shipping-guard/README.md)时，单条重放正确仍需完成 404 条全量验收。实际使用时，审核人要把验证器和预期的批准摘要保存在提交者无权修改的地方。
 
 ## 看 AI 改错和漏改的地方
 

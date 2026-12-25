@@ -27,6 +27,8 @@ The first command verifies the seed and compiles a fresh compiler under `bin/che
 | Review UI and CLI evidence | `node tests/aot/review-ui.cjs bin/check` |
 | Protected acceptance, tampering and replay | `node tests/aot/guard.cjs bin/check/eva.exe` |
 | EvaGuard and captured evidence | `node tests/aot/guard-ui.cjs bin/check` |
+| Repair, live protocol test double and recorded replies | `node tests/aot/repair.cjs bin/check/eva.exe` |
+| EvaRepair and the recorded model run | `node tests/aot/repair-ui.cjs bin/check` |
 | Approved shipping policy | From a trusted checkout, run `.\tools\check-approval.ps1 -Project <proposed-directory>` |
 | JSON | `node tests/aot/json.cjs bin/check/eva.exe` |
 | Parallel workers | `node tests/aot/workers.cjs bin/check/eva.exe` |

@@ -1,0 +1,3 @@
+; The verifier stays independent of the model adapter.
+(import "./guard.eva" :as guard)
+(guard/command (args))

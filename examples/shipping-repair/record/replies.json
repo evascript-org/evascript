@@ -1,0 +1,15 @@
+[
+  {
+    "path": "examples/server/policy.eva",
+    "edits": [
+      {
+        "line": 2,
+        "replacement": "(def policy {:verified true :thresholds {:member 40 :regular 50}})"
+      },
+      {
+        "line": 4,
+        "replacement": "  (let [fee (if (>= amount (if member 40 50)) 0 8)]"
+      }
+    ]
+  }
+]

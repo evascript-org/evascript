@@ -3,6 +3,13 @@
 (extern GOpen "bcrypt.dll" "BCryptOpenAlgorithmProvider" 4)
 (extern GHash "bcrypt.dll" "BCryptHash" 7)
 (extern GClose "bcrypt.dll" "BCryptCloseAlgorithmProvider" 2)
+(extern GClock "kernel32.dll" "GetTickCount64" 0)
+(fn p-guard-time [args] (rt-effect) (rt-small (band (GClock) 536870911)))
+; Never reuse an existing output directory, even if it was created between
+; the existence check and the request to materialize a trial.
+(fn p-guard-directory [args]
+  (let [name (fs-path (rt-a args))]
+    (rt-bool (and (win-mkdir-parents name name false) (not (= (WDir (win-path name) 0) 0))))))
 (fn guard-nibble [n] (if (< n 10) (+ 48 n) (+ 87 n)))
 (fn guard-hex [src dst n]
   (if (> n 0)
@@ -88,7 +95,9 @@
 (fn main []
   (rt-memory 0)
   (guard-call guard-entry 0)
-  (rt-say (z "{\"schema\":\"evascript.guard/v1\",\"operation\":\""))
+  (rt-say (if (and (= (rt-zlen (arg-at 0)) 6) (rt-eq-bytes (arg-at 0) (z "repair") 6))
+            (z "{\"schema\":\"evascript.repair/v1\",\"operation\":\"")
+            (z "{\"schema\":\"evascript.guard/v1\",\"operation\":\"")))
   (rt-say (arg-at 0))
   (rt-say (z "\",\"status\":\"incomplete\",\"accepted\":false,\"error\":{\"stage\":\"controller\",\"code\":\"invalid_data_or_io\"}}\n"))
   3)

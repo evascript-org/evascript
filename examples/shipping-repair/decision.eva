@@ -1,0 +1,26 @@
+; A separate human decision, never a model reply or an approval.
+; No argument asks the question. Supply a fee to narrow the two plans.
+(import "std/json" :as wire)
+(fn price [amount threshold] (if (>= amount threshold) 0 8))
+(intent boundary
+  (candidates plan [[40 50] [41 50]])
+  (input [amount member] [[39 true] [40 true] [41 true] [40 false] [50 false]])
+  (predict (price amount (get plan (if member 0 1))))
+  (example [39 true] 8)
+  (example [41 true] 0)
+  (preserve :regular-unchanged (not member) (price amount 50)))
+(def prompt (ask boundary))
+(fn decide [answer]
+  (let [input (get prompt :input) updated (observe boundary input answer)
+        next (ask updated)]
+    {:input input :answer answer :status (get next :status)
+     :candidate (get next :candidate) :verified (if (= (get next :status) :solved)
+                                             (verify updated (get next :candidate)) false)}))
+(let [params (args) response (first params)
+      choice (if response (wire/parse response) {})
+      result (cond
+               (not response) prompt
+               (not (and (= (count params) 1) (get choice :ok) (= (type (get choice :value)) :number)))
+                 (fail "Supply one numeric fee")
+               :else (decide (get choice :value)))]
+  (print (json (assoc result :schema "shipping.decision/v1" :requiresApproval true :accepted false))))

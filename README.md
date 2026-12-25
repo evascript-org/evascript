@@ -10,7 +10,7 @@ EvaScript is a self-hosted, Lisp-style language for writing small native program
 
 When an AI agent misunderstands a requirement, it can carry the same mistake into both the code and the tests. Our goal is for agents to verify their own work against rules people set. Given what should change and what must stay the same, an agent could write code, fix failures using EvaScript’s counterexamples, and rerun the checks on its own. People resolve ambiguity and decide what may ship.
 
-**EvaScript 1.7 checks a proposal against a reviewer-approved specification, baseline and input set.** It blocks changes to those inputs before running the proposal. You can replay an individual counterexample against the original rule. If a requirement is ambiguous, EvaScript can also [pick a question that distinguishes remaining choices](examples/intent.eva).
+**EvaScript 1.8 can ask a local model to repair a failing module.** A reviewer pins the rules, baseline and inputs. The model proposes line edits. EvaScript replays the original counterexamples and independently checks the entire approved scope, including cases the model never saw. Ambiguous requirements are [questions for a person](examples/intent.eva).
 
 [Protected acceptance and replay](docs/guard.md) · [Behavior review](docs/review.md) · [Development roadmap through v2.0, in Chinese](docs/roadmap.zh-CN.md)
 
@@ -58,16 +58,30 @@ Set-Location evascript
 
 The compiler, runtime and application build tools are written in EvaScript. The compiler embeds the SDK. You can build and run these examples offline without Go, Python or Node.js.
 
+## Can a patch fix every counterexample and still be wrong?
+
+Yes. In one shipping trial, a local model swapped the two possible fees. All **22 old failures** matched the expected answers. The independent review caught **382 new errors** in the other requests and discarded the patch. The same approved rules also let us check the model's successful repair.
+
+EvaRepair opens with a [real two-attempt run](examples/shipping-repair/record/retry-trace.json). The first edit fixed a regular customer's fee but broke 20 member requests. The verifier supplied two new counterexamples. The second edit passed all 404 checks. Switch tabs to see the other two trials. The last command below reapplies both model replies and runs the checks locally without a model.
+
+```powershell
+.\eva.exe run --tools examples/shipping-repair/build.eva
+.\bin\v1.8.0\EvaRepair.exe
+.\eva.exe run --tools examples/shipping-repair/experiment.eva -- bin/recheck retry
+```
+
+[Live model setup and trust boundary](docs/repair.md) · [Shipping experiment](examples/shipping-repair/README.md) · [Accepted run](examples/shipping-repair/record/trace.json) · [Rejected run](examples/shipping-repair/record/rejected-trace.json)
+
 ## What if the agent edits the tests?
 
 In the [shipping demo](examples/shipping-guard/README.md), deleting the two failing boundary cases makes all 402 remaining checks pass. Lowering the maximum order to 39 CNY makes all 160 remaining checks pass too. Both proposals are blocked before execution, as is a third proposal that rewrites the rule to match its own mistake.
 
 ```powershell
 .\eva.exe run --tools examples/shipping-guard/build.eva
-.\bin\v1.7.0\EvaGuard.exe
+.\bin\v1.8.0\EvaGuard.exe
 ```
 
-The build records five comparisons and four single-case replays. EvaGuard displays the captured evidence on the desktop or in `bin/v1.7.0/EvaGuard.html`. [Run the verifier directly](docs/guard.md#try-the-shipping-check) to check another implementation. Keep the verifier and the expected approval digest outside the proposing agent's control. A single matching replay cannot pass the full check.
+The build records five comparisons and four single-case replays. EvaGuard displays the captured evidence on the desktop or in `bin/v1.8.0/EvaGuard.html`. [Run the verifier directly](docs/guard.md#try-the-shipping-check) to check another implementation. Keep the verifier and the expected approval digest outside the proposing agent's control. A single matching replay cannot pass the full check.
 
 ## Catch an incorrect change and a missing change
 

@@ -1,7 +1,7 @@
-; EvaScript 1.7 build and release script for a desktop and web application.
+; EvaScript build and release script for a desktop and web application.
 (import "./application.eva" :as app)
 (let [options (args)]
   (cond
-    (empty? options) (app/release "examples/fluxdrop/main.eva" "bin/v1.7.0/FluxDrop")
+    (empty? options) (app/release "examples/fluxdrop/main.eva" "bin/v1.8.0/FluxDrop")
     (= (count options) 2) (app/release (first options) (get options 1))
     :else (fail "Usage: eva run --tools tools/build.eva -- [entry.eva output-base]")))

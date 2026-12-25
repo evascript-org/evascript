@@ -1,0 +1,112 @@
+; Pure utilities used by the trusted repair controller. A reply is data.
+; Source edits use line numbers in the current input, never in a prior draft.
+(fn object? [x] (= (type x) :map))
+(fn array? [x] (= (type x) :vector))
+(fn text? [x] (= (type x) :string))
+(fn integer? [x] (and (= (type x) :number) (= (% x 1) 0)))
+(fn listed? [xs x] (not (empty? (filter (lambda [item] (= item x)) xs))))
+(fn bad [code] {:error code})
+(fn indices [n out] (if (= n 0) out (indices (- n 1) (cons n out))))
+(fn numbered [source]
+  (let [lines (split source "\n")]
+    (map (lambda [n] [n (get lines (- n 1))]) (indices (count lines) ()))))
+(fn bounded? [source]
+  (and (text? source) (<= 1 (count (utf8 source)) 32768) (<= (count (split source "\n")) 512)))
+(fn valid-text? [s]
+  (and (text? s) (<= (count (utf8 s)) 4096)
+       (= s (replace (replace s "\n" "") "\r" ""))
+       (= (count (split s "\u0000")) 1)))
+(fn validate-edits [edits i n result]
+  (if (>= i (count edits)) {:lines result}
+    (let [edit (get edits i)]
+      (if (not (and (object? edit) (= (count edit) 2))) (bad "invalid_edit")
+        (let [line (get edit "line") replacement (get edit "replacement")]
+          (cond
+            (not (and (integer? line) (<= 1 line n) (valid-text? replacement))) (bad "invalid_edit")
+            (get result (str line)) (bad "duplicate_line")
+            :else (validate-edits edits (+ i 1) n (assoc result (str line) replacement))))))))
+(fn update-line [entry lines n]
+  (let [i (first entry) text (get lines (str i) (get entry 1))]
+    (if (= i n) text (str text "\n"))))
+(fn propose [source path reply]
+  (cond
+    (not (object? reply)) (bad "invalid_reply")
+    (not (= (get reply "path") path)) (bad "unauthorized_path")
+    (not (= (count reply) 2)) (bad "unexpected_fields")
+    (not (bounded? source)) (bad "source_limit")
+    :else
+      (let [edits (get reply "edits") lines (numbered source) n (count lines)]
+        (if (not (and (array? edits) (<= 1 (count edits) 32))) (bad "invalid_edits")
+          (let [checked (validate-edits edits 0 n {})]
+            (if (get checked :error) checked
+              (let [out (apply str (map (lambda [x] (update-line x (get checked :lines) n)) lines))]
+                (cond (not (bounded? out)) (bad "source_limit")
+                      (= out source) (bad "no_change")
+                      :else {:source out}))))))))
+(fn issue? [row] (listed? ["unexpected" "missed" "wrong"] (get row "kind")))
+(fn index [row] (get row "index"))
+(fn issues [report] (filter issue? (get report "rows")))
+(fn ids [report] (map index (issues report)))
+(fn csv [ids]
+  (reduce (lambda [s id] (if (empty? s) (str id) (str s "," id))) "" ids))
+(fn subset? [items prior]
+  (reduce (lambda [ok id] (and ok (listed? prior id))) true items))
+
+; Select the endpoints of each failing group and the nearest passing inputs
+; for that rule, falling back to adjacent passing observations where the
+; rule name changes. The verifier replays every failure, including any
+; omitted from this short prompt.
+(fn nearest [rows at step]
+  (if (or (< at 0) (>= at (count rows))) nil
+    (let [row (get rows at)]
+      (if (issue? row) (nearest rows (+ at step) step) (index row)))))
+(fn edges [rows]
+  (if (empty? rows) [] [(index (first rows)) (index (get rows (- (count rows) 1)))]))
+(fn passing [group rows direction bound]
+  (let [i (if (< direction 0) (- (count group) 1) 0)
+        id (if (empty? group) (nearest rows (+ bound direction) direction) (index (get group i)))
+        j (+ i direction)]
+    [id (if (or (< j 0) (>= j (count group))) nil (index (get group j)))]))
+(fn select-rule [rows rule]
+  (let [group (filter (lambda [r] (= (get r "rule") rule)) rows)
+        failures (filter issue? group)]
+    (if (empty? failures) []
+      (let [ends (edges failures) lo (first ends) hi (get ends 1)
+            left (filter (lambda [r] (< (index r) lo)) group)
+            right (filter (lambda [r] (> (index r) hi)) group)]
+        (reduce (lambda [xs i] (cons i xs)) (cons lo (cons hi (passing left rows -1 lo)))
+                (passing right rows 1 hi))))))
+(fn add-rule [rules row]
+  (let [rule (get row "rule")]
+    (if (or (>= (count rules) 6) (listed? rules rule)) rules (cons rule rules))))
+(fn sample [r]
+  (let [base {:case (index r) :input (get r "input") :rule (get r "rule")
+              :expected (get r "expected")}]
+    (if (issue? r) (assoc base :kind (get r "kind") :actual (get r "actual")) base)))
+(fn examples [report]
+  (let [all (get report "rows") rules (reduce add-rule () (issues report))
+        selected (reduce (lambda [out rule]
+                           (reduce (lambda [xs id] (cons id xs)) out (select-rule all rule)))
+                         () rules)]
+    (map sample (filter (lambda [r] (listed? selected (index r))) all))))
+; Explain observed changes without assuming a particular policy. A pair
+; differs in exactly one integer coordinate, by one unit. Other input
+; coordinates (including booleans and transport details) must agree.
+(fn one-step [a b i changed]
+  (if (>= i (count a)) changed
+    (let [x (get a i) y (get b i)]
+      (cond
+        (= x y) (one-step a b (+ i 1) changed)
+        (and (not changed) (integer? x) (integer? y) (= (+ x 1) y))
+          (one-step a b (+ i 1) true)
+        :else false))))
+(fn pair [out left right]
+  (let [a (get left :input) b (get right :input)
+        x (get left :expected) y (get right :expected)]
+    (if (and (< (count out) 8) (not (= x y)) (array? a) (array? b)
+             (= (count a) (count b)) (<= (count a) 16) (one-step a b 0 false))
+      (cons (str (json a) " => " (json x) ", " (json b) " => " (json y)) out) out)))
+(fn transitions [rows]
+  (reduce (lambda [out left]
+            (reduce (lambda [xs right] (pair xs left right)) out rows)) () rows))
+(export bounded? propose numbered issues ids csv subset? examples transitions)

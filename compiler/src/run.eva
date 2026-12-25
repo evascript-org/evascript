@@ -24,7 +24,8 @@
       (if (= (m32 FILE-TOOLS) 1)
         (if (and (= (win-child-env) 0) (m32 GUARD-CLI))
           (do (WRemoveTemp (win-path exe)) (WRemoveDir (win-path root)) (stop (guard-aborted))) 0) 0)
-      (let [status (cond (m32 GUARD-CLI) (win-launch-with-limit exe args n command 55000)
+      (let [status (cond (= (m32 GUARD-CLI) 2) (win-launch-with-limit exe args n command 600000)
+                         (m32 GUARD-CLI) (win-launch-with-limit exe args n command 55000)
                          (m32 REVIEW-MODE) (win-launch-with-limit exe args n command 15000)
                          :else (win-launch exe args n command))]
         (if (m32 GUARD-CLI) (guard-cleanup root) 0)

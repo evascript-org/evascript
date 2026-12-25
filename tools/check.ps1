@@ -49,12 +49,14 @@ try {
              'examples/server/check.eva', 'tests/aot/binary.eva', 'tests/aot/serialization.eva',
              'tests/aot/sequence.eva', 'tests/aot/json.eva', 'tests/aot/router.eva',
              'tests/aot/intents.eva', 'tests/aot/optimizer.eva', 'tests/aot/parallel.eva',
-             'tests/aot/review.eva', 'tests/aot/review-api.eva', 'tests/aot/guard-protocol.eva') {
+             'tests/aot/review.eva', 'tests/aot/review-api.eva', 'tests/aot/guard-protocol.eva',
+             'tests/aot/repair-core.eva') {
         Invoke-EvaCheck $eva @('run', $script)
     }
     Invoke-EvaCheck $eva @('review', 'examples/shipping-review/api.eva')
     Invoke-EvaCheck $eva @('build', '--linux', 'tests/aot/review-api.eva', '-o', 'bin/check/review-api.elf')
     Invoke-EvaCheck $eva @('build', '--linux', 'tests/aot/guard-protocol.eva', '-o', 'bin/check/guard-protocol.elf')
+    Invoke-EvaCheck $eva @('build', '--linux', 'tests/aot/repair-core.eva', '-o', 'bin/check/repair-core.elf')
     Invoke-EvaCheck $eva @('build', '--wasm', 'examples/server/check.eva', '-o', 'bin/check/orders.wasm')
     Invoke-EvaCheck $eva @('build', '--linux', 'examples/server/check.eva', '-o', 'bin/check/orders.elf')
     Invoke-EvaCheck $eva @('build', '--linux', 'examples/server/main.eva', '-o', 'bin/check/shipping.elf')
@@ -69,18 +71,20 @@ try {
     }
     Invoke-EvaCheck $eva @('run', '--tools', 'tools/build.eva', '--', 'examples/shipping-review/demo.eva', 'bin/check/EvaReview')
     Invoke-EvaCheck $eva @('run', '--tools', 'examples/shipping-guard/build.eva', '--', 'bin/check')
-    foreach ($app in 'EvaLocal', 'EvaClient', 'EvaView', 'FluxDrop', 'EvaCalc', 'EvaReview', 'EvaGuard') {
+    Invoke-EvaCheck $eva @('run', '--tools', 'examples/shipping-repair/build.eva', '--', 'bin/check')
+    foreach ($app in 'EvaLocal', 'EvaClient', 'EvaView', 'FluxDrop', 'EvaCalc', 'EvaReview', 'EvaGuard', 'EvaRepair') {
         Invoke-EvaCheck $eva @('run', '--tools', 'tools/verify.eva', '--', 'bin/check', $app)
     }
 
     if ($Full) {
         # Node runs independent test hosts. It is never part of an EvaScript application.
         $node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-        foreach ($test in 'suite', 'json', 'http', 'workers', 'review', 'guard') {
+        foreach ($test in 'suite', 'json', 'http', 'workers', 'review', 'guard', 'repair') {
             Invoke-EvaCheck $node @("tests/aot/$test.cjs", $eva)
         }
         Invoke-EvaCheck $node @('tests/aot/review-ui.cjs', 'bin/check')
         Invoke-EvaCheck $node @('tests/aot/guard-ui.cjs', 'bin/check')
+        Invoke-EvaCheck $node @('tests/aot/repair-ui.cjs', 'bin/check')
         Invoke-EvaCheck $node @('tests/aot/server.cjs', 'bin/check/EvaLocal.exe')
         & .\tests\aot\isolated.ps1 -Release bin/check
     }

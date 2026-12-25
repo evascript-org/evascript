@@ -22,14 +22,15 @@
   {:format "eva-evidence/1" :count n :sources sources :rows (first out) :error (get out 1)})
 (fn measure-oracle [definition request]
   (let [inputs (get definition :inputs) n (count inputs) selected (get request "case")
-        single (not (= selected nil)) items (if single [(get inputs selected)] inputs)]
+        ids (cond (= selected nil) nil (= (type selected) :vector) selected :else [selected])
+        items (if ids (map (lambda [id] (get inputs id)) ids) inputs)]
     (if (or (not (domain? inputs)) (not (= n (get request "count")))
             (not (callable? (get definition :spec))) (not (callable? (get definition :baseline))))
       (measured n {} [[] {:stage "inputs" :code "domain_mismatch"}])
       (measured n {:spec (__review-location (get definition :spec))
                    :baseline (__review-location (get definition :baseline))}
         (__review-rows items
-          (lambda [i x] (oracle-row definition (if single selected i) x)))))))
+          (lambda [i x] (oracle-row definition (if ids (get ids i) i) x)))))))
 (fn measure-proposal [definition request]
   (let [items (get request "items") f (get definition :implementation)
         run ((get definition :adapt) f)]

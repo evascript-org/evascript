@@ -1,0 +1,76 @@
+; Package an inspected local model trial for independent reproduction.
+; Only synthetic evidence and the text of the submitted patch are retained.
+(import "std/json" :as wire)
+(fn ensure [ok] (if ok true (fail "Expected a complete synthetic shipping model run")))
+(fn read [dir name] (wire/decode (read-text (path-join dir name))))
+(fn exchange [base step]
+  (let [dir (path-join base (str "round-" (get step "number")))
+        replay (read dir "replay.json") rejected (= (get step "outcome") "invalid_program")
+        full (if rejected nil (read dir "full.json"))]
+    (ensure (and (get step "modelCalled") (= (get replay "cases") (get step "cases"))
+                 (= (get replay "accepted") false)
+                 (if rejected
+                   (and (get step "discarded") (= (get replay "candidateStarted") false)
+                        (= (get (get replay "error") "code") "invalid_program"))
+                   (and (= (get full "checked") 404)
+                        (= (get full "proposalHash") (get step "proposalHash"))))
+                 (= (get replay "proposalHash") (get step "proposalHash"))))
+    {:request (read-text (path-join dir "request.json"))
+     :reply (read-text (path-join dir "reply.json"))}))
+(fn observe-case [before after id]
+  (let [row (get (get before "rows") id) checked (get (get after "rows") id)]
+    (ensure (and (= (get row "index") id) (= (get checked "index") id)
+                 (= (get row "expected") (get checked "expected"))
+                 (= (get row "input") (get checked "input"))))
+    {:id id :input (get row "input") :rule (get row "rule")
+     :original (get row "actual") :expected (get row "expected") :proposed (get checked "actual")}))
+(fn changes [exchanges fixed]
+  (let [request (wire/decode (get (first exchanges) :request))
+        task (wire/decode (get (get (get request "messages") 1) "content"))
+        source (get task "source") after (split fixed "\n")]
+    (ensure (= (count source) (count after)))
+    (filter (lambda [r] (not (= (get r :before) (get r :after))))
+      (map (lambda [r]
+             {:line (first r) :before (get r 1) :after (get after (- (first r) 1))}) source))))
+(fn details [initial dir pairs ids]
+  (let [complete (read dir "full.json")
+        fixed (read-text (path-join dir "project/examples/server/policy.eva"))
+        diff (changes pairs fixed)]
+    (ensure (and (= (get initial "pin") (get complete "pin"))
+                 (= (get complete "unreviewed") 0) (not (empty? diff))))
+    {:changes diff :orders (map (lambda [id] (observe-case initial complete id)) ids)}))
+(fn capture [dir dest]
+  (let [result (read dir "result.json") rounds (get result "rounds") n (count rounds)
+        passed (get result "accepted")]
+    (ensure (and (= (get result "schema") "evascript.repair/v1")
+                 (= (get result "mode") "model") (= (get result "modelCalls") n)
+                 (> n 0) (= (get result "proposal") "examples/server/policy.eva")
+                 (if passed
+                   (and (= (get result "reason") "repaired")
+                        (= (get result "bestProject") (str "round-" n "/project")))
+                   (and (= (get result "reason") "repeated_failure")
+                        (= (get result "bestProject") "original")))))
+    (let [initial (read dir "initial.json") last (path-join dir (str "round-" n))
+          retry (= (get initial "violations") 2)
+          ids (if retry [200 162 199] [160 162 152])
+          pairs (map (lambda [r] (exchange dir r)) rounds)
+          data (details initial last pairs ids)
+          trace (assoc data :schema "shipping.repair/v1" :result result :exchanges pairs)]
+      (ensure (and (not (get initial "redacted"))
+                   (if retry
+                     (and passed (= n 2) (= (get (first rounds) "outcome") "new_regression")
+                          (= (get (get rounds 1) "feedbackCases") [162 199]))
+                     (= (get initial "violations") 22))
+                   (= passed (get (read last "full.json") "accepted"))))
+      (if (exists? dest) (fail "Choose a new evidence directory") nil)
+      (mkdir dest)
+      (write-text (path-join dest "trace.json")
+        (json (if retry
+                (assoc trace :firstAttempt (details initial (path-join dir "round-1") pairs ids))
+                trace)))
+      (write-text (path-join dest "replies.json")
+        (json (map (lambda [p] (wire/decode (get p :reply))) pairs)))
+      (print "Recorded model requests, replies, three witnesses and the proposed source changes."))))
+(let [params (args)]
+  (if (= (count params) 2) (capture (first params) (get params 1))
+    (fail "Use capture.eva -- run-directory new-record-directory")))

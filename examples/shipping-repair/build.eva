@@ -1,0 +1,32 @@
+; The portable inspector embeds three captured, synthetic runs as inert data.
+(import "../../tools/application.eva" :as app)
+(import "std/json" :as wire)
+(fn entry [data]
+  (str "(import \"../../examples/shipping-repair/panel.eva\" :as panel)\n"
+       "(import \"std/json\" :as wire)\n"
+       "(def snapshot (wire/decode " (json data) "))\n"
+       "{:state (panel/start snapshot) :view panel/view :update panel/update :bind panel/bind}\n"))
+(let [base (get (args) 0 "bin/v1.8.0") parts (split base "/")
+      input (get (args) 1 "examples/shipping-repair/record/trace.json")
+      failed (get (args) 2 "examples/shipping-repair/record/rejected-trace.json")
+      feedback (get (args) 3 "examples/shipping-repair/record/retry-trace.json")
+      retry (wire/decode (read-text feedback)) recovered (get retry "result")
+      trace (wire/decode (read-text input)) rejected (wire/decode (read-text failed))
+      success (get trace "result") decline (get rejected "result")
+      path (path-join base "repair-inspector.eva")]
+  (if (not (and (= (count parts) 2) (= (first parts) "bin")
+                (= base (path-join "bin" (path-name base))) (not (= (path-name base) ".."))
+                (not (= (path-name base) "."))))
+    (fail "Use a bin/<name> output directory") nil)
+  (if (not (and (= (get trace "schema") "shipping.repair/v1")
+                (= (get rejected "schema") (get trace "schema"))
+                (= (get success "mode") "model") (= (get decline "mode") "model")
+                (= (get recovered "mode") "model") (get recovered "accepted")
+                (= (get recovered "pin") (get success "pin")) (get retry "firstAttempt")
+                (= (get success "accepted") true) (= (get decline "accepted") false)
+                (= (get success "initial") (get decline "initial"))
+                (= (get success "pin") (get decline "pin"))))
+    (fail "Expected accepted and rejected model trials for the same approved project") nil)
+  (mkdir base)
+  (write-text path (entry (json {:passed trace :rejected rejected :retry retry})))
+  (app/release path (path-join base "EvaRepair")))

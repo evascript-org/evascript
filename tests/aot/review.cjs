@@ -7,6 +7,7 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const {once} = require("node:events");
+const {isDeepStrictEqual:equal} = require("node:util");
 
 const root = path.resolve(__dirname, "../..");
 const compiler = path.resolve(process.argv[2] || "eva.exe");
@@ -140,12 +141,13 @@ function getQuote(port,pool,[method,amount,member]) {
     req.end(data);
   });
 }
-async function network(source,suite,code){
-  const r=json([example(suite),"--all"],code);
+async function network(source,suite,code,captured){
+  const r=captured||json([example(suite),"--all"],code);
   assert.equal(r.selection,"all");
   assert.equal(r.planned,404);
   assert.equal(r.rows.length,404);
-  assert.equal(r.violations,code?22:0);
+  if(captured&&code)assert(r.violations>0);
+  else assert.equal(r.violations,code?22:0);
   const exe=file(suite+".exe");
   run(["build",source,"-o",exe]);
   const srv=child.spawn(exe,["0","404","12","4"],opts);
@@ -163,7 +165,7 @@ async function network(source,suite,code){
       });
       srv.once("close",()=>reject(Error("Listener stopped: "+output)));
     });
-    const failures={unexpected:0,missed:0};
+    const failures={unexpected:0,missed:0,wrong:0};
     for (const [index,row] of r.rows.entries()) {
       const amount=Math.floor(index/4), member=index%4>=2, method=index%2?"POST":"GET";
       assert.deepEqual(row.input,[method,amount,member]);
@@ -173,13 +175,16 @@ async function network(source,suite,code){
       assert.deepEqual(row.expected,receipt(amount>=(member?40:50)?0:8));
       const actual=await getQuote(port,pool,row.input);
       assert.deepEqual(row.actual,actual);
-      const baseline=row.before.body.shipping, price=actual.body.shipping, goal=row.expected.body.shipping;
-      const kind=price===goal?(price===baseline?"unchanged":"intended"):
-        (baseline===goal?"unexpected":(price===baseline?"missed":"wrong"));
+      const unchanged=equal(actual,row.before);
+      const kind=equal(actual,row.expected)?(unchanged?"unchanged":"intended"):
+        (equal(row.before,row.expected)?"unexpected":(unchanged?"missed":"wrong"));
       assert.equal(row.kind,kind);
       if (kind in failures) failures[kind]++;
     }
-    assert.deepEqual(failures,code?{unexpected:20,missed:2}:{unexpected:0,missed:0});
+    assert.deepEqual(failures,code?(captured?{
+      unexpected:r.counts.unexpected,missed:r.counts.missed,wrong:r.counts.wrong
+    }:{unexpected:20,missed:2,wrong:0}):{unexpected:0,missed:0,wrong:0});
+    assert.equal(failures.unexpected+failures.missed+failures.wrong,r.violations);
     const [exitCode]=await done;
     assert.equal(exitCode,0,output);
     assert.match(output,/STOP requests=404 .*handlerErrors=0/);
@@ -194,6 +199,29 @@ async function network(source,suite,code){
 
 (async()=>{
   try{
+    if(process.argv[3]){
+      // Explicit opt-in for a trusted, inspected repair. Exercise both real
+      // network listeners against their independently observed API rows.
+      const dir=path.resolve(process.argv[3]), original=path.resolve(process.argv[4]);
+      const read=p=>JSON.parse(fs.readFileSync(path.join(dir,p),"utf8"));
+      const outcome=read("result.json");
+      assert.equal(outcome.schema,"evascript.repair/v1");
+      assert.equal(outcome.accepted,true);
+      assert.equal(outcome.reason,"repaired");
+      const step="round-"+outcome.rounds.length;
+      assert.equal(outcome.bestProject,step+"/project");
+      const before=read("initial.json"),after=read(step+"/full.json");
+      for(const r of [before,after]){
+        assert.equal(r.schema,"evascript.guard/v1");assert.equal(r.operation,"review");
+        assert.equal(r.pin,outcome.pin);assert.equal(r.unreviewed,0);
+      }
+      assert.equal(after.proposalHash,outcome.final.proposalHash);
+      assert.equal(before.proposalHash,outcome.initial.proposalHash);
+      assert.equal(after.accepted,true);assert.equal(before.accepted,false);
+      await network(path.join(original,"examples/server/main.eva"),"api-regression",1,before);
+      await network(path.join(dir,outcome.bestProject,"examples/server/main.eva"),"api",0,after);
+      return;
+    }
     checkSummary();
     negativeCases();
     await network("tests/aot/review-server.eva","api-regression",1);

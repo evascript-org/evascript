@@ -87,7 +87,7 @@
 (fn status-code [status]
   (match status :pass 0 :fail 1 :needs_decision 2 _ 3))
 (fn title [status]
-  (match status :pass "PASS" :fail "FAIL" :needs_decision "NEEDS DECISION" _ "INCOMPLETE"))
+  (match status :pass "PASS" :matched "MATCHED" :fail "FAIL" :needs_decision "NEEDS DECISION" _ "INCOMPLETE"))
 (fn kind-name [kind]
   (match kind :unexpected "UNEXPECTED" :missed "MISSED" :wrong "WRONG VALUE"
               :intended "INTENDED" :unchanged "UNCHANGED" _ "QUESTION"))

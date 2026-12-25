@@ -11,19 +11,22 @@
   (if (>= i (arg-count)) false
     (let [a (arg-at i)]
       (or (same a (z "--approved")) (same a (z "--pin"))
-          (same a (z "--case")) (same a (z "--root")) (guard-flag (+ i 1))))))
+          (same a (z "--case")) (same a (z "--cases")) (same a (z "--root")) (guard-flag (+ i 1))))))
 (fn guard-operation [op]
-  (or (same op (z "approve")) (same op (z "replay"))
+  (or (same op (z "approve")) (same op (z "replay")) (same op (z "repair"))
       (and (same op (z "review")) (guard-flag 1))))
 (fn guard-options []
-  (s32 GUARD-CLI 1) (s32 FILE-TOOLS 1) (s32 RUN 1) (s32 RUN-ARGS 0)
+  (s32 GUARD-CLI (if (same (arg-at 0) (z "repair")) 2 1))
+  (s32 FILE-TOOLS 1) (s32 RUN 1) (s32 RUN-ARGS 0)
   (s32 REVIEW-JSON (review-has-json 1))
-  (s32 INPUT (z "stdlib/guard.eva")))
+  (s32 INPUT (if (= (m32 GUARD-CLI) 2) (z "stdlib/repair.eva") (z "stdlib/guard-cli.eva"))))
 ; Never expose a workstation path or switch to the legacy report schema if
 ; creating the temporary controller fails before it can format a response.
 (fn guard-aborted []
   (if (m32 REVIEW-JSON)
-    (do (say (z "{\"schema\":\"evascript.guard/v1\",\"operation\":\""))
+    (do (say (if (= (m32 GUARD-CLI) 2)
+              (z "{\"schema\":\"evascript.repair/v1\",\"operation\":\"")
+              (z "{\"schema\":\"evascript.guard/v1\",\"operation\":\"")))
         (say (arg-at 0))
         (say (z "\",\"status\":\"incomplete\",\"accepted\":false,\"error\":{\"stage\":\"controller\",\"code\":\"aborted\"}}\n")))
     (say (z "INCOMPLETE  Acceptance controller unavailable or interrupted.\n")))
@@ -75,7 +78,10 @@
           (if (and (same path (m32 EV-PROPOSAL)) (form-is forms (z "import")))
             (problem forms (z "The proposal must be self-contained") 0) forms)))
     (m32 GUARD-CLI)
-      (if (or (same path (z "stdlib/guard.eva")) (same path (z "stdlib/evidence.eva")))
+      (if (or (same path (z "stdlib/guard.eva")) (same path (z "stdlib/evidence.eva"))
+              (same path (z "stdlib/guard-cli.eva"))
+              (and (= (m32 GUARD-CLI) 2)
+                (or (same path (z "stdlib/repair.eva")) (same path (z "stdlib/patch.eva")))))
         (parse-memory path scope (sdk-source path))
         (die (z "Unexpected controller module") 0))
     :else (parse path scope)))

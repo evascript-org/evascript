@@ -97,7 +97,8 @@
   (invoke "proposal" (role-path files "adapter") path
           {:role "proposal" :items (map (lambda [item] [(first item) (get item 1)]) rows)}
           (cons [path source] (modules files ["adapter" "shared"]))))
-(fn row-id [i target] (if (= target nil) i target))
+(fn row-id [i target] (cond (= target nil) i (array? target) (get target i) :else target))
+(fn selected-count [target n] (cond (= target nil) n (array? target) (count target) :else 1))
 (fn fingerprint [row] (digest (json row)))
 (fn validate-plan [rows hashes target i]
   (if (= i (count rows)) nil
@@ -114,7 +115,7 @@
     ; Never treat those raw records as public comparison rows.
     (cond (get result :error) {:error (get result :error)}
           (or (not (= (get result :count) n))
-              (not (= (count rows) (if (= target nil) n 1))))
+              (not (= (count rows) (selected-count target n))))
             (bad "oracle" "coverage_mismatch")
           (not (and (= (count sources) 2)
                     (protocol/locate? (get sources "spec") (role-path files "spec"))
@@ -182,15 +183,26 @@
           (parse-options args (+ i 1) (assoc options key true))
         (and value (not (starts? value "-"))
           (or (= key "--root") (and (not (= op "approve")) (member? ["--approved" "--pin"] key))
-              (and (= op "replay") (= key "--case"))))
+              (and (= op "replay") (or (= key "--case") (= key "--cases")))))
           (parse-options args (+ i 2) (assoc options key value))
         :else nil))))
 (fn case-id [s]
   (let [value (if (and s (<= 1 (count s) 4)) (get (wire/parse s) :value) nil)]
     (if (and (integer? value) (<= 0 value 4095) (= s (str value))) value nil)))
+(fn increasing? [ids i prev]
+  (if (>= i (count ids)) true
+    (let [id (get ids i)]
+      (and (integer? id) (> id prev) (increasing? ids (+ i 1) id)))))
+(fn selection [args]
+  (let [one (get args "--case") many (get args "--cases")]
+    (cond (and one many) nil
+          (not many) (case-id one)
+          (> (count many) 20480) nil
+          :else (let [ids (map case-id (split many ","))]
+                  (if (and (<= 1 (count ids) 4096) (increasing? ids 0 -1)) ids nil)))))
 (fn options [argv]
   (let [op (first argv) create (= op "approve") args (parse-options argv (if create 2 1) {})
-        id (if args (case-id (get args "--case")) nil)]
+        id (if args (selection args) nil)]
     (cond
       (not args) (bad "usage" "invalid_arguments")
       (and create (or (not (get argv 1)) (not (get args "-o")))) (bad "usage" "manifest_and_output_required")
@@ -211,12 +223,13 @@
         visible (if public (assoc row :input (get item 1))
                   {:kind (get row :kind) :rule (get row :rule) :redacted true})]
     (assoc visible :index id :sources sources :replay {:case id})))
+(fn positions [n out]
+  (if (= n 0) out (positions (- n 1) (cons [(- n 1)] out))))
 (fn compare-rows [policy evidence observed target]
   (let [items (get evidence :rows) rows (get observed :rows) err (get observed :error)
-        start (if (= target nil) 0 target)
         sources (assoc (get evidence :sources) "proposal" (get (get observed :sources) "proposal"))
         suite {:name (get policy "name") :domain (get policy "domain")
-               :inputs (map (lambda [r] [(- (first r) start)]) rows)
+               :inputs (positions (count rows) ())
                :baseline (lambda [r] (get (get items (first r)) 2))
                :proposal (lambda [r] (get (get rows (first r)) 2))
                :spec (lambda [r] (expected (get items (first r))))}
@@ -244,7 +257,8 @@
 (fn protected [base lock target]
   (let [policy (get lock :policy) n (get policy "count") invalid (inspect base lock)
         out (cond invalid invalid
-                  (and (not (= target nil)) (>= target n)) (bad "usage" "case_out_of_range")
+                  (and (not (= target nil)) (>= (row-id (- (selected-count target n) 1) target) n))
+                    (bad "usage" "case_out_of_range")
                   :else (execute base lock target))]
     (assoc out :pin (get lock :pin) :version (get policy "version") :scopeSize n
                :checked (get out :checked 0) :unreviewed (- n (get out :checked 0)))))
@@ -285,11 +299,12 @@
         (str (if (= status :blocked) "BLOCKED" "INCOMPLETE") "  " (json (get out :error))
              (if (get out :candidateStarted) "" "\n  Candidate not executed."))
       :else
-        (str (if replay (str "REPLAY  1 of " (get out :scopeSize) " cases selected. Full acceptance required.\n") "")
+        (str (if replay (str "REPLAY  " (get out :planned) " of " (get out :scopeSize)
+                             " cases selected. Full acceptance required.\n") "")
              (if (get out :redacted)
                (str (get out :status) "  checked=" (get out :checked) "  violations=" (get out :violations)
                     "\n  Values redacted.")
-               (if (and replay (not (= status :incomplete)))
+               (if (and replay (= (get out :planned) 1) (not (= status :incomplete)))
                  (replay-line out)
                  (review/summary out (or all replay))))
              "\n  spec=" (source-label (get sources "spec"))
@@ -299,7 +314,9 @@
   (let [opts (options argv) op (first argv) result (enrich op (run opts))
         all (or (get opts "--all") (= op "replay"))
         exported (if (get result :rows) (review/export-report result all) result)
-        output (if (= op "replay") (assoc exported :selection "single" :case (get opts :case)) exported)]
+        output (cond (not (= op "replay")) exported
+                     (array? (get opts :case)) (assoc exported :selection "subset" :cases (get opts :case))
+                     :else (assoc exported :selection "single" :case (get opts :case)))]
     [(code (get result :status))
      (if (member? argv "--json") (json output) (render result all))]))
-(command (args))
+(export command read-approval inspect read-source digest)

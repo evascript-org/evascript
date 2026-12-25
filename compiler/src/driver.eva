@@ -1,4 +1,4 @@
-(fn version [] (say (z "EvaScript 1.7.0 (self-hosted, windows-x64 + linux-x64 + wasm32)\n")))
+(fn version [] (say (z "EvaScript 1.8.0 (self-hosted, windows-x64 + linux-x64 + wasm32)\n")))
 (fn usage []
   (version)
   (say (z "  eva self -o eva.exe [--sdk directory]\n"))
@@ -6,7 +6,10 @@
   (say (z "  eva review file.eva [--json] [--all]\n"))
   (say (z "  eva approve manifest.json -o approval.lock [--root project] [--json]\n"))
   (say (z "  eva review --approved approval.lock --pin sha256 [--root project] [--json] [--all]\n"))
-  (say (z "  eva replay --approved approval.lock --pin sha256 --case index [--root project] [--json]\n"))
+  (say (z "  eva replay --approved approval.lock --pin sha256 (--case index | --cases i,j,...) [--root project] [--json]\n"))
+  (say (z "  eva repair --approved approval.lock --pin sha256 --root project -o new-directory\n"))
+  (say (z "             (--model name --port number | --fixture replies.json) [--max-rounds 1..5]\n"))
+  (say (z "             [--focus output.field] [--context description] [--json]\n"))
   (say (z "  eva check [--tools|--kernel] [--stats] file.eva\n"))
   (say (z "  eva sdk -o new-directory\n"))
   (say (z "  SDK modules: std/review, std/json, std/router, std/parallel, std/http and std/http/client (Windows)\n"))

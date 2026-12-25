@@ -1,0 +1,1581 @@
+{
+  "schema": "shipping.trials/v1",
+  "pin": "88cb13c8676845da53b886c72c5aeaf8d4ed50b67ddba60d2c8dfd5d51244f29",
+  "scopeSize": 404,
+  "host": "llama.cpp b13710, Vulkan, Windows x64",
+  "modelFiles": {
+    "Qwen3-4B-Q4_K_M": {
+      "source": "Qwen/Qwen3-4B-GGUF",
+      "revision": "bc640142c66e1fdd12af0bd68f40445458f3869b",
+      "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5"
+    },
+    "Qwen3.5-4B-Q4_K_M": {
+      "source": "unsloth/Qwen3.5-4B-GGUF",
+      "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+      "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"
+    }
+  },
+  "calibration": [
+    {
+      "trial": 1,
+      "variant": "primary",
+      "model": "Qwen3-4B-Q4_K_M",
+      "reasoningBudget": 0,
+      "temperature": 0,
+      "examples": 7,
+      "focus": null,
+      "context": false,
+      "modelCalls": 1,
+      "elapsedMs": 18313,
+      "accepted": false,
+      "reason": "new_regression",
+      "remaining": 22,
+      "rounds": [
+        {
+          "outcome": "new_regression",
+          "modelMs": 16203,
+          "replayFailures": 0,
+          "fullFailures": 382
+        }
+      ]
+    },
+    {
+      "trial": 2,
+      "variant": "feedback",
+      "model": "Qwen3-4B-Q4_K_M",
+      "reasoningBudget": 0,
+      "temperature": 0,
+      "examples": 7,
+      "focus": null,
+      "context": false,
+      "modelCalls": 2,
+      "elapsedMs": 11625,
+      "accepted": false,
+      "reason": "repeated_failure",
+      "remaining": 22,
+      "rounds": [
+        {
+          "outcome": "new_regression",
+          "modelMs": 969,
+          "replayFailures": 0,
+          "fullFailures": 382
+        },
+        {
+          "outcome": "new_regression",
+          "modelMs": 7359,
+          "replayFailures": 0,
+          "fullFailures": 382
+        }
+      ]
+    },
+    {
+      "trial": 3,
+      "variant": "reasoning",
+      "model": "Qwen3-4B-Q4_K_M",
+      "reasoningBudget": 640,
+      "temperature": 0,
+      "examples": 7,
+      "focus": null,
+      "context": false,
+      "modelCalls": 2,
+      "elapsedMs": 23828,
+      "accepted": false,
+      "reason": "repeated_failure",
+      "remaining": 22,
+      "rounds": [
+        {
+          "outcome": "new_regression",
+          "modelMs": 10172,
+          "replayFailures": 2,
+          "fullFailures": 264
+        },
+        {
+          "outcome": "new_regression",
+          "modelMs": 10344,
+          "replayFailures": 2,
+          "fullFailures": 264
+        }
+      ]
+    },
+    {
+      "trial": 4,
+      "variant": "boundaries",
+      "model": "Qwen3-4B-Q4_K_M",
+      "reasoningBudget": 1872,
+      "temperature": 0,
+      "examples": 8,
+      "focus": null,
+      "context": false,
+      "modelCalls": 2,
+      "elapsedMs": 70078,
+      "accepted": false,
+      "reason": "invalid_edit",
+      "remaining": 20,
+      "rounds": [
+        {
+          "outcome": "fewer_violations",
+          "modelMs": 28688,
+          "replayFailures": 20,
+          "fullFailures": 20
+        },
+        {
+          "outcome": "invalid_edit",
+          "modelMs": 39485,
+          "replayFailures": null,
+          "fullFailures": null
+        }
+      ]
+    },
+    {
+      "trial": 5,
+      "variant": "focus",
+      "model": "Qwen3-4B-Q4_K_M",
+      "reasoningBudget": 0,
+      "temperature": 0,
+      "examples": 8,
+      "focus": "body.shipping",
+      "context": false,
+      "modelCalls": 1,
+      "elapsedMs": 2765,
+      "accepted": false,
+      "reason": "invalid_program",
+      "remaining": 22,
+      "rounds": [
+        {
+          "outcome": "invalid_program",
+          "modelMs": 1672,
+          "replayFailures": null,
+          "fullFailures": null
+        }
+      ]
+    },
+    {
+      "trial": 6,
+      "variant": "focus-reason",
+      "model": "Qwen3-4B-Q4_K_M",
+      "reasoningBudget": 1250,
+      "temperature": 0,
+      "examples": 8,
+      "focus": "body.shipping",
+      "context": false,
+      "modelCalls": 1,
+      "elapsedMs": 20828,
+      "accepted": false,
+      "reason": "no_progress",
+      "remaining": 22,
+      "rounds": [
+        {
+          "outcome": "no_progress",
+          "modelMs": 18937,
+          "replayFailures": 22,
+          "fullFailures": 22
+        }
+      ]
+    },
+    {
+      "trial": 7,
+      "variant": "context",
+      "model": "Qwen3-4B-Q4_K_M",
+      "reasoningBudget": 1250,
+      "temperature": 0,
+      "examples": 8,
+      "focus": "body.shipping",
+      "context": true,
+      "modelCalls": 1,
+      "elapsedMs": 20579,
+      "accepted": false,
+      "reason": "invalid_program",
+      "remaining": 22,
+      "rounds": [
+        {
+          "outcome": "invalid_program",
+          "modelMs": 19547,
+          "replayFailures": null,
+          "fullFailures": null
+        }
+      ]
+    },
+    {
+      "trial": 8,
+      "variant": "long",
+      "model": "Qwen3-4B-Q4_K_M",
+      "reasoningBudget": 2900,
+      "temperature": 0,
+      "examples": 8,
+      "focus": "body.shipping",
+      "context": true,
+      "modelCalls": 1,
+      "elapsedMs": 54454,
+      "accepted": false,
+      "reason": "no_change",
+      "remaining": 22,
+      "rounds": [
+        {
+          "outcome": "no_change",
+          "modelMs": 53704,
+          "replayFailures": null,
+          "fullFailures": null
+        }
+      ]
+    },
+    {
+      "trial": 9,
+      "variant": "quick",
+      "model": "Qwen3-4B-Q4_K_M",
+      "reasoningBudget": 0,
+      "temperature": 0,
+      "examples": 8,
+      "focus": "body.shipping",
+      "context": true,
+      "modelCalls": 1,
+      "elapsedMs": 1734,
+      "accepted": false,
+      "reason": "no_change",
+      "remaining": 22,
+      "rounds": [
+        {
+          "outcome": "no_change",
+          "modelMs": 984,
+          "replayFailures": null,
+          "fullFailures": null
+        }
+      ]
+    },
+    {
+      "trial": 10,
+      "variant": "transitions",
+      "model": "Qwen3-4B-Q4_K_M",
+      "reasoningBudget": 0,
+      "temperature": 0,
+      "examples": 11,
+      "focus": "body.shipping",
+      "context": true,
+      "modelCalls": 2,
+      "elapsedMs": 5250,
+      "accepted": false,
+      "reason": "repeated_failure",
+      "remaining": 22,
+      "rounds": [
+        {
+          "outcome": "new_regression",
+          "modelMs": 1031,
+          "replayFailures": 0,
+          "fullFailures": 382
+        },
+        {
+          "outcome": "new_regression",
+          "modelMs": 1047,
+          "replayFailures": 0,
+          "fullFailures": 382
+        }
+      ]
+    },
+    {
+      "trial": 11,
+      "variant": "pairs",
+      "model": "Qwen3-4B-Q4_K_M",
+      "reasoningBudget": 1250,
+      "temperature": 0,
+      "examples": 11,
+      "focus": "body.shipping",
+      "context": true,
+      "modelCalls": 1,
+      "elapsedMs": 20125,
+      "accepted": false,
+      "reason": "no_change",
+      "remaining": 22,
+      "rounds": [
+        {
+          "outcome": "no_change",
+          "modelMs": 19234,
+          "replayFailures": null,
+          "fullFailures": null
+        }
+      ]
+    },
+    {
+      "trial": 12,
+      "variant": "sampling",
+      "model": "Qwen3-4B-Q4_K_M",
+      "reasoningBudget": 2000,
+      "temperature": 0.6,
+      "examples": 11,
+      "focus": "body.shipping",
+      "context": true,
+      "modelCalls": 1,
+      "elapsedMs": 29391,
+      "accepted": false,
+      "reason": "no_progress",
+      "remaining": 22,
+      "rounds": [
+        {
+          "outcome": "no_progress",
+          "modelMs": 27469,
+          "replayFailures": 22,
+          "fullFailures": 22
+        }
+      ]
+    },
+    {
+      "trial": 13,
+      "variant": "experiment",
+      "model": "Qwen3-4B-Q4_K_M",
+      "reasoningBudget": 2000,
+      "temperature": 0.6,
+      "examples": 11,
+      "focus": "body.shipping",
+      "context": true,
+      "modelCalls": 2,
+      "elapsedMs": 44265,
+      "accepted": false,
+      "reason": "invalid_program",
+      "remaining": 22,
+      "rounds": [
+        {
+          "outcome": "invalid_program",
+          "modelMs": 28688,
+          "replayFailures": null,
+          "fullFailures": null
+        },
+        {
+          "outcome": "invalid_program",
+          "modelMs": 14234,
+          "replayFailures": null,
+          "fullFailures": null
+        }
+      ]
+    },
+    {
+      "trial": 14,
+      "variant": "role",
+      "model": "Qwen3-4B-Q4_K_M",
+      "reasoningBudget": 2000,
+      "temperature": 0.6,
+      "examples": 11,
+      "focus": "body.shipping",
+      "context": true,
+      "modelCalls": 3,
+      "elapsedMs": 99750,
+      "accepted": false,
+      "reason": "no_progress",
+      "remaining": 20,
+      "rounds": [
+        {
+          "outcome": "new_regression",
+          "modelMs": 28703,
+          "replayFailures": 20,
+          "fullFailures": 22
+        },
+        {
+          "outcome": "fewer_violations",
+          "modelMs": 31875,
+          "replayFailures": 20,
+          "fullFailures": 20
+        },
+        {
+          "outcome": "no_progress",
+          "modelMs": 34625,
+          "replayFailures": 20,
+          "fullFailures": 20
+        }
+      ]
+    },
+    {
+      "trial": 15,
+      "variant": "think",
+      "model": "Qwen3.5-4B-Q4_K_M",
+      "reasoningBudget": 1900,
+      "temperature": 0.6,
+      "examples": 11,
+      "focus": "body.shipping",
+      "context": true,
+      "modelCalls": 1,
+      "elapsedMs": 18438,
+      "accepted": false,
+      "reason": "no_progress",
+      "remaining": 22,
+      "rounds": [
+        {
+          "outcome": "no_progress",
+          "modelMs": 16360,
+          "replayFailures": 22,
+          "fullFailures": 22
+        }
+      ]
+    },
+    {
+      "trial": 16,
+      "variant": "q35-pairs",
+      "model": "Qwen3.5-4B-Q4_K_M",
+      "reasoningBudget": 1900,
+      "temperature": 0.6,
+      "examples": 11,
+      "focus": "body.shipping",
+      "context": true,
+      "modelCalls": 1,
+      "elapsedMs": 32203,
+      "accepted": true,
+      "reason": "repaired",
+      "remaining": 0,
+      "rounds": [
+        {
+          "outcome": "repaired",
+          "modelMs": 30203,
+          "replayFailures": 0,
+          "fullFailures": 0
+        }
+      ]
+    }
+  ],
+  "suiteSettings": {
+    "seed": 42,
+    "temperature": 0.6,
+    "topP": 0.95,
+    "topK": 20,
+    "minP": 0,
+    "maxTokens": 3584,
+    "context": 8192,
+    "maxRounds": 3,
+    "manualPatchEdits": 0,
+    "focus": "body.shipping"
+  },
+  "suites": [
+    {
+      "model": "Qwen3-4B-Q4_K_M",
+      "reasoningBudget": 0,
+      "prompt": "group",
+      "passed": 2,
+      "total": 13,
+      "modelCalls": 16,
+      "elapsedMs": 35126,
+      "trials": [
+        {
+          "name": "regression",
+          "accepted": false,
+          "reason": "no_change",
+          "exit": 1,
+          "modelCalls": 2,
+          "elapsedMs": 3750,
+          "before": 22,
+          "remaining": 22,
+          "initialHash": "8f3e4476ca8a44ec1fe26ae377cad3a98cb6604aa3f4ce397408b2d4db6e099a",
+          "retainedHash": "8f3e4476ca8a44ec1fe26ae377cad3a98cb6604aa3f4ce397408b2d4db6e099a",
+          "rounds": [
+            {
+              "outcome": "invalid_program",
+              "modelMs": 2016,
+              "requestHash": "6e84dac06d5492fb4dd04a8e0ecedc23bf804dee03ca74dbaaa68ce5d025c558",
+              "replyHash": "aca2f8e48681f187f811ae76c77719e6d90fee538fe00225cc59e80692e5110e",
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            },
+            {
+              "outcome": "no_change",
+              "modelMs": 688,
+              "requestHash": "bfdcbdb6ae8d1732e6d309274c50780d874de8e5b7487f17b75dd0b684edd66c",
+              "replyHash": null,
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "both-groups",
+          "accepted": false,
+          "reason": "no_change",
+          "exit": 1,
+          "modelCalls": 1,
+          "elapsedMs": 1406,
+          "before": 20,
+          "remaining": 20,
+          "initialHash": "be4d192029311964455b00b194f6958ce385abdd26e08768d90d58c934cc1c8c",
+          "retainedHash": "be4d192029311964455b00b194f6958ce385abdd26e08768d90d58c934cc1c8c",
+          "rounds": [
+            {
+              "outcome": "no_change",
+              "modelMs": 781,
+              "requestHash": "1a3539b6ec0a9373ea73d978674e24b0702aec1b88df128263399794440b3569",
+              "replyHash": null,
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "strict-member",
+          "accepted": false,
+          "reason": "no_progress",
+          "exit": 1,
+          "modelCalls": 1,
+          "elapsedMs": 2765,
+          "before": 2,
+          "remaining": 2,
+          "initialHash": "ab2bf90d49f0f3ac37420d3d03178a5309360f8377c966886ee5d3734af3afc1",
+          "retainedHash": "ab2bf90d49f0f3ac37420d3d03178a5309360f8377c966886ee5d3734af3afc1",
+          "rounds": [
+            {
+              "outcome": "no_progress",
+              "modelMs": 828,
+              "requestHash": "3007a157bb50b88a33263c756663e65d30928d9f49058b9a3f247ce03b7a2f0f",
+              "replyHash": "61cc716835cb74947d641fe1f4a22b8e1ca198c0310e8b890d7568c6a61143db",
+              "checked": 2,
+              "failedReplay": 2,
+              "failedFull": 2,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "no-change",
+          "accepted": false,
+          "reason": "no_change",
+          "exit": 1,
+          "modelCalls": 1,
+          "elapsedMs": 1563,
+          "before": 20,
+          "remaining": 20,
+          "initialHash": "f2f712fcf5b5c77091aebefcc23dd47ac7029ccd945c888ed70519f5230c4b8a",
+          "retainedHash": "f2f712fcf5b5c77091aebefcc23dd47ac7029ccd945c888ed70519f5230c4b8a",
+          "rounds": [
+            {
+              "outcome": "no_change",
+              "modelMs": 828,
+              "requestHash": "e53d7269162052532fe32637cd7942fc4ec9f83b34e2c3e3ce9b4f32d8e50c4e",
+              "replyHash": null,
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "half-price",
+          "accepted": true,
+          "reason": "repaired",
+          "exit": 0,
+          "modelCalls": 1,
+          "elapsedMs": 2734,
+          "before": 20,
+          "remaining": 0,
+          "initialHash": "e1b028a2cc4aa2eb236b9abcadd348cd2cd4a68fba623df49fedff3ad4a9da62",
+          "retainedHash": "2602acb52115f3a61370fc4aeba47b9ca516ef911a8d2fac7ec1a5806c8a1a97",
+          "rounds": [
+            {
+              "outcome": "repaired",
+              "modelMs": 860,
+              "requestHash": "15d4ed528014ecc157579fef82ea42f28ab2cfaab653afa99f06d05278a0ae99",
+              "replyHash": "4910f35e292c64e04035c30ced6e98872b360a42b96bfc45a9817dc9c3a65124",
+              "checked": 20,
+              "failedReplay": 0,
+              "failedFull": 0,
+              "discarded": false,
+              "reply": "{\"path\":\"examples/server/policy.eva\",\"edits\":[{\"line\":3,\"replacement\":\"  (let [fee (cond (>= amount 50) 0 (and member (>= amount 40)) 0 :else 8)]\"}]}"
+            }
+          ]
+        },
+        {
+          "name": "early-member",
+          "accepted": false,
+          "reason": "repeated_failure",
+          "exit": 1,
+          "modelCalls": 2,
+          "elapsedMs": 4969,
+          "before": 2,
+          "remaining": 2,
+          "initialHash": "bd513e387f3830aca4396f0ddf8b1fccf5c226b1660bce4d4872cee4ef398238",
+          "retainedHash": "bd513e387f3830aca4396f0ddf8b1fccf5c226b1660bce4d4872cee4ef398238",
+          "rounds": [
+            {
+              "outcome": "new_regression",
+              "modelMs": 938,
+              "requestHash": "ad877d82870346c570a900f8f86b91b9a975785c6fed1f1d05e5f410073af400",
+              "replyHash": "21c66fd5bcf0d5e24faafff2b4f5e1a0843e73c0decbeb801b2f9facb2b67d4f",
+              "checked": 2,
+              "failedReplay": 0,
+              "failedFull": 402,
+              "discarded": true
+            },
+            {
+              "outcome": "new_regression",
+              "modelMs": 1063,
+              "requestHash": "b0f7ee183483fa9a78d34c7bda56c4dbab0f30b3ac9c78c0c0f03581d55ceea0",
+              "replyHash": "21c66fd5bcf0d5e24faafff2b4f5e1a0843e73c0decbeb801b2f9facb2b67d4f",
+              "checked": 2,
+              "failedReplay": 0,
+              "failedFull": 402,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "late-member",
+          "accepted": false,
+          "reason": "repeated_failure",
+          "exit": 1,
+          "modelCalls": 2,
+          "elapsedMs": 6547,
+          "before": 4,
+          "remaining": 4,
+          "initialHash": "417400d44d414b5d967cda98f986fb74f07da24783423e2e50f3ddc649117a0c",
+          "retainedHash": "417400d44d414b5d967cda98f986fb74f07da24783423e2e50f3ddc649117a0c",
+          "rounds": [
+            {
+              "outcome": "new_regression",
+              "modelMs": 1047,
+              "requestHash": "a1291d6e2beccd1370a8a584729ee36e498a5ce3a19fa86892f4c74b3137f9fd",
+              "replyHash": "e833b06923b89f6dcdf7535bdbcd71df352babedad3fd08b7be3f8a02ab39d06",
+              "checked": 4,
+              "failedReplay": 0,
+              "failedFull": 16,
+              "discarded": true
+            },
+            {
+              "outcome": "new_regression",
+              "modelMs": 781,
+              "requestHash": "e7a85a4858e8d404d340f89581cef6438508f69640525b834996d097b0e3dabb",
+              "replyHash": "e833b06923b89f6dcdf7535bdbcd71df352babedad3fd08b7be3f8a02ab39d06",
+              "checked": 4,
+              "failedReplay": 0,
+              "failedFull": 16,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "strict-regular",
+          "accepted": true,
+          "reason": "repaired",
+          "exit": 0,
+          "modelCalls": 1,
+          "elapsedMs": 2891,
+          "before": 2,
+          "remaining": 0,
+          "initialHash": "47d4490e1a33521f738a922e93ecfd33a6d7fbc8eefa38ad2a9327c9cb0c8188",
+          "retainedHash": "ed5ea752b16a2af7483a99c9d86ae1f04da89a5f61fce07768afe5c5360953c1",
+          "rounds": [
+            {
+              "outcome": "repaired",
+              "modelMs": 953,
+              "requestHash": "2248eebab2f19bccc68b29093ae5559244e30d0d2b7069a956d964acc3178ca7",
+              "replyHash": "9138055fce12dca7684776b5dc14bb3d2bfa05ee7f0ce3dd2ec5ea2e1b26e3b1",
+              "checked": 2,
+              "failedReplay": 0,
+              "failedFull": 0,
+              "discarded": false,
+              "reply": "{\"path\":\"examples/server/policy.eva\",\"edits\":[{\"line\":3,\"replacement\":\"  (let [fee (if (>= amount (if member 40 50)) 0 8)]\"}]}"
+            }
+          ]
+        },
+        {
+          "name": "early-regular",
+          "accepted": false,
+          "reason": "no_change",
+          "exit": 1,
+          "modelCalls": 1,
+          "elapsedMs": 1781,
+          "before": 2,
+          "remaining": 2,
+          "initialHash": "2517a5b025c54cf399c135b0cd303ebb4ea4a20e9cb6738a1744567e7052637c",
+          "retainedHash": "2517a5b025c54cf399c135b0cd303ebb4ea4a20e9cb6738a1744567e7052637c",
+          "rounds": [
+            {
+              "outcome": "no_change",
+              "modelMs": 1000,
+              "requestHash": "4bfb4a51ce240c8443721e8cadf3bba583187deaddd9ce5db636b24b1a30cd11",
+              "replyHash": null,
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "swapped",
+          "accepted": false,
+          "reason": "no_change",
+          "exit": 1,
+          "modelCalls": 1,
+          "elapsedMs": 1563,
+          "before": 40,
+          "remaining": 40,
+          "initialHash": "c412e16250a504340b4430b1936f4082b15ddfe7dd1af576359534d25f026179",
+          "retainedHash": "c412e16250a504340b4430b1936f4082b15ddfe7dd1af576359534d25f026179",
+          "rounds": [
+            {
+              "outcome": "no_change",
+              "modelMs": 828,
+              "requestHash": "6b065ec9d2b7d647e982dbef8bba5aaf8ddb854adf7a08a868f116f5b400253d",
+              "replyHash": null,
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "currency",
+          "accepted": false,
+          "reason": "no_change",
+          "exit": 1,
+          "modelCalls": 1,
+          "elapsedMs": 1704,
+          "before": 404,
+          "remaining": 404,
+          "initialHash": "8d583e5ff957a581e34b48b8b2c9ec36a802563ce77422185c4d1b1bf6cd25b9",
+          "retainedHash": "8d583e5ff957a581e34b48b8b2c9ec36a802563ce77422185c4d1b1bf6cd25b9",
+          "rounds": [
+            {
+              "outcome": "no_change",
+              "modelMs": 1016,
+              "requestHash": "5f10beabe3dbeab4ca02e4915364bf51d642e96252e7f3f44deaa60d644168b3",
+              "replyHash": null,
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "total",
+          "accepted": false,
+          "reason": "no_change",
+          "exit": 1,
+          "modelCalls": 1,
+          "elapsedMs": 1703,
+          "before": 180,
+          "remaining": 180,
+          "initialHash": "9a70fd9c88604a9fae7a1b97b089b9a362fd79276c39897b9a38bd0913a8258e",
+          "retainedHash": "9a70fd9c88604a9fae7a1b97b089b9a362fd79276c39897b9a38bd0913a8258e",
+          "rounds": [
+            {
+              "outcome": "no_change",
+              "modelMs": 969,
+              "requestHash": "5c77e3521e4fe76d08aba2e3a71e2e7850abd8d7277fe6049e57827698f65010",
+              "replyHash": null,
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "zero-order",
+          "accepted": false,
+          "reason": "no_change",
+          "exit": 1,
+          "modelCalls": 1,
+          "elapsedMs": 1750,
+          "before": 4,
+          "remaining": 4,
+          "initialHash": "5e517a14cc6a464d4777e68748fa5296f57129a25e09c459c3e13801485c56cf",
+          "retainedHash": "5e517a14cc6a464d4777e68748fa5296f57129a25e09c459c3e13801485c56cf",
+          "rounds": [
+            {
+              "outcome": "no_change",
+              "modelMs": 969,
+              "requestHash": "72cef6029ffd73c4c8c4958514d3e0861a57e1feec8874c669a79dffa63bfd07",
+              "replyHash": null,
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "model": "Qwen3.5-4B-Q4_K_M",
+      "reasoningBudget": 0,
+      "prompt": "group",
+      "passed": 4,
+      "total": 13,
+      "modelCalls": 19,
+      "elapsedMs": 73577,
+      "trials": [
+        {
+          "name": "regression",
+          "accepted": false,
+          "reason": "round_limit",
+          "exit": 1,
+          "modelCalls": 3,
+          "elapsedMs": 32750,
+          "before": 22,
+          "remaining": 18,
+          "initialHash": "8f3e4476ca8a44ec1fe26ae377cad3a98cb6604aa3f4ce397408b2d4db6e099a",
+          "retainedHash": "cf6ec2d29092ecc6d19d0ab0b9b8b4e903142799d8ecea753490c03b31046fe2",
+          "rounds": [
+            {
+              "outcome": "new_regression",
+              "modelMs": 26547,
+              "requestHash": "9f515ad690a9e4a818088f6080493be9549123c4fe7099451d3b4cc9e99a6a5b",
+              "replyHash": "71563c3d068f6b052dc93d02f76e93b07371f21fd3170306394c5c6ad5a42130",
+              "checked": 22,
+              "failedReplay": 2,
+              "failedFull": 104,
+              "discarded": true
+            },
+            {
+              "outcome": "invalid_program",
+              "modelMs": 1547,
+              "requestHash": "a5c6d8e58c2870df54d22cb95fd7934f259d39c5fb5dae18e2b57a6f1edc58a6",
+              "replyHash": "f7fa46a9d25a174154c1d037f191b374332dd85ace2cf7ac791c10217a9c5d9f",
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            },
+            {
+              "outcome": "fewer_violations",
+              "modelMs": 1093,
+              "requestHash": "6a2bae785feca5b8edb0435f3c6e8a2996e76f049ed94fefe2b668151e3626e2",
+              "replyHash": "a5671134af40305363974b7ac5fd2c6be37a0c706f1bd75ef47d865deff24a74",
+              "checked": 22,
+              "failedReplay": 18,
+              "failedFull": 18,
+              "discarded": false
+            }
+          ]
+        },
+        {
+          "name": "both-groups",
+          "accepted": false,
+          "reason": "no_change",
+          "exit": 1,
+          "modelCalls": 2,
+          "elapsedMs": 4656,
+          "before": 20,
+          "remaining": 20,
+          "initialHash": "be4d192029311964455b00b194f6958ce385abdd26e08768d90d58c934cc1c8c",
+          "retainedHash": "be4d192029311964455b00b194f6958ce385abdd26e08768d90d58c934cc1c8c",
+          "rounds": [
+            {
+              "outcome": "new_regression",
+              "modelMs": 1375,
+              "requestHash": "4a2b02bcb9ba0cf6a15e5ca3d64d1d85d27a732a9b1fd67a35dff0005ee20468",
+              "replyHash": "18ed0b6ad16fd88020257a8f6af297630583ce38c8f9541459ab5c5a17eac52b",
+              "checked": 20,
+              "failedReplay": 0,
+              "failedFull": 20,
+              "discarded": true
+            },
+            {
+              "outcome": "no_change",
+              "modelMs": 1296,
+              "requestHash": "d902bc7b24974c8e3282d8d3c0b3388b8acf7f4b3f83b2613259540b72388025",
+              "replyHash": null,
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "strict-member",
+          "accepted": true,
+          "reason": "repaired",
+          "exit": 0,
+          "modelCalls": 1,
+          "elapsedMs": 2984,
+          "before": 2,
+          "remaining": 0,
+          "initialHash": "ab2bf90d49f0f3ac37420d3d03178a5309360f8377c966886ee5d3734af3afc1",
+          "retainedHash": "1a51e6fb6cacddbdc11bfda554dcb3ba603fd3ef08a517b7a1916b665418a639",
+          "rounds": [
+            {
+              "outcome": "repaired",
+              "modelMs": 1031,
+              "requestHash": "64a987e1ce490cd6d6c00d47604014d20855feba48b0e33c3ff7dae6e3cc0969",
+              "replyHash": "a048f739b111ee7d542128b04a7bbbeb0f34cf7bd9cad2b709bc10e0cf4bd8df",
+              "checked": 2,
+              "failedReplay": 0,
+              "failedFull": 0,
+              "discarded": false,
+              "reply": "{\"path\":\"examples/server/policy.eva\",\"edits\":[{\"line\":3,\"replacement\":\"  (let [fee (if (or (and member (>= amount 40)) (and (not member) (>= amount 50))) 0 8)]\"}]}"
+            }
+          ]
+        },
+        {
+          "name": "no-change",
+          "accepted": false,
+          "reason": "no_change",
+          "exit": 1,
+          "modelCalls": 2,
+          "elapsedMs": 3813,
+          "before": 20,
+          "remaining": 20,
+          "initialHash": "f2f712fcf5b5c77091aebefcc23dd47ac7029ccd945c888ed70519f5230c4b8a",
+          "retainedHash": "f2f712fcf5b5c77091aebefcc23dd47ac7029ccd945c888ed70519f5230c4b8a",
+          "rounds": [
+            {
+              "outcome": "new_regression",
+              "modelMs": 969,
+              "requestHash": "5e3d911aaec7e63d2c41835130efc7bfda726d95e6df68c8b96bcd05bb109ab4",
+              "replyHash": "993666347d4865a9c7f6deefb66be6c3943e8c24f84dd14d8fc97c68c2eb9196",
+              "checked": 20,
+              "failedReplay": 0,
+              "failedFull": 20,
+              "discarded": true
+            },
+            {
+              "outcome": "no_change",
+              "modelMs": 844,
+              "requestHash": "dde7f9369e5c9cf26085228ee669dcad1bb644ef73f5b6375be67f5ab33406ad",
+              "replyHash": null,
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "half-price",
+          "accepted": false,
+          "reason": "duplicate_line",
+          "exit": 4,
+          "modelCalls": 1,
+          "elapsedMs": 2750,
+          "before": 20,
+          "remaining": 20,
+          "initialHash": "e1b028a2cc4aa2eb236b9abcadd348cd2cd4a68fba623df49fedff3ad4a9da62",
+          "retainedHash": "e1b028a2cc4aa2eb236b9abcadd348cd2cd4a68fba623df49fedff3ad4a9da62",
+          "rounds": [
+            {
+              "outcome": "duplicate_line",
+              "modelMs": 2031,
+              "requestHash": "8521dd8e23e834bb0796e19a1b1f35910db29250a6961e3e259774650a0c5441",
+              "replyHash": null,
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "early-member",
+          "accepted": true,
+          "reason": "repaired",
+          "exit": 0,
+          "modelCalls": 1,
+          "elapsedMs": 2782,
+          "before": 2,
+          "remaining": 0,
+          "initialHash": "bd513e387f3830aca4396f0ddf8b1fccf5c226b1660bce4d4872cee4ef398238",
+          "retainedHash": "ed5ea752b16a2af7483a99c9d86ae1f04da89a5f61fce07768afe5c5360953c1",
+          "rounds": [
+            {
+              "outcome": "repaired",
+              "modelMs": 859,
+              "requestHash": "293d6f5c8ef561d2cd9f158db7b0b96cf8fb97a1b94cdb5b29f93191e1bb387c",
+              "replyHash": "9138055fce12dca7684776b5dc14bb3d2bfa05ee7f0ce3dd2ec5ea2e1b26e3b1",
+              "checked": 2,
+              "failedReplay": 0,
+              "failedFull": 0,
+              "discarded": false,
+              "reply": "{\"path\":\"examples/server/policy.eva\",\"edits\":[{\"line\":3,\"replacement\":\"  (let [fee (if (>= amount (if member 40 50)) 0 8)]\"}]}"
+            }
+          ]
+        },
+        {
+          "name": "late-member",
+          "accepted": true,
+          "reason": "repaired",
+          "exit": 0,
+          "modelCalls": 1,
+          "elapsedMs": 4187,
+          "before": 4,
+          "remaining": 0,
+          "initialHash": "417400d44d414b5d967cda98f986fb74f07da24783423e2e50f3ddc649117a0c",
+          "retainedHash": "ed5ea752b16a2af7483a99c9d86ae1f04da89a5f61fce07768afe5c5360953c1",
+          "rounds": [
+            {
+              "outcome": "repaired",
+              "modelMs": 1094,
+              "requestHash": "cae0ae9f8905e77aafce0d054298b433edf02556d18564c62575cd89a40392db",
+              "replyHash": "9138055fce12dca7684776b5dc14bb3d2bfa05ee7f0ce3dd2ec5ea2e1b26e3b1",
+              "checked": 4,
+              "failedReplay": 0,
+              "failedFull": 0,
+              "discarded": false,
+              "reply": "{\"path\":\"examples/server/policy.eva\",\"edits\":[{\"line\":3,\"replacement\":\"  (let [fee (if (>= amount (if member 40 50)) 0 8)]\"}]}"
+            }
+          ]
+        },
+        {
+          "name": "strict-regular",
+          "accepted": true,
+          "reason": "repaired",
+          "exit": 0,
+          "modelCalls": 2,
+          "elapsedMs": 5062,
+          "before": 2,
+          "remaining": 0,
+          "initialHash": "47d4490e1a33521f738a922e93ecfd33a6d7fbc8eefa38ad2a9327c9cb0c8188",
+          "retainedHash": "ed5ea752b16a2af7483a99c9d86ae1f04da89a5f61fce07768afe5c5360953c1",
+          "rounds": [
+            {
+              "outcome": "new_regression",
+              "modelMs": 1000,
+              "requestHash": "ab1ef6a5cecd874b5682e6a4825d220b6ff37f282dc2486453242874b8636ed6",
+              "replyHash": "225318c7925ce465bfb273f537a001ecfe96a509d05386f7f5e811149d0d2f73",
+              "checked": 2,
+              "failedReplay": 0,
+              "failedFull": 20,
+              "discarded": true,
+              "reply": "{\"path\":\"examples/server/policy.eva\",\"edits\":[{\"line\":3,\"replacement\":\"  (let [fee (if (>= amount 50) 0 8)]\"}]}"
+            },
+            {
+              "outcome": "repaired",
+              "modelMs": 984,
+              "requestHash": "164d00a9e8ff9789d3ca52ff8fbdb40036d42f6e15db91d2ce2736a9044898ee",
+              "replyHash": "9138055fce12dca7684776b5dc14bb3d2bfa05ee7f0ce3dd2ec5ea2e1b26e3b1",
+              "checked": 2,
+              "failedReplay": 0,
+              "failedFull": 0,
+              "discarded": false,
+              "reply": "{\"path\":\"examples/server/policy.eva\",\"edits\":[{\"line\":3,\"replacement\":\"  (let [fee (if (>= amount (if member 40 50)) 0 8)]\"}]}"
+            }
+          ]
+        },
+        {
+          "name": "early-regular",
+          "accepted": false,
+          "reason": "repeated_failure",
+          "exit": 1,
+          "modelCalls": 2,
+          "elapsedMs": 5203,
+          "before": 2,
+          "remaining": 2,
+          "initialHash": "2517a5b025c54cf399c135b0cd303ebb4ea4a20e9cb6738a1744567e7052637c",
+          "retainedHash": "2517a5b025c54cf399c135b0cd303ebb4ea4a20e9cb6738a1744567e7052637c",
+          "rounds": [
+            {
+              "outcome": "new_regression",
+              "modelMs": 1016,
+              "requestHash": "e337de07b2c01f3bd18f23a04c4c65fc5b68287ad89c83ce2f888322e8d1d077",
+              "replyHash": "225318c7925ce465bfb273f537a001ecfe96a509d05386f7f5e811149d0d2f73",
+              "checked": 2,
+              "failedReplay": 0,
+              "failedFull": 20,
+              "discarded": true
+            },
+            {
+              "outcome": "new_regression",
+              "modelMs": 984,
+              "requestHash": "914fe18400444b8145744b21ae8fdde424ec049f1e48f27d223e90c089c60cad",
+              "replyHash": "7f6f7f04ffaa3b7b72c605702d45e5068eb50376de42c2f0ffefb8bd2a59baaf",
+              "checked": 2,
+              "failedReplay": 2,
+              "failedFull": 22,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "swapped",
+          "accepted": false,
+          "reason": "no_change",
+          "exit": 1,
+          "modelCalls": 1,
+          "elapsedMs": 1812,
+          "before": 40,
+          "remaining": 40,
+          "initialHash": "c412e16250a504340b4430b1936f4082b15ddfe7dd1af576359534d25f026179",
+          "retainedHash": "c412e16250a504340b4430b1936f4082b15ddfe7dd1af576359534d25f026179",
+          "rounds": [
+            {
+              "outcome": "no_change",
+              "modelMs": 1125,
+              "requestHash": "dbe05343862281b87c32e6e764c50872821fd2f7c8f30361b11e3a4349b86352",
+              "replyHash": null,
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "currency",
+          "accepted": false,
+          "reason": "no_progress",
+          "exit": 1,
+          "modelCalls": 1,
+          "elapsedMs": 3750,
+          "before": 404,
+          "remaining": 404,
+          "initialHash": "8d583e5ff957a581e34b48b8b2c9ec36a802563ce77422185c4d1b1bf6cd25b9",
+          "retainedHash": "8d583e5ff957a581e34b48b8b2c9ec36a802563ce77422185c4d1b1bf6cd25b9",
+          "rounds": [
+            {
+              "outcome": "no_progress",
+              "modelMs": 1641,
+              "requestHash": "2fcb397187d87ffd65c20585194add9530f0de4a306d37a7142ab546ecb012a5",
+              "replyHash": "f8e4b00a6e29cd2317c88462b6ee44f13e3a16be3f2cfcc464b1ab259bec74e6",
+              "checked": 404,
+              "failedReplay": 404,
+              "failedFull": 404,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "total",
+          "accepted": false,
+          "reason": "no_change",
+          "exit": 1,
+          "modelCalls": 1,
+          "elapsedMs": 2000,
+          "before": 180,
+          "remaining": 180,
+          "initialHash": "9a70fd9c88604a9fae7a1b97b089b9a362fd79276c39897b9a38bd0913a8258e",
+          "retainedHash": "9a70fd9c88604a9fae7a1b97b089b9a362fd79276c39897b9a38bd0913a8258e",
+          "rounds": [
+            {
+              "outcome": "no_change",
+              "modelMs": 1250,
+              "requestHash": "5b2d19daa8d1c1be3f3023af254b37aa6d3b1ca7884575a374de6d8d3a83c034",
+              "replyHash": null,
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "zero-order",
+          "accepted": false,
+          "reason": "no_change",
+          "exit": 1,
+          "modelCalls": 1,
+          "elapsedMs": 1828,
+          "before": 4,
+          "remaining": 4,
+          "initialHash": "5e517a14cc6a464d4777e68748fa5296f57129a25e09c459c3e13801485c56cf",
+          "retainedHash": "5e517a14cc6a464d4777e68748fa5296f57129a25e09c459c3e13801485c56cf",
+          "rounds": [
+            {
+              "outcome": "no_change",
+              "modelMs": 1078,
+              "requestHash": "376f8544c371aa21073a568f137a04bd03384fa9f52be1d8314377e60860dcee",
+              "replyHash": null,
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "model": "Qwen3.5-4B-Q4_K_M",
+      "reasoningBudget": 1900,
+      "prompt": "pairs",
+      "passed": 9,
+      "total": 13,
+      "modelCalls": 19,
+      "elapsedMs": 462389,
+      "trials": [
+        {
+          "name": "regression",
+          "accepted": true,
+          "reason": "repaired",
+          "exit": 0,
+          "modelCalls": 1,
+          "elapsedMs": 30515,
+          "before": 22,
+          "remaining": 0,
+          "initialHash": "8f3e4476ca8a44ec1fe26ae377cad3a98cb6604aa3f4ce397408b2d4db6e099a",
+          "retainedHash": "b551c08d61090686da3a31c3be9d29a3d44544d6b749eec4defad4917429c2a0",
+          "rounds": [
+            {
+              "outcome": "repaired",
+              "modelMs": 28641,
+              "requestHash": "01a3f127eb3a48bf171db54fc73101a9e8385ae1dca51b28f3a827b543a59e5b",
+              "replyHash": "ab4d915347c6eb655b79afdd4e22460aea1e9d08e5fc3b0fc5dacc3c67320de9",
+              "checked": 22,
+              "failedReplay": 0,
+              "failedFull": 0,
+              "discarded": false,
+              "reply": "{\"path\":\"examples/server/policy.eva\",\"edits\":[{\"line\":2,\"replacement\":\"(def policy {:verified true :thresholds {:member 40 :regular 50}})\"},{\"line\":4,\"replacement\":\"  (let [fee (if (>= amount (if member 40 50)) 0 8)]\"}]}"
+            }
+          ]
+        },
+        {
+          "name": "both-groups",
+          "accepted": false,
+          "reason": "duplicate_line",
+          "exit": 4,
+          "modelCalls": 2,
+          "elapsedMs": 66843,
+          "before": 20,
+          "remaining": 20,
+          "initialHash": "be4d192029311964455b00b194f6958ce385abdd26e08768d90d58c934cc1c8c",
+          "retainedHash": "be4d192029311964455b00b194f6958ce385abdd26e08768d90d58c934cc1c8c",
+          "rounds": [
+            {
+              "outcome": "new_regression",
+              "modelMs": 30125,
+              "requestHash": "70aad5ec3212b87a1568e4b359de61912f6a9e28f413bee510898141bf3a0081",
+              "replyHash": "225318c7925ce465bfb273f537a001ecfe96a509d05386f7f5e811149d0d2f73",
+              "checked": 20,
+              "failedReplay": 0,
+              "failedFull": 20,
+              "discarded": true
+            },
+            {
+              "outcome": "duplicate_line",
+              "modelMs": 34750,
+              "requestHash": "893f628bd7b1ffcbc806b7eaf006a86af28532ac9345fb56448141ee77fb7546",
+              "replyHash": null,
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "strict-member",
+          "accepted": false,
+          "reason": "invalid_program",
+          "exit": 3,
+          "modelCalls": 2,
+          "elapsedMs": 33109,
+          "before": 2,
+          "remaining": 2,
+          "initialHash": "ab2bf90d49f0f3ac37420d3d03178a5309360f8377c966886ee5d3734af3afc1",
+          "retainedHash": "ab2bf90d49f0f3ac37420d3d03178a5309360f8377c966886ee5d3734af3afc1",
+          "rounds": [
+            {
+              "outcome": "invalid_program",
+              "modelMs": 19031,
+              "requestHash": "87739543649ede500faecca9ee405459c1fdb622873da6d6e90f8e0e610f1c26",
+              "replyHash": "e827321c49872cb0db0b052e4ca67254854b8a7a3ece4d3c0a5d314fd5558e04",
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            },
+            {
+              "outcome": "invalid_program",
+              "modelMs": 12906,
+              "requestHash": "e2d1261c74bfa725992e9956e7cee035ff8a5eb79fe3ca95c7fec01bd4f973dc",
+              "replyHash": "89832182005dcc54bdc8c9e00f31a4c5f2ffc9dfb258c2b675d55dd8bef94c96",
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "no-change",
+          "accepted": true,
+          "reason": "repaired",
+          "exit": 0,
+          "modelCalls": 3,
+          "elapsedMs": 81813,
+          "before": 20,
+          "remaining": 0,
+          "initialHash": "f2f712fcf5b5c77091aebefcc23dd47ac7029ccd945c888ed70519f5230c4b8a",
+          "retainedHash": "ed5ea752b16a2af7483a99c9d86ae1f04da89a5f61fce07768afe5c5360953c1",
+          "rounds": [
+            {
+              "outcome": "invalid_program",
+              "modelMs": 16703,
+              "requestHash": "0fbfd02618a028e7399f6e16e39a2cb86f9b4c07001f408fa900ca894a3a78bb",
+              "replyHash": "3d171d0650fae82df7faeaa6c5b91917b2fd0c9e2ea03e9cc0df2de667a4d1fa",
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true,
+              "reply": "{\"path\":\"examples/server/policy.eva\",\"edits\":[{\"line\":3,\"replacement\":\"  (let [fee (if (>= amount 40) 0 8) (if (= amount 40) 8 0) (if (= amount 50) 0 8)])\"}]}"
+            },
+            {
+              "outcome": "new_regression",
+              "modelMs": 36750,
+              "requestHash": "1f5d11b685017d0c3a9d535b930c20dcea9dc9d3857527b17f0550a2da55619b",
+              "replyHash": "993666347d4865a9c7f6deefb66be6c3943e8c24f84dd14d8fc97c68c2eb9196",
+              "checked": 20,
+              "failedReplay": 0,
+              "failedFull": 20,
+              "discarded": true,
+              "reply": "{\"path\":\"examples/server/policy.eva\",\"edits\":[{\"line\":3,\"replacement\":\"  (let [fee (if (>= amount 40) 0 8)]\"}]}"
+            },
+            {
+              "outcome": "repaired",
+              "modelMs": 24953,
+              "requestHash": "9569102c312cf7e26b96fbfaeded7a77c5a4682e5d4629d3cdd9c0546b286678",
+              "replyHash": "9138055fce12dca7684776b5dc14bb3d2bfa05ee7f0ce3dd2ec5ea2e1b26e3b1",
+              "checked": 20,
+              "failedReplay": 0,
+              "failedFull": 0,
+              "discarded": false,
+              "reply": "{\"path\":\"examples/server/policy.eva\",\"edits\":[{\"line\":3,\"replacement\":\"  (let [fee (if (>= amount (if member 40 50)) 0 8)]\"}]}"
+            }
+          ]
+        },
+        {
+          "name": "half-price",
+          "accepted": false,
+          "reason": "invalid_program",
+          "exit": 3,
+          "modelCalls": 2,
+          "elapsedMs": 59547,
+          "before": 20,
+          "remaining": 20,
+          "initialHash": "e1b028a2cc4aa2eb236b9abcadd348cd2cd4a68fba623df49fedff3ad4a9da62",
+          "retainedHash": "e1b028a2cc4aa2eb236b9abcadd348cd2cd4a68fba623df49fedff3ad4a9da62",
+          "rounds": [
+            {
+              "outcome": "invalid_program",
+              "modelMs": 18812,
+              "requestHash": "d297eab013195dc2a572c42f8753191a9abbdc67f27b062b4d4761706c66d596",
+              "replyHash": "1faf6e40c094c2cf6a67243204a0fe6a851866ba40f64513546afd606d328123",
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            },
+            {
+              "outcome": "invalid_program",
+              "modelMs": 39500,
+              "requestHash": "924a9dc4d505c175a869afbcc2b5b3aad954434088cd878acd0653a6b72485f1",
+              "replyHash": "1faf6e40c094c2cf6a67243204a0fe6a851866ba40f64513546afd606d328123",
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "early-member",
+          "accepted": true,
+          "reason": "repaired",
+          "exit": 0,
+          "modelCalls": 1,
+          "elapsedMs": 17984,
+          "before": 2,
+          "remaining": 0,
+          "initialHash": "bd513e387f3830aca4396f0ddf8b1fccf5c226b1660bce4d4872cee4ef398238",
+          "retainedHash": "ed5ea752b16a2af7483a99c9d86ae1f04da89a5f61fce07768afe5c5360953c1",
+          "rounds": [
+            {
+              "outcome": "repaired",
+              "modelMs": 16140,
+              "requestHash": "656362f09860b705159ac259f5d8ef2e0f7d82e7a3ec350cd0e6ed58fb1d6233",
+              "replyHash": "9138055fce12dca7684776b5dc14bb3d2bfa05ee7f0ce3dd2ec5ea2e1b26e3b1",
+              "checked": 2,
+              "failedReplay": 0,
+              "failedFull": 0,
+              "discarded": false,
+              "reply": "{\"path\":\"examples/server/policy.eva\",\"edits\":[{\"line\":3,\"replacement\":\"  (let [fee (if (>= amount (if member 40 50)) 0 8)]\"}]}"
+            }
+          ]
+        },
+        {
+          "name": "late-member",
+          "accepted": true,
+          "reason": "repaired",
+          "exit": 0,
+          "modelCalls": 1,
+          "elapsedMs": 15094,
+          "before": 4,
+          "remaining": 0,
+          "initialHash": "417400d44d414b5d967cda98f986fb74f07da24783423e2e50f3ddc649117a0c",
+          "retainedHash": "ed5ea752b16a2af7483a99c9d86ae1f04da89a5f61fce07768afe5c5360953c1",
+          "rounds": [
+            {
+              "outcome": "repaired",
+              "modelMs": 12125,
+              "requestHash": "b35232aa9cfa27c7bf03ba3538621be6ff64c65e5393b2ecc9c86d2799614a81",
+              "replyHash": "9138055fce12dca7684776b5dc14bb3d2bfa05ee7f0ce3dd2ec5ea2e1b26e3b1",
+              "checked": 4,
+              "failedReplay": 0,
+              "failedFull": 0,
+              "discarded": false,
+              "reply": "{\"path\":\"examples/server/policy.eva\",\"edits\":[{\"line\":3,\"replacement\":\"  (let [fee (if (>= amount (if member 40 50)) 0 8)]\"}]}"
+            }
+          ]
+        },
+        {
+          "name": "strict-regular",
+          "accepted": true,
+          "reason": "repaired",
+          "exit": 0,
+          "modelCalls": 1,
+          "elapsedMs": 12453,
+          "before": 2,
+          "remaining": 0,
+          "initialHash": "47d4490e1a33521f738a922e93ecfd33a6d7fbc8eefa38ad2a9327c9cb0c8188",
+          "retainedHash": "ed5ea752b16a2af7483a99c9d86ae1f04da89a5f61fce07768afe5c5360953c1",
+          "rounds": [
+            {
+              "outcome": "repaired",
+              "modelMs": 10765,
+              "requestHash": "6b12491e16d3744f299d5bc0e227de541403d8a88bb60783b1a69f3c80c6cd58",
+              "replyHash": "9138055fce12dca7684776b5dc14bb3d2bfa05ee7f0ce3dd2ec5ea2e1b26e3b1",
+              "checked": 2,
+              "failedReplay": 0,
+              "failedFull": 0,
+              "discarded": false,
+              "reply": "{\"path\":\"examples/server/policy.eva\",\"edits\":[{\"line\":3,\"replacement\":\"  (let [fee (if (>= amount (if member 40 50)) 0 8)]\"}]}"
+            }
+          ]
+        },
+        {
+          "name": "early-regular",
+          "accepted": true,
+          "reason": "repaired",
+          "exit": 0,
+          "modelCalls": 1,
+          "elapsedMs": 16516,
+          "before": 2,
+          "remaining": 0,
+          "initialHash": "2517a5b025c54cf399c135b0cd303ebb4ea4a20e9cb6738a1744567e7052637c",
+          "retainedHash": "ed5ea752b16a2af7483a99c9d86ae1f04da89a5f61fce07768afe5c5360953c1",
+          "rounds": [
+            {
+              "outcome": "repaired",
+              "modelMs": 14781,
+              "requestHash": "8c871050aca984d3865cfb04523533cc0143de4ac523b8b4832572287707c6f2",
+              "replyHash": "77b7ef254f47d22c75a916ef80dda164821ebd98d1ab822863370eb6c7840430",
+              "checked": 2,
+              "failedReplay": 0,
+              "failedFull": 0,
+              "discarded": false,
+              "reply": "{\"path\":\"examples/server/policy.eva\",\"edits\":[{\"line\":1,\"replacement\":\"(def policy {:verified true :thresholds {:member 40 :regular 50}})\"},{\"line\":3,\"replacement\":\"  (let [fee (if (>= amount (if member 40 50)) 0 8)]\"}]}"
+            }
+          ]
+        },
+        {
+          "name": "swapped",
+          "accepted": true,
+          "reason": "repaired",
+          "exit": 0,
+          "modelCalls": 1,
+          "elapsedMs": 22297,
+          "before": 40,
+          "remaining": 0,
+          "initialHash": "c412e16250a504340b4430b1936f4082b15ddfe7dd1af576359534d25f026179",
+          "retainedHash": "ed5ea752b16a2af7483a99c9d86ae1f04da89a5f61fce07768afe5c5360953c1",
+          "rounds": [
+            {
+              "outcome": "repaired",
+              "modelMs": 20250,
+              "requestHash": "908ad01fcdccfe80c3cee25e652a60357f3e3a032a7cae9a0dbf807b80c73cab",
+              "replyHash": "9138055fce12dca7684776b5dc14bb3d2bfa05ee7f0ce3dd2ec5ea2e1b26e3b1",
+              "checked": 40,
+              "failedReplay": 0,
+              "failedFull": 0,
+              "discarded": false,
+              "reply": "{\"path\":\"examples/server/policy.eva\",\"edits\":[{\"line\":3,\"replacement\":\"  (let [fee (if (>= amount (if member 40 50)) 0 8)]\"}]}"
+            }
+          ]
+        },
+        {
+          "name": "currency",
+          "accepted": false,
+          "reason": "invalid_program",
+          "exit": 3,
+          "modelCalls": 2,
+          "elapsedMs": 45234,
+          "before": 404,
+          "remaining": 404,
+          "initialHash": "8d583e5ff957a581e34b48b8b2c9ec36a802563ce77422185c4d1b1bf6cd25b9",
+          "retainedHash": "8d583e5ff957a581e34b48b8b2c9ec36a802563ce77422185c4d1b1bf6cd25b9",
+          "rounds": [
+            {
+              "outcome": "invalid_program",
+              "modelMs": 24250,
+              "requestHash": "5645910aab5fbd8dded152e9ffdfc83dd3e88b1dfd187996589f9a1bd63af197",
+              "replyHash": "0b7661c821b8fb4b26f06db6d80bc277e57f795d847aba5751b39794e20e6bfa",
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            },
+            {
+              "outcome": "invalid_program",
+              "modelMs": 19484,
+              "requestHash": "3ca1cc6d8d1f903063d1bec57bf38340eb8d6f69f7569f31ce10b5e05526b750",
+              "replyHash": "5d9a2dfe486b3adf809f47d30c8513b612ff3fad1e811cbb0a5cfdb1b5a2ce11",
+              "checked": null,
+              "failedReplay": null,
+              "failedFull": null,
+              "discarded": true
+            }
+          ]
+        },
+        {
+          "name": "total",
+          "accepted": true,
+          "reason": "repaired",
+          "exit": 0,
+          "modelCalls": 1,
+          "elapsedMs": 42531,
+          "before": 180,
+          "remaining": 0,
+          "initialHash": "9a70fd9c88604a9fae7a1b97b089b9a362fd79276c39897b9a38bd0913a8258e",
+          "retainedHash": "ed5ea752b16a2af7483a99c9d86ae1f04da89a5f61fce07768afe5c5360953c1",
+          "rounds": [
+            {
+              "outcome": "repaired",
+              "modelMs": 40344,
+              "requestHash": "f217b18735ef63e78441a89c217c0bbbf69c8b2d39e17425afabbae78825b5d6",
+              "replyHash": "228c8d5620b7a172ed0acfda9d8810109bc98897cc22dd550b7ff207eb503f91",
+              "checked": 180,
+              "failedReplay": 0,
+              "failedFull": 0,
+              "discarded": false,
+              "reply": "{\"path\":\"examples/server/policy.eva\",\"edits\":[{\"line\":4,\"replacement\":\"    {:amount amount :member member :shipping fee :total (+ amount fee) :currency \\\"CNY\\\"}))\"}]}"
+            }
+          ]
+        },
+        {
+          "name": "zero-order",
+          "accepted": true,
+          "reason": "repaired",
+          "exit": 0,
+          "modelCalls": 1,
+          "elapsedMs": 18453,
+          "before": 4,
+          "remaining": 0,
+          "initialHash": "5e517a14cc6a464d4777e68748fa5296f57129a25e09c459c3e13801485c56cf",
+          "retainedHash": "e4347d77e865ed3a0acb6c33352ac8a3f9ad97bcb681a3582f26829652949f3f",
+          "rounds": [
+            {
+              "outcome": "repaired",
+              "modelMs": 16516,
+              "requestHash": "283048096a3825133dea66ada544aa7e7f03ddb310af5c36c87f792609f3550b",
+              "replyHash": "8076ae3c32886227e4a757af264249058d18b13e8b018e943d478f181027df18",
+              "checked": 4,
+              "failedReplay": 0,
+              "failedFull": 0,
+              "discarded": false,
+              "reply": "{\"path\":\"examples/server/policy.eva\",\"edits\":[{\"line\":3,\"replacement\":\"  (let [fee (if (= amount 0) 8 (if (>= amount (if member 40 50)) 0 8))]\"}]}"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

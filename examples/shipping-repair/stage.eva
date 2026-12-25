@@ -1,0 +1,7 @@
+; This checkout contains the broken service only. The approved rule is external.
+(import "../shipping-guard/setup.eva" :as setup)
+(import "../shipping-guard/fixtures/library.eva" :as library)
+(let [params (args) base (first params) name (get params 1)
+      sample (if name (first (filter (lambda [row] (= (first row) name)) library/defects)) nil)]
+  (if (or (> (count params) 2) (and name (not sample))) (fail "Unknown shipping defect") nil)
+  (setup/defect base sample))

@@ -1,4 +1,4 @@
-# EvaScript 1.7 · HTTP、路由和 JSON
+# EvaScript 1.8 · HTTP、路由和 JSON
 
 `eva.exe` 内嵌下列网络与数据模块。导入使用标准名称，用户模块继续使用带 `.eva` 后缀的相对路径。所有构建命令均可在项目根目录执行。
 

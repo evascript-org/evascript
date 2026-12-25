@@ -1,0 +1,64 @@
+; All display text is localized. Counts and rule values come from the trial.
+(def title "运费 API 自动修复")
+(def snapshot "本机实测回放")
+(def runs ["重复失败" "一轮修好" "自动重试"])
+(def retry-orders ["#200   普通 50 元" "#162   会员 40 元" "#199   会员 49 元"])
+(def retry-details
+  ["普通用户满 50 元应当免邮，原版把门槛设成了 51 元。GET 和 POST 各错一次。"
+   "模型首轮把所有人的门槛都设成 50 元。第二轮从原版重新修改，单独保留会员优惠。"
+   "每轮都重新检查原始反例 #200 和 #201。第一轮重放全对，仍有 20 条会员报价出错。"
+   "第 1 轮引入 20 条会员错误。收到 #162 和 #199 后，模型第 2 轮修好，独立全量验收通过。"])
+(def rollback "首轮重放 2 条全对，却取消了会员优惠。系统丢弃这次修改，把 #162 和 #199 反馈给模型。")
+(def regular-boundary " 次普通用户被多收运费   ·   50 元边界")
+(def feedback " 条新反例反馈给模型")
+(def try-first "查看第 1 轮")
+(def try-second "查看第 2 轮")
+(def first-try "第 1 轮")
+(def second-try "第 2 轮")
+(def prior "第 1 轮运费")
+(def rolled-back "回退原版")
+(def resubmitted "再次提交")
+(def phases ["01   发现错误" "02   AI 修改" "03   反例重放" "04   全量验收"])
+(def stage-details
+  ["相同的 40 元订单，普通用户少收运费，会员多收运费。"
+   "模型只提交逐行修改，验收器按批准清单检查目标文件。"
+   "按原始编号重跑这一轮的全部反例。即使重放全对，仍需独立检查其余输入。"
+   "独立进程比较旧实现、候选版与批准的规则。通过范围只包括这 404 个请求。"])
+(def rejected-detail "模型将收费与免邮对调。两次修改都引入新错误，系统丢弃补丁，保留原版。")
+(def witnesses "核对订单")
+(def clients ["#160   普通 40 元" "#162   会员 40 元" "#152   普通 38 元"])
+(def labels ["修改前运费" "模型修改后" "规则应收"])
+(def cost " 元")
+(def approved "批准摘要")
+(def receipt "模型提交的修改")
+(def change "切换修改行")
+(def rounds " 轮")
+(def elapsed "全程 ")
+(def old "修改前")
+(def new "修改后")
+(def failed " 条违规")
+(def extra " 次意外免邮")
+(def missed " 次应免未免")
+(def sent " 条首轮样本交给模型")
+(def model-time "等待模型 ")
+(def rechecked " 条反例符合")
+(def outstanding " 条仍待检查")
+(def all " 条全部符合")
+(def verdict "通过")
+(def declined "拒绝")
+(def regressions " 条新错误")
+(def retained " 条通过，本轮修改已丢弃")
+(def unchanged " 条保持不变")
+(def intended " 条按预期变化")
+(def diff-line "第 ")
+(def line-end " 行")
+(def less "少收 ")
+(def more "多收 ")
+(def now "已纠正")
+(def unchanged-fee "正确保留")
+(def broken "新错误")
+(export title snapshot runs phases stage-details rejected-detail witnesses clients labels cost approved receipt change
+        retry-orders retry-details rollback regular-boundary feedback try-first try-second first-try second-try prior
+        rolled-back resubmitted
+        rounds elapsed old new failed extra missed sent model-time rechecked outstanding all verdict
+        unchanged intended diff-line line-end less more now declined regressions retained unchanged-fee broken)

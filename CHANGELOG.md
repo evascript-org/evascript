@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.0 · Counterexample-driven repair
+
+- Added [`eva repair`](docs/repair.md) for Windows x64. A local chat-completions server can propose line replacements in a single approved module. The controller preserves the original project and verifies each draft in separate processes.
+- Added `eva replay --cases` for ordered subsets. A subset always leaves acceptance to the full protected review. The controller retries from the last improving draft when a rejected edit reveals new failures.
+- Added [EvaRepair and the shipping experiment](examples/shipping-repair/README.md). Inspect accepted and rejected model exchanges, reapply saved edits offline or connect a local model. The separate fixed sequence tests multiple rounds with deterministic input.
+- Added independent HTTP comparisons, local protocol tests, native and WebAssembly UI checks, and cross-target tests of patch validation. Building and testing offline requires no model.
+
 ## 1.7.0 · Protected acceptance and counterexample replay
 
 - Added [`eva approve`, `eva review --approved` and `eva replay`](docs/guard.md) on Windows x64. An independently pinned approval freezes the manifest, source inventory and ordered observations.

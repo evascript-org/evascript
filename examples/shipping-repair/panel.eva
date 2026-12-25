@@ -1,0 +1,180 @@
+; An offline view of recorded evidence. No tool, model or network imports.
+(import "../../evaui/ui.eva" :as ui)
+(import "./zh-CN.eva" :as msg)
+(def ink "#102E3A")
+(def muted "#46636E")
+(def green "#00664F")
+(def orange "#9B371B")
+(def paper "#EFF5F4")
+(def white "#FFFFFF")
+(def steps ["initial" "patch" "replay" "full"])
+(def positions {"initial" 0 "patch" 1 "replay" 2 "full" 3})
+(fn text [id s size color align] (ui/label id s size color align))
+(fn bold [id s size color align] (assoc (text id s size color align) :bold true))
+(fn button [id s]
+  (assoc (ui/button id s id) :size 16 :fg muted :bold true :bg white :radius 10))
+(fn tab [i] (button (get steps i) (get msg/phases i)))
+(fn option [selected color] (if selected {:fg white :bg color} {:fg muted :bg white}))
+(fn phase []
+  (ui/panel ink 16 [24 17]
+    (ui/column [0 30 25] 4
+      [(ui/row [0 282] 10
+         [(bold "status" "" 28 white :left)
+          (text "stamp" "" 16 "#ADDAD7" :right)])
+       (text "summary" "" 17 white :left)
+       (text "detail" "" 15 "#CCDEE4" :left)])))
+(fn metric [i]
+  (ui/column [23 0] 3
+    [(text (str "label-" i) (get msg/labels i) 15 muted :center)
+     (bold (str "amount-" i) "" 24 ink :center)]))
+(fn order []
+  (ui/panel white 14 [20 13]
+    (ui/column [24 0] 7
+      [(ui/row [0 370] 9 [(bold "order" "" 16 ink :left)
+                          (text "rule" "" 14 muted :right)])
+       (ui/row [0 0 0 251] 8
+         [(metric 0) (metric 1) (metric 2)
+          (assoc (bold "correction" "" 18 green :center) :bg "#DCF5E9" :radius 10)])])))
+(fn code-line [id label color]
+  (ui/row [86 0] 13 [(bold (str id "-caption") label 15 color :left)
+                     (text id "" 16 ink :left)]))
+(fn code []
+  (ui/panel white 14 [20 9]
+    (ui/column [25 1 0 0] 6
+      [(ui/row [0 173] 10
+         [(bold "source" "" 15 ink :left) (text "line" "" 15 muted :right)])
+       (ui/panel "#D4E1E4" 0 0 nil)
+       (code-line "before" msg/old orange)
+       (code-line "after" msg/new green)])))
+(fn view [state]
+  {:title (str "EvaScript   /   " msg/title) :width 978 :height 724
+   :keys {"1" "initial" "2" "patch" "3" "replay" "4" "full"
+          "A" "rejected" "B" "passed" "C" "retry" "T" "other"
+          "Left" "prev" "ArrowLeft" "prev" "Right" "next" "ArrowRight" "next"
+          "Space" "line-next" " " "line-next" "M" "member" "R" "regular"}
+   :body (ui/panel paper 0 [26 20]
+     (ui/column [38 40 48 142 39 128 39 0 22] 10
+       [(ui/row [0 150 150 150] 9
+          [(bold "brand" "EvaScript    /    REPAIR      1.8" 15 green :left)
+           (button "retry" (get msg/runs 2)) (button "passed" (get msg/runs 1))
+           (button "rejected" (first msg/runs))])
+        (ui/row [0 472] 12
+          [(bold "title" msg/title 28 ink :left)
+           (text "model" "" 15 muted :right)])
+        (ui/row [0 0 0 0] 8 (map tab [0 1 2 3]))
+        (phase)
+        (ui/row [0 188 188 188] 9
+          [(bold "witness" msg/witnesses 20 ink :left)
+           (button "regular" (get msg/clients 0)) (button "member" (get msg/clients 1))
+           (button "other" (get msg/clients 2))])
+        (order)
+        (ui/row [0 196] 8 [(bold "diff" msg/receipt 20 ink :left)
+                            (button "line-next" msg/change)])
+        (code)
+        (ui/row [0 300] 8 [(text "pin" "" 13 muted :left) (text "hash" "" 13 muted :right)])]))})
+(fn select-run [trials name step]
+  (let [snapshot (get trials name)]
+    {:trials trials :snapshot snapshot :name name :step step :first false
+     :order (match name "rejected" 2 "retry" 1 _ 0)
+     :change (- (count (get snapshot "changes")) 1)}))
+(fn start [trials] (select-run trials "retry" 3))
+(fn inspection [state]
+  (let [trial (get state :snapshot)]
+    (if (get state :first) (get trial "firstAttempt") trial)))
+(fn update [state event]
+  (let [pos (get positions event) step (get state :step) snapshot (get state :snapshot)]
+    (cond
+      (or (= event "retry") (= event "rejected") (= event "passed")) (select-run (get state :trials) event 3)
+      (not (= pos nil)) (assoc state :step pos)
+      (= event "prev") (assoc state :step (% (+ step 3) 4))
+      (= event "next") (assoc state :step (% (+ step 1) 4))
+      (= event "member") (assoc state :order 1)
+      (= event "regular") (assoc state :order 0)
+      (= event "other") (assoc state :order 2)
+      (and (= event "line-next") (= (get state :name) "retry")) (assoc state :first (not (get state :first)))
+      (= event "line-next") (assoc state :change (% (+ (get state :change) 1) (count (get snapshot "changes"))))
+      :else state)))
+(fn fee [row field] (get (get (get row field) "body") "shipping"))
+(fn order-data [state nodes]
+  (let [selected (get state :order) snapshot (inspection state)
+        retry (= (get state :name) "retry") second (and retry (not (get state :first)))
+        labels (if retry msg/retry-orders msg/clients)
+        row (get (get snapshot "orders") selected)
+        old (if second (fee (get (get (get snapshot "firstAttempt") "orders") selected) "proposed")
+                         (fee row "original"))
+        goal (fee row "expected") proposed (fee row "proposed")
+        correct (= proposed goal) diff (- (if correct old proposed) goal)
+        label (if (= diff 0) msg/unchanged-fee
+                (str (if (< diff 0) msg/less msg/more) (if (< diff 0) (- 0 diff) diff)
+                     msg/cost "   ·   " (if correct msg/now msg/broken)))]
+    (assoc nodes
+      "regular" (assoc (option (= selected 0) ink) :text (get labels 0))
+      "member" (assoc (option (= selected 1) ink) :text (get labels 1))
+      "other" (assoc (option (= selected 2) ink) :text (get labels 2))
+      "label-0" {:text (if second msg/prior (first msg/labels))}
+      "order" {:text (str (first (get row "input")) "   /shipping     ·     #" (get row "id") "     ·     "
+                          (get (get row "input") 1) msg/cost)}
+      "rule" {:text (get row "rule")}
+      "amount-0" {:text (str old msg/cost) :fg (if (= old goal) muted orange)}
+      "amount-1" {:text (str proposed msg/cost) :fg (if correct green orange)}
+      "amount-2" {:text (str goal msg/cost)}
+      "correction" {:text label :fg (if correct green orange) :bg (if correct "#DCF5E9" "#FCE4DC")})))
+(fn last-round [result]
+  (let [rounds (get result "rounds")] (get rounds (- (count rounds) 1))))
+(fn phase-data [step result last retry]
+  (let [initial (get result "initial") old (get initial "counts")
+        rounds (get result "rounds") first-run (first rounds) replay (get last "replay")
+        end (get last "full") counts (get end "counts")
+        fixed (- (get replay "checked") (get replay "violations"))
+        time (reduce (lambda [t r] (+ t (get r "modelMs"))) 0 rounds)]
+    (match step
+      0 [(str (get initial "violations") msg/failed)
+         (if retry (str (get old "unexpected") msg/regular-boundary)
+           (str (get old "unexpected") msg/extra "    ·    " (get old "missed") msg/missed))
+         (str "GET + POST    /    " (get initial "checked"))]
+      1 [(if (and retry (= 2 (get last "number"))) (str (count (get last "feedbackCases")) msg/feedback)
+           (str (count (get first-run "examples")) msg/sent))
+         (str msg/model-time time " ms    ·    " (get result "modelCalls") msg/rounds)
+         "JSON    /    policy.eva"]
+      2 [(str fixed " / " (get replay "checked") msg/rechecked)
+         (str (get replay "unreviewed") msg/outstanding "    ·    accepted = false")
+         (str "REPLAY    /    " (get last "replayMs") " ms")]
+      _ (if (get end "accepted")
+          [(str (get end "checked") msg/all)
+         (str (get counts "intended") msg/intended "    ·    " (get counts "unchanged") msg/unchanged)
+         (str msg/verdict "    /    accepted = true")]
+          [(str (get end "violations") msg/regressions)
+           (str (- (get end "checked") (get end "violations")) " / " (get end "checked") msg/retained)
+           (str msg/declined "    /    accepted = false")]))))
+(fn bind [state]
+  (let [snap (get state :snapshot) result (get snap "result") step (get state :step)
+        name (get state :name) retry (= name "retry") first-view (get state :first)
+        current (if first-view (first (get result "rounds")) (last-round result))
+        edits (get (inspection state) "changes") i (get state :change) item (get edits i)
+        info (phase-data step result current retry) pass (get (get current "full") "accepted")
+        refused (and (= step 3) (not pass))
+        accent (if pass green orange)
+        values
+          {"model" {:text (str msg/snapshot "    ·    " (get result "model") "    ·    " msg/elapsed (get result "elapsedMs") " ms")}
+           "passed" (option (= name "passed") green) "rejected" (option (= name "rejected") orange)
+           "retry" (option retry accent)
+           "status" {:text (first info) :fg (if (or (= step 0) refused) "#FFBEA9" (if (= step 3) "#88F4CB" white))}
+           "summary" {:text (get info 1)} "stamp" {:text (get info 2)}
+           "detail" {:text (cond (and retry refused) msg/rollback
+                                 retry (get msg/retry-details step)
+                                 refused msg/rejected-detail
+                                 :else (get msg/stage-details step))}
+           "source" {:text (get result "proposal")}
+           "line" {:text (str msg/diff-line (get item "line") msg/line-end "    ·    "
+                              (if retry (if first-view msg/first-try msg/second-try)
+                                (str (+ i 1) "/" (count edits))))}
+           "before" {:text (get item "before")} "after" {:text (get item "after")}
+           "before-caption" {:text (if (and retry (not first-view)) msg/rolled-back msg/old)}
+           "after-caption" {:text (if (and retry (not first-view)) msg/resubmitted msg/new) :fg accent}
+           "line-next" {:disabled (and (not retry) (= (count edits) 1))
+                        :text (if retry (if first-view msg/try-second msg/try-first) msg/change)}
+           "pin" {:text (str msg/approved "    " (slice (get result "pin") 0 20) "…")}
+           "hash" {:text (str "policy.eva    " (slice (get current "proposalHash") 0 16) "…")}}
+        nodes (reduce (lambda [m id] (assoc m id (option (= id (get steps step)) accent))) values steps)]
+    {:nodes (order-data state nodes)}))
+(export start view update bind)

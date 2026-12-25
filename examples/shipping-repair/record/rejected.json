@@ -1,0 +1,20 @@
+[
+  {
+    "path": "examples/server/policy.eva",
+    "edits": [
+      {
+        "line": 4,
+        "replacement": "  (let [fee (if (if member (> amount 40) (>= amount 40)) 8 0)]"
+      }
+    ]
+  },
+  {
+    "path": "examples/server/policy.eva",
+    "edits": [
+      {
+        "line": 4,
+        "replacement": "  (let [fee (if (if member (> amount 40) (>= amount 40)) 8 0)]"
+      }
+    ]
+  }
+]
