@@ -17,6 +17,7 @@
    "tools/appointment-log.eva" "tools/studio.eva" "docs/storage.md"
    "tests/aot/appointments.cjs" "tests/aot/loopback.cjs" "tests/aot/sqlite.eva" "tests/aot/store.eva"
    "tests/aot/interrupted.eva" "tests/aot/appointment-stability.cjs" "tests/aot/appointment-upgrade.eva"
+   "tests/aot/appointment-order.cjs"
    "examples/appointments/work.eva" "examples/appointments/tasks.json"
    "tools/task-log.eva" "tools/endurance.eva" "tools/pressure.eva" "docs/runtime.md"
    "docs/measurements/v2.7-windows.json" "tests/aot/regions.cjs" "tests/aot/regions.eva"

@@ -80,6 +80,21 @@ The desktop's operation count comes from committed receipts in both versions.
 The separate event journal begins at schema 2. An upgraded database can
 therefore have two receipts and one journal entry. No old event is invented.
 
+### Concurrent request ordering
+
+An [independent client model](../tests/aot/appointment-order.cjs) calculates
+availability from the bookings that hold each slot. For each pair of
+concurrent requests it tries both possible serial orders and requires one
+to explain the entire pair of responses. It also reads both services after
+every pair. The generator mixes new requests, repeated keys, conflicting
+payloads and cancellation boundaries. A fixed seed controls the generator.
+The winning requests depend on the scheduler.
+
+The test runs 256 pairs in four blocks. Each block ends with both writers
+closed, a new process reading every booking, revision and counter, and the
+read-only fallback looking up every record. This checks the sampled histories.
+It cannot establish that every possible interleaving is correct.
+
 ### Sustained service check
 
 The [HTTP stability test](../tests/aot/appointment-stability.cjs) starts a real

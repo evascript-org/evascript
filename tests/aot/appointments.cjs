@@ -1,6 +1,7 @@
 "use strict";
 const {area,assert,compiler,run,fs,hash,read,viewer}=require("./workspace.cjs");
 const {serve}=require("./loopback.cjs");
+const {raceOrder}=require("./appointment-order.cjs");
 const {reset,project,file,dir,src,clean,view,write}=area("appointments");
 const build=(entry,target="storage")=>{
   const out=file(entry+".exe");
@@ -168,6 +169,7 @@ async function main(){
   await upgrade(svc,older,reader);
   await multipleWriters(svc,reader);
   await concurrentSnapshots(svc,reader);
+  await raceOrder(svc,older,reader,file("mixed requests"));
   const database=file("appointments.db");
   assert(!fs.readFileSync(quote).toString("latin1").toLowerCase().includes("winsqlite3.dll"));
   assert(fs.readFileSync(svc).toString("latin1").toLowerCase().includes("winsqlite3.dll"));
