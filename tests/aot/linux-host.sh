@@ -1,0 +1,107 @@
+#!/bin/sh
+# Run from the repository with the Windows job's synthetic proof directory.
+set -eu
+base=$(pwd -P)
+record=${2:-}
+fixtures=$(cd "$1" && pwd -P)
+tmp=$(mktemp -d /tmp/evahost.XXXXXXXXXX)
+case "$tmp" in /tmp/evahost.??????????) ;; *) exit 1 ;; esac
+child=""
+finish() {
+  if [ -n "$child" ]; then kill "$child" 2>/dev/null || true; fi
+  rm -rf -- "$tmp"
+}
+trap finish EXIT
+trap 'exit 1' HUP INT TERM
+digest() { sha256sum "$1" | cut -d' ' -f1; }
+require_hash() {
+  actual=$(digest "$1")
+  if [ "$actual" != "$2" ]; then
+    echo "Non-reproducible artifact $(basename "$1") $actual != $2" >&2
+    exit 1
+  fi
+}
+fail() { echo "$1" >&2; exit 1; }
+win=$(cat "$fixtures/host-windows.sha256")
+elf=$(cat "$fixtures/host-linux.sha256")
+eva="$tmp/eva"
+cp "$fixtures/eva-linux.elf" "$eva"
+require_hash "$eva" "$elf"
+chmod +x "$eva"
+"$eva" --version
+"$eva" self --sdk "$base" -o "$tmp/rebuilt.elf"
+require_hash "$tmp/rebuilt.elf" "$elf"
+cd "$tmp"
+./rebuilt.elf sdk -o "fresh SDK Ω"
+if ./eva sdk -o "fresh SDK Ω"; then fail "overwrote an existing SDK"; fi
+./rebuilt.elf self --sdk "fresh SDK Ω" -o "next host/eva.elf"
+require_hash "next host/eva.elf" "$elf"
+"./next host/eva.elf" self -o final.elf
+require_hash final.elf "$elf"
+./final.elf self --windows -o win.exe
+require_hash win.exe "$win"
+printf '(fail "intentional")\n' > 'exit status.eva'
+rc=0
+./eva run 'exit status.eva' > failure.log || rc=$?
+[ "$rc" = 1 ] && grep -q intentional failure.log || fail "lost child exit"
+cat > 'args Ω.eva' <<'EVA'
+(import "std/http" :as http)
+(let [o (http/options 9999)]
+  (print (json [(get o :port) (get o :max-requests) (get o :idle-seconds) (get o :workers)])))
+EVA
+[ "$(./eva run 'args Ω.eva' -- 8111 27 12 3)" = '[8111,27,12,3]' ] || fail "invalid argv"
+ln -s 'args Ω.eva' alias.elf
+old=$(digest 'args Ω.eva')
+if ./eva build 'args Ω.eva' -o alias.elf; then fail "wrote through a symlink"; fi
+require_hash 'args Ω.eva' "$old"
+[ -L alias.elf ] || fail "replaced a symlink"
+if ./eva build 'args Ω.eva' -o 'args Ω.eva'; then fail "overwrote a source"; fi
+if ./eva run --windows 'args Ω.eva'; then fail "ran a foreign image"; fi
+if ./eva check --storage 'args Ω.eva'; then fail "accepted Windows storage"; fi
+if ./eva check "$base/examples/appointments/preview.eva"; then fail "accepted native Linux desktop"; fi
+cd "$base/examples/appointments"
+"$eva" check quote.eva
+[ "$("$eva" run quote.eva)" = "$(cat "$fixtures/target-quote.txt")" ] || fail "Linux quote differs"
+n=0
+while read -r target entry output expected; do
+  case "$target" in
+    tools|storage) set -- --windows "--$target" ;;
+    windows|linux|web|wasm) set -- "--$target" ;;
+    *) fail "unknown target" ;;
+  esac
+  case "$output" in *[!a-zA-Z0-9.-]*|.*) fail "unsafe output" ;; esac
+  "$eva" build "$@" "$entry" -o "$tmp/$output"
+  require_hash "$tmp/$output" "$expected"
+  n=$((n+1))
+done < "$fixtures/target-builds.txt"
+[ "$n" -gt 0 ] || fail "empty build matrix"
+cd "$tmp"
+./quote-linux.elf > linux-quote.txt
+[ "$(cat linux-quote.txt)" = "$(cat "$fixtures/target-quote.txt")" ] || fail "Linux executable differs"
+count=$(awk 'END{print NR}' "$fixtures/target-http.txt")
+[ "$count" -gt 0 ] || fail "empty HTTP cases"
+./main-linux.elf 0 "$count" 10 4 > listener.log &
+child=$!
+i=0
+while ! grep -q '^LISTEN 127\.0\.0\.1:[0-9][0-9]*$' listener.log; do
+  i=$((i+1))
+  if [ "$i" -gt 200 ]; then cat listener.log; fail "no loopback listener"; fi
+  sleep 0.05
+done
+port=$(sed -n 's/^LISTEN 127\.0\.0\.1:\([0-9]*\)$/\1/p' listener.log)
+i=0
+while IFS='|' read -r payload status expected; do
+  i=$((i+1))
+  got=$(curl --noproxy '*' --max-time 6 -sS -H 'Content-Type: application/json' \
+    --data-binary "$payload" -w '|%{http_code}' "http://127.0.0.1:$port/cancellation")
+  [ "$got" = "$expected|$status" ] || fail "HTTP difference in case $i ($got)"
+  printf '%s|%s\n' "$payload" "$got" >> linux-http.txt
+done < "$fixtures/target-http.txt"
+wait "$child"
+child=""
+[ "$i" = "$count" ] && grep -q "^STOP requests=$count .*handlerErrors=0" listener.log || fail "lost requests"
+if find "$tmp" -name '*.eva-tmp-*' | grep -q .; then fail "leaked a temporary image"; fi
+if [ "$record" = "--collect" ]; then
+  (set -C; cat linux-quote.txt > "$fixtures/linux-quote.txt"; cat linux-http.txt > "$fixtures/linux-http.txt")
+fi
+echo "Native Linux SDK, self and Windows round trip passed. $n images identical, $count HTTP replies matched."

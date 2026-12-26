@@ -101,6 +101,7 @@ try {
         Invoke-EvaCheck $node @('tests/aot/appointments.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/regions.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/components.cjs', $eva, 'bin/check/EvaView.exe')
+        Invoke-EvaCheck $node @('tests/aot/targets.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $eva @('build', 'tests/aot/task-release.eva', '-o', 'bin/check/task-release.exe')
         & .\tests\aot\task-release.ps1 -Program 'bin/check/task-release.exe'
         Invoke-EvaCheck $node @('tests/aot/trace.cjs', $eva, 'bin/check/EvaView.exe')

@@ -27,6 +27,7 @@
    "examples/viewer/native/workbench.eva" "examples/viewer/workbench/model.eva"
    "examples/viewer/workbench/view.eva" "examples/viewer/workbench/zh-CN.eva"
    "examples/viewer/workbench/board.eva" "examples/viewer/workbench/insight.eva"
+   "examples/viewer/workbench/targets.eva"
    "examples/viewer/workbench/scenes.eva" "examples/viewer/workbench/components.eva"
    "examples/viewer/native/project-list.eva"
    "examples/viewer/native/project-frame.eva"

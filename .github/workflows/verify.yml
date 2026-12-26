@@ -40,7 +40,7 @@ jobs:
     name: Windows x64 and WebAssembly
     if: github.event.repository.private == false || github.event_name == 'workflow_dispatch'
     runs-on: windows-2025
-    timeout-minutes: 16
+    timeout-minutes: 23
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,6 +62,12 @@ jobs:
             bin/check/trace.elf
             bin/check/guard-protocol.elf
             bin/check/repair-core.elf
+            bin/check/eva-linux.elf
+            bin/check/host-linux.sha256
+            bin/check/host-windows.sha256
+            bin/check/target-builds.txt
+            bin/check/target-http.txt
+            bin/check/target-quote.txt
           if-no-files-found: error
           retention-days: 1
 
@@ -78,6 +84,9 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: linux-test-programs
+      - name: Rebuild natively and compare the Windows job's images and HTTP responses
+        working-directory: tests-source
+        run: sh tests/aot/linux-host.sh ..
       - name: Test the cross-compiled service on loopback
         shell: bash
         run: |

@@ -66,6 +66,21 @@
                 (WClose h)
                 (let [result (if (or (= status 0) (= status 1)) (rt-b (guard-result output)) 0)]
                   (WRemoveTemp (win-path output)) result))))))))
+; A path spelling, a drive alias or a junction cannot provide a second
+; build root. Compare the volume serial number and the directory file ID.
+(extern GFileInfo "kernel32.dll" "GetFileInformationByHandle" 2)
+(fn guard-root-id [name dst]
+  (let [h (WCreate (win-path name) 0 7 0 3 33554432 0)]
+    (if (= h -1) false
+      (let [ok (GFileInfo h (ptr dst))]
+        (WClose h) (and ok (band (m32 dst) 16))))))
+(fn p-guard-distinct [args]
+  (rt-effect)
+  (let [a (rt-alloc 56) b (rt-alloc 56)]
+    (rt-bool (and (guard-root-id (fs-path (rt-a args)) a)
+                  (guard-root-id (fs-path (rt-b args)) b)
+                  (not (and (= (m32 (+ a 28)) (m32 (+ b 28)))
+                            (= (m64 (+ a 44)) (m64 (+ b 44)))))))))
 (fn p-guard-image [args]
   (let [dir (rt-path-dir (rt-str (exe-path))) opt (rt-b args)
         out (guard-path dir (cond (rt-text-eq opt (z "--wasm")) (z "/probe.wasm")

@@ -3,12 +3,10 @@
 (import "std/collections" :as seq)
 (import "std/json" :as wire)
 (import "./manifest.eva" :as m)
+(import "std/insight" :as card)
 (def system {"std/http" "network.listen" "std/http/client" "network.client" "std/parallel" "workers"
              "std/sqlite" "storage" "std/ui/preview" "tools"})
-(def grants {"windows" ["network.listen" "network.client" "workers" "ui"]
-             "storage" ["network.listen" "network.client" "workers" "ui" "storage"]
-             "tools" ["network.listen" "network.client" "workers" "tools" "ui"]
-             "linux" ["network.listen"] "wasm" ["ui"] "web" ["ui"]})
+(def grants card/grants)
 (fn index [root]
   (let [raw (__guard-index root) v (if raw (get (wire/parse raw) :value) nil)]
     (if (and (m/object v) (= (get v "schema") "evascript.project/v1") (not (get v "truncated"))) v
@@ -101,5 +99,12 @@
                     (assoc visited path true) (get o :links)))))
 (fn ready [obj path target]
   (let [result (buildable obj path target [] {})]
-    (if (m/invalid result) result nil)))
+    (if (m/invalid result) result
+      (let [effects (filter (lambda [x] (get result (first x))) (get obj :effects))
+            ui (seq/any? (lambda [x] (and (= (first x) path) (= (get x 2) "window"))) effects)
+            conflict (first (filter (lambda [x] (or (= (get x 3) "workers")
+                            (= (get x 3) "network.listen") (= (get x 2) "std/ui/preview"))) effects))]
+        (cond (and (= target "web") (not ui)) (m/issue "ui_entry_required" [path target])
+              (and ui conflict) (m/issue "incompatible_capabilities" [path (first conflict) (get conflict 2) target])
+              :else nil)))))
 (export index make mismatch ready ids by where grants)

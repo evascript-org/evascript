@@ -1,0 +1,36 @@
+; Recompute every displayed claim, including the difference indices.
+(import "std/collections" :as seq)
+(import "std/insight" :as card)
+(import "./scenes.eva" :as scene)
+(fn size [n] (and (= (type n) :number) (<= 1 n 4194304) (= (% n 1) 0)))
+(fn count-of [rows key value] (count (filter (lambda [r] (= (get r key) value)) rows)))
+(fn proof [r paired runs stamp]
+  (let [v (get r "evidence") b (get r "badge") issue (get r "diagnostic")
+        path (get r "entry") target (get r "target") plan (get r "expected")
+        actual (if issue (get issue "error") "build") chain (if issue (get issue "path") [])]
+    (and (= (type path) :string) (get card/grants target) (= (type plan) :string)
+         (= (type v) :vector) (= (first v) b)
+         (cond (not (= actual plan)) (= v ["unexpected_target"])
+               issue (and (= v ["blocked"]) (= (type chain) :vector))
+               (not paired) (= v ["eligible"])
+               (= v ["build_failed"]) true
+               :else (and (= (count v) 5) (size (get v 1)) (size (get v 3))
+                          (scene/digest? (get v 2)) (scene/digest? (get v 4))
+                          (= b (if (= (slice v 1 3) (slice v 3 5)) "identical" "different"))))
+         (let [want (card/target-view path target plan actual chain v runs stamp)]
+           (= (json (assoc want :evidence v :diagnostic issue :expected plan :entry path :target target)) (json r))))))
+(fn images [rows]
+  (map (lambda [r] [(get r "entry") (get r "target") (get (get r "evidence") 2)])
+       (filter (lambda [r] (= (get r "badge") "identical")) rows)))
+(fn valid? [doc]
+  (let [rows (get doc "records") n (count rows) errors (count-of rows "tone" "bad")
+        runs (get doc "runs") stamp [(get doc "lock") (get doc "compiler")]
+        paired (= (get doc "note") "pairedBuilds")]
+    (and (<= 1 n 24) (or paired (= (get doc "note") "preflightOnly"))
+         (seq/every? scene/digest? stamp) (scene/digest? (get doc "plan"))
+         (= n (count (seq/unique (map (lambda [r] (get r "key")) rows))))
+         (card/runs? runs (images rows))
+         (seq/every? (lambda [r] (proof r paired runs stamp)) rows)
+         (= (get doc "metrics") [["profiles" n "info"] ["identical" (count-of rows "badge" "identical") "ok"]
+             ["blocked" (count-of rows "badge" "blocked") "warn"] ["problems" errors (if (= errors 0) "plain" "bad")]]))))
+(export valid?)

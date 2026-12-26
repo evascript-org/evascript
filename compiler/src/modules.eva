@@ -269,7 +269,7 @@
           (inc MODULE-DEPTH)
           (let [forms (import-units u
                          (if (and (or owner (m32 REVIEW-MODE)) (has-prefix path (z "std/")) (not (has-suffix path (z ".eva"))))
-                           (standard-unit path owner u) (guard-forms path u)))]
+                           (standard-unit path owner u) (host-forms path u)))]
             (dec MODULE-DEPTH)
             (finish-unit u forms))))))
 (fn api-member [n name]

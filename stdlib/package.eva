@@ -5,6 +5,7 @@
 (import "std/insight" :as card)
 (import "./manifest.eva" :as m)
 (import "./dependencies.eva" :as dep)
+(import "./targets.eva" :as targets)
 (def schema "evascript.package/v1")
 (def flags {"windows" "--windows" "linux" "--linux" "wasm" "--wasm" "web" "--web" "tools" "--tools" "storage" "--storage"})
 (def suffixes {"windows" ".exe" "linux" ".elf" "wasm" ".wasm" "web" ".html" "tools" ".exe" "storage" ".exe"})
@@ -17,6 +18,7 @@
   (let [op (get argv 1) seal (= op "lock")
         allowed (match op "lock" ["--root" "-o"] "check" ["--root" "--target" "--entry"]
                    "build" ["--root" "--target" "--entry" "-o"]
+                   "targets" ["--root" "--plan" "--against" "--observed" "-o"]
                    "report" ["--root" "--previous" "--observed" "-o"] _ nil)
         i (if seal 2 3) a (if (and allowed (>= (count argv) i)) (collect argv i allowed {}) nil)]
     (if (and a (or (= op "check") (get a "-o"))
@@ -112,6 +114,7 @@
           (and (= op "build") (not (ends? (get a "-o") (get suffixes (get a "--target")))))
             (m/issue "output_extension" [entry (get a "--target")])
           (= op "report") (write-report a o)
+          (= op "targets") (targets/compare a o flags)
           (= op "build") (build a o)
           :else {:status "verified"})))
 (fn run [a]

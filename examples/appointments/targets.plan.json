@@ -1,0 +1,20 @@
+{
+  "schema": "evascript.targets/v1",
+  "pairs": [
+    ["quote.eva", "windows", "build"],
+    ["quote.eva", "linux", "build"],
+    ["quote.eva", "wasm", "build"],
+    ["main.eva", "windows", "build"],
+    ["main.eva", "linux", "build"],
+    ["main.eva", "wasm", "unsupported_capability"],
+    ["preview.eva", "windows", "build"],
+    ["preview.eva", "wasm", "build"],
+    ["preview.eva", "web", "build"],
+    ["preview.eva", "linux", "unsupported_capability"],
+    ["service.eva", "storage", "build"],
+    ["service.eva", "linux", "unsupported_capability"],
+    ["work.eva", "wasm", "unsupported_capability"],
+    ["quote.eva", "tools", "build"],
+    ["quote.eva", "web", "ui_entry_required"]
+  ]
+}

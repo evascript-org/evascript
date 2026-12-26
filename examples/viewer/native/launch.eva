@@ -182,7 +182,7 @@
   (write-z (z "  EvaView --folder dir --graph fields [--case 1..N] [--field Record.name] [--page failures]\n"))
   (write-z (z "  EvaView --folder dir --graph changes [--case 0..N-1] [--page changed|failures|all]\n"))
   (write-z (z "  EvaView --folder dir --graph components [--case id] [--step control.id] [--page all|tree|dirty]\n"))
-  (write-z (z "  EvaView --folder dir --graph packages|data|tasks|components [--case 0..N-1] [--page failures|all]\n"))
+  (write-z (z "  EvaView --folder dir --graph packages|data|tasks|components|targets [--case 0..N-1] [--page failures|all]\n"))
   (write-z (z "  EvaView --folder dir --graph debug [--case 1..N] [--step 1..N] [--compare 1..N] [--page failures]\n"))
   (write-z (z "  EvaView --folder dir --project-json\n"))
   (write-z (z "  EvaView --release plan.json|result.json [--page overview|cases|repair|rollout] [--case index]\n"))

@@ -1,0 +1,62 @@
+; The host passes argv directly to the new process. No shell or dynamic loader.
+(extern LxFork "linux" "57" 0)
+(extern LxExec "linux" "59" 3)
+(extern LxWait "linux" "61" 4)
+(def HOST-NATIVE 4)
+(def RUN 484)
+(def RUN-ARGS 488)
+(fn host-arg [i]
+  ; Kernel argv lives outside the portable 32-bit compiler arena.
+  (let [raw (arg-at i) n (z-len raw)]
+    (if (not (rt-valid-utf8 raw (+ raw n))) (die (z "Expected UTF-8 argument") 0) 0)
+    (copy-text raw n)))
+(fn host-forms [path scope] (parse path scope))
+(fn host-evidence [dst] (die (z "Evidence probes require the Windows controller") dst))
+(fn lx-directory [base i]
+  (if (>= i 64) (die (z "Cannot reserve a temporary directory") base)
+    (let [path (cat base (itoa i)) rc (LxMkdir (ptr path) 448)]
+      (cond (= rc 0) path
+            (= rc -17) (lx-directory base (+ i 1))
+            :else (die (z "Cannot create temporary directory") path)))))
+(fn lx-argv [p i]
+  (if (>= i (arg-count)) (s64 p 0)
+    (do (s64 p (ptr (arg-at i))) (lx-argv (+ p 8) (+ i 1)))))
+(fn lx-wait [pid p]
+  (let [rc (LxWait pid (ptr p) 0 0) status (m32 p) sig (band status 127)]
+    (cond (= rc -4) (lx-wait pid p)
+          (not (= rc pid)) -1
+          (> sig 0) (+ 128 sig)
+          :else (band (shr status 8) 255))))
+(fn lx-launch [exe args]
+  (let [pid (LxFork)]
+    (cond (< pid 0) -1
+          (= pid 0)
+            (do (LxExec (ptr exe) (ptr args) (ptr (+ (lx-stack) (* 8 (+ (arg-count) 3)))))
+                (say (z "Cannot execute temporary image\n")) (stop 126))
+          :else (lx-wait pid (alloc 8)))))
+(fn run-image [size]
+  (let [args (alloc (* 8 (+ 2 (- (arg-count) (m32 RUN-ARGS)))))
+        root (lx-directory (cat3 (z "/tmp/eva-") (itoa (LxPid)) (z "-")) 0)
+        exe (cat root (z "/program.elf"))]
+    (s64 args (ptr exe)) (lx-argv (+ args 8) (m32 RUN-ARGS))
+    (if (not (= (save-file exe IMAGE size) size))
+      (do (LxRmdir (ptr root)) (die (z "Cannot write temporary program") exe)) 0)
+    (let [status (lx-launch exe args)]
+      (if (or (not (= (LxUnlink (ptr exe)) 0)) (not (= (LxRmdir (ptr root)) 0)))
+        (say (z "Warning: could not clean temporary program\n")) 0)
+      (if (< status 0) (die (z "Cannot launch program") 0) status))))
+(fn usage []
+  (version)
+  (say (z "  eva self [--linux|--windows] [--sdk directory] -o eva.elf|eva.exe\n"))
+  (say (z "  eva sdk -o new-directory\n"))
+  (say (z "  eva run file.eva [-- arguments...]\n"))
+  (say (z "  eva check|build [--linux|--windows|--wasm|--web] [--stats] file.eva [-o output]\n"))
+  0)
+(fn main []
+  (fresh-arena)
+  (s32 TARGET HOST-NATIVE)
+  (s32 RUN-ARGS (arg-count))
+  (cond
+    (or (= (arg-count) 0) (same (arg-at 0) (z "--help"))) (usage)
+    (same (arg-at 0) (z "--version")) (do (version) 0)
+    :else (do (options 0) (finish-command))))

@@ -123,7 +123,7 @@
       (if (or (not (= (z-len p) n)) (not (rt-valid-utf8 p (+ p n))))
         (die (z "Expected UTF-8 source without NUL bytes:") name) p))))
 (fn save [path p n]
-  (if (and (> (m32 BUNDLE) 0) (not (win-mkdir-parents path path false)))
+  (if (and (> (m32 BUNDLE) 0) (not (host-parents path)))
     (die (z "Cannot create output directory for") path) 0)
   (if (not (= (save-file path p n) n)) (die (z "Cannot write") path) 0)
   (say (z "Built ")) (say path) (say (z "  ")) (say (itoa n)) (say (z " bytes\n")) 0)

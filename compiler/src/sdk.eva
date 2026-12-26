@@ -32,7 +32,11 @@
             text (sdk-source name)]
         (if (= start end) (die (z "Invalid SDK manifest") start) 0)
         (bundle-file name text)
-        (if compile (declarations (parse-memory name 0 text)) 0)
+        (if (and compile (not (and (linux)
+                      (or (same name (z "compiler/src/driver.eva"))
+                          (same name (z "compiler/src/run.eva"))
+                          (same name (z "runtime/process.eva"))))))
+          (declarations (parse-memory name 0 text)) 0)
         (sdk-lines end compile)))))
 (fn include-manifest [file compile]
   (let [src (sdk-source file)]
@@ -40,18 +44,25 @@
     (sdk-lines src compile)))
 (fn include-self []
   (include-manifest (z "compiler/sources.txt") true)
-  (include-manifest (z "compiler/sdk.txt") false))
+  (include-manifest (z "compiler/sdk.txt") false)
+  ; Keep the full SDK in both hosts, including the other host's driver.
+  (if (linux)
+    (do (sdk-include (z "runtime/linux-files.eva"))
+        (sdk-include (z "compiler/src/linux-driver.eva"))
+        (mark-name (z "main"))
+        (unlink-dead (m32 FIRST-FN) FIRST-FN)
+        (unlink-dead (m32 IMPORTS) IMPORTS)) 0))
 ; Reconstruct a rebuildable source tree from one compiler binary.
 (def SDK-EXPORT 496)
 (def CHECK-ONLY 500)
 (fn sdk-write-files [p root count]
   (if (= p 0) count
     (let [name (m32 p) path (cat3 root (z "/") name) src (at p 4) n (z-len src)]
-      (if (or (not (win-mkdir-parents path path false))
+      (if (or (not (host-parents path))
               (not (= (save-file path src n) n))) (die (z "Cannot extract") path) 0)
       (sdk-write-files (at p 8) root (+ 1 count)))))
 (fn sdk-export [dest]
   (if (= (m32 BUNDLE) 0) (die (z "Compiler has no embedded SDK") 0) 0)
-  (if (not (= (win-attributes dest) -1)) (die (z "Choose a new SDK directory, path exists:") dest) 0)
+  (if (not (host-new-dir dest)) (die (z "Choose a new SDK directory, path exists:") dest) 0)
   (let [count (sdk-write-files (m32 BUNDLE) dest 0)]
     (say (z "Extracted ")) (say (itoa count)) (say (z " SDK files to ")) (say dest) (nl) 0))

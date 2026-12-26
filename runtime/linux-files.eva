@@ -1,0 +1,64 @@
+; Linux x86-64 file boundary used by the compiler. Paths are UTF-8.
+; The host never reuses a half-written file as a compiled image.
+(extern LxRead "linux" "0" 3)
+(extern LxOpen "linux" "2" 3)
+(extern LxClose "linux" "3" 1)
+(extern LxStatFd "linux" "5" 2)
+(extern LxStatLink "linux" "6" 2)
+(extern LxPid "linux" "39" 0)
+(extern LxSync "linux" "74" 1)
+(extern LxRename "linux" "82" 2)
+(extern LxMkdir "linux" "83" 2)
+(extern LxRmdir "linux" "84" 1)
+(extern LxUnlink "linux" "87" 1)
+
+; struct stat on this ABI has st_mode at 24 and st_size at 48.
+(fn lx-regular [info] (= (band (at info 24) 61440) 32768))
+(fn lx-output-ok [path]
+  (let [info (alloc 144) rc (LxStatLink (ptr path) (ptr info))]
+    (or (= rc -2) (and (= rc 0) (lx-regular info)))))
+(fn lx-size [fd]
+  (let [info (alloc 144)]
+    (if (and (= (LxStatFd fd (ptr info)) 0) (lx-regular info))
+      (m64 (+ info 48)) -1)))
+(fn file-length [path]
+  (let [fd (LxOpen (ptr path) 2048 0)]
+    (if (< fd 0) -1
+      (let [n (lx-size fd)]
+        (LxClose fd) (if (> n 134217728) -1 n)))))
+(fn lx-transfer [fd p n write]
+  (if (= n 0) true
+    (let [k (if write (LxWrite fd (ptr p) n) (LxRead fd (ptr p) n))]
+      (cond (= k -4) (lx-transfer fd p n write)
+            (and (> k 0) (<= k n)) (lx-transfer fd (+ p k) (- n k) write)
+            :else false))))
+(fn load-file [name p n]
+  (let [fd (LxOpen (ptr name) 2048 0)]
+    (if (< fd 0) -1
+      (let [ok (and (= (lx-size fd) n) (lx-transfer fd p n false))]
+        (LxClose fd) (if ok n -1)))))
+(fn lx-stage [path prefix p n mode i]
+  (if (>= i 64) -1
+    (let [tmp (cat prefix (itoa i)) fd (LxOpen (ptr tmp) 193 mode)]
+      (cond (= fd -17) (lx-stage path prefix p n mode (+ i 1))
+            (< fd 0) -1
+            :else
+              (let [ok (and (lx-transfer fd p n true) (= (LxSync fd) 0))
+                    closed (LxClose fd)]
+                (if (and ok (= closed 0) (= (LxRename (ptr tmp) (ptr path)) 0))
+                  n (do (LxUnlink (ptr tmp)) -1)))))))
+(fn save-file [path p n]
+  (if (not (lx-output-ok path)) -1
+    (let [prefix (cat (cat3 path (z ".eva-tmp-") (itoa (LxPid))) (z "-"))
+          mode (if (and (>= n 4) (= (m32 p) 1179403647)) 493 420)]
+      (lx-stage path prefix p n mode 0))))
+(fn lx-parents [path p]
+  (cond (= (m8 p) 0) true
+        (and (= (m8 p) 47) (> p path) (not (= (m8 (- p 1)) 47)))
+          (do (s8 p 0)
+              (let [rc (LxMkdir (ptr path) 493)]
+                (s8 p 47)
+                (and (or (= rc 0) (= rc -17)) (lx-parents path (+ p 1)))))
+        :else (lx-parents path (+ p 1))))
+(fn host-parents [path] (lx-parents path path))
+(fn host-new-dir [path] (and (host-parents path) (= (LxMkdir (ptr path) 448) 0)))

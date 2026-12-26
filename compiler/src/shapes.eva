@@ -40,7 +40,10 @@
 (fn ty-location [n]
   (let [src (node-src n) base (dir-end src src)
         root (if (m32 DBG-OUT) (m32 DBG-ROOT) (dirname (canonical (m32 INPUT))))
-        path (cond (and (m8 root) (has-prefix src root)) (+ src (z-len root))
+        ; A bundled library has a canonical SDK path even when the command
+        ; line names the entry relative to a different working directory.
+        path (cond (and (node-module n) (at (node-module n) 24)) src
+                   (and (m8 root) (has-prefix src root)) (+ src (z-len root))
                    (and (not (m8 root)) (not (separator (m8 src)))
                         (not (= (m8 (+ src 1)) 58)) (not (has-prefix src (z "../")))) src
                    :else base)]

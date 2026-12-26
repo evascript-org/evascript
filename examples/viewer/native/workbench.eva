@@ -23,11 +23,12 @@
 (def WB-SCHEMA 11408)
 (def WB-KEY 11504)
 (def WB-SCENE 4)
+(def WB-TARGETS 5)
 (fn wb-init [] (pg! WB-ARENA (rt-alloc WB-CACHE)))
 (fn wb-active [] (and (graphing) (= (pg PG-MODE) PG-WORK)))
-(fn wb-kind [] (cond (= (pg WB-TAB) 1) (z "packages") (= (pg WB-TAB) 2) (z "data") (= (pg WB-TAB) 3) (z "tasks") (= (pg WB-TAB) 4) (z "components") :else (z "changes")))
+(fn wb-kind [] (cond (= (pg WB-TAB) 1) (z "packages") (= (pg WB-TAB) 2) (z "data") (= (pg WB-TAB) 3) (z "tasks") (= (pg WB-TAB) 4) (z "components") (= (pg WB-TAB) 5) (z "targets") :else (z "changes")))
 (fn wb-choose [name]
-  (let [tab (cond (same name (z "changes")) 0 (same name (z "packages")) 1 (same name (z "data")) 2 (same name (z "tasks")) 3 (same name (z "components")) 4 :else -1)]
+  (let [tab (cond (same name (z "changes")) 0 (same name (z "packages")) 1 (same name (z "data")) 2 (same name (z "tasks")) 3 (same name (z "components")) 4 (same name (z "targets")) 5 :else -1)]
     (if (< tab 0) 0 (do (s32 CLI-WORK tab) PG-WORK))))
 (fn wb-filename [] (if (pg WB-TAB) (join2 (wb-kind) (z ".json")) (z "audit.json")))
 (fn wb-count-rows [blocks i n]
@@ -65,6 +66,10 @@
       (s32 RT-HEAP mark) (s32 RT-LIMIT limit)
       (if (or err (not (pg WB-DATA))) (pg! WB-STATE (if err 4 2))
         (if (guard-call wb-validate 0) (pg! WB-STATE 2) 0)))))
+(fn wb-bound-file [name key buf]
+  (let [n (ix-read-into name (rt-data buf) WB-MAX) expected (wb-field (wb-doc) key)]
+    (and (> n 0) (= (rt-kind expected) RT-STRING)
+         (do (s32 (+ buf 4) n) (rt-eq expected (sha-value buf))))))
 (fn wb-check []
   (let [mark (m32 RT-HEAP) raw (rt-blob RT-STRING (+ WB-MAX 1)) n (wb-read raw)
         id (+ (pg WB-TAB) 1)]
@@ -78,6 +83,10 @@
                 (< n 0) (pg! WB-STATE 2)
                 (or (not (ix-complete)) (ix IX-OUTSIDE)) (pg! WB-STATE 3)
                 :else (wb-load raw))))
+    (if (and (= (pg WB-TAB) WB-TARGETS) (= (pg WB-STATE) 1)
+             (not (and (wb-bound-file (z "targets.plan.json") (z "plan") raw)
+                       (wb-bound-file (z "eva.lock") (z "lock") raw))))
+      (pg! WB-STATE 3) 0)
     (s32 RT-HEAP mark)))
 (fn wb-state []
   (cond (ix IX-STALE) 3

@@ -2,7 +2,7 @@
 // Optional local test. Use one default Playwright headless-shell process,
 // separate contexts, no user profiles and no network routes.
 const {chromium}=require(process.env.EVA_PREVIEW_PLAYWRIGHT || "playwright");
-const {assert,run,path}=require("./workspace.cjs");
+const {assert,run,path,fs,hash}=require("./workspace.cjs");
 const {pathToFileURL}=require("node:url");
 const {native}=require("./scene-host.cjs");
 const dir=path.resolve(process.argv[2]||"bin/check");
@@ -42,13 +42,16 @@ async function exercise(browser,way) {
     assert.equal(await page.locator(":focus").getAttribute("data-control"),"actions.move");
     assert.equal(JSON.parse((await copy()).copy).events,1);
     console.log("Headless Shell",way,records.length,"frames match the native application");
+    return records;
   } finally {await context.close()}
 }
 async function main(){
   const browser=await chromium.launch();
   try {
-    await exercise(browser,"click");
-    await exercise(browser,"keyboard");
+    const rows=await exercise(browser,"click");
+    assert.deepEqual(rows,await exercise(browser,"keyboard"));
+    if(process.argv[3]==="--collect")fs.writeFileSync(path.join(dir,"browser-samples.json"),
+      JSON.stringify({image:hash(fs.readFileSync(path.join(dir,"Appointments.html"))),rows}),{flag:"wx"});
   } finally {await browser.close()}
 }
 main().catch(e=>{console.error(e);process.exitCode=1});

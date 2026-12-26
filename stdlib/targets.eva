@@ -1,0 +1,80 @@
+; Explicit plans include both supported builds and required rejections.
+; Preflight reads the locked graph. Comparisons never run the images.
+(import "std/collections" :as seq)
+(import "std/json" :as wire)
+(import "std/insight" :as card)
+(import "./dependencies.eva" :as dep)
+(import "./manifest.eva" :as m)
+(def states ["build" "unsupported_target" "unsupported_capability" "ui_entry_required" "incompatible_capabilities"])
+(fn valid [obj pair]
+  (and (m/array pair) (= (count pair) 3) (m/module? (first pair)) (get (get obj :owned) (first pair))
+       (seq/contains? m/targets (get pair 1)) (seq/contains? states (get pair 2))))
+(fn plan [doc obj]
+  (let [pairs (if (m/object doc) (get doc "pairs") nil)]
+    (if (and (m/array pairs) (= (get doc "schema") "evascript.targets/v1")
+             (<= 1 (count pairs) 24) (seq/every? (lambda [p] (valid obj p)) pairs)
+             (m/unique (map (lambda [p] (slice p 0 2)) pairs))) pairs nil)))
+(fn build-pair [a b path flag]
+  ; Retain the two sizes and hashes after the byte comparison. Drop both
+  ; images before compiling another pair, including on partial failure.
+  (let [raw (__guard-batch
+              (lambda []
+                (let [x (__guard-image (path-join a path) flag) y (__guard-image (path-join b path) flag)]
+                  (json (if (and x y)
+                          [(if (= x y) "identical" "different") (count x) (sha256 x) (count y) (sha256 y)]
+                          ["build_failed"])))))]
+    (get (wire/parse raw) :value)))
+(fn row [o a b flags p]
+  (let [path (first p) target (get p 1) expect (get p 2) issue (dep/ready o path target)
+        decision (if issue (get issue :error) "build")
+        chain (if issue (get issue :path) [])
+        product (cond (not (= expect decision)) ["unexpected_target"]
+                      issue ["blocked"] b (build-pair a b path (get flags target)) :else ["eligible"])
+        meta {:evidence product :diagnostic issue :expected expect :entry path :target target}]
+    meta))
+(fn decorate [r runs stamp]
+  (let [issue (get r :diagnostic) path (get r :entry) target (get r :target)
+        expect (get r :expected) product (get r :evidence)
+        card (card/target-view path target expect (if issue (get issue :error) "build")
+                               (if issue (get issue :path) []) product runs stamp)]
+    (assoc card :evidence product :diagnostic issue :expected expect :entry path :target target)))
+(fn images [rows]
+  (map (lambda [r] [(get r :entry) (get r :target) (get (get r :evidence) 2)])
+       (filter (lambda [r] (= (first (get r :evidence)) "identical")) rows)))
+(fn total [xs field value] (count (filter (lambda [x] (= (get x field) value)) xs)))
+(fn save [a o pairs b raw bare runs]
+  (let [base (get a :root) text (get o :text) id (compiler-digest) stamp [(sha256 text) id]
+        rows (map (lambda [r] (decorate r runs stamp)) bare)
+        errors (total rows :tone "bad") same (total rows :badge "identical") blocked (total rows :badge "blocked")
+        stats [(card/metric "profiles" (count rows) "info") (card/metric "identical" same "ok")
+               (card/metric "blocked" blocked "warn") (card/metric "problems" errors (if (= errors 0) "plain" "bad"))]
+        doc (card/board "targets" (get (get (get o :context) :app) :name)
+                       (if b "pairedBuilds" "preflightOnly") stats rows (get (get o :lock) :sources))
+        report (card/document (assoc doc :lock (first stamp) :plan (sha256 raw) :compiler id :runs runs) sha256)]
+    (cond (not (= text (read-limited (get a :path) 1048576))) (m/issue "lock_changed" [])
+          (not (= raw (read-limited (get a "--plan") 65536))) (m/issue "plan_changed" [])
+          (or (not (= text (get (dep/make base) :text))) (and b (not (= text (get (dep/make b) :text)))))
+            (m/issue "inputs_changed" [])
+          (not (create-text (get a "-o") report)) (m/issue "new_file_required" [])
+          (> errors 0) (m/issue "target_mismatch" (map (lambda [r] (get r :key)) (filter (lambda [r] (= (get r :tone) "bad")) rows)))
+          :else {:status (if b "compared" "preflight") :identical same :blocked blocked
+                 :pairs (count rows) :compiler id :digest (sha256 report)})))
+(fn emit [a o flags pairs b raw]
+  (let [bare (map (lambda [p] (row o (get a :root) b flags p)) pairs)
+        log (get a "--observed") data (if log (read-limited log 131072) nil)
+        observed (if data (get (wire/parse data) :value) nil)
+        runs (if (m/object observed) (get observed "runs") nil)]
+    (cond (not log) (save a o pairs b raw bare [])
+          (not (and b (m/object observed) (= (get observed "schema") "evascript.target-tests/v1")
+                    (= (get observed "lock") (sha256 (get o :text))) (card/runs? runs (images bare))
+                    (not (empty? runs)))) (m/issue "invalid_observation" [])
+          :else (save a o pairs b raw bare runs))))
+(fn compare [args obj flags]
+  (let [file (get args "--plan") raw (if file (read-limited file 65536) nil)
+        pairs (if raw (plan (get (wire/parse raw) :value) obj) nil)
+        second (get args "--against") b (if second (absolute second) nil)]
+    (cond (not pairs) (m/issue "invalid_plan" [])
+          (and b (not (__guard-distinct (get args :root) b))) (m/issue "distinct_roots_required" [])
+          (and b (not (= (get obj :text) (get (dep/make b) :text)))) (m/issue "different_inputs" [])
+          :else (emit args obj flags pairs b raw))))
+(export compare)

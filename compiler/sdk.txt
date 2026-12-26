@@ -1,5 +1,7 @@
 runtime/windows.eva
 runtime/linux.eva
+runtime/linux-files.eva
+compiler/src/linux-driver.eva
 runtime/http-linux.eva
 runtime/wasm.eva
 runtime/values.eva
@@ -76,6 +78,7 @@ stdlib/audit.eva
 stdlib/manifest.eva
 stdlib/dependencies.eva
 stdlib/package.eva
+stdlib/targets.eva
 stdlib/guard-cli.eva
 stdlib/patch.eva
 stdlib/repair.eva

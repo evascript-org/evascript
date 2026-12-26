@@ -1,4 +1,5 @@
 ; Stable, data-only wire format for read-only application observations.
+(import "std/collections" :as seq)
 ; Source links are pairs of project-relative file and 1-based line.
 (fn metric [label value tone] [label value tone])
 (fn fact [label value detail] [label value detail])
@@ -9,3 +10,55 @@
 (fn document [body hash]
   (json {:schema "evascript.insight/v1" :authority false :digest (hash (json body)) :body body}))
 (export metric fact item board document)
+
+; The package controller and the viewer derive the visible values from
+; the same artifact and test observations. No executable callbacks in JSON.
+(def grants {"windows" ["network.listen" "network.client" "workers" "ui"]
+             "storage" ["network.listen" "network.client" "workers" "ui" "storage"]
+             "tools" ["network.listen" "network.client" "workers" "tools" "ui"]
+             "linux" ["network.listen"] "wasm" ["ui"] "web" ["ui"]})
+(fn array? [x] (= (type x) :vector))
+(fn samples [runs path] (filter (lambda [x] (= path (first x))) runs))
+(fn valid-series [r runs artifacts]
+  (and (array? r) (= (count r) 4) (= (type (first r)) :string) (get grants (get r 1))
+       (= (type (get r 2)) :string) (= (count (get r 2)) 64)
+       (array? (get r 3)) (<= 1 (count (get r 3)) 256)
+       (seq/any? (lambda [a] (and (= (first a) (first r)) (= (get a 1) (get r 1))
+                              (= (get a 2) (get r 2)))) artifacts)))
+(fn runs? [runs artifacts]
+  (and (array? runs) (<= (count runs) 24)
+       (seq/every? (lambda [r] (valid-series r runs artifacts)) runs)
+       (= (count runs) (count (seq/unique (map (lambda [r] (slice r 0 2)) runs))))
+       (seq/every? (lambda [r] (let [group (samples runs (first r))]
+         (and (> (count group) 1) (= (count (get r 3)) (count (get (first group) 3)))))) runs)))
+(fn behavior [runs path target]
+  (let [group (samples runs path) own (first (filter (lambda [r] (= target (get r 1))) group))]
+    (if own
+      (let [xs (get own 3) n (count xs)
+            diff (filter (lambda [i] (seq/any? (lambda [r] (not (= (get xs i) (get (get r 3) i)))) group))
+                         (seq/indices n))]
+        [(map (lambda [r] (get r 1)) group) n diff])
+      nil)))
+(fn target-view [path target expect decision chain product runs stamp]
+  (let [state (first product) comparison (behavior runs path target)
+        issue (not (= decision "build")) diff (and comparison (not (empty? (get comparison 2))))
+        ok (and (not diff) (seq/contains? ["identical" "blocked" "eligible"] state))
+        tone (cond (not ok) "bad" issue "warn" (= state "identical") "ok" :else "info")
+        summary (cond issue decision diff "testDifference" comparison "sameBehavior" :else state)
+        key (str path " / " target)
+        tests (cond comparison [(fact "comparedWith" (first comparison) "testHost")
+                                (fact "tested" (get comparison 1) "samples")
+                                (fact "differentCases" (get comparison 2) "zeroBased")]
+                    issue [] :else [(fact "tested" "unobserved" "testHost")])
+        result (cond issue [(fact "dependencyPath" chain "index") (fact "emission" "skipped" "preflight")]
+                     (= (count product) 5)
+                       [(fact "equalBytes" (= state "identical") "binary")
+                        (fact "firstImage" (get product 1) "bytes") (fact "secondImage" (get product 3) "bytes")
+                        (fact "hashA" (slice (get product 2) 0 24) "sha256Prefix")
+                        (fact "hashB" (slice (get product 4) 0 24) "sha256Prefix")]
+                     :else [(fact "emission" state "binary")])
+        meta [(fact "available" (get grants target) "profile") (fact "expected" expect "plan")
+              (fact "actual" decision "preflight") (fact "lock" (slice (first stamp) 0 24) "sha256Prefix")
+              (fact "compiler" (slice (get stamp 1) 0 24) "sha256Prefix")]]
+    (item key key state tone summary (seq/concat [tests result meta]) [path 1])))
+(export grants runs? target-view)

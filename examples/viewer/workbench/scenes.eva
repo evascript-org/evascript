@@ -76,4 +76,4 @@
   (let [row (get rows id)]
     (assoc base :size (count rows) :visible [row] :extra extra
        :interaction (event rows id detail) :contract (get doc "stateContract"))))
-(export valid? enrich)
+(export valid? enrich digest?)
