@@ -1,0 +1,43 @@
+; Windows opt-in. Calls own the connection and transaction boundaries.
+; Only authored SQL statements are accepted. Always bind user input.
+(import "std/collections" :as seq)
+(fn with-db [path body] (__sqlite-scope path false body))
+(fn read-only [path body] (__sqlite-scope path true body))
+(fn memory [body] (with-db ":memory:" body))
+(fn transaction [db body] (__sqlite-tx db body))
+(def writes ["INSERT " "UPDATE " "DELETE " "REPLACE " "CREATE " "DROP " "ALTER "])
+(fn exec [db sql params]
+  (if (and (= (type sql) :string) (seq/any? (lambda [prefix] (starts? sql prefix)) writes))
+    (__sqlite-run db sql params false) (Err :statement-kind)))
+(fn query [db sql params]
+  (if (and (= (type sql) :string) (or (starts? sql "SELECT ") (starts? sql "WITH ")))
+    (__sqlite-run db sql params true) (Err :statement-kind)))
+(fn one [db sql params]
+  (let-ok [rows (query db sql params)]
+    (cond (empty? rows) (Ok (None)) (= (count rows) 1) (Ok (Some (first rows)))
+          :else (Err :multiple-rows))))
+(fn scalar [db sql params]
+  (let-ok [rows (query db sql params)]
+    (if (and (= (count rows) 1) (= (count (first rows)) 1)) (Ok (first (first rows)))
+      (Err :expected-scalar))))
+(fn version [db]
+  (let-ok [rows (__sqlite-run db "PRAGMA user_version" [] true)]
+    (Ok (first (first rows)))))
+(fn statements [db items i]
+  (if (= i (count items)) (Ok i)
+    (let [row (get items i)]
+      (match (exec db (first row) (get row 1))
+        (Ok _) (statements db items (+ i 1))
+        (Err code) (Err code)))))
+(fn advance [db steps v]
+  (cond (> v (count steps)) (Err :newer-schema)
+        (= v (count steps)) (Ok v)
+        :else
+          (let-ok [done (statements db (get steps v) 0)
+                   marked (__sqlite-run db (str "PRAGMA user_version=" (+ v 1)) [] false)]
+            (advance db steps (+ v 1)))))
+(fn migrate [db migrations]
+  (transaction db (lambda [active]
+    (let-ok [v (version active)]
+      (if (< v 0) (Err :invalid-version) (advance active migrations v))))))
+(export with-db read-only memory transaction exec query one scalar version migrate)

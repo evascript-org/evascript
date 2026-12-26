@@ -1,0 +1,71 @@
+; One connection per scope. All writes, the idempotency receipt and its
+; corresponding journal event share one immediate transaction.
+(import "std/sqlite" :as sql)
+(import "std/json" :as wire)
+(import "./domain.eva" :as domain)
+(def v1
+  [["CREATE TABLE slots(id TEXT PRIMARY KEY, remaining INTEGER NOT NULL CHECK(remaining BETWEEN 0 AND 1))" []]
+   ["INSERT INTO slots VALUES(?,1),(?,1)" ["A" "B"]]
+   ["CREATE TABLE bookings(id TEXT PRIMARY KEY, slot TEXT NOT NULL REFERENCES slots(id), status TEXT NOT NULL CHECK(status IN ('confirmed','cancelled')))" []]
+   ["CREATE UNIQUE INDEX one_per_slot ON bookings(slot) WHERE status='confirmed'" []]
+   ["CREATE TABLE receipts(token TEXT PRIMARY KEY, request TEXT NOT NULL, payload TEXT NOT NULL)" []]])
+(def v2
+  [["ALTER TABLE bookings ADD COLUMN revision INTEGER NOT NULL DEFAULT 1" []]
+   ["CREATE TABLE events(seq INTEGER PRIMARY KEY, token TEXT NOT NULL UNIQUE REFERENCES receipts(token), booking TEXT NOT NULL REFERENCES bookings(id), action TEXT NOT NULL)" []]])
+(def migrations [v1 v2])
+(fn initialize [db] (sql/migrate db migrations))
+(fn seats [db]
+  (let-ok [v (sql/query db "SELECT id,remaining FROM slots ORDER BY id" [])]
+    (if (and (= (count v) 2) (= (first (first v)) "A") (= (first (get v 1)) "B"))
+      (Ok {"A" (get (first v) 1) "B" (get (get v 1) 1)}) (Err :capacity-invariant))))
+(fn lookup [db id]
+  (let-ok [one (sql/one db "SELECT slot,status FROM bookings WHERE id=?" [id])]
+    (match one (Some row) (Ok {"slot" (first row) "status" (get row 1)}) (None) (Ok nil))))
+(fn change-seat [db id before after]
+  (if (= (get before id) (get after id)) (Ok 0)
+    (let-ok [n (sql/exec db "UPDATE slots SET remaining=? WHERE id=? AND remaining=?"
+                         [(get after id) id (get before id)])]
+      (if (= n 1) (Ok n) (Err :capacity-invariant)))))
+(fn change-booking [db change]
+  (let [slot (get change "slot") status (get change "status") id (get change "id")]
+    (if (= (get change "action") "book")
+      (sql/exec db "INSERT INTO bookings(id,slot,status) VALUES(?,?,?)" [id slot status])
+      (sql/exec db "UPDATE bookings SET slot=?, status=?, revision=revision+1 WHERE id=? AND status='confirmed'"
+                [slot status id]))))
+(fn store [db request change interrupt]
+  (let [key (get request "key") before (get change "before") after (get change "after")]
+    (let-ok [a (change-seat db "A" before after)
+             b (change-seat db "B" before after)
+             n (change-booking db change)]
+      (cond (not (= n 1)) (Err :capacity-invariant)
+            interrupt (let-ok [pending (seats db) row (lookup db (get request "id"))]
+                        (Err {:code :interrupted :seats pending :row row}))
+            :else
+              (let-ok [saved (sql/exec db "INSERT INTO receipts VALUES(?,?,?)" [key (json request) (json change)])
+                       event (sql/exec db "INSERT INTO events(token,booking,action) VALUES(?,?,?)"
+                                    [key (get request "id") (get request "action")])]
+                (Ok (domain/answer change false)))))))
+(fn apply-request [db request interrupt]
+  (let-ok [prior (sql/one db "SELECT request,payload FROM receipts WHERE token=?" [(get request "key")])]
+    (match prior
+      (Some row)
+        (if (= (first row) (json request))
+          (Ok (domain/answer (wire/decode (get row 1)) true)) (Err :key-conflict))
+      (None)
+        (let-ok [before (seats db) record (lookup db (get request "id"))
+                 change (domain/decision request record before)]
+          (store db request change interrupt)))))
+(fn perform [db raw interrupt]
+  (let-ok [request (domain/decode raw)]
+    (sql/transaction db (lambda [active] (apply-request active request interrupt)))))
+(fn submit [db raw] (perform db raw false))
+; Available only to the explicit local test driver, never an HTTP option.
+(fn rollback-test [db raw] (perform db raw true))
+(fn snapshot [db]
+  (let-ok [slots (seats db)
+           bookings (sql/query db "SELECT id,slot,status,revision FROM bookings ORDER BY id" [])
+           events (sql/scalar db "SELECT count(*) FROM events" [])
+           receipts (sql/scalar db "SELECT count(*) FROM receipts" [])
+           version (sql/version db)]
+    (Ok {"seats" slots "bookings" bookings "events" events "receipts" receipts "version" version})))
+(export v1 v2 migrations initialize seats lookup snapshot submit rollback-test)

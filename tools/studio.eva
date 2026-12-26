@@ -1,0 +1,16 @@
+; Helpers used by trusted local producers. All recorded paths stay relative.
+(import "std/insight" :as card)
+(fn source [dir file] [file (sha256 (read-bytes (path-join dir file)))])
+(fn sources [dir files] (map (lambda [file] (source dir file)) files))
+(fn locate [lines prefix i]
+  (cond (>= i (count lines)) (fail (str "Missing declaration " prefix))
+        (starts? (get lines i) prefix) (+ 1 i)
+        :else (locate lines prefix (+ i 1))))
+(fn location [dir path prefix]
+  [path (locate (split (read-text (path-join dir path)) "\n") prefix 0)])
+(fn write [path board]
+  (let [text (card/document board sha256)]
+    (if (create-text path text) (print "Recorded" (get board :kind) (count (get board :records)) (sha256 text))
+      (fail "Choose a new report path"))))
+(fn must [r] (match r (Ok x) x (Err e) (fail (str "Expected success, got " e))))
+(export source sources location write must)

@@ -1,0 +1,24 @@
+; Pure test backend. A successful transition returns [next-value response].
+; Errors leave the previous snapshot intact and can be replayed offline.
+(fn memory [value] {:version 0 :revision 0 :value value})
+(fn value [store] (get store :value))
+(fn transaction [state change]
+  (match (change (value state))
+    (Err reason) [state (Err reason)]
+    (Ok pair)
+      (if (and (= (type pair) :vector) (= (count pair) 2))
+        [(assoc state :value (first pair) :revision (+ (get state :revision) 1)) (Ok (get pair 1))]
+        [state (Err :invalid-change)])))
+(fn compare-and-set [state revision change]
+  (if (= (get state :revision) revision) (transaction state change)
+    [state (Err :stale-revision)]))
+(fn apply-steps [state migrations]
+  (let [v (get state :version)]
+    (if (= v (count migrations)) (Ok state)
+      (match ((get migrations v) (value state))
+        (Ok next) (apply-steps (assoc state :version (+ 1 v) :value next) migrations)
+        (Err reason) (Err reason)))))
+(fn migrate [state migrations]
+  (if (> (get state :version) (count migrations)) (Err :newer-schema)
+    (apply-steps state migrations)))
+(export memory value transaction compare-and-set migrate)

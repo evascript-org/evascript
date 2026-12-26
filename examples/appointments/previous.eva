@@ -1,0 +1,14 @@
+; Version-one read-only fallback. No migration and no data reversal.
+(import "std/http" :as http)
+(import "std/router" :as web)
+(import "std/sqlite" :as sql)
+(fn find [request]
+  (let [id (get (get request :params) "id")
+        result (sql/read-only "appointments.db"
+                 (lambda [db] (sql/one db "SELECT slot,status FROM bookings WHERE id=?" [id])))]
+    (match result
+      (Ok value) (match value (Some item) (web/reply 200 {:slot (first item) :status (get item 1)})
+                              (None) (web/reply 404 {:error :not-found}))
+      (Err _) (web/reply 503 {:error :unavailable}))))
+(fn health [request] (web/reply 200 {:status "ok" :service 1 :readOnly true}))
+(http/serve (http/options 8794) (web/routes [["GET" "/health" health] ["GET" "/appointments/:id" find]]))

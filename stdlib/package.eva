@@ -6,8 +6,8 @@
 (import "./manifest.eva" :as m)
 (import "./dependencies.eva" :as dep)
 (def schema "evascript.package/v1")
-(def flags {"windows" "--windows" "linux" "--linux" "wasm" "--wasm" "web" "--web" "tools" "--tools"})
-(def suffixes {"windows" ".exe" "linux" ".elf" "wasm" ".wasm" "web" ".html" "tools" ".exe"})
+(def flags {"windows" "--windows" "linux" "--linux" "wasm" "--wasm" "web" "--web" "tools" "--tools" "storage" "--storage"})
+(def suffixes {"windows" ".exe" "linux" ".elf" "wasm" ".wasm" "web" ".html" "tools" ".exe" "storage" ".exe"})
 (fn collect [xs i allowed out]
   (if (= i (count xs)) out
     (let [key (get xs i) value (get xs (+ i 1))]

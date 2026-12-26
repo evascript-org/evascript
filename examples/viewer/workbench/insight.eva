@@ -1,7 +1,7 @@
 ; A single checked envelope for the package, application and build views.
 (import "std/collections" :as seq)
 (import "../review/design.eva" :as d)
-(def kinds ["changes" "packages"])
+(def kinds ["changes" "packages" "data"])
 (def tones ["ok" "warn" "bad" "plain" "info"])
 (fn label [x] (and (= (type x) :string) (<= (count x) 384)))
 (fn array [v lo hi] (and (= (type v) :vector) (<= lo (count v) hi)))

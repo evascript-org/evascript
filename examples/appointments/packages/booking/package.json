@@ -20,7 +20,8 @@
     "linux",
     "wasm",
     "web",
-    "tools"
+    "tools",
+    "storage"
   ],
   "capabilities": []
 }

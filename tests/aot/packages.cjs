@@ -81,7 +81,7 @@ try {
   reset();
   edit(manifest,{exports:[["policy.eva",["extra"]]]}); assert.equal(fresh(4).error,"interface_mismatch");
   reset();
-  edit(manifest,{requires:[["appointments","1.0.0"]]}); assert.equal(fresh(4).error,"dependency_cycle");
+  edit(manifest,{requires:[["appointments","^1.0.0"]]}); assert.equal(fresh(4).error,"dependency_cycle");
   reset();
   edit("eva.json",{capabilities:[]}); assert.equal(fresh(4).error,"undeclared_capability");
   reset();

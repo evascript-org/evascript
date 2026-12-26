@@ -1,0 +1,91 @@
+; Use only a new directory of synthetic data. No service or credentials.
+(import "std/sqlite" :as sql)
+(import "std/test" :as test)
+(import "std/collections" :as seq)
+(import "std/insight" :as card)
+(import "./studio.eva" :as util)
+(import "../examples/appointments/repository.eva" :as repo)
+(import "../examples/appointments/domain.eva" :as domain)
+(import "../examples/appointments/zh-CN.eva" :as text)
+(def project "examples/appointments")
+(def book {"action" "book" "id" "R-01" "slot" "A" "key" "K-01"})
+(def move {"action" "reschedule" "id" "R-01" "slot" "B" "key" "K-02"})
+(def cancel {"action" "cancel" "id" "R-01" "member" true "minutes" 720 "key" "K-03"})
+(fn title [key] (get text/ledger key))
+(fn seats [values] (str "A  " (get values "A") "     /     B  " (get values "B")))
+(fn booking [state]
+  (let [row (first (get state "bookings"))]
+    (if row (str (if (= (get row 2) "confirmed") (title :active) (title :cancelled))
+                  "  ·  " (get row 1) "  /  v" (get row 3)) (title :none))))
+(fn report [key mode request before pending after outcome tone at]
+  (let [info (get text/operations key) phase (get info 1) prev (get before "events") n (get after "events")
+        committed (= n (+ 1 prev)) is-preview (= key "preview")
+        facts [(card/fact (title :channel) (title mode) (if is-preview (title :preview) (title :local)))
+               (card/fact (title :before) (seats (get before "seats")) (booking before))
+               (card/fact (title :pending) (seats pending) (if is-preview (title :sim) phase))
+               (card/fact (title :after) (seats (get after "seats")) (booking after))
+               (card/fact (title :boundary)
+                 (cond is-preview "PREVIEW" (= mode :old) "READ ONLY" (= mode :again) "READ ONLY"
+                       (or (= mode :test) (= mode :reject)) "BEGIN  →  ROLLBACK"
+                       :else "BEGIN  →  COMMIT") phase)
+               (card/fact (title :log) (str prev "   →   " n) (if committed (title :commit) (title :kept)))
+               (card/fact (title :receipts) (get after "receipts") (title :count))
+               (card/fact (title :key) (if request (get request "key") "—")
+                          (if request (get request "id") "R-01"))
+               (card/fact (title :version) (get after "version") (title :versionNote))
+               (card/fact (title :revert) (title :undo) "v2 → v1")]]
+    (test/equal (get after "receipts") n "receipt count")
+    (if (not committed) (test/equal before after "uncommitted state changed") true)
+    (assoc (card/item key (first info) phase tone (get info 2) facts at)
+      :transaction {:before before :pending pending :after after :committed committed
+                    :preview is-preview :mode mode :outcome outcome})))
+(fn event [db key input mode expected]
+  (let [before (util/must (repo/snapshot db))
+        result (if (= mode :test) (repo/rollback-test db input) (repo/submit db input))
+        after (util/must (repo/snapshot db))
+        result-code (match result (Ok x) (if (get x "replayed") :replay :commit)
+                       (Err code) (if (= (type code) :map) (get code :code) code))
+        pending (match result (Ok _) (get after "seats")
+                  (Err data) (if (= (type data) :map) (get data :seats) (get after "seats")))]
+    (test/equal result-code expected "unexpected decision")
+    (if (= mode :test)
+      (do (test/equal pending {"A" 1 "B" 0} "real uncommitted write")
+          (test/equal (get after "seats") {"A" 0 "B" 1} "rollback")) nil)
+    (report key mode input before pending after (str result-code)
+            (match mode :test "bad" :reject "warn" :retry "info" _ "ok")
+            (util/location project "repository.eva" (if (= mode :test) "(fn rollback-test " "(fn submit ")))))
+(fn exercise [db]
+  (let [version (util/must (repo/initialize db)) first-state (util/must (repo/snapshot db))
+        simulation (util/must (domain/preview (domain/initial) book))
+        demo (report "preview" :preview book first-state (get (first simulation) :seats)
+                     (util/must (repo/snapshot db)) "preview" "info"
+                     (util/location project "domain.eva" "(fn preview "))
+        events [demo (event db "book" book :commit :commit)
+                     (event db "retry" book :retry :replay)
+                     (event db "full" (assoc book "id" "R-02" "key" "K-04") :reject :full)
+                     (event db "rollback" move :test :interrupted)
+                     (event db "move" move :commit :commit)
+                     (event db "denied" (assoc cancel "minutes" 719 "key" "K-05") :reject :fee-required)
+                     (event db "cancel" cancel :commit :commit)]]
+    (test/equal version 2 "schema")
+    (Ok events)))
+(fn build [dir]
+  (let [db (path-join dir "studio.db") items (util/must (sql/with-db db exercise))
+        again (util/must (sql/read-only db repo/snapshot))
+        legacy (util/must (sql/read-only db (lambda [c] (sql/query c "SELECT slot,status FROM bookings WHERE id=?" ["R-01"]))))
+        reopened (report "reopen" :again nil again (get again "seats") again "SELECT" "info"
+                         (util/location project "repository.eva" "(fn snapshot "))
+        fallback (report "fallback" :old nil again (get again "seats") (util/must (sql/read-only db repo/snapshot))
+                         "SELECT" "info" (util/location project "previous.eva" "(fn find "))
+        stats [(card/metric (title :writes) (get again "events") "ok")
+               (card/metric (title :receipts) (get again "receipts") "info")
+               (card/metric (title :remaining) (sum [(get (get again "seats") "A") (get (get again "seats") "B")]) "plain")
+               (card/metric (title :version) (get again "version") "info")]]
+    (test/equal legacy [["B" "cancelled"]] "v1 lookup")
+    (test/equal (get again "events") 3 "exactly three writes")
+    (card/board "data" (title :title) (title :note) stats (seq/concat [items [reopened fallback]])
+      (util/sources project ["repository.eva" "domain.eva" "previous.eva" "zh-CN.eva"
+                             "packages/booking/policy.eva" "packages/booking/window.eva"]))))
+(let [dir (first (args))]
+  (if (and dir (create-directory dir)) (util/write (path-join dir "data.json") (build dir))
+    (fail "Specify a new, isolated exercise directory")))

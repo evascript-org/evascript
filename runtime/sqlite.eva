@@ -1,0 +1,161 @@
+; Optional Windows adapter. All native pointers stay inside this module.
+; A public handle is a generation number. No statement outlives a call,
+; and an escaped handle cannot be reused by a later connection.
+(extern SqOpen "winsqlite3.dll" "sqlite3_open_v2" 4)
+(extern SqClose "winsqlite3.dll" "sqlite3_close_v2" 1)
+(extern SqTimeout "winsqlite3.dll" "sqlite3_busy_timeout" 2)
+(extern SqLimit "winsqlite3.dll" "sqlite3_limit" 3)
+(extern SqPrepare "winsqlite3.dll" "sqlite3_prepare_v2" 5)
+(extern SqParamCount "winsqlite3.dll" "sqlite3_bind_parameter_count" 1)
+(extern SqNull "winsqlite3.dll" "sqlite3_bind_null" 2)
+(extern SqInt "winsqlite3.dll" "sqlite3_bind_int64" 3)
+(extern SqText "winsqlite3.dll" "sqlite3_bind_text" 5)
+(extern SqBlob "winsqlite3.dll" "sqlite3_bind_blob" 5)
+(extern SqStep "winsqlite3.dll" "sqlite3_step" 1)
+(extern SqReadonly "winsqlite3.dll" "sqlite3_stmt_readonly" 1)
+(extern SqColumns "winsqlite3.dll" "sqlite3_column_count" 1)
+(extern SqType "winsqlite3.dll" "sqlite3_column_type" 2)
+(extern SqValue "winsqlite3.dll" "sqlite3_column_int64" 2)
+(extern SqString "winsqlite3.dll" "sqlite3_column_text" 2)
+(extern SqBinary "winsqlite3.dll" "sqlite3_column_blob" 2)
+(extern SqBytes "winsqlite3.dll" "sqlite3_column_bytes" 2)
+(extern SqFinalize "winsqlite3.dll" "sqlite3_finalize" 1)
+(extern SqTotal "winsqlite3.dll" "sqlite3_total_changes" 1)
+(extern SqExec "winsqlite3.dll" "sqlite3_exec" 5)
+(extern SqAuto "winsqlite3.dll" "sqlite3_get_autocommit" 1)
+(def SQL-CURRENT 2960)
+(def SQL-GENERATION 2964)
+(fn sq-error [name] (rs-err (rt-key name)))
+(fn sq-code [rc]
+  (let [n (band rc 255)]
+    (sq-error (cond (or (= n 5) (= n 6)) (z ":busy") (= n 19) (z ":constraint")
+                    (= n 8) (z ":read-only") (= n 14) (z ":open")
+                    (= n 18) (z ":limit") (= n 20) (z ":parameter-type")
+                    (or (= n 11) (= n 26)) (z ":corrupt")
+                    (= n 10) (z ":io") :else (z ":sql")))))
+(fn sq-id [] (rt-small (m32 SQL-GENERATION)))
+(fn sq-db [] (m64 (m32 SQL-CURRENT)))
+(fn sq-in-tx [] (+ (m32 SQL-CURRENT) 16))
+(fn sq-active [id] (and (m32 SQL-CURRENT) (= id (sq-id))))
+(fn sq-call [v]
+  (let [result (rt-call (rt-a v) (rt-one (sq-id)))]
+    (rt-set v 1 (rt-require result RT-RESULT (z "Storage callback must return a Result")))))
+(fn sq-final []
+  (let [p (+ (m32 SQL-CURRENT) 8) stmt (m64 p)]
+    (if stmt (do (s64 p 0) (SqFinalize stmt)) 0)))
+(fn sq-protected [f]
+  (let [slot (rt-two f 0) mark (m32 RT-HEAP) err (guard-call sq-call slot)]
+    (sq-final)
+    (if err
+      (do (s32 RT-HEAP mark) (sq-error (z ":callback")))
+      (rt-b slot))))
+(fn sq-command [p] (SqExec (sq-db) (ptr p) 0 0 0))
+(fn sq-rollback []
+  (if (SqAuto (sq-db)) 0 (sq-command (z "ROLLBACK"))))
+(fn sq-session [slot f]
+  (s32 SQL-CURRENT slot) (s32 SQL-GENERATION (+ 1 (m32 SQL-GENERATION)))
+  (let [db (sq-db)]
+    (SqLimit db 0 1048576) (SqLimit db 1 65536) (SqLimit db 2 128)
+    (SqLimit db 7 0) (SqLimit db 9 256)
+    (let [rc (SqTimeout db 3000) fk (sq-command (z "PRAGMA foreign_keys=ON"))
+          result (cond rc (sq-code rc) fk (sq-code fk) :else (sq-protected f))
+          undo (sq-rollback) close (SqClose db)]
+      (s32 SQL-CURRENT 0)
+      (cond undo (sq-code undo) close (sq-code close) :else result))))
+(fn p-sql-scope [a]
+  (rt-effect)
+  (let [file (rt-a a) read (= (rt-b a) 6)]
+    (cond (m32 SQL-CURRENT) (sq-error (z ":nested-session"))
+          (>= (m32 SQL-GENERATION) 536870911) (sq-error (z ":limit"))
+          (or (not (= (rt-kind file) RT-STRING)) (= (rt-size file) 0)
+              (not (= (rt-size file) (rt-zlen (rt-data file))))) (sq-error (z ":invalid-path"))
+          :else
+            (let [slot (rt-alloc 24) flags (+ 65536 (if read 1 6))]
+              (mem-fill slot 0 24)
+              (let [rc (SqOpen (ptr (rt-data file)) (ptr slot) flags 0)]
+                (if rc (do (if (m64 slot) (SqClose (m64 slot)) 0) (sq-code rc))
+                  (sq-session slot (rt-c a))))))))
+(fn p-sql-tx [a]
+  (rt-effect)
+  (cond (not (sq-active (rt-a a))) (sq-error (z ":closed"))
+        (or (m32 (sq-in-tx)) (not (SqAuto (sq-db)))) (sq-error (z ":nested-transaction"))
+        :else
+          (let [rc (sq-command (z "BEGIN IMMEDIATE"))]
+            (if rc (sq-code rc)
+              (let [started (s32 (sq-in-tx) 1) result (sq-protected (rt-b a))
+                    lost (SqAuto (sq-db)) success (and (= (rt-a result) 6) (not lost))
+                    commit (if success (sq-command (z "COMMIT")) 0)
+                    undo (if (or commit (not success)) (sq-rollback) 0)]
+                (s32 (sq-in-tx) 0)
+                (cond undo (sq-code undo) commit (sq-code commit)
+                      (and lost (= (rt-a result) 6)) (sq-error (z ":transaction-aborted"))
+                      :else result))))))
+(fn sq-param [stmt i v]
+  (let [k (rt-kind v)]
+    (cond (not v) (SqNull stmt i)
+          (= k RT-SMALL) (SqInt stmt i (rt-unpack v))
+          (= k RT-BOOL) (SqInt stmt i (= v 6))
+          (and (= k RT-STRING) (= (rt-size v) (rt-zlen (rt-data v))))
+            (SqText stmt i (ptr (rt-data v)) (rt-size v) -1)
+          (= k RT-BYTES) (SqBlob stmt i (ptr (rt-data v)) (rt-size v) -1)
+          :else 20)))
+(fn sq-bind [stmt xs i]
+  (if (= i (rt-size xs)) 0
+    (let [rc (sq-param stmt (+ i 1) (rt-nth xs i))]
+      (if rc rc (sq-bind stmt xs (+ i 1))))))
+(fn sq-buffer [stmt i text]
+  (let [p (if text (SqString stmt i) (SqBinary stmt i)) n (SqBytes stmt i)]
+    (cond (or (< n 0) (> n 1048576) (and (not p) (or text n))) -1
+          :else
+            (let [value (rt-blob (if text RT-STRING RT-BYTES) n) dst (rt-data value)]
+              (if n (mem-copy dst (offset p) n) 0)
+              (if (and text (not (rt-valid-utf8 dst (+ dst n)))) -1 value)))))
+(fn sq-cell [stmt i]
+  (let [k (SqType stmt i)]
+    (cond (= k 5) 0
+          (= k 1) (let [n (SqValue stmt i)]
+                    (if (or (< n -536870912) (> n 536870911)) -1 (rt-small n)))
+          (= k 3) (sq-buffer stmt i true)
+          (= k 4) (sq-buffer stmt i false)
+          :else -1)))
+(fn sq-row [stmt v i]
+  (if (= i (rt-size v)) v
+    (let [cell (sq-cell stmt i)]
+      (if (= cell -1) 0 (do (rt-set v i cell) (sq-row stmt v (+ i 1)))))))
+(fn sq-results [stmt width out i mark]
+  (let [rc (SqStep stmt)]
+    (cond (= rc 101) (do (s32 (+ out 4) i) (rs-ok out))
+          (not (= rc 100)) (sq-code rc)
+          (or (>= i 2048) (> (- (m32 RT-HEAP) mark) 4194304)) (sq-error (z ":limit"))
+          :else
+            (let [row (sq-row stmt (rt-new-seq RT-VEC width) 0)]
+              (if row
+                (do (rt-set out i row) (sq-results stmt width out (+ 1 i) mark))
+                (sq-error (z ":column-type")))))))
+(fn sq-step [stmt xs query]
+  (let [width (SqColumns stmt) db (sq-db)]
+    (cond (not (= (SqParamCount stmt) (rt-size xs))) (sq-error (z ":parameter-count"))
+          (if query (or (not width) (not (SqReadonly stmt))) width) (sq-error (z ":statement-kind"))
+          :else
+            (let [rc (sq-bind stmt xs 0)]
+              (cond rc (sq-code rc)
+                    query (sq-results stmt width (rt-new-seq RT-VEC 2048) 0 (m32 RT-HEAP))
+                    :else (let [n (SqTotal db) end (SqStep stmt)]
+                            (if (= end 101) (rs-ok (rt-small (- (SqTotal db) n))) (sq-code end))))))))
+(fn p-sql-run [a]
+  (rt-effect)
+  (let [sql (rt-b a) xs (rt-c a)]
+    (cond (not (sq-active (rt-a a))) (sq-error (z ":closed"))
+          (and (m32 (sq-in-tx)) (SqAuto (sq-db))) (sq-error (z ":transaction-aborted"))
+          (or (not (= (rt-kind sql) RT-STRING)) (not (= (rt-size sql) (rt-zlen (rt-data sql))))
+              (not (= (rt-kind xs) RT-VEC))) (sq-error (z ":invalid-statement"))
+          :else
+            (let [slot (+ (m32 SQL-CURRENT) 8) tail (rt-alloc 8) n (rt-size sql)
+                  rc (SqPrepare (sq-db) (ptr (rt-data sql)) n (ptr slot) (ptr tail))
+                  stmt (m64 slot)
+                  answer (cond rc (sq-code rc)
+                               (or (not stmt) (not (= (m64 tail) (ptr (+ (rt-data sql) n)))))
+                                 (sq-error (z ":single-statement"))
+                               :else (sq-step stmt xs (= 6 (rt-nth a 3))))
+                  done (sq-final)]
+              (if (and done (= (rt-a answer) 6)) (sq-code done) answer)))))

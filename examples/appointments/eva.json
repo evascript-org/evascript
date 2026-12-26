@@ -1,12 +1,17 @@
 {
   "schema": "evascript.package/v1",
   "name": "appointments",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "modules": [
     "main.eva",
     "preview.eva",
     "quote.eva",
-    "zh-CN.eva"
+    "zh-CN.eva",
+    "domain.eva",
+    "repository.eva",
+    "service.eva",
+    "previous.eva",
+    "inspect.eva"
   ],
   "exports": [],
   "requires": [
@@ -20,11 +25,13 @@
     "linux",
     "wasm",
     "web",
-    "tools"
+    "tools",
+    "storage"
   ],
   "capabilities": [
     "network.listen",
-    "ui"
+    "ui",
+    "storage"
   ],
   "packages": [
     "booking"

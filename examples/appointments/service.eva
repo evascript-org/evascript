@@ -1,0 +1,33 @@
+; Synthetic local service. The process working directory holds the database.
+(import "std/http" :as http)
+(import "std/router" :as web)
+(import "std/json" :as wire)
+(import "std/sqlite" :as sql)
+(import "./domain.eva" :as domain)
+(import "./repository.eva" :as repo)
+(def path "appointments.db")
+(fn respond [result]
+  (match result
+    (Ok payload) (web/reply 200 payload)
+    (Err reason)
+      (let [status (match reason :invalid 400 :not-found 404 :busy 503 :full 409 :already-booked 409
+                    :already-cancelled 409 :unchanged 409 :key-conflict 409 :fee-required 409 _ 500)]
+        (web/reply status {:error reason}))))
+(fn post [request]
+  (let [input (get (wire/parse (get request :body)) :value)]
+    (if (web/content-type? request "application/json")
+      (respond (sql/with-db path (lambda [db] (repo/submit db input))))
+      (web/reply 415 {:error :json-required}))))
+(fn find [request]
+  (let [id (get (get request :params) "id")]
+    (if (domain/id? id)
+      (respond (sql/read-only path (lambda [db]
+        (let-ok [record (repo/lookup db id)] (if record (Ok record) (Err :not-found))))))
+      (web/reply 400 {:error :invalid}))))
+(fn slots [request] (respond (sql/read-only path repo/seats)))
+(fn health [request] (web/reply 200 {:status "ok" :service 2}))
+(def routes (web/routes [["GET" "/health" health] ["GET" "/slots" slots]
+                         ["GET" "/appointments/:id" find] ["POST" "/appointments" post]]))
+(match (sql/with-db path repo/initialize)
+  (Err error) (fail (str "Storage startup failed " error))
+  (Ok _) (http/serve (http/options 8794) routes))

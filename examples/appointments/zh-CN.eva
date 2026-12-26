@@ -6,3 +6,23 @@
 (def member "会员提前 ")
 (def minutes " 分钟 · ")
 (export title late early free fee member minutes)
+(def operations
+  {"preview" ["预览预约" "预览" "仅计算余位变化，不写入数据库"]
+   "book" ["预约 A 时段" "已提交" "最后一个名额已分配给 R-01"]
+   "retry" ["重复提交同一请求" "复用结果" "命中原凭据，余位不会再次扣减"]
+   "full" ["另一人争抢 A 时段" "拒绝" "余位不足，R-02 没有生成预约"]
+   "rollback" ["改期写入后中断" "已回滚" "已写入两处余位和预约，提交前故障"]
+   "move" ["从 A 改到 B 时段" "已提交" "归还 A，扣减 B，预约编号不变"]
+   "denied" ["会员提前 719 分钟取消" "拒绝" "未达到免费门槛，保留 B 时段预约"]
+   "cancel" ["会员提前 720 分钟取消" "已提交" "满足免费条件，归还 B 时段名额"]
+   "reopen" ["重新打开数据库" "只读" "已提交的取消仍在，数据没有撤销"]
+   "fallback" ["旧版读取新记录" "只读" "按旧字段读取，不降级表结构或撤销业务"]})
+(def ledger
+  {:title "预约和余位" :note "本机 SQLite · 合成数据" :writes "提交次数" :receipts "去重凭据"
+   :version "数据库版本" :remaining "当前总余位" :channel "运行方式" :before "操作前" :pending "事务内"
+   :after "结束后" :status "预约结果" :none "尚未预约" :active "已预约" :cancelled "已取消"
+   :versionNote "表结构版本" :log "业务流水" :boundary "事务边界" :key "请求编号" :read "只读查询"
+   :count "条" :revert "服务回退" :undo "不撤销数据" :local "隔离数据库" :preview "内存预览"
+   :kept "保留原值" :test "故障演练" :sim "模拟结果" :commit "真实写入" :a "A 余位" :b "B 余位"
+   :reject "拒绝请求" :retry "读取原结果" :again "重启后读取" :old "旧版兼容读取"})
+(export operations ledger)

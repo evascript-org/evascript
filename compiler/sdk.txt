@@ -15,6 +15,10 @@ stdlib/collections.eva
 stdlib/test.eva
 evaui/ui.eva
 stdlib/insight.eva
+stdlib/store.eva
+stdlib/sqlite.eva
+runtime/sqlite.eva
+runtime/sqlite.def
 runtime/sequence.eva
 runtime/sequence.def
 runtime/url.eva

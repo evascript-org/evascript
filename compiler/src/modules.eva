@@ -175,6 +175,8 @@
   (if (or (m32 HTTP-NS) (m32 HTTP-CLIENT-NS)) 0
     (sdk-include (z "runtime/http-shared.eva"))))
 (def SEQUENCE-NS 2724)
+(def STORE-FLAG 2728)
+(def SQL-NS 2732)
 (fn standard-unit [name owner u]
   (put u 24 1)
   (let [file
@@ -185,6 +187,15 @@
       (same name (z "std/test")) (z "stdlib/test.eva")
       (same name (z "std/ui")) (z "evaui/ui.eva")
       (same name (z "std/insight")) (z "stdlib/insight.eva")
+      (same name (z "std/store")) (z "stdlib/store.eva")
+      (same name (z "std/sqlite"))
+        (do
+          (if (or (wasm) (linux) (not (m32 STORE-FLAG)) (m32 REVIEW-MODE) (m32 GUARD-CLI))
+            (problem owner (z "std/sqlite requires an explicit Windows --storage application") 0) 0)
+          (s32 SQL-NS u)
+          (if (m32 TYPES-ON) 0 (ty-include))
+          (sdk-include (z "runtime/sqlite.eva")) (primitive-file (z "runtime/sqlite.def"))
+          (z "stdlib/sqlite.eva"))
       (same name (z "std/collections"))
         (do (s32 SEQUENCE-NS u) (sdk-include (z "runtime/sequence.eva"))
             (primitive-file (z "runtime/sequence.def")) (z "stdlib/collections.eva"))
@@ -270,6 +281,7 @@
           (cond (> solver 0) solver
                 (or (= primitive 0)
                     (and (has-prefix name (z "__sequence-")) (not (= scope (m32 SEQUENCE-NS))))
+                    (and (has-prefix name (z "__sqlite-")) (not (= scope (m32 SQL-NS))))
                     (and (has-prefix name (z "__intent-")) (not (= scope (m32 INTENT-NS))))
                     (and (has-prefix name (z "__review-")) (not (= scope (m32 REVIEW-NS))))
                     (and (has-prefix name (z "__json-")) (not (= scope (m32 JSON-NS))))

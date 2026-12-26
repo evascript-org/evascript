@@ -46,6 +46,8 @@
 ; arguments and live heap, skipping the unused 2 MiB of OS scratch space.
 (fn w-snapshot [base bytes]
   (mem-copy base 0 (m32 W-STATIC-SIZE))
+  ; A live scoped connection belongs to its originating thread only.
+  (s32 (+ base 2960) 0)
   (if (m64 1024)
     (do (mem-copy (+ base 1703936) 1703936 (* (arg-count) 4))
         (mem-copy (+ base 1835008) 1835008 (- (m32 1060) 1835008))) 0)

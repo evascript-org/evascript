@@ -34,3 +34,26 @@ The desktop preview, HTTP quote endpoint and portable calculation all import the
 ```
 
 Run `Cancellation.exe` on loopback port 8793 and POST `{"minutes":720,"member":true}` to `/cancellation`. The quote endpoint is read-only. Use [the local package guide](../../docs/packages.md) for diagnostics, version rules and upgrade reports.
+
+## Durable appointments
+
+The stateful service uses the optional [SQLite adapter](../../docs/storage.md). Run each exercise in a new directory. The service creates `appointments.db` in its working directory. It is an unauthenticated loopback demonstration for synthetic records only.
+
+```powershell
+.\eva.exe package build "$dir/eva.lock" --root $dir --entry service.eva --target storage -o Appointments.exe
+.\EvaView.exe --folder $dir --graph data --case 4
+.\eva.exe run --tools --storage tools/appointment-log.eva -- bin/new-transaction-demo
+node tests/aot/appointments.cjs .\eva.exe .\EvaView.exe
+```
+
+Start the service with `Appointments.exe 8794 0 60 4`. Arguments are the port, request limit, idle timeout in seconds and worker count. Inspect `GET /slots` and `GET /appointments/R-01`. Send each of these JSON objects as a separate `POST /appointments` request with content type `application/json`.
+
+```json
+{"key":"K-01","id":"R-01","action":"book","slot":"A"}
+{"key":"K-02","id":"R-01","action":"reschedule","slot":"B"}
+{"key":"K-03","id":"R-01","action":"cancel","minutes":720,"member":true}
+```
+
+The first successful response for each key is durable. Replay the same request to retrieve it without another debit. Changing the payload with the same key returns HTTP 409. A cancellation with a fee returns `fee-required` and preserves the booking. The demo never collects payments. Build `previous.eva` as a read-only fallback to look up a booking with the version-one schema. The service version and the schema version are independent.
+
+The checked-in data view is generated from an isolated database. It captures an injected failure between updating the booking and writing its receipt. Only the local exercise can request this fault. The integration test separately creates concurrent HTTP clients, restarts the server and compares the database bytes on both sides of a real fallback.

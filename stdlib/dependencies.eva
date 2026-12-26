@@ -3,8 +3,10 @@
 (import "std/collections" :as seq)
 (import "std/json" :as wire)
 (import "./manifest.eva" :as m)
-(def system {"std/http" "network.listen" "std/http/client" "network.client" "std/parallel" "workers"})
+(def system {"std/http" "network.listen" "std/http/client" "network.client" "std/parallel" "workers"
+             "std/sqlite" "storage"})
 (def grants {"windows" ["network.listen" "network.client" "workers" "ui"]
+             "storage" ["network.listen" "network.client" "workers" "ui" "storage"]
              "tools" ["network.listen" "network.client" "workers" "tools" "ui"]
              "linux" ["network.listen"] "wasm" ["ui"] "web" ["ui"]})
 (fn index [root]

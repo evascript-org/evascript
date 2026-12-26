@@ -1,0 +1,5 @@
+(import "std/sqlite" :as sql)
+(import "./repository.eva" :as repo)
+(match (sql/read-only "appointments.db" repo/snapshot)
+  (Ok snapshot) (print (json snapshot))
+  (Err error) (fail (str "Cannot inspect database " error)))

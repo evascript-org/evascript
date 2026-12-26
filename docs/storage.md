@@ -1,0 +1,62 @@
+# State and transactions
+
+Use `std/store` for deterministic tests. A store has a value, revision and schema version.
+`transaction state change` passes the old value to the callback. Return `(Ok [next response])`
+to advance the revision, or `(Err reason)` to keep the old snapshot. The result is a pair of
+store and Result. `compare-and-set` also checks the expected revision. `migrate` applies the
+remaining vector of transformations in order. A failure returns Err, leaving the input intact.
+In-memory snapshots do not synchronize across HTTP requests.
+
+## Windows SQLite adapter
+
+The optional `--storage` flag links the Windows x64 system driver `winsqlite3.dll`.
+The compiler, ordinary executables and the pure preview have no database dependency.
+Declare storage on the package which imports `std/sqlite`. Use a writable directory for
+the database and its journal. Do not expose a SQL string or a file path from a request.
+
+```lisp
+(import "std/sqlite" :as sql)
+
+(fn book [db]
+  (let-ok [changed (sql/exec db "UPDATE seats SET left_n=left_n-1 WHERE id=? AND left_n>0" ["A"])]
+    (if (= changed 1) (Ok "reserved") (Err :full))))
+
+(fn start [db]
+  (let-ok [v (sql/migrate db
+               [[["CREATE TABLE seats(id TEXT PRIMARY KEY,left_n INTEGER NOT NULL)" []]
+                 ["INSERT INTO seats VALUES(?,?)" ["A" 1]]]])]
+    (sql/transaction db book)))
+
+(print (sql/memory start))
+```
+
+* `memory callback`, `with-db file callback` and `read-only file callback` open one
+  connection per invocation. Always return a Result. Statements and connections close on
+  success, rejection and caught callback errors. Keep the handle in its scope on the same
+  worker. Nested sessions, expired handles and nested transactions are errors.
+* `transaction db callback` uses [BEGIN IMMEDIATE](https://www.sqlite.org/lang_transaction.html),
+  a 3 second busy timeout and foreign key enforcement. Ok commits. Err, a callback failure
+  or a failed commit triggers rollback when the transaction is still active. Handle busy
+  errors in the caller. Keep the transaction short. Each server worker opens its own connection.
+* Use authored, single statements. `exec db sql params` accepts uppercase INSERT, UPDATE,
+  DELETE, REPLACE, CREATE, DROP or ALTER followed by a space. It returns the change count.
+  `query` accepts SELECT or WITH and checks read-only status. It returns a vector of rows,
+  each a vector in column order. `one` returns an optional row inside a Result. `scalar`
+  requires exactly one row and one column.
+* [Bind parameters](https://www.sqlite.org/c3ref/bind_blob.html) with positional `?`.
+  Pass a vector of nil, booleans (read back as 0/1), integers in -536870912 through
+  536870911, UTF-8 strings without embedded NUL or byte sequences. Unsupported values,
+  including floating point columns, return errors. The adapter limits SQL length to 65536
+  bytes, bindings to 256, columns to 128, values/encoded rows to 1 MiB and results to 2048
+  rows with a 4 MiB scratch check between rows. Page large queries.
+* `version db` reads user_version. `migrate db migrations` takes a vector of versions,
+  each containing a vector of `[statement bindings]` pairs. It advances all missing versions
+  in one transaction and rejects a newer schema. Returning to an older service is a separate
+  operation. Keep compatible fields for its read path. Rolling back an executable does
+  not undo business events.
+
+See the [booking service](../examples/appointments/README.md). Run
+`node tests/aot/appointments.cjs eva.exe EvaView.exe` with the test compiler selected as in
+[the check script](../tools/check.ps1). The test uses disposable synthetic records.
+`tools/appointment-log.eva` writes the before, uncommitted and after snapshots for EvaView
+to a new exercise directory. The UI reads the recorded evidence without opening the database.
