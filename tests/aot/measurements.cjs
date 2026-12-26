@@ -32,7 +32,7 @@ for(const sample of Object.values(startup.views)){
   for(const m of ["openMs","refreshMs","peakBytes"])summary(sample[m],startup.rounds);
 }
 const chart=JSON.parse(read("examples/appointments/tasks.json")).body.records;
-for(const file of ["v2.7-windows","v3.0-windows"]){
+for(const file of ["v2.7-windows","v3.0-before-replay","v3.0-windows"]){
   const data=raw(file);
   assert.equal(data.schema,"evascript.samples/v1");
   assert.equal(data.unit,"us");

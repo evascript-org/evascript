@@ -134,7 +134,7 @@ inspect a new run. It does not start a benchmark when opening a folder.
 
 ## 3.0 candidate measurements
 
-We repeated the same workload with the 2.7.0 and 3.0.0 compilers, both using the current sample sources. The [raw timings](measurements/v3.0-windows.json) include every measured sample, in microseconds. This is a new run on one Windows x64 machine. Compare columns within this table. A separate paced endurance process was live during the run.
+We repeated the workload with the 2.7.0 and 3.0.0 compilers on one Windows x64 machine. In this [first run](measurements/v3.0-before-replay.json), both compilers used the sample sources from before the legacy receipt fix. A separate paced allocation test was live during the run. All values are microseconds.
 
 | Work per sample | 2.7 median | 2.7 P95 | 3.0 median | 3.0 P95 |
 | --- | ---: | ---: | ---: | ---: |
@@ -146,3 +146,18 @@ We repeated the same workload with the 2.7.0 and 3.0.0 compilers, both using the
 | Compile, run and capture those quotes | 310,424.1 | 367,023.0 | 341,035.4 | 375,895.1 |
 
 In this run the shipping median fell by 14.7% and the appointment lookup median fell by 4.5%. The calculator median barely changed. The end-to-end tracing command took about 9.9% longer at the median and added about 237 ms over a plain run in 3.0. Both loopback measurements include the client and connection. Scheduling and caching can affect the numbers. See [build and launch timings](project-index.md#30-build-and-launch-measurements) for separately measured process startup.
+
+### Repeat with the final booking service
+
+The [second run](measurements/v3.0-windows.json) supplies the timing cards in EvaView. Both compilers used the same revised sample sources, including [value-based receipt comparison](storage.md#moving-an-existing-booking-to-schema-2). Two paced service checks were running independently on loopback. This benchmark measures booking reads. The duplicate-write cases are checked separately.
+
+| Work per sample | 2.7 median | 2.7 P95 | 3.0 median | 3.0 P95 |
+| --- | ---: | ---: | ---: | ---: |
+| Calculator, amortized expression | 12.53 | 14.46 | 12.68 | 13.95 |
+| Shipping request | 616.5 | 1,071.6 | 585.5 | 1,096.9 |
+| Appointment database lookup | 1,059.8 | 1,506.7 | 993.6 | 1,368.3 |
+| FluxDrop WASM event | 47.09 | 67.08 | 40.62 | 57.16 |
+| Compile and run seven quotes | 118,127.3 | 125,276.5 | 121,484.3 | 131,228.3 |
+| Compile, run and capture those quotes | 368,929.0 | 387,310.5 | 367,773.8 | 388,269.6 |
+
+In the repeat, the booking read median fell by 6.2% and P95 fell by 9.2%. The shipping median fell by 5.0% while P95 rose by 2.4%. Compiling and running the plain script took 2.8% longer at the median. Tracing added 246 ms in 3.0. The direction of some differences changed between runs. Compare compilers within each run and keep both sets of samples when interpreting small differences.

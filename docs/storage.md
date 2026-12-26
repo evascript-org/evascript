@@ -61,6 +61,25 @@ See the [booking service](../examples/appointments/README.md). Run
 `tools/appointment-log.eva` writes the before, uncommitted and after snapshots for EvaView
 to a new exercise directory. The UI reads the recorded evidence without opening the database.
 
+### Moving an existing booking to schema 2
+
+The [upgrade fixture](../tests/aot/appointment-upgrade.eva) writes one reservation
+and one receipt using schema 1. Its JSON fields have a different order from
+the current writer. The [integration test](../tests/aot/appointments.cjs)
+injects three failed upgrades on disk. Each attempt changes the schema and
+booking inside the transaction before a statement fails. A fresh process
+checks the original version, seats, booking and database bytes every time.
+
+Starting the current service then applies the actual migration. Retrying
+the old request returns its original result without taking a second seat.
+The service compares decoded values. A changed slot with the same key still
+returns 409. Once the reservation moves, replaying its original receipt must
+leave the new slot intact. The older service can still read it.
+
+The desktop's operation count comes from committed receipts in both versions.
+The separate event journal begins at schema 2. An upgraded database can
+therefore have two receipts and one journal entry. No old event is invented.
+
 ### Sustained service check
 
 The [HTTP stability test](../tests/aot/appointment-stability.cjs) starts a real

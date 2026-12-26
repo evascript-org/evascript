@@ -119,7 +119,7 @@ Start the service with `BookingService.exe 8794 0 60 4`. Run `AppointmentDesk.ex
 {"key":"K-03","id":"R-01","action":"cancel","minutes":720,"member":true}
 ```
 
-The first successful response for each key is durable. Replay the same request to retrieve it without another debit. Changing the payload with the same key returns HTTP 409. A cancellation with a fee returns `fee-required` and preserves the booking. The demo never collects payments. Build `previous.eva` as a read-only fallback to look up a booking with the version-one schema. The service version and the schema version are independent.
+The first successful response for each key is durable. Replay the same request to retrieve it without another debit. Reordering JSON fields leaves the request unchanged. Reusing the key for a different request returns HTTP 409. A cancellation with a fee returns `fee-required` and preserves the booking. The demo never collects payments. Build `previous.eva` as a read-only fallback to look up a booking with the version-one schema. The service version and the schema version are independent.
 
 The checked-in data view is generated from an isolated database. It captures an injected failure between updating the booking and writing its receipt. Only the local exercise can request this fault. The integration test separately creates concurrent HTTP clients, restarts the server and compares the database bytes on both sides of a real fallback.
 

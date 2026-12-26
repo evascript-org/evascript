@@ -49,7 +49,8 @@
   (let-ok [prior (sql/one db "SELECT request,payload FROM receipts WHERE token=?" [(get request "key")])]
     (match prior
       (Some row)
-        (if (= (first row) (json request))
+        ; Older writers may have serialized the same fields in another order.
+        (if (= (wire/decode (first row)) request)
           (Ok (domain/answer (wire/decode (get row 1)) true)) (Err :key-conflict))
       (None)
         (let-ok [before (seats db) record (lookup db (get request "id"))

@@ -1,0 +1,40 @@
+; Seed a synthetic v1 database with a receipt in historical field order.
+; The test deliberately damages a later migration inside its transaction.
+(import "std/sqlite" :as sql)
+(import "std/cli" :as cli)
+(import "../../examples/appointments/repository.eva" :as repo)
+(import "../../examples/appointments/domain.eva" :as domain)
+(def path "appointments.db")
+(def book {"key" "legacy" "id" "R-01" "action" "book" "slot" "A"})
+(def bad [["DELETE FROM bookings" []] ["UPDATE slots SET remaining=1 WHERE id=?" ["A"]]
+          ["CREATE TABLE half_done(value INTEGER)" []] ["INSERT INTO nonexistent VALUES(?)" [9]]])
+(fn add [db]
+  (let-ok [change (domain/decision book nil {"A" 1 "B" 1})
+           seat (sql/exec db "UPDATE slots SET remaining=0 WHERE id=?" ["A"])
+           row (sql/exec db "INSERT INTO bookings VALUES(?,?,?)" ["R-01" "A" "confirmed"])
+           proof (sql/exec db "INSERT INTO receipts VALUES(?,?,?)" ["legacy" (json book) (json change)])]
+    (Ok [seat row proof])))
+(fn create [db]
+  (let-ok [v (sql/migrate db [repo/v1])]
+    (sql/transaction db add)))
+(fn query [db]
+  (let-ok [version (sql/version db) seats (repo/seats db) record (repo/lookup db "R-01")
+           receipts (sql/scalar db "SELECT count(*) FROM receipts" [])
+           schemas (sql/query db "SELECT name FROM sqlite_master WHERE name IN ('events','half_done') ORDER BY name" [])]
+    (Ok [version seats record receipts schemas])))
+(fn fault [db]
+  (match (sql/migrate db [repo/v1 repo/v2 bad])
+    (Err code) (if (= code :sql) (Ok "rollback") (Err code)) (Ok _) (Err :expected-fault)))
+(fn execute [mode]
+  (match mode
+    "create" (sql/with-db path create)
+    "fault" (sql/with-db path fault)
+    "inspect" (sql/read-only path query)
+    _ (Err :invalid)))
+(let [mode (first (cli/arguments))]
+  (if (and (file? "upgrade.test") (= (read-text "upgrade.test") "isolated fixture")
+           (if (= mode "create") (not (exists? path)) (file? path)))
+    (match (execute mode)
+      (Ok data) (print (json data))
+      (Err why) (fail (str why)))
+    (fail "Expected isolated upgrade fixture")))

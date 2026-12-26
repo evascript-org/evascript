@@ -12,6 +12,59 @@ const build=(entry,target="storage")=>{
 const order=(key,id,action="book",slot="A")=>({key,id,action,slot});
 const cancel=(id,key,minutes)=>({key,id,action:"cancel",member:true,minutes});
 const path="/appointments";
+async function upgrade(service,older,reader){
+  const cwd=file("upgrade"),tool=file("migration.exe"),db=file("upgrade","appointments.db");
+  fs.mkdirSync(cwd);
+  run(compiler,["build","--storage","--tools","tests/aot/appointment-upgrade.eva","-o",tool]);
+  run(tool,["create"],1,{cwd});
+  assert(!fs.existsSync(db));
+  fs.writeFileSync(file("upgrade","upgrade.test"),"isolated fixture",{flag:"wx"});
+  const command=arg=>JSON.parse(run(tool,[arg],0,{cwd}));
+  const digest=()=>hash(fs.readFileSync(db));
+  assert.deepEqual(command("create"),[1,1,1]);
+  run(tool,["create"],1,{cwd});
+  const before=digest(), initial=[1,{A:0,B:1},{slot:"A",status:"confirmed"},1,[]];
+  assert.deepEqual(command("inspect"),initial);
+  for(let i=0;i<3;i++){
+    assert.equal(command("fault"),"rollback");
+    assert.deepEqual(command("inspect"),initial);
+    assert.equal(digest(),before);
+    assert(!fs.existsSync(db+"-journal"));
+  }
+  const page="/workspace/R-01";
+  const fallback=async(slot,events)=>serve(older,cwd,1,async req=>{
+    const [code,row]=await req(page);
+    assert.equal(code,200);
+    assert(row.readOnly&&row.service===1&&row.record.slot===slot&&row.events===events);
+  });
+  await fallback("A",1);
+  assert.equal(digest(),before);
+  const legacy=order("legacy","R-01");
+  await serve(service,cwd,4,async req=>{
+    const [status,old]=await req(path,legacy);
+    assert.equal(status,200);
+    assert(old.replayed&&old.record.id===legacy.id&&old.record.slot==="A");
+    assert.deepEqual(await req(path,{...legacy,slot:"B"}),[409,{error:"key-conflict"}]);
+    const [code,now]=await req(path,order("move",legacy.id,"reschedule","B"));
+    assert.equal(code,200);
+    assert.equal(now.replayed,false);
+    const [ok,view]=await req(page);
+    assert(ok===200&&view.service===2&&!view.readOnly&&view.events===2&&view.record.slot==="B");
+  });
+  assert.deepEqual(command("inspect"),[2,{A:1,B:0},{slot:"B",status:"confirmed"},2,[["events"]]]);
+  // Receipts cover both schemas. The optional event journal begins at v2.
+  assert.deepEqual(JSON.parse(run(reader,[],0,{cwd})),{seats:{A:1,B:0},
+    bookings:[["R-01","B","confirmed",2]],events:1,receipts:2,version:2});
+  const after=digest();
+  await fallback("B",2);
+  await serve(service,cwd,2,async req=>{
+    const [code,old]=await req(path,legacy);
+    assert(code===200&&old.replayed&&old.record.slot==="A");
+    assert.deepEqual(await req("/appointments/R-01"),[200,{slot:"B",status:"confirmed"}]);
+  });
+  assert.equal(digest(),after);
+  console.log("Three disk rollbacks, automatic v2 upgrade, v1 receipt replay and read-only fallback passed.");
+}
 async function multipleWriters(exe,reader){
   // Run both servers against the same database. Each request is a new
   // loopback connection, with no lock or retry supplied by this client.
@@ -112,6 +165,7 @@ async function concurrentSnapshots(exe,reader){
 async function main(){
   reset();
   const svc=build("service"),older=build("previous"),reader=build("inspect"),quote=build("main","windows");
+  await upgrade(svc,older,reader);
   await multipleWriters(svc,reader);
   await concurrentSnapshots(svc,reader);
   const database=file("appointments.db");
