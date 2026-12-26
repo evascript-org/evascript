@@ -1,4 +1,4 @@
-; EvaUI 0.6. Grid tracks are in logical pixels. Zero shares free space.
+; EvaUI. Grid tracks are in logical pixels. Zero shares free space.
 (fn grid [cols rows gap children]
   {:kind :grid :cols cols :rows rows :gap gap :items children})
 (fn row [tracks gap children] (grid tracks [0] gap children))
@@ -16,3 +16,17 @@
 (fn document [id size]
   {:kind :document :id id :size size})
 (export grid row column panel label button metric input document)
+
+; Component renderers receive a stable scope. Moving the component never
+; changes the public IDs of its leaves.
+(fn part [scope name] (str scope "." name))
+(fn component [scope render]
+  (if (and (= (type scope) :string) (> (count scope) 0))
+    {:kind :grid :id scope :component scope :items [(render scope)]}
+    (fail "Component scope must be a non-empty string")))
+(fn limit [child min-width min-height max-width max-height]
+  (assoc child :bounds [min-width min-height max-width max-height]))
+(fn keyboard [window order] (assoc window :focus order))
+(fn application [schema initial view update bind]
+  {:schema schema :state initial :view view :update update :bind bind})
+(export part component limit keyboard application)

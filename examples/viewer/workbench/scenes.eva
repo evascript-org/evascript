@@ -1,0 +1,79 @@
+; Only checked paint commands and edges can enter the inspector. Untrusted
+; input can select a frame but cannot supply native commands or callbacks.
+(import "std/collections" :as seq)
+(import "../review/design.eva" :as d)
+(fn number? [x limit] (and (= (type x) :number) (<= 0 x limit) (= (% x 1) 0)))
+(fn text? [x] (and (= (type x) :string) (<= (count x) 384)))
+(fn list? [x min max] (and (= (type x) :vector) (<= min (count x) max)))
+(fn hex? [x] (or (<= 48 x 57) (<= 65 x 70) (<= 97 x 102)))
+(fn digest? [x] (and (text? x) (= (count x) 64) (seq/every? hex? (bytes-list x))))
+(fn bytes-list [s]
+  (let [b (utf8 s)] (map (lambda [i] (get b i)) (seq/indices (count b)))))
+(fn color? [s]
+  (and (text? s) (or (= s "") (and (= (count s) 7) (starts? s "#")
+                                   (seq/every? hex? (bytes-list (slice s 1)))))))
+(fn node? [tree i]
+  (let [n (get tree i)]
+    (and (list? n 15 15) (or (and (= (get n 1) 0) (= (first n) nil)) (text? (first n)))
+         (number? (get n 1) 3)
+         (if (= i 0) (= (get n 2) -1) (number? (get n 2) (- i 1)))
+         (number? (get n 3) 4096) (number? (get n 4) 4096)
+         (number? (get n 5) 4096) (number? (get n 6) 4096)
+         (> (get n 5) 0) (> (get n 6) 0)
+         (<= (+ (get n 3) (get n 5)) (get (first tree) 5))
+         (<= (+ (get n 4) (get n 6)) (get (first tree) 6))
+         (text? (get n 7)) (color? (get n 8)) (color? (get n 9))
+         (number? (get n 10) 256) (number? (get n 11) 256)
+         (number? (get n 12) 511) (text? (get n 13)) (number? (get n 14) 1024))))
+(fn button? [n] (and (= (get n 1) 2) (< (% (get n 12) 32) 8)))
+(fn edge? [edge tree rows]
+  (and (list? edge 3 3) (number? (first edge) (- (count tree) 1))
+       (button? (get tree (first edge))) (number? (get edge 1) (- (count rows) 1))
+       (list? (get edge 2) 0 (count tree))
+       (seq/every? (lambda [i] (number? i (- (count tree) 1))) (get edge 2))))
+(fn field? [f] (and (list? f 2 2) (text? (first f))
+     (or (text? (get f 1)) (and (= (type (get f 1)) :number) (<= -99999999 (get f 1) 99999999)))))
+(fn ids [tree] (map first tree))
+(fn row? [rows ids0 row]
+  (let [tree (get row "tree") edges (get row "edges")]
+    (and (digest? (get row "key")) (text? (get row "result")) (text? (get row "summaryText"))
+         (list? tree 1 192) (list? edges 0 128)
+         (seq/every? (lambda [i] (node? tree i)) (seq/indices (count tree)))
+         (= ids0 (ids tree)) (>= (get (first tree) 5) 64) (>= (get (first tree) 6) 64)
+         (seq/every? (lambda [edge] (edge? edge tree rows)) edges)
+         (= (count edges) (count (seq/unique (map first edges))) (count (filter button? tree)))
+         (list? (get row "fields") 1 12) (seq/every? field? (get row "fields"))
+         (= (map first (get (first rows) "fields")) (map first (get row "fields"))))))
+(fn valid? [doc]
+  (let [rows (get doc "records") presets (get doc "presets")]
+    (and (= (get doc "preview") true) (digest? (get doc "stateContract"))
+         (= (type (get doc "components")) :map)
+         (list? rows 1 256) (list? presets 1 3)
+         (seq/every? (lambda [p] (and (list? p 2 2) (text? (first p)) (number? (get p 1) (- (count rows) 1)))) presets)
+         (list? (get (first rows) "tree") 1 192)
+         (= (count rows) (count (seq/unique (map (lambda [r] (get r "key")) rows))))
+         (let [initial (ids (get (first rows) "tree"))]
+           (and (seq/every? (lambda [row] (row? rows initial row)) rows)
+                (seq/every? (lambda [id] (or (= id nil) (text? (get (get doc "components") id "")))) initial))))))
+(fn parent [tree index]
+  (if (< index 0) ""
+    (let [node (get tree index)]
+      (if (first node) (first node) (parent tree (get node 2))))))
+(fn event [rows id detail]
+  (let [idx (- detail 1) from (if (> detail 0) (d/divide idx 256) id)
+        before (get rows from) row (get rows id) tree (get row "tree") button (% idx 256)
+        found (if (and (> detail 0) before)
+          (filter (lambda [edge] (and (= (first edge) button) (= (get edge 1) id))) (get before "edges")) [])
+        via (first found) node (if via (get (get before "tree") button) nil)
+        dirty (if via (get via 2) [])]
+    {:from (if via from id) :to id :button (if via button -1)
+     :control (if node (first node) "") :event (if node (get node 13) "")
+     :label (if node (get node 7) "") :component (if node (parent tree (get node 2)) "")
+     :before (get (if via before row) "fields") :after (get row "fields")
+     :dirty dirty :redrawn (map (lambda [i] (first (get tree i))) dirty)
+     :result (if via (get row "result") "")}))
+(fn enrich [base doc rows id detail extra]
+  (let [row (get rows id)]
+    (assoc base :size (count rows) :visible [row] :extra extra
+       :interaction (event rows id detail) :contract (get doc "stateContract"))))
+(export valid? enrich)

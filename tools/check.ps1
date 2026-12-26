@@ -39,6 +39,7 @@ try {
     Invoke-EvaCheck $eva @('run', 'tests/aot/store.eva')
     Invoke-EvaCheck $eva @('run', '--storage', 'tests/aot/sqlite.eva')
     Invoke-EvaCheck $eva @('run', 'tests/aot/tasks.eva')
+    Invoke-EvaCheck $eva @('run', '--tools', 'tests/aot/preview.eva')
     $readme = Get-Content -Raw -Encoding UTF8 -LiteralPath README.md
     $sample = Get-Content -Raw -Encoding UTF8 -LiteralPath examples/shipping-rule.eva
     if (-not $readme.Replace([string][char]13, '').Contains($sample.Trim().Replace([string][char]13, ''))) {
@@ -77,6 +78,7 @@ try {
         Invoke-EvaCheck $eva @('run', '--tools', 'tools/build.eva', '--', $sample, "bin/check/$name")
     }
     Invoke-EvaCheck $eva @('run', '--tools', 'tools/build.eva', '--', 'examples/shipping-review/demo.eva', 'bin/check/EvaReview')
+    Invoke-EvaCheck $eva @('run', '--tools', 'tools/build.eva', '--', 'examples/appointments/preview.eva', 'bin/check/Appointments')
     Invoke-EvaCheck $eva @('run', '--tools', 'examples/shipping-guard/build.eva', '--', 'bin/check')
     Invoke-EvaCheck $eva @('run', '--tools', 'examples/shipping-repair/build.eva', '--', 'bin/check')
     foreach ($app in 'EvaLocal', 'EvaClient', 'EvaView', 'FluxDrop', 'EvaCalc', 'EvaReview', 'EvaGuard', 'EvaRepair') {
@@ -98,6 +100,7 @@ try {
         Invoke-EvaCheck $node @('tests/aot/packages.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/appointments.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/regions.cjs', $eva, 'bin/check/EvaView.exe')
+        Invoke-EvaCheck $node @('tests/aot/components.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $eva @('build', 'tests/aot/task-release.eva', '-o', 'bin/check/task-release.exe')
         & .\tests\aot\task-release.ps1 -Program 'bin/check/task-release.exe'
         Invoke-EvaCheck $node @('tests/aot/trace.cjs', $eva, 'bin/check/EvaView.exe')

@@ -178,6 +178,7 @@
 (def SEQUENCE-NS 2724)
 (def STORE-FLAG 2728)
 (def SQL-NS 2732)
+(def PREVIEW-NS 2736)
 (fn standard-unit [name owner u]
   (put u 24 1)
   (let [file
@@ -187,6 +188,14 @@
       (same name (z "std/path")) (z "stdlib/path.eva")
       (same name (z "std/test")) (z "stdlib/test.eva")
       (same name (z "std/ui")) (z "evaui/ui.eva")
+      (same name (z "std/ui/preview"))
+        (do
+          (if (or (not (m32 FILE-TOOLS)) (m32 GUARD-CLI) (m32 DESKTOP-HOST))
+            (problem owner (z "std/ui/preview requires an explicit --tools harness") 0) 0)
+          (s32 PREVIEW-NS u)
+          (sdk-include (z "runtime/layout.eva")) (sdk-include (z "runtime/focus.eva"))
+          (sdk-include (z "runtime/ui.eva")) (sdk-include (z "runtime/preview.eva"))
+          (primitive-file (z "runtime/preview.def")) (z "stdlib/preview.eva"))
       (same name (z "std/insight")) (z "stdlib/insight.eva")
       (same name (z "std/store")) (z "stdlib/store.eva")
       (same name (z "std/memory"))
@@ -287,6 +296,7 @@
                     (and (has-prefix name (z "__sequence-")) (not (= scope (m32 SEQUENCE-NS))))
                     (and (has-prefix name (z "__sqlite-")) (not (= scope (m32 SQL-NS))))
                     (and (has-prefix name (z "__memory-")) (not (= scope (m32 MEMORY-NS))))
+                    (and (has-prefix name (z "__preview-")) (not (= scope (m32 PREVIEW-NS))))
                     (and (has-prefix name (z "__intent-")) (not (= scope (m32 INTENT-NS))))
                     (and (has-prefix name (z "__review-")) (not (= scope (m32 REVIEW-NS))))
                     (and (has-prefix name (z "__json-")) (not (= scope (m32 JSON-NS))))

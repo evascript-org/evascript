@@ -1,0 +1,57 @@
+; Trusted harnesses may use explicit fixture data in place of app state.
+(import "std/collections" :as seq)
+(fn decode [frame]
+  {:state (first frame) :focus (get frame 1) :dirty (get frame 2) :tree (get frame 3)
+   :handled (get frame 4) :binding (get frame 5) :events (get frame 6)})
+(fn replay [app events] (map decode (__preview-frames app events)))
+(fn fixture [app state] (assoc app :state state))
+(fn compatible? [old next]
+  (and (= (type (get old :schema)) :string) (> (count (get old :schema)) 0)
+       (= (get old :schema) (get next :schema))
+       (__preview-compatible (get old :state) (get next :state))))
+(fn reload [old current next]
+  (if (compatible? old next) {:status :preserved :app (fixture next current)}
+    {:status :rebuild :app nil :schema (get next :schema)}))
+(export fixture replay compatible? reload)
+
+; Explore a finite set of UI states from a reviewed fixture. Every edge
+; goes through the normal runtime hit check and reducer. No source parsing.
+(fn signature [app] (json [(get app :schema) (__preview-shape (get app :state))]))
+(fn snapshot [app frame]
+  (assoc app :state (get frame :state) :initialFocus (get frame :focus)))
+(fn identity [frame] (json [(get frame :state) (get frame :focus)]))
+(fn enabled? [node]
+  (let [bits (% (get node 12) 32)]
+    (and (= (get node 1) 2) (< bits 8))))
+(fn add [pending frame cap]
+  (let [key (identity frame) seen (get (get pending :ids) key)
+        states (get pending :states) index (count states)]
+    (cond (not (= seen nil)) [pending seen]
+          (>= index cap) (fail "Preview graph exceeds the explicit state limit")
+          :else
+            [(assoc pending :ids (assoc (get pending :ids) key index)
+                            :states (seq/append states frame)) index])))
+(fn advance [app pending id cap]
+  (let [state (get (get pending :states) id) tree (get state :tree)
+        indexes (filter (lambda [i] (enabled? (get tree i))) (seq/indices (count tree)))
+        current (snapshot app state)
+        expanded
+          (reduce (lambda [acc i]
+                    (let [target (first (get tree i))
+                          next (get (replay current [target]) 1)
+                          pair (add (first acc) next cap)]
+                      (if (not (get next :handled)) (fail "Preview action not handled") nil)
+                      [(first pair) (seq/append (get acc 1) [i (get pair 1) (get next :dirty)])]))
+                  [pending []] indexes)
+        graph (first expanded)]
+    (assoc graph :edges (seq/append (get graph :edges) (get expanded 1)))))
+(fn traverse [app graph id cap]
+  (if (= id (count (get graph :states))) graph
+    (traverse app (advance app graph id cap) (+ 1 id) cap)))
+(fn explore [app paths cap]
+  (if (or (empty? paths) (not (<= 1 cap 256))) (fail "Expected seed paths and 1..256 states") nil)
+  (let [start (reduce (lambda [g path]
+                        (first (add g (get (replay app path) (count path)) cap)))
+                      {:states [] :edges [] :ids {}} paths)]
+    (traverse app start 0 cap)))
+(export signature enabled? explore)

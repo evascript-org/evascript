@@ -1,4 +1,9 @@
 ; EvaUI retained controls on the shared Windows canvas.
+(extern DirtyRegion "gdi32.dll" "CreateRectRgn" 4)
+(extern DirtyMerge "gdi32.dll" "CombineRgn" 4)
+(extern DirtyClip "gdi32.dll" "SelectClipRgn" 2)
+(extern DirtyVisible "gdi32.dll" "RectVisible" 2)
+(def WIN-REGION 1584)
 (fn win-cmd [off] (m32 (+ UI-COMMAND off)))
 (fn win-label [dc left top right bottom flags]
   (let [size (win-cmd 40) inset (* (win-cmd 56) 2)
@@ -22,12 +27,29 @@
           (do (SetDCBrushColor dc (win-color bg 0))
               (if (= radius 0) (Rectangle dc x y r b)
                 (RoundRect dc x y r b radius radius))) 0)
+        (if (band flags 256)
+          (do (SetDCBrushColor dc 16777215)
+              (Rectangle dc (+ x 3) (+ y 8) (+ x 13) (- b 8))
+              (SetDCBrushColor dc 7563520)
+              (Rectangle dc (+ x 5) (+ y 10) (+ x 11) (- b 10))) 0)
         (if (> (m8 text) 0) (win-label dc x y r b flags) 0)
         (if (> (band flags 128) 0)
           (do (SetDCBrushColor dc 8960020)
               (RoundRect dc (- r 16) (+ y 4) (- r 4) (+ y 16) 12 12)) 0)) 0)))
+; Keep disjoint rectangles separate. A single bounding box would repaint
+; every button between two changed labels.
+(fn win-include [x y w h]
+  (let [next (DirtyRegion (* 2 x) (* 2 y) (* 2 (+ x w)) (* 2 (+ y h)))
+        prior (m64 WIN-REGION)]
+    (if (not next) (rt-fail (z "Cannot allocate dirty region")) 0)
+    (if prior
+      (let [merged (DirtyMerge prior prior next 2)]
+        (DeleteObject next)
+        (if (not merged) (rt-fail (z "Cannot combine dirty regions")) 0))
+      (s64 WIN-REGION next))))
 (fn platform-paint [p]
   (let [x (win-cmd 8) y (win-cmd 12)]
+    (if (m32 WIN-READY) (win-include x y (win-cmd 16) (win-cmd 20)) 0)
     (win-rect WIN-CLIP (win-min x (m32 WIN-CLIP)) (win-min y (m32 1564))
       (win-max (+ x (win-cmd 16)) (m32 1568)) (win-max (+ y (win-cmd 20)) (m32 1572))))
   0)
@@ -36,17 +58,25 @@
     (let [node (ui-node i) x (ui-coordinate node 1) y (ui-coordinate node 2)]
       (if (and (< x (m32 1568)) (< y (m32 1572))
                (> (+ x (ui-coordinate node 3)) (m32 WIN-CLIP))
-               (> (+ y (ui-coordinate node 4)) (m32 1564)))
-        (do (ui-command i node) (win-draw dc)) 0)
+               (> (+ y (ui-coordinate node 4)) (m32 1564))
+               (or (not (m64 WIN-REGION))
+                   (DirtyVisible dc (win-rect WIN-RECT (* 2 x) (* 2 y)
+                     (* 2 (+ x (ui-coordinate node 3))) (* 2 (+ y (ui-coordinate node 4)))))))
+        (do (ui-command i node) (win-draw dc)
+            (if (and (= (m32 WIN-TEST) 4) (win-cmd 4))
+              (do (rt-say (z "draw=")) (rt-say (win-cmd 24)) (rt-say (z "\n"))) 0)) 0)
       (win-redraw dc (+ i 1)))))
 (fn win-flush []
   (let [dc (m64 WIN-DC)]
     (if (> (m32 1568) (m32 WIN-CLIP))
       (do (SaveDC dc)
-          (IntersectClipRect dc (* 2 (m32 WIN-CLIP)) (* 2 (m32 1564))
-            (* 2 (m32 1568)) (* 2 (m32 1572)))
+          (if (m64 WIN-REGION)
+            (if (not (DirtyClip dc (m64 WIN-REGION))) (rt-fail (z "Cannot apply dirty region")) 0)
+            (IntersectClipRect dc (* 2 (m32 WIN-CLIP)) (* 2 (m32 1564))
+              (* 2 (m32 1568)) (* 2 (m32 1572))))
           (win-redraw dc 0)
           (RestoreDC dc -1)) 0)
+    (if (m64 WIN-REGION) (do (DeleteObject (m64 WIN-REGION)) (s64 WIN-REGION 0)) 0)
     (win-rect WIN-CLIP (m32 WIN-W) (m32 WIN-H) 0 0)))
 (fn win-snapshot [path]
   (let [dc (CreateCompatibleDC (m64 WIN-DC)) w (m32 WIN-W) h (m32 WIN-H)

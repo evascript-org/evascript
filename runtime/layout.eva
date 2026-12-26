@@ -9,8 +9,11 @@
 (def UI-INDEX 2072)
 (def UI-EMPTY 2076)
 (def UI-IDS 2080)
+(def UI-FOCUS 2084)
 (def UI-MARK 308)
 (def UI-METRICS 312)
+(def UI-CAPTURE 316)
+(def UI-PARENT 320)
 (def UI-EVENTS 288)
 (def UI-LENGTH 292)
 (def UI-CHANGES 296)
@@ -78,28 +81,48 @@
         :else (rt-fail (z "Unsupported EvaUI control"))))
 (fn ui-node [i] (rt-nth (m32 UI-NODES) i))
 (fn ui-coordinate [node i] (rt-unpack (rt-nth node i)))
+(fn ui-extent [bounds i span]
+  (let [needed (ui-limit (rt-integer (rt-nth bounds i)) 0 8192)
+        max (ui-limit (rt-integer (rt-nth bounds (+ 2 i))) 0 8192)]
+    (cond (or (< span needed) (and max (< max needed)))
+            (rt-fail (z "EvaUI unsatisfied layout constraint"))
+          (and max (> span max)) max
+          :else span)))
 (fn ui-layout [m x y w h]
+  (let [b (ui-field m (z ":bounds"))]
+    (if (not b) (ui-place m x y w h)
+      (do (if (not (= (rt-size (rt-seq b)) 4))
+            (rt-fail (z "Expected [minWidth minHeight maxWidth maxHeight]")) 0)
+          (let [width (ui-extent b 0 w) height (ui-extent b 1 h)]
+            (ui-place m (+ x (quot (- w width) 2)) (+ y (quot (- h height) 2)) width height))))))
+(fn ui-place [m x y w h]
   (let [kind (ui-kind (ui-field m (z ":kind"))) id (ui-field m (z ":id"))
-        i (m32 UI-LENGTH) node (rt-new-seq RT-VEC 9)]
+        i (m32 UI-LENGTH) node (rt-new-seq RT-VEC 11)]
     (if (>= i 4096) (rt-fail (z "EvaUI control limit exceeded")) 0)
     (if (> id 0)
-      (do (rt-text id)
+      (do (if (not (rt-size (rt-text id))) (rt-fail (z "Empty control ID")) 0)
           (if (>= (rt-find (m32 UI-INDEX) id 0) 0) (rt-fail (z "Duplicate control ID")) 0)
           (rt-map-put (m32 UI-INDEX) id (rt-small i)))
       (if (> kind 0) (rt-fail (z "Missing control ID")) 0))
     (rt-set node 0 m) (rt-set node 1 (rt-small x)) (rt-set node 2 (rt-small y))
     (rt-set node 3 (rt-small w)) (rt-set node 4 (rt-small h)) (rt-set node 5 (rt-small kind))
     (rt-set node 6 0) (rt-set node 7 id) (rt-set node 8 2)
+    (rt-set node 9 2) (rt-set node 10 (rt-small (m32 UI-PARENT)))
     (if (> (ui-field m (z ":metric")) 0) (s32 UI-METRICS 1) 0)
     (rt-set (m32 UI-NODES) i node)
     (s32 UI-LENGTH (+ i 1))
     (if (and (> kind 0) (= (ui-field m (z ":metric")) 0)) (s32 UI-COUNT (+ (m32 UI-COUNT) 1)) 0)
-    (if (= kind 0) (ui-grid m x y w h) 0)))
+    (if (= kind 0)
+      (let [parent (m32 UI-PARENT)]
+        (s32 UI-PARENT i) (ui-grid m x y w h) (s32 UI-PARENT parent)) 0)))
 (fn ui-mount [window]
   (let [w (ui-limit (rt-integer (ui-field window (z ":width"))) 64 8192)
         h (ui-limit (rt-integer (ui-field window (z ":height"))) 64 8192)]
     (s32 UI-NODES (rt-new-seq RT-VEC 4096)) (s32 UI-LENGTH 0)
+    (s32 UI-FOCUS 0) (s32 UI-PARENT -1) (s32 UI-METRICS 0) (s32 UI-COUNT 0)
+    (s32 UI-EVENTS 0) (s32 UI-DELAY 0) (s32 UI-TIMER 0)
     (s32 UI-INDEX (rt-new-seq RT-MAP 8192)) (s32 (+ (m32 UI-INDEX) 4) 0)
     (ui-layout (ui-required-map (ui-field window (z ":body"))) 0 0 w h)
     (s32 (+ (m32 UI-NODES) 4) (m32 UI-LENGTH))
+    (ui-check-order (ui-order) 0)
     (platform-open (ui-string (ui-field window (z ":title"))) w h)))

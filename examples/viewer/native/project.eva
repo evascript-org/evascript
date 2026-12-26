@@ -150,6 +150,7 @@
   (let [m (pg PG-FILE) d (pg PG-DEF) mode (pg PG-MODE)
         picked (pg FD-CASE) only (pg FD-ONLY) row (pg FD-ROW) cursor (pg DV-STEP)
         point (pg DV-STOP) paired (pg DV-PIN) tab (pg WB-TAB) pos (pg WB-POS) filter (pg WB-FILTER)
+        saved (wb-remember)
         path (if m (piece (m32 m) (ix-len (m32 m))) 0)
         name (if d (piece (ig d 4) (ix-len (ig d 4))) 0)
         root (m32 TREE-ROOT)
@@ -160,6 +161,7 @@
             (let [next (if path (ix-file-by-name path 0) 0)]
               (pg! WB-TAB tab) (pg! WB-POS pos) (pg! WB-FILTER filter)
               (pg-select mode (if next next (ix IX-PRIMARY)) (if (and next name) (ix-lookup next name) 0))
+              (wb-restore saved)
               (pg! FD-ONLY only) (pg! FD-CASE picked) (pg! DV-STEP cursor)
               (pg! DV-PIN paired) (if (m32 CLI-LIVE) (pg! DV-STOP point) 0)
               (pg! FD-ROW (n-min row (ix IX-FIELDS))))

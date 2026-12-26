@@ -1,7 +1,8 @@
 ; A single checked envelope for the package, application and build views.
 (import "std/collections" :as seq)
 (import "../review/design.eva" :as d)
-(def kinds ["changes" "packages" "data" "tasks"])
+(import "./scenes.eva" :as scene)
+(def kinds ["changes" "packages" "data" "tasks" "components"])
 (def tones ["ok" "warn" "bad" "plain" "info"])
 (fn label [x] (and (= (type x) :string) (<= (count x) 384)))
 (fn array [v lo hi] (and (= (type v) :vector) (<= lo (count v) hi)))
@@ -28,6 +29,7 @@
                 (array stats 1 5) (seq/every? metric stats)
                 (array rows 0 1024) (seq/every? valid rows)
                 (= (get cache :digest) (work-digest (json doc))))) 2
+      (and (= (get doc "kind") "components") (not (scene/valid? doc))) 2
       (not (sources (get doc "sources") files)) 3
       (not (seq/every?
               (lambda [row]
@@ -47,14 +49,16 @@
         width (d/min 28 (d/max 3 (d/divide (- height 458) 39)))
         facts (if row (get row "facts") []) size2 (count facts)
         index (if (> size2 0) (d/min extra (* (d/divide (- size2 1) width) width)) 0)]
-    {:state state :tab tab :filter which :detail detail :pos rank :ids ids :total n :id id
+    (let [base {:state state :tab tab :filter which :detail detail :pos rank :ids ids :total n :id id
      :selected row :call (if row (link (get row "caller") files) 0)
      :visible (map (lambda [i] (get rows i)) (slice ids start (+ start size)))
      :facts (slice facts index (+ index width)) :factCount size2 :chunk width
-     :size size :start start :loc loc :link (link loc files) :doc doc :extra index}))
+     :size size :start start :loc loc :link (link loc files) :doc doc :extra index}]
+      (if (and row (= (get doc "kind") "components")) (scene/enrich base doc rows id detail extra) base))))
 (fn inspect [s]
   (json {:schema "evascript.workbench/v1" :state (get s :state) :tab (get s :tab)
          :kind (get kinds (get s :tab)) :authority false :verified false :selected (get s :selected)
+         :interaction (get s :interaction) :stateContract (get s :contract)
          :source (get s :loc) :metrics (get (get s :doc) "metrics")
          :page (get s :visible) :filtered (get s :total) :id (get s :id)
          :first (get s :start) :size (get s :size) :facts (get s :facts)}))

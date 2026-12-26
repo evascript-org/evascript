@@ -1,0 +1,49 @@
+; Explicit local producer. Capture the mounted page and project only the
+; synthetic fields selected here. No database, service or shell dependency.
+(import "std/ui/preview" :as preview)
+(import "std/collections" :as seq)
+(import "std/insight" :as card)
+(import "std/test" :as test)
+(import "./studio.eva" :as util)
+(import "../examples/appointments/page.eva" :as page)
+(import "../examples/appointments/zh-CN.eva" :as text)
+(def project "examples/appointments")
+(def paths [["actions.book" "actions.move"] ["actions.book" "actions.move" "notice.late"] []
+            ["actions.book" "actions.move" "actions.cancel"]
+            ["actions.book" "actions.move" "notice.late" "actions.cancel"]])
+(fn t [key] (get text/inspect key))
+(fn status [s] (match (get s :status) "confirmed" (t :confirmed) "cancelled" (t :cancelled) _ (t :empty)))
+(fn values [s]
+  [[(t :A) (get s :A)] [(t :B) (get s :B)] [(t :status) (status s)]
+   [(t :slot) (get s :slot)] [(t :events) (get s :events)] [(t :time) (get s :minutes)]])
+(fn item [graph id frame]
+  (let [state (get frame :state) info (page/summary state) code (get info :reply)
+        tone (match code :fee-required "bad" :closed "ok" :replay "info" _ "plain")
+        note (match code :fee-required (t :deny) :closed (t :ok) :replay (t :replay) _
+               (if (= id 0) (t :hint) (t :open)))
+        source (util/location project "page.eva" "(fn update ")
+        caller (util/location project "page.eva" "(fn bind ")
+        label (get text/booking code (t :open))
+        write (match code :fee-required (t :denied) :closed (t :mock) :moved (t :mock)
+                      :booked (t :mock) _ (t :same))]
+    (assoc (card/item (sha256 (json [info (get frame :focus)])) (status info) (get info :slot)
+                      tone note [] source)
+       :caller caller :summaryText label :tree (get frame :tree) :focus (get frame :focus)
+       :edges (get (get graph :edges) id) :fields (values info) :result write
+       :observation info :saved (get info :events))))
+(fn generate []
+  (let [graph (preview/explore page/app paths 96) states (get graph :states)
+        rows (seq/map-indexed (lambda [id frame] (item graph id frame)) states)
+        size (count rows) edges (sum (map count (get graph :edges))) first-tree (get (first states) :tree)
+        metrics [(card/metric (t :states) size "info") (card/metric (t :paths) edges "info")
+                 (card/metric (t :controls) (count first-tree) "plain") (card/metric (t :writes) 0 "ok")]
+        sources (util/sources project ["preview.eva" "page.eva" "domain.eva" "zh-CN.eva"
+                                      "packages/booking/window.eva" "packages/booking/policy.eva"])]
+    (test/equal (get (get (get rows 3) :observation) :B) 1 "free")
+    (test/equal (get (get (get rows 4) :observation) :B) 0 "refusal")
+    (assoc (card/board "components" (t :title) (t :note) metrics rows sources)
+      :stateContract (sha256 (preview/signature page/app))
+      :presets [[(t :yes) 0] [(t :no) 1] [(t :start) 2]]
+      :components text/controls
+      :preview true)))
+(util/write (first (args)) (generate))

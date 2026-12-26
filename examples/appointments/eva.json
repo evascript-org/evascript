@@ -5,6 +5,7 @@
   "modules": [
     "main.eva",
     "preview.eva",
+    "page.eva",
     "quote.eva",
     "zh-CN.eva",
     "domain.eva",

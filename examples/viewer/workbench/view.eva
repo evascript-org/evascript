@@ -2,6 +2,7 @@
 (import "../review/design.eva" :as d)
 (import "./zh-CN.eva" :as zh)
 (import "./board.eva" :as board)
+(import "./components.eva" :as ui)
 (fn t [key] (zh/t key))
 (fn shade [key] (if (= key "needs_decision") [d/sand d/amber] (d/mark key)))
 (fn value [v] (cond (= v true) (t :yes) (= v false) (t :no) (= v nil) (t :none)
@@ -21,8 +22,11 @@
   (let [state (get s :state) left (- (d/half w) 339) top (- (d/half h) 60)]
     (d/panel left top 678 225)
     (d/badge (board/path (get s :tab)) (+ left 30) (+ top 26) 180 29 d/ice d/blue)
-    (d/strong (t (match state 0 :missing 2 :invalid 3 :stale _ :limit)) (+ left 30) (+ top 74) 614 39 23 d/ink)
-    (d/text (t (if (= state 0) :prepare :why)) (+ left 30) (+ top 118) 612 33 16 d/sub)
+    (d/strong (if (= state 5) (get zh/preview :blocked)
+                (t (match state 0 :missing 2 :invalid 3 :stale _ :limit))) (+ left 30) (+ top 74) 614 39 23 d/ink)
+    (d/text (if (= state 5) (get zh/preview :explain)
+              (t (if (= state 0) :prepare :why))) (+ left 30) (+ top 118) 612 33 16 d/sub)
+    (if (= state 5) (d/control ":wb-new" 0 (get zh/preview :new) (+ left 482) (+ top 24) 164 34 "primary") nil)
     (d/text (t :info) (+ left 30) (+ top 165) 610 30 14 d/teal)))
 (fn counter [x span label number color]
   (d/box (- x 16) 167 1 53 0 d/line)
@@ -119,8 +123,9 @@
         x (+ span 34) r (get s :selected)]
     (toolbar s w root)
     (if (= (get s :state) 1)
-      (if (> (get s :tab) 0) (board/draw s w bottom pager)
-        (do (summary s w) (cases s span bottom) (details s x (- w (+ x 18)) bottom)))
+      (cond (get s :interaction) (ui/draw s w bottom)
+            (> (get s :tab) 0) (board/draw s w bottom pager)
+            :else (do (summary s w) (cases s span bottom) (details s x (- w (+ x 18)) bottom)))
       (note s w h))
     (d/text (t :tip) 24 (+ bottom 3) 410 43 13 d/sub)
     (d/right (t :info) 437 (+ bottom 3) (- w 464) 43 13 d/sub)

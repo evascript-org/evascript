@@ -50,3 +50,42 @@
   {:p50 "中位耗时" :p95 "第 95 百分位" :unit "微秒" :baseline "普通运行" :delta "追踪增加"
    :n "样本数" :rounds "每版" :build "编译器" :tag "同机实测" :inputs "相同输入" :plain "关闭逐步追踪"})
 (export sample units)
+(def booking
+  {:title "预约工作台" :preview "内存预览" :service "本机服务" :period "会员免费取消时限"
+   :at "提前 " :minutes " 分钟" :id "预约单 R-01" :slot "时段 " :left "剩余名额"
+   :unbooked "尚未预约" :active "已预约" :cancelled "已取消" :capacity " / 1"
+   :book "预约 A" :move "改到 B" :cancel "取消预约" :retry "重试上次请求" :reset "重新演示" :refresh "刷新状态"
+   :events "已记录 " :times " 次" :free "可免费取消" :fee "未到免费门槛"
+   :ready "先预约 A，再改到 B，最后试试两种取消时间。"
+   :booked "预约成功，A 时段已满。你可以改到 B。"
+   :moved "改期成功。A 已归还，B 已占用。"
+   :closed "免费取消成功，名额已归还。"
+   :replay "已返回原结果，没有重复扣减名额。"
+   :fee-required "还差 1 分钟才可免费取消。预约和余位保持不变。"
+   :previewHint "所有操作只改变内存中的示例数据。"
+   :serviceHint "合成订单 · 写入本机预约服务"
+   :invalid "无法完成操作。请检查预约状态。"
+   :offline "连接失败。请先启动本机预约服务。"
+   :loaded "已从本机服务读取预约。"})
+(export booking)
+(def inspect
+  {:title "预约工作台" :note "只读预览 · 无外部请求" :states "界面状态" :paths "可操作路径"
+   :controls "控件" :writes "实际写入" :focus "键盘焦点"
+   :A "A 余位" :B "B 余位" :slot "预约时段" :events "模拟流水" :time "提前分钟" :status "预约状态"
+   :empty "尚未预约" :confirmed "已预约" :cancelled "已取消"
+   :hint "点击取消预约，或先改为提前 719 分钟。" :deny "还差 1 分钟，余位不会增加。"
+   :ok "达到 720 分钟，归还一个名额。" :replay "返回原记录，不重复扣减名额。"
+   :open "当前显示最近一次操作产生的状态。"
+   :start "从头预约" :yes "可免费取消" :no "差一分钟"
+   :mock "仅更新内存" :denied "拒绝，保留原值" :same "没有业务写入"
+   :book "预约详情" :move "改期详情" :cancel "取消详情" :retry "重试详情"
+   :actions "预约操作" :tools "辅助操作" :notice "取消时间" :capacity "余位卡片"})
+(export inspect)
+(def controls
+  {"actions" "预约操作" "tools" "辅助操作" "notice" "取消时间"
+   "slot.A" "A 余位卡片" "slot.B" "B 余位卡片" "heading" "标题" "feedback" "操作提示"
+   "slot.A.remaining" "A 余位" "slot.B.remaining" "B 余位" "notice.late" "719 分钟"
+   "notice.early" "720 分钟" "notice.rule" "费用说明" "actions.book" "预约 A"
+   "actions.move" "改到 B" "actions.cancel" "取消预约" "tools.events" "流水计数"
+   "tools.retry" "重试" "tools.reset" "重新演示"})
+(export controls)

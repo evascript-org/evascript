@@ -1,0 +1,5 @@
+(fn main []
+  (rt-memory 1)
+  (ui-start (rt-init))
+  (platform-run)
+  0)

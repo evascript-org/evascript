@@ -35,10 +35,18 @@ The desktop preview, HTTP quote endpoint and portable calculation all import the
 
 Run `Cancellation.exe` on loopback port 8793 and POST `{"minutes":720,"member":true}` to `/cancellation`. The quote endpoint is read-only. Use [the local package guide](../../docs/packages.md) for diagnostics, version rules and upgrade reports.
 
-## Durable appointments
+## Interactive preview
+
+Open `EvaView --folder examples/appointments --graph components`. Click the red
+cancellation button, then select the 719-minute preset and try again. Select
+the tree or dirty-region tab to see the actual controls. Every click selects a
+previously recorded frame, with no writes to the live service. See
+[EvaUI](../../docs/evaui.md) for capture instructions and the standalone app.
 
 For allocation, cancellation and timing, see the [runtime guide](../../docs/runtime.md)
 and open `EvaView --folder examples/appointments --graph tasks`.
+
+## Durable appointments
 
 The stateful service uses the optional [SQLite adapter](../../docs/storage.md). Run each exercise in a new directory. The service creates `appointments.db` in its working directory. It is an unauthenticated loopback demonstration for synthetic records only.
 

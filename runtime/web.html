@@ -13,6 +13,7 @@ button{cursor:pointer;appearance:none;transition:filter .1s}
 button:hover:enabled{filter:brightness(1.15)}
 button:active:enabled{filter:brightness(.85)}
 button:focus-visible{outline:2px solid white;outline-offset:-3px}
+#app button.focused{outline:2px solid #168973;outline-offset:-4px;box-shadow:inset 0 0 0 3px white}
 button:disabled{cursor:default}
 #app>[hidden],#error[hidden]{display:none}
 #app .changed::after{content:"";position:absolute;width:6px;height:6px;right:2px;top:2px;border-radius:50%;background:#14b888}
@@ -58,8 +59,12 @@ const services={
     }
     el.hidden=!!(flags&16);
     el.classList.toggle("changed",!!(flags&128));
+    el.classList.toggle("focused",!!(flags&256));
     const label=string(text);if(el.textContent!==label)el.textContent=label;
-    if(kind===2)el.disabled=!!(flags&8);
+    if(kind===2){
+      el.disabled=!!(flags&8);
+      if((flags&256)&&el!==document.activeElement)el.focus({preventScroll:true});
+    }
     Object.assign(el.style,{
       color:string(fg)||"#183536",background:string(bg)||"transparent",fontSize:size+"px",
       borderRadius:radius+"px",fontWeight:flags&4?700:400,paddingInline:inset+"px",
@@ -85,7 +90,9 @@ WebAssembly.instantiate(Uint8Array.from(atob("@@EVA_WASM@@"),c=>c.charCodeAt(0))
   eva=instance.exports;mem=new Uint8Array(eva.memory.buffer);eva.main();
   addEventListener("keydown",e=>{
     if(e.ctrlKey||e.metaKey||e.altKey)return;
-    if(key(e.key.length===1?e.key.toLowerCase():e.key,e.repeat))e.preventDefault();
+    const name=e.key==="Tab"&&e.shiftKey?"Shift+Tab":e.key===" "?"Space":
+      e.key.length===1?e.key.toLowerCase():e.key;
+    if(key(name,e.repeat)||(name.startsWith("Arrow")&&key(name.slice(5),e.repeat)))e.preventDefault();
   });
   addEventListener("blur",()=>key("Blur"));
   addEventListener("copy",e=>{if(copyText){e.clipboardData.setData("text/plain",copyText);e.preventDefault()}});

@@ -1,0 +1,127 @@
+; The entire interaction and control tree are shared between preview and
+; live builds. The preview entry links only this in-memory transition.
+(import "std/ui" :as ui)
+(import "./domain.eva" :as domain)
+(import "./packages/booking/policy.eva" :as policy)
+(import "./zh-CN.eva" :as text)
+(def schema "appointments.page/1")
+(def order-id "R-01")
+(def initial {:data (domain/initial) :minutes 720 :last nil :reply :ready :live false})
+(def ink "#143735")
+(def green "#006653")
+(def fog "#EBF2F0")
+(def muted "#486763")
+(def paper "#FFFFFF")
+(def rose "#A8372D")
+(fn t [key] (get text/booking key))
+(fn record-of [state] (get (get (get state :data) :records) order-id {}))
+(fn active? [state] (= (get (record-of state) "status") "confirmed"))
+(fn summary [state]
+  (let [data (get state :data) seats (get data :seats) row (record-of state)]
+    {:A (get seats "A") :B (get seats "B") :slot (get row "slot" "-")
+     :status (get row "status" "empty") :events (get data :events)
+     :minutes (get state :minutes) :reply (get state :reply)}))
+(fn request [state action]
+  (let [minutes (get state :minutes)]
+    (match action
+      "book" {"key" "K-01" "id" order-id "slot" "A" "action" "book"}
+      "move" {"key" "K-02" "id" order-id "slot" "B" "action" "reschedule"}
+      "cancel" {"key" (if (= minutes 719) "K-05" "K-03") "id" order-id
+                 "action" "cancel" "minutes" minutes "member" true}
+      "retry" (get state :last)
+      _ nil)))
+(fn accept [state input result]
+  (match result
+    (Err why) (assoc state :reply why)
+    (Ok pair)
+      (let [out (get pair 1)
+            next (if (get out "replayed") :replay
+                   (match (get input "action") "book" :booked "reschedule" :moved _ :closed))]
+        (assoc state :data (first pair) :last input :reply next))))
+(fn update [state action]
+  (match action
+    "reset" initial
+    "late" (assoc state :minutes 719 :reply :fee)
+    "early" (assoc state :minutes 720 :reply :free)
+    _ (let [input (request state action)]
+        (if input (accept state input (domain/preview (get state :data) input)) state))))
+(fn label [id caption size color] (ui/label id caption size color :left))
+(fn strong [id caption size color] (assoc (label id caption size color) :bold true))
+(fn key [scope name caption action]
+  (assoc (ui/button (ui/part scope name) caption action) :size 16 :fg green :bg paper :bold true))
+(fn seat [scope]
+  (ui/panel paper 14 [16 11]
+    (ui/column [24 0] 4
+      [(label (ui/part scope "name")
+         (str (t :slot) (if (= scope "slot.A") "A" "B") "   /   " (t :left)) 15 muted)
+       (strong (ui/part scope "remaining") "" 26 ink)])))
+(fn notice [scope]
+  (ui/panel paper 14 [16 12]
+    (ui/column [24 0] 6
+      [(ui/row [0 186] 8
+         [(label (ui/part scope "label") (t :period) 15 muted)
+          (assoc (strong (ui/part scope "rule") "" 16 green) :align :right)])
+       (ui/row [0 0] 10 [(key scope "late" text/late "late") (key scope "early" text/early "early")])])))
+(fn actions [scope]
+  (ui/row [0 0 0] 12
+    [(key scope "book" (t :book) "book") (key scope "move" (t :move) "move")
+     (key scope "cancel" (t :cancel) "cancel")]))
+(fn tools [scope]
+  (ui/row [0 157 124] 8
+    [(label (ui/part scope "events") "" 14 muted)
+     (key scope "retry" (t :retry) "retry") (key scope "reset" (t :reset) "reset")]))
+(def focus ["actions.book" "actions.move" "notice.late" "notice.early"
+            "actions.cancel" "tools.retry" "tools.reset"])
+(fn header [state]
+  (ui/panel "#103D38" 14 [18 8]
+    (ui/row [0 136] 8
+      [(ui/column [29 0] 0 [(strong "heading" "" 20 paper)
+                             (label "identity" (t :id) 14 "#B2DAD0")])
+       (assoc (ui/label "channel" (t (if (get state :live) :service :preview)) 15 "#95EACF" :right) :bold true)])))
+(fn view [state]
+  (ui/keyboard
+    {:title (str "EvaUI   /   " (t :title) "   /   " (t (if (get state :live) :service :preview)))
+     :width 640 :height 520
+     :keys {"1" [:click "actions.book"] "2" [:click "actions.move"] "3" [:click "actions.cancel"]
+            "Left" [:click "notice.late"] "Right" [:click "notice.early"]
+            "r" [:click "tools.retry"] "Escape" [:click "tools.reset"]}
+     :body (ui/panel fog 0 22
+       (ui/limit
+         (ui/column [68 92 100 52 62 0] 11
+           [(header state)
+            (ui/row [0 0] 12 [(ui/component "slot.A" seat) (ui/component "slot.B" seat)])
+            (ui/component "notice" notice)
+            (ui/component "actions" actions)
+            (assoc (strong "feedback" "" 16 ink) :inset 15 :radius 12)
+            (ui/component "tools" tools)])
+         530 460 630 520))}
+    focus))
+(fn choice [selected]
+  (if selected {:bg "#C5EDE0" :fg "#005440"} {:bg fog :fg muted}))
+(fn button [enabled color]
+  (if enabled {:bg color :fg paper :disabled false}
+    {:bg "#DCE6E3" :fg "#6B827E" :disabled true :dim false}))
+(fn seats [n] {:text (str n (t :capacity)) :fg (if (= n 0) rose green)})
+(fn heading [row]
+  (let [name (match (get row "status") "confirmed" :active "cancelled" :cancelled _ :unbooked)]
+    (str (t :title) "   /   " (t name) (if (= name :unbooked) "" (str "  " (get row "slot"))))))
+(fn bind [state]
+  (let [row (record-of state) data (get state :data) info (summary state)
+        mins (get state :minutes) free (policy/free? mins true) active (active? state)
+        ready (not (get row "status")) reply (get state :reply)
+        bad (or (= reply :fee-required) (= reply :offline) (= reply :invalid))
+        message (get text/booking reply (t :invalid))]
+    {:nodes {"heading" {:text (heading row)}
+             "slot.A.remaining" (seats (get info :A)) "slot.B.remaining" (seats (get info :B))
+             "notice.late" (choice (= mins 719)) "notice.early" (choice (= mins 720))
+             "notice.rule" {:text (t (if free :free :fee)) :fg (if free green rose)}
+             "actions.book" (button ready green)
+             "actions.move" (button (and active (= (get row "slot") "A")) green)
+             "actions.cancel" (button active rose)
+             "feedback" {:text message :fg (if bad rose green) :bg (if bad "#FCE4DD" "#D6EDE6")}
+             "tools.events" {:text (str (t :events) (get data :events) (t :times))}
+             "tools.retry" {:disabled (not (get state :last))}
+             "tools.reset" {:text (t (if (get state :live) :refresh :reset))}}
+     :copy (json info)}))
+(def app (ui/application schema initial view update bind))
+(export schema order-id initial summary request accept active? update view bind app)

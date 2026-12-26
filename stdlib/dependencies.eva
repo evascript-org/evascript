@@ -4,7 +4,7 @@
 (import "std/json" :as wire)
 (import "./manifest.eva" :as m)
 (def system {"std/http" "network.listen" "std/http/client" "network.client" "std/parallel" "workers"
-             "std/sqlite" "storage"})
+             "std/sqlite" "storage" "std/ui/preview" "tools"})
 (def grants {"windows" ["network.listen" "network.client" "workers" "ui"]
              "storage" ["network.listen" "network.client" "workers" "ui" "storage"]
              "tools" ["network.listen" "network.client" "workers" "tools" "ui"]

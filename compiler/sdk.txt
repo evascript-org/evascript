@@ -94,6 +94,11 @@ tools/viewer-files.eva
 tools/verify.eva
 runtime/console.eva
 runtime/layout.eva
+runtime/focus.eva
+runtime/ui-start.eva
+runtime/preview.eva
+runtime/preview.def
+stdlib/preview.eva
 runtime/ui.eva
 runtime/ui-wasm.eva
 runtime/win-api.eva

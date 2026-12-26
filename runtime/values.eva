@@ -34,6 +34,7 @@
 (fn rt-observe []
   (if (> (m32 RT-PROBE) 0) (rt-fail (z "Effects are disabled during an intent query")) 0))
 (fn rt-effect []
+  (if (= (m32 RT-PURE) 2) (rt-fail (z "Effects are disabled during a UI preview")) 0)
   (if (m32 RT-PURE) (rt-fail (z "Effects are disabled in a parallel task")) 0)
   (rt-observe))
 (fn rt-memory [ui]

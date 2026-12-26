@@ -1,0 +1,92 @@
+; An explicit tools-only host. Run the same mount, key, hit, bind and
+; dirty-paint functions as the GUI. Never open a window or a connection.
+(def PV-DRAW 2088)
+(fn pv-clear []
+  (let [list (rt-new-seq RT-VEC (m32 UI-LENGTH))]
+    (s32 (+ list 4) 0) (s32 PV-DRAW list)))
+(fn platform-open [title width height] (pv-clear))
+(fn platform-paint [p]
+  (let [list (m32 PV-DRAW) i (rt-size list)]
+    (if (>= i (m32 UI-LENGTH)) (rt-fail (z "Duplicate preview command")) 0)
+    (rt-set list i (rt-small (m32 p))) (s32 (+ list 4) (+ i 1)) 0))
+(fn platform-frame [events changes delay keep copy] 0)
+(fn pv-node [i]
+  (let [node (ui-node i) cmd (ui-command i node) row (rt-new-seq RT-VEC 15)]
+    (rt-set row 0 (rt-nth node 7)) (rt-set row 1 (rt-nth node 5)) (rt-set row 2 (rt-nth node 10))
+    (rt-set row 3 (rt-nth node 1)) (rt-set row 4 (rt-nth node 2))
+    (rt-set row 5 (rt-nth node 3)) (rt-set row 6 (rt-nth node 4))
+    (rt-set row 7 (rt-str (m32 (+ cmd 28)))) (rt-set row 8 (rt-str (m32 (+ cmd 32))))
+    (rt-set row 9 (rt-str (m32 (+ cmd 36)))) (rt-set row 10 (rt-small (m32 (+ cmd 40))))
+    (rt-set row 11 (rt-small (m32 (+ cmd 44)))) (rt-set row 12 (rt-small (m32 (+ cmd 48))))
+    (rt-set row 13 (rt-str (m32 (+ cmd 52)))) (rt-set row 14 (rt-small (m32 (+ cmd 56))))))
+(fn pv-tree [out i]
+  (if (>= i (rt-size out)) out
+    (do (rt-set out i (pv-node i)) (pv-tree out (+ i 1)))))
+(fn pv-frame [accepted]
+  (let [v (rt-new-seq RT-VEC 7)]
+    (rt-set v 0 (m32 UI-STATE)) (rt-set v 1 (m32 UI-FOCUS))
+    (rt-set v 2 (m32 PV-DRAW)) (rt-set v 3 (pv-tree (rt-new-seq RT-VEC (m32 UI-LENGTH)) 0))
+    (rt-set v 4 (rt-bool accepted)) (rt-set v 5 (m32 UI-BINDING))
+    (rt-set v 6 (rt-small (m32 UI-EVENTS)))))
+(fn pv-play [event]
+  (cond (ui-is event (z ":tick")) (eva-tick)
+        (= (rt-kind event) RT-STRING) (eva-click (ui-by-id event))
+        (and (= (rt-kind event) RT-VEC) (= (rt-size event) 2) (ui-is (rt-a event) (z ":key")))
+          (ui-key (rt-text (rt-b event)) false)
+        :else (rt-fail (z "Expected a control ID, [:key text] or :tick"))))
+(fn pv-steps [actions out i]
+  (if (>= i (rt-size actions)) out
+    (do (pv-clear)
+        (rt-set out (+ i 1) (pv-frame (pv-play (rt-nth actions i))))
+        (pv-steps actions out (+ i 1)))))
+(fn p-preview-frames [args]
+  (rt-effect)
+  (let [app (rt-a args) actions (rt-seq (rt-b args))]
+    (if (> (rt-size actions) 256) (rt-fail (z "Limit a preview to 256 events")) 0)
+    (s32 UI-CAPTURE 1) (s32 RT-PURE 2)
+    (ui-start app)
+    (let [out (rt-new-seq RT-VEC (+ (rt-size actions) 1))]
+      (if (> (* (rt-size out) (m32 UI-LENGTH)) 65536) (rt-fail (z "Preview too large")) 0)
+      (rt-set out 0 (pv-frame true))
+      (pv-steps actions out 0)
+      (s32 RT-PURE 0) (s32 UI-CAPTURE 0)
+      (mem-fill UI-APP 0 44) out)))
+(fn pv-fields [x y i depth]
+  (if (= i (rt-size x)) true
+    (let [map (= (rt-kind x) RT-MAP) j (if map (rt-find y (rt-nth x i) 0) i)
+          d (if map 1 0)]
+      (and (>= j 0)
+           (pv-compatible (rt-nth x (+ i d)) (rt-nth y (+ j d)) (+ 1 depth))
+           (pv-fields x y (+ i (+ 1 d)) depth)))))
+(fn pv-compatible [x y depth]
+  (let [a (rt-kind x) b (rt-kind y)]
+    (cond (> depth 64) false
+          (and (or (= a RT-SMALL) (= a RT-DOUBLE)) (or (= b RT-SMALL) (= b RT-DOUBLE))) true
+          (not (= a b)) false
+          (or (= a RT-MAP) (= a RT-VEC) (= a RT-LIST))
+            (and (= (rt-size x) (rt-size y)) (pv-fields x y 0 depth))
+          (or (= a RT-FN) (= a RT-INTENT)) false
+          (= a RT-RECORD) (and (= (rt-a x) (rt-a y)) (pv-compatible (rt-c x) (rt-c y) (+ 1 depth)))
+          (or (= a RT-OPTION) (= a RT-RESULT))
+            (and (= (rt-a x) (rt-a y)) (pv-compatible (rt-b x) (rt-b y) (+ 1 depth)))
+          :else true)))
+(fn p-preview-compatible [args] (rt-bool (pv-compatible (rt-a args) (rt-b args) 0)))
+; A data-only, conservative signature for a saved fixture. Never publish
+; field values as part of the state contract.
+(fn pv-signature-items [v out i depth]
+  (if (>= i (rt-size v)) out
+    (let [key (and (= (rt-kind v) RT-MAP) (= (band i 1) 0))]
+      (rt-set out i (if key (rt-nth v i) (pv-signature (rt-nth v i) (+ depth 1))))
+      (pv-signature-items v out (+ i 1) depth))))
+(fn pv-signature [v depth]
+  (let [kind (rt-kind v)]
+    (cond (> depth 64) (rt-fail (z "State schema too deep"))
+          (or (= kind RT-FN) (= kind RT-INTENT)) (rt-fail (z "Expected data-only preview state"))
+          (or (= kind RT-VEC) (= kind RT-MAP) (= kind RT-LIST))
+            (rt-two (rt-small kind) (pv-signature-items v (rt-new-seq RT-VEC (rt-size v)) 0 depth))
+          (= kind RT-RECORD)
+            (rt-two (rt-b v) (pv-signature (rt-c v) (+ depth 1)))
+          (or (= kind RT-OPTION) (= kind RT-RESULT))
+            (rt-two (rt-small kind) (rt-two (rt-a v) (pv-signature (rt-b v) (+ depth 1))))
+          :else (rt-small (if (= kind RT-DOUBLE) RT-SMALL kind)))))
+(fn p-preview-shape [args] (pv-signature (rt-a args) 0))

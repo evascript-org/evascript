@@ -28,6 +28,7 @@
   (if (or (> w 4096) (> h 4096)) (rt-fail (z "Desktop surface too large")) 0)
   (s32 WIN-TEST (cond (win-argument 0 (z "--snapshot")) 1
                       (win-argument 0 (z "--window-test")) 3
+                      (win-argument 0 (z "--draw")) 4
                       (win-argument 0 (z "--inspect")) 2 :else 0))
   (SetDpiAware)
   (win-backing w h)
@@ -55,6 +56,7 @@
   0)
 (fn win-key-name [vk]
   (cond
+    (= vk 9) (if (band (GetKeyState 16) 32768) (z "Shift+Tab") (z "Tab"))
     (= vk 8) (z "Backspace") (= vk 13) (z "Enter") (= vk 27) (z "Escape")
     (= vk 32) (z "Space") (= vk 37) (z "Left") (= vk 38) (z "Up")
     (= vk 39) (z "Right") (= vk 40) (z "Down") (= vk 46) (z "Delete")
@@ -114,7 +116,7 @@
     (= (m32 WIN-TEST) 1)
       (do (if (< (arg-count) 2) (rt-fail (z "Expected --snapshot output.bmp [keys...]")) 0)
           (win-replay 2) (win-snapshot (arg-at 1)))
-    (= (m32 WIN-TEST) 2) (win-replay 1)
+    (or (= (m32 WIN-TEST) 2) (= (m32 WIN-TEST) 4)) (win-replay 1)
     (= (m32 WIN-TEST) 3)
       (do (win-test-keys 1) (SetTimer (m64 WIN-HWND) 2 1050 0) (win-loop))
     :else (do (ShowWindow (m64 WIN-HWND) 5) (UpdateWindow (m64 WIN-HWND)) (win-loop)))

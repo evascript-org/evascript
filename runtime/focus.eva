@@ -1,0 +1,34 @@
+; Keyboard navigation is opt-in. Focus belongs to a stable ID, never to
+; a layout coordinate. Ignore invisible or disabled buttons on every move.
+(fn ui-order [] (ui-field (m32 UI-WINDOW) (z ":focus")))
+(fn ui-by-id [id]
+  (let [slot (rt-lookup (m32 UI-INDEX) id 0)]
+    (if slot (rt-unpack slot) (rt-fail (z "Unknown UI control ID")))))
+(fn ui-order-index [order id i]
+  (cond (or (not order) (>= i (rt-size order))) -1
+        (rt-eq (rt-nth order i) id) i
+        :else (ui-order-index order id (+ i 1))))
+(fn ui-check-order [order i]
+  (if (and order (< i (rt-size (rt-seq order))))
+    (let [id (rt-text (rt-nth order i)) node (ui-node (ui-by-id id))]
+      (if (not (= (ui-coordinate node 5) 2)) (rt-fail (z "Expected focusable button")) 0)
+      (if (not (= (ui-order-index order id 0) i)) (rt-fail (z "Duplicate keyboard ID")) 0)
+      (ui-check-order order (+ i 1))) 0))
+(fn ui-enabled [node patch name]
+  (not (rt-truth (ui-fallback (ui-field patch name) (ui-field (rt-a node) name)))))
+(fn ui-available [node patch]
+  (and (ui-enabled node patch (z ":disabled")) (ui-enabled node patch (z ":hidden"))))
+(fn ui-keep-focus [patches]
+  (let [id (m32 UI-FOCUS)]
+    (if (and id (not (ui-available (ui-node (ui-by-id id)) (rt-lookup patches id 0))))
+      (s32 UI-FOCUS 0) 0)))
+(fn ui-next-id [order i by left]
+  (if (not left) 0
+    (let [n (rt-size order) j (% (+ (+ i by) n) n)
+          id (rt-nth order j) node (ui-node (ui-by-id id))]
+      (if (ui-available node (rt-nth node 6)) id (ui-next-id order j by (- left 1))))))
+(fn ui-tab [by]
+  (let [order (ui-order) index (ui-order-index order (m32 UI-FOCUS) 0)
+        start (if (and (< index 0) (< by 0)) 0 index)
+        id (ui-next-id order start by (rt-size order))]
+    (if id (do (s32 UI-FOCUS id) (ui-render false false)) 0)))

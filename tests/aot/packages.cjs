@@ -37,7 +37,7 @@ try {
   const selected=view("packages","--case",1);
   assert.equal(selected.state,1);
   assert.equal(selected.selected.key,"booking");
-  assert(selected.selected.facts[0][1].includes("preview.eva"));
+  assert(selected.selected.facts[0][1].includes("page.eva"));
   assert(selected.selected.facts[0][1].includes("main.eva"));
   assert.equal(selected.verified,false);
   assert.match(run(viewer,["--folder",project,"--graph","packages","--window-test"]),/workbench window passed/);

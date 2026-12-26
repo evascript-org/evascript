@@ -57,7 +57,7 @@
   (or (same s (z "std/review")) (same s (z "std/http")) (same s (z "std/parallel"))
       (same s (z "std/path")) (same s (z "std/date")) (same s (z "std/time"))
       (same s (z "std/test")) (same s (z "std/collections"))
-      (same s (z "std/ui")) (same s (z "std/insight"))
+      (same s (z "std/ui")) (same s (z "std/ui/preview")) (same s (z "std/insight"))
       (same s (z "std/store")) (same s (z "std/sqlite"))
       (same s (z "std/memory"))
       (same s (z "std/json")) (same s (z "std/http/client")) (same s (z "std/router"))))

@@ -20,6 +20,7 @@
 (export labels kinds t)
 (def words
   {"changes" "行为变更" "packages" "本地包" "modules" "源码模块" "sites" "访问位置" "sdk" "标准库"
+   "components" "界面联动"
    "tasks" "任务性能"
    "data" "数据事务"
    "storage" "本地存储"
@@ -35,3 +36,13 @@
 (export word)
 (def caller "调用位置")
 (export caller)
+(def preview
+  {:title "交互预览" :safety "仅回放本地记录" :touch "点击左侧按钮查看控件、事件与重绘范围。"
+   :entry "操作前" :after "操作后" :control "控件" :action "事件" :root "页面"
+   :flow "操作结果" :tree "控件树" :draw "重绘范围" :display "界面" :effect "数据影响"
+   :write "写入结果" :update "事件处理" :bind "状态绑定" :idle "等待操作"
+   :unchanged "没有控件需要更新" :suffix " 个控件重绘" :element "名称 / 事件" :area "位置与尺寸"
+   :blocked "状态结构或当前记录已改变" :explain "无法保留上次的界面状态。重建后将回到初始预览。"
+   :new "重建预览" :unchangedState "状态未变" :more "下一页" :back "上一页" :selected "正在查看"
+   :active "选中的控件" :pending "尚未触发事件" :path "控件路径" :focus "焦点" :preview "只读预览"})
+(export preview)

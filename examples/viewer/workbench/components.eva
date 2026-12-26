@@ -1,0 +1,144 @@
+; Repaint a validated, recorded EvaUI frame on EvaView's own native canvas.
+; No event string, style text or path from the project is executable.
+(import "./zh-CN.eva" :as zh)
+(import "../review/design.eva" :as d)
+(import "std/collections" :as seq)
+(fn t [key] (get zh/preview key))
+(fn bit [value n] (>= (% value (* 2 n)) n))
+(fn fit [n scale] (d/divide (* scale n) 1000))
+(fn scale [tree w h]
+  (d/min 1450 (d/min (d/divide (* w 1000) (get (first tree) 5))
+                     (d/divide (* h 1000) (get (first tree) 6)))))
+(fn box [x y w h color]
+  (d/box x y w 2 0 color) (d/box x (- (+ y h) 2) w 2 0 color)
+  (d/box x y 2 h 0 color) (d/box (- (+ x w) 2) y 2 h 0 color))
+(fn draw-node [n i left top z dirty show]
+  (let [flags (get n 12) background (get n 9) color (get n 8) caption (get n 7)
+        x (+ left (fit (get n 3) z)) y (+ top (fit (get n 4) z))
+        w (fit (get n 5) z) h (fit (get n 6) z) r (fit (get n 11) z)
+        dim (bit flags 8) focus (bit flags 256) button (= (get n 1) 2)
+        hot (and button (not dim) (review-hit ":wb-fire" i x y w h))
+        changed (seq/contains? dirty i) pad (fit (get n 14) z)]
+    (if (not (= background "")) (d/box x y w h r background) nil)
+    (if (not (= caption ""))
+      (review-text caption (+ x pad) y (d/max 1 (- w (* 2 pad))) h
+        (d/max 10 (fit (get n 10) z)) (bit flags 4) (% flags 4)
+        (cond (and dim (not (bit flags 64))) d/muted (= color "") d/ink :else color)) nil)
+    (if (or focus hot)
+      (do (d/box (+ x 3) (+ y 5) 5 (- h 10) 2 d/paper)
+          (d/box (+ x 4) (+ y 6) 3 (- h 12) 1 d/teal)) nil)
+    (if (and changed show)
+      (box (- x 2) (- y 2) (+ w 4) (+ h 4) "#E69C2C") nil)))
+(fn draw-tree [tree i x y z dirty show]
+  (if (< i (count tree))
+    (let [node (get tree i)]
+      (if (not (bit (get node 12) 16)) (draw-node node i x y z dirty show) nil)
+      (draw-tree tree (+ 1 i) x y z dirty show)) nil))
+(fn presets [items index selected right]
+  (if (< index (count items))
+    (let [p (get items index)]
+      (d/control ":wb-row" (get p 1) (first p)
+                 (- right (* 104 (- (count items) index))) 164 97 34
+                 (if (= selected (get p 1)) "selected" "neutral"))
+      (presets items (+ 1 index) selected right)) nil))
+(fn preview [s width bottom mode]
+  (let [doc (get s :doc) r (get s :selected) tree (get r "tree")
+        height (- bottom 270) z (scale tree (- width 32) height)
+        w (fit (get (first tree) 5) z) h (fit (get (first tree) 6) z)
+        x (+ 18 (d/half (- width w))) y (+ 211 (d/half (- height h)))]
+    (d/panel 18 148 width (- bottom 148))
+    (d/strong (t :title) 37 159 127 43 19 d/ink)
+    (presets (get doc "presets") 0 (get s :id) (+ width 6))
+    (draw-tree tree 0 x y z (get (get s :interaction) :dirty) (= mode 2))
+    (d/badge (t :safety) 37 (- bottom 44) 137 28 d/mint d/teal)
+    (d/right (get r "summary") 184 (- bottom 46) (- width 185) 32 14 d/sub)))
+(fn mode-button [name index mode x span]
+  (d/control ":wb-extra" index (t name) (+ x (* index span)) 164 (- span 7) 34
+    (if (= mode index) "selected" "neutral")))
+(fn values [before after x y width row i]
+  (if (< i (count after))
+    (let [key (first (get after i)) a (get (get before i) 1) b (get (get after i) 1)
+          changed (not (= a b)) top (+ y (* i row)) part (d/divide width 3)]
+      (if (or changed (even? i)) (d/box x top width (- row 1) 6 (if changed d/mint d/canvas)) nil)
+      (d/text key (+ x 12) top (- part 10) row 14 d/sub)
+      (d/center (str a) (+ x part) top part row 15 d/sub)
+      (if changed (d/center "→" (- (+ x (* 2 part)) 12) top 24 row 15 d/green) nil)
+      (d/center (str b) (+ x (* part 2)) top part row 15 (if changed d/green d/ink))
+      (values before after x y width row (+ 1 i))) nil))
+(fn friendly [names id] (if id (get names id id) ""))
+(fn join-names [names ids]
+  (reduce (lambda [text id] (str text (if (= text "") "" "  ·  ") (friendly names id))) "" ids))
+(fn compare [s event x width bottom]
+  (let [r (get s :selected) used (>= (get event :button) 0)
+        names (get (get s :doc) "components")
+        top (if (> bottom 673) 310 284) part (d/divide width 3)
+        after (get event :after) h (d/max 18 (d/min 44 (d/divide (- bottom (+ top 130)) (count after))))
+        tone (get r "tone") warn (= tone "bad") changed (get event :dirty)
+        visible (if used (get event :label) (get r "title"))]
+    (d/strong visible x 209 (- width 181) 36 22 d/ink)
+    (d/badge (if used (get event :result) (t :idle)) (- (+ x width) 162) 212 162 30
+             (if warn d/rose d/mint) (if warn d/red d/teal))
+    (d/text (if used (str (t :path) "     " (friendly names (get event :component)) "   ›   " (get event :label)) (t :touch))
+            x 245 width 28 15 d/sub)
+    (if (> top 284)
+      (d/text (get r "summaryText") x 274 width 24 14 (if warn d/red d/teal)) nil)
+    (d/text (t :effect) (+ x 12) top part 29 13 d/muted)
+    (d/center (t :entry) (+ x part) top part 29 13 d/muted)
+    (d/center (t :after) (+ x (* 2 part)) top part 29 13 d/muted)
+    (values (get event :before) after x (+ top 31) width h 0)
+    (let [y (+ top 39 (* h (count after)))]
+      (d/strong (if used (str (count changed) (t :suffix)) (t :pending)) x y width 27 15 d/ink)
+      (if (< (+ y 50) (- bottom 58))
+        (d/text (if used (join-names names (get event :redrawn)) (get r "summary")) x (+ y 27) width 23 13 d/sub) nil))))
+(fn named [tree]
+  (filter (lambda [i] (first (get tree i))) (seq/indices (count tree))))
+(fn component [tree i]
+  (if (< i 0) ""
+    (let [n (get tree i)] (if (first n) (first n) (component tree (get n 2))))))
+(fn line [tree names dirty mode index x y width]
+  (let [n (get tree index) name (first n) parent (component tree (get n 2))
+        group (= (get n 1) 0) mark (seq/contains? dirty index)
+        route (get n 13) m (get names name "") pad (if (= parent "") 8 22)]
+    (if (or group mark) (d/box x y width 30 5 (if mark d/sand d/canvas)) nil)
+    (d/strong (str (if (and (= mode 1) (> pad 8)) "└  " "") name) (+ x pad) y
+              (- width 196) 30 14 (if mark d/amber d/ink))
+    (d/right (if (= mode 2) (str (get n 3) ", " (get n 4) "   " (get n 5) " × " (get n 6))
+                (if group m (if (= route "") (get n 7) (str "→  " route))))
+             (- (+ x width) 184) y 175 30 14 d/sub)))
+(fn list-nodes [tree ids names dirty mode start stop x y width]
+  (if (< start stop)
+    (do (line tree names dirty mode (get ids start) x y width)
+        (list-nodes tree ids names dirty mode (+ start 1) stop x (+ y 32) width)) nil))
+(fn inspect [s event mode x width bottom]
+  (let [r (get s :selected) tree (get r "tree") dirty (get event :dirty)
+        ids (if (= mode 1) (named tree) dirty) n (count ids)
+        count0 (d/max 2 (d/divide (- bottom 346) 32))
+        page (d/divide (get s :extra) 3) first0 (* page count0)
+        start (if (< first0 n) first0 0) stop (d/min n (+ start count0))]
+    (d/strong (if (= mode 1) (t :element) (str n (t :suffix))) x 213 (- width 172) 34 18 d/ink)
+    (d/right (if (= mode 1) (t :action) (t :area)) (- (+ x width) 174) 213 167 34 14 d/muted)
+    (if (= n 0) (d/text (t :unchanged) x 265 width 44 16 d/sub)
+      (list-nodes tree ids (get (get s :doc) "components") dirty mode start stop x 254 width))
+    (if (> n count0)
+      (do (d/text (str (+ 1 start) " – " stop " / " n) x (- bottom 100) 147 30 14 d/sub)
+          (d/control ":wb-extra" (+ mode (* 3 (d/max 0 (- page 1)))) (t :back)
+                     (- (+ x width) 162) (- bottom 100) 78 30 (if (> start 0) "neutral" "off"))
+          (d/control ":wb-extra" (+ mode (* 3 (+ page 1))) (t :more)
+                     (- (+ x width) 78) (- bottom 100) 78 30 (if (< stop n) "neutral" "off"))) nil)))
+(fn draw [s w bottom]
+  (let [width (d/min 862 (d/divide (* w 55) 100)) left (+ width 34)
+        x (+ left 19) size (- w (+ left 56)) span (d/divide (+ size 7) 3)
+        event (get s :interaction) mode (% (get s :extra) 3)]
+    (preview s width bottom mode)
+    (d/panel left 148 (+ size 38) (- bottom 148))
+    (mode-button :flow 0 mode x span) (mode-button :tree 1 mode x span) (mode-button :draw 2 mode x span)
+    (if (= mode 0) (compare s event x size bottom) (inspect s event mode x size bottom))
+    (d/divider x (- bottom 58) size)
+    (d/text (if (= (get event :component) "") (t :root)
+              (if (= mode 0) (t :preview) (str (get event :control) " → " (get event :event))))
+      x (- bottom 48) (- size 211) 32 14 d/sub)
+    (if (> (get s :link) 0)
+      (d/control ":wb-source" (get s :link) (t :update) (- (+ x size) 205) (- bottom 47) 99 33 "neutral") nil)
+    (if (> (get s :call 0) 0)
+      (d/control ":wb-source" (get s :call) (t :bind) (- (+ x size) 99) (- bottom 47) 99 33 "neutral") nil)))
+(export draw)

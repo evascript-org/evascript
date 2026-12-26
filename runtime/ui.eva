@@ -30,7 +30,8 @@
     (ui-cmd 36 (ui-string (ui-style node (z ":bg"))))
     (ui-cmd 40 (ui-limit (ui-int (ui-style node (z ":size")) 15) 6 256))
     (ui-cmd 44 (ui-limit (ui-int (ui-style node (z ":radius")) 0) 0 256))
-    (ui-cmd 48 (+ (ui-flags node kind) (if (= (rt-nth node 8) 6) 128 0)))
+    (ui-cmd 48 (+ (+ (ui-flags node kind) (if (= (rt-nth node 8) 6) 128 0))
+                  (if (= (rt-nth node 9) 6) 256 0)))
     (ui-cmd 52 (ui-string (ui-style node (z ":action"))))
     (ui-cmd 56 (ui-limit (ui-int (ui-style node (z ":inset")) 0) 0 1024))
     UI-COMMAND))
@@ -51,12 +52,13 @@
   (if (>= i (m32 UI-LENGTH)) 0
     (let [node (ui-node i) id (rt-nth node 7)
           patch (if (= id 0) 0 (rt-lookup patches id 0))
-          changed (or fresh (not (rt-eq (rt-nth node 6) patch)))
+          focus (rt-bool (and id (m32 UI-FOCUS) (rt-eq id (m32 UI-FOCUS))))
+          changed (or fresh (not (rt-eq (rt-nth node 6) patch)) (not (= focus (rt-nth node 9))))
           old-mark (rt-nth node 8)
           new-mark (rt-bool (and changed (not fresh) (= (m32 UI-MARK) 1)
                              (> (ui-coordinate node 5) 0)))]
       (if (or changed (not (= old-mark new-mark)))
-        (do (rt-set node 6 patch) (rt-set node 8 new-mark)
+        (do (rt-set node 6 patch) (rt-set node 8 new-mark) (rt-set node 9 focus)
             (if (= (ui-field (rt-a node) (z ":metric")) 0)
               (do (if (and changed (> (ui-coordinate node 5) 0)) (ui-record-change id fresh) 0)
                   (platform-paint (ui-command i node))) 0)) 0)
@@ -80,10 +82,10 @@
     (s32 UI-CHANGES 0)
     (s32 UI-MARK (rt-truth (ui-field result (z ":mark"))))
     (s32 UI-IDS (rt-str (z "")))
-    (ui-verify patches 0) (ui-change patches 0 fresh) (ui-metrics 0)
+    (ui-verify patches 0) (ui-keep-focus patches) (ui-change patches 0 fresh) (ui-metrics 0)
     (platform-frame (m32 UI-EVENTS) (m32 UI-CHANGES) delay keep
       (ui-string (ui-field result (z ":copy"))))
-    (rt-collect-if-needed)
+    (if (m32 UI-CAPTURE) 0 (rt-collect-if-needed))
     1))
 (fn ui-dispatch [action timer]
   (if (or (= action 0) (= (rt-size (rt-text action)) 0)) 0
@@ -99,25 +101,38 @@
       (if (or (not (= (ui-coordinate node 5) 2))
               (rt-truth (ui-style node (z ":disabled")))
               (rt-truth (ui-style node (z ":hidden")))) 0
-        (ui-dispatch (ui-style node (z ":action")) false)))))
-(fn ui-key [key repeat]
+        (do (if (>= (ui-order-index (ui-order) (rt-nth node 7) 0) 0)
+              (s32 UI-FOCUS (rt-nth node 7)) 0)
+            (ui-dispatch (ui-style node (z ":action")) false))))))
+(fn ui-lookup-key [key repeat]
   (let [keys (ui-field (m32 UI-WINDOW) (z ":keys"))]
     (if (= (rt-kind keys) RT-MAP)
       (let [special (if repeat (rt-lookup keys (rt-cat (rt-str (z "Repeat+")) key) 0) 0)
             action (ui-fallback special (rt-lookup keys key 0))]
-        (if (= action 0) (do (rt-collect-if-needed) 0) (ui-dispatch action false))) 0)))
+        (cond (not action) (do (if (m32 UI-CAPTURE) 0 (rt-collect-if-needed)) 0)
+              (and (= (rt-kind action) RT-VEC) (= (rt-size action) 2) (ui-is (rt-a action) (z ":click")))
+                (eva-click (ui-by-id (rt-text (rt-b action))))
+              :else (ui-dispatch action false))) 0)))
+(fn ui-key [key repeat]
+  (cond (not (ui-order)) (ui-lookup-key key repeat)
+        (rt-text-eq key (z "Tab")) (ui-tab 1)
+        (rt-text-eq key (z "Shift+Tab")) (ui-tab -1)
+        (and (m32 UI-FOCUS) (or (rt-text-eq key (z "Enter")) (rt-text-eq key (z "Space"))))
+          (if repeat 1 (eva-click (ui-by-id (m32 UI-FOCUS))))
+        :else (ui-lookup-key key repeat)))
 (fn eva-key [size repeat]
   (if (or (< size 1) (> size 1023)) 0 (ui-key (rt-copy 1 UI-INPUT size) repeat)))
 (fn eva-input [] UI-INPUT)
 (fn eva-heap [] (- (m32 RT-HEAP) (m32 RT-BASE)))
-(fn main []
-  (rt-memory 1)
+(fn ui-start [app]
   (s32 UI-EMPTY (rt-new-seq RT-MAP 0))
-  (s32 UI-APP (ui-required-map (rt-init)))
+  (s32 UI-APP (ui-required-map app))
   (s32 UI-STATE (ui-field (m32 UI-APP) (z ":state")))
   (s32 UI-WINDOW (ui-required-map
     (rt-call (ui-field (m32 UI-APP) (z ":view")) (rt-one (m32 UI-STATE)))))
   (ui-mount (m32 UI-WINDOW))
-  (ui-render true false)
-  (platform-run)
-  0)
+  (let [id (ui-field app (z ":initialFocus"))]
+    (if id
+      (if (>= (ui-order-index (ui-order) (rt-text id) 0) 0) (s32 UI-FOCUS id)
+        (rt-fail (z "Initial focus is outside the keyboard order"))) 0))
+  (ui-render true false))
