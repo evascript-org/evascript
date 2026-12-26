@@ -78,6 +78,35 @@ for(const id of ["v2.7","v3.0"]){
     assert(memory.reclaimedKiB>=prev.memory.reclaimedKiB);
   }
 }
+// Keep the original per-minute JSON lines. A short run or an interrupted
+// observation cannot substitute for a completed service check.
+function serviceHistory(source){
+  const rows=source.trim().split(/\r?\n/).map(line=>JSON.parse(line));
+  const final=rows.pop();
+  assert.equal(rows.length,60);
+  for(const [i,row] of rows.entries()){
+    const minute=i+1;
+    assert(Number.isSafeInteger(row.elapsedMs)&&row.elapsedMs>=minute*60000);
+    if(i)assert(row.elapsedMs>rows[i-1].elapsedMs);
+    assert.deepEqual(row,{cycles:minute*240,checked:minute*1440,elapsedMs:row.elapsedMs});
+  }
+  const last=rows.at(-1);
+  assert.equal(final.run,"hour");
+  assert.equal(final.status,"passed");
+  assert(Number.isSafeInteger(final.elapsedMs)&&final.elapsedMs>=last.elapsedMs);
+  assert.equal(final.requests,last.checked+3);
+  assert.deepEqual([final.restarts,final.events],[2,3]);
+  validHash(final.server);
+  assert.equal(final.compiler,startup.compilers.at(-1).compiler);
+  const stop=final.metrics.match(/^STOP requests=(\d+) connections=(\d+) peakClients=(\d+) expired=0 arenaGrowth=0 peakScratch=(\d+) reclaimedKiB=(\d+) workers=4 busyWorkers=4 handlerErrors=0$/);
+  assert(stop,final.metrics);
+  const [served,connections,peak,scratch,reclaimed]=stop.slice(1).map(Number);
+  assert.equal(served,final.requests);
+  assert.equal(connections,served);
+  assert(peak>=2&&peak<=6&&scratch>0&&reclaimed>0);
+  return final;
+}
+const service=serviceHistory(read("docs/measurements/appointments-v3.0.jsonl"));
 // This switch is for reproducing these exact images. Future compilers may
 // change bytes without invalidating a historical measurement.
 if(process.argv[4]==="--reproduce"){
@@ -87,6 +116,11 @@ if(process.argv[4]==="--reproduce"){
     assert.equal(current.compiler,digest(compiler));
     assert.equal(startup.viewer,digest(viewer));
     assert.equal(startup.viewerBytes,fs.statSync(viewer).size);
+    const out=file("service.exe");
+    const built=JSON.parse(run(compiler,["package","build","examples/appointments/eva.lock",
+      "--root","examples/appointments","--entry","service.eva","--target","storage","-o",out]));
+    assert.equal(built.sha256,service.server);
+    assert.equal(digest(out),service.server);
     const expected=Object.entries(current.cases).map(([path,row])=>[path,row.sha256,row.bytes]);
     expected.push(["tools/endurance.eva",raw("endurance-v3.0").hashes.executable]);
     for(const [src,sha,bytes] of expected){
@@ -97,4 +131,4 @@ if(process.argv[4]==="--reproduce"){
     }
   }finally{clean()}
 }
-console.log("Startup, latency, viewer samples and both hour-long observation series checked.");
+console.log("Startup, latency, viewer samples and all three hour-long observation series checked.");

@@ -54,6 +54,7 @@ In v2.3, the compiler follows observed field reads through the booking policy wi
 - **Application.** The [desktop test](../tests/aot/desktop.cjs) covers two independent sessions, lost acknowledgment, retry, restart and read-only fallback. The [storage test](../tests/aot/appointments.cjs) adds two concurrent writers, rollback and recovery from a terminated process. The [UI](evaui.md) and [target](targets.md) tests compare the same inputs on supported hosts.
 - **Reuse.** [Equipment loans](../examples/loans/README.md) uses the existing compiler and viewer with project-specific files. This is an internal exercise. A separate team still needs to select its own project and integrate it with the unchanged tools.
 - **Evidence.** [Runtime measurements](runtime.md) distinguish scoped reclamation and worker timings from overall application performance. Static dependencies, observed samples and approval authority remain distinct.
+- **Service stability.** The [one-hour booking run](storage.md#sustained-service-check) checked 86,403 responses from four workers and four more responses after two restarts. The checks used synthetic data and a paced workload.
 
 For v3.0, five independent participants each judge four randomized changes. Include a correct change, an omission, an unrelated change and incomplete evidence. Target zero unsafe approvals, at least 18 of 20 correct first decisions without opening source, and a median decision time of at most two minutes. Report actual human outcomes separately from automated window tests.
 

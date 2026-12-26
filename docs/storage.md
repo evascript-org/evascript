@@ -120,6 +120,22 @@ requests run concurrently. The database file must remain byte-identical while
 these batches run. A new service must read the original state and accept a
 720-minute cancellation. A second restart must see the committed cancellation.
 
+The [Windows x64 recording](measurements/appointments-v3.0.jsonl) contains
+60 progress samples and the stop counters for the 3.0.0 service. It ran for
+3,600,067 ms. All 86,403 responses matched, including the expected conflicts.
+The database stayed byte-identical during the retry batches. Both restarts
+and all four follow-up responses passed. The final state held three events.
+
+All four workers handled requests. The server reported zero expired
+connections, zero handler errors and zero net growth in the request arena.
+It reclaimed 1,242,866 KiB cumulatively. The arena counter excludes the OS
+working set. The driver paces each batch to measure stability. Use the
+[latency samples](runtime.md) for timing comparisons.
+
+Run `node tests/aot/measurements.cjs eva.exe EvaView.exe --reproduce` on
+Windows to check the recorded counts, elapsed intervals and the hash of
+the rebuilt service. This verifies the saved data without repeating the hour.
+
 The standard suite uses 16 batches. For an independent hour-long observation,
 run the following from the project root on Windows. Node drives the test only.
 The long run paces 14,400 batches over at least 3,600 seconds and checks
