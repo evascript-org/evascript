@@ -5,6 +5,7 @@ const fs=require("node:fs"), path=require("node:path"), os=require("node:os");
 const {spawnSync}=require("node:child_process");
 const {createHash}=require("node:crypto");
 const assert=require("node:assert/strict");
+const {copyFixture}=require("./workspace.cjs");
 const exe=path.resolve(process.argv[2]||"eva.exe");
 const project=path.resolve(__dirname,"../..");
 const parent=fs.realpathSync(os.tmpdir());
@@ -28,7 +29,7 @@ function call(program,args,exit=0){
 }
 function run(...args){return call(exe,["run","--tools","tools/release.eva","--",...args]);}
 function fail(...args){return call(exe,["run","--tools","tools/release.eva","--",...args],1);}
-function clone(src,dst){fs.cpSync(file(src),file(dst),{recursive:true,force:false,errorOnExist:true});}
+function clone(src,dst){copyFixture(file(src),file(dst));}
 function mutate(p,operation,change=b=>Buffer.concat([b,Buffer.from("\n")])){
   const saved=fs.readFileSync(file(p));
   try{write(p,change(saved));operation();}
@@ -193,7 +194,7 @@ try{
                      "examples/shipping-review","examples/shipping-repair","examples/viewer","evaui/native",
                      "runtime/core.def","runtime/binary.def","runtime/files.def","compiler/src/syntax.eva",...indexFiles,
                      "examples/calculator/arithmetic.eva","runtime/integrity.eva","runtime/win-api.eva"]){
-    fs.cpSync(path.join(project,dir),file(dir),{recursive:true});
+    copyFixture(path.join(project,dir),file(dir));
   }
   checkCapture();
   run("prepare","returns","returns trial","recorded");

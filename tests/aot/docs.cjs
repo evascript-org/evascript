@@ -1,6 +1,6 @@
 "use strict";
 // Check local links offline, including in a fresh extraction without Git.
-const {assert,fs,path,run,compiler,root,read,area}=require("./workspace.cjs");
+const {assert,fs,path,run,compiler,root,read,area,copyFixture}=require("./workspace.cjs");
 const manifest=path.join(root,"MANIFEST.json");
 const kit=fs.existsSync(manifest);
 const documents=[],broken=[];
@@ -40,7 +40,9 @@ assert.deepEqual(broken,[],"Broken documentation links "+JSON.stringify(broken))
 let programs=0;
 const {write,src,clean}=area("guide");
 try {
-  fs.cpSync(path.join(root,"examples/calculator"),src("examples/calculator"),{recursive:true});
+  copyFixture(path.join(root,"examples/calculator"),src("examples/calculator"));
+  const arithmetic="examples/calculator/arithmetic.eva";
+  assert.equal(read(src(arithmetic)),text(arithmetic),"Copied module must match its source");
   for(const file of documents.filter(p=>p.startsWith("docs/"))){
     const samples=Array.from(text(file).matchAll(/^\x60\x60\x60eva\r?\n([\s\S]+?)^\x60\x60\x60/gm),m=>m[1]);
     for(const [i,sample] of samples.entries()){
