@@ -12,7 +12,26 @@ Our goal is a high-performance, general-purpose language that coding assistants 
 
 The [v2.1 to v3.0 roadmap](docs/roadmap-v3.md) prioritizes language capabilities and visualization. Ordinary development and review require no additional model integration.
 
-## Explore a project in EvaView 2.1
+## Trace a booking decision in v2.2
+
+A member cancels 720 minutes in advance. Should the policy waive the fee? Select `Quote.free` in the [booking project](examples/booking/README.md) to see which inputs influenced the answer. Open the second window to compare a rejected request.
+
+```powershell
+.\eva.exe run --tools tools/build-viewer.eva
+.\EvaView.exe --folder examples/booking --graph fields --case 2 --field Quote.free
+.\EvaView.exe --folder examples/booking --graph fields --page failures --case 7
+```
+
+| Case | What arrived | Where the decision ended |
+| --- | --- | --- |
+| 1 | 719 minutes | The member pays. The threshold is 720. |
+| 2 | 720 minutes | Cancellation is free. |
+| 7 | `"720"` as text | Input validation returns `Err` before the fee calculation. |
+| 10 | An already checked-in customer | Validation succeeds. The cancellation rule returns `Err`. |
+
+EvaScript adds [records, optional values, checked matches and error results](docs/records.md). EvaView reads the declarations and a local recording made with synthetic data. It checks the source digests and opens no project entry point. To build `eva.exe` first, follow the [Windows instructions](#build-on-windows-x64).
+
+## Explore a project in EvaView 2.2
 
 After [building on Windows](#build-on-windows-x64), open a folder to see the **project structure**, **module dependencies** and **function calls**. EvaView builds these graphs from the selected sources without running the project. It works offline.
 
@@ -80,6 +99,8 @@ Set-Location evascript
 .\bootstrap\eva-1.0-windows-x64.exe self --sdk . -o eva.exe
 .\eva.exe run examples/hello.eva
 .\eva.exe run examples/shipping-rule.eva
+.\eva.exe run examples/booking/main.eva
+.\eva.exe run --tools tools/build-viewer.eva
 ```
 
 The compiler, runtime and application build tools are written in EvaScript. The compiler embeds the SDK. You can build and run these examples offline without Go, Python or Node.js.
@@ -109,7 +130,7 @@ EvaRepair opens with a [real two-attempt run](examples/shipping-repair/record/re
 
 ```powershell
 .\eva.exe run --tools examples/shipping-repair/build.eva
-.\bin\v2.1.0\EvaRepair.exe
+.\bin\v2.2.0\EvaRepair.exe
 .\eva.exe run --tools examples/shipping-repair/experiment.eva -- bin/recheck retry
 ```
 
@@ -121,10 +142,10 @@ In the [shipping demo](examples/shipping-guard/README.md), deleting the two fail
 
 ```powershell
 .\eva.exe run --tools examples/shipping-guard/build.eva
-.\bin\v2.1.0\EvaGuard.exe
+.\bin\v2.2.0\EvaGuard.exe
 ```
 
-The build records five comparisons and four single-case replays. EvaGuard displays the captured evidence on the desktop or in `bin/v2.1.0/EvaGuard.html`. [Run the verifier directly](docs/guard.md#try-the-shipping-check) to check another implementation. Keep the verifier and the expected approval digest outside the proposing agent's control. A single matching replay cannot pass the full check.
+The build records five comparisons and four single-case replays. EvaGuard displays the captured evidence on the desktop or in `bin/v2.2.0/EvaGuard.html`. [Run the verifier directly](docs/guard.md#try-the-shipping-check) to check another implementation. Keep the verifier and the expected approval digest outside the proposing agent's control. A single matching replay cannot pass the full check.
 
 ## Catch an incorrect change and a missing change
 

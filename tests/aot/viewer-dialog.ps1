@@ -54,7 +54,7 @@ $viewer = Start-Process -FilePath (Resolve-Path -LiteralPath $Program).Path -Arg
 $window = [IntPtr]::Zero
 $picker = [IntPtr]::Zero
 try {
-    $window = Wait-ViewerCondition { [EvaPickerTest]::Find($viewer.Id, 'EvaScript.EvaView.2.1', 0) } 'No viewer window'
+    $window = Wait-ViewerCondition { [EvaPickerTest]::Find($viewer.Id, 'EvaScript.EvaView.2.2', 0) } 'No viewer window'
     $before = Wait-ViewerCondition { $name=[EvaPickerTest]::Title($window); if ($name -like "viewer.eva*") {$name} } 'Missing input title'
     foreach ($action in 2,1) {
         [EvaPickerTest]::Click($window, 1206, 34)
@@ -73,7 +73,7 @@ try {
         if ($action -eq 2) {
             if ([EvaPickerTest]::Title($window) -ne $before) { throw 'Cancel changed the file' }
         } else {
-            Wait-ViewerCondition { $name=[EvaPickerTest]::Title($window); if ($name -like "viewer*EvaView 2.1*") {$name} } 'Confirmation did not open the selected directory'
+            Wait-ViewerCondition { $name=[EvaPickerTest]::Title($window); if ($name -like "viewer*EvaView 2.2*") {$name} } 'Confirmation did not open the selected directory'
         }
     }
     Write-Output 'Native picker cancel and confirmation passed'

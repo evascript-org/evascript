@@ -1,0 +1,187 @@
+; A trace is scoped to an explicit (explain expression). Ordinary calls do
+; not retain inputs. The collector only runs between UI events.
+(def RT-SHAPE-LOG 2660)
+(def RT-SHAPE-CAP 512)
+(fn rs-log [action name key value detail loc]
+  (let [events (m32 RT-SHAPE-LOG)]
+    (if events
+      (let [i (rt-size events)]
+        (if (>= i RT-SHAPE-CAP) (s32 (+ events 4) (+ RT-SHAPE-CAP 1))
+          (let [row (rt-new-seq RT-VEC 6)]
+            (rt-set row 0 (rt-str action)) (rt-set row 1 name) (rt-set row 2 key)
+            (rt-set row 3 value) (rt-set row 4 detail) (rt-set row 5 loc)
+            (rt-set events i row) (s32 (+ events 4) (+ i 1))))) 0))
+  value)
+(fn rs-kv [m i key value]
+  (rt-set m i (rt-key key)) (rt-set m (+ i 1) value))
+(fn rs-begin [args]
+  (rt-effect)
+  (let [parent (m32 RT-SHAPE-LOG) events (rt-new-seq RT-VEC RT-SHAPE-CAP)]
+    (s32 (+ events 4) 0) (s32 RT-SHAPE-LOG events) parent))
+(fn rs-end [args]
+  (let [events (m32 RT-SHAPE-LOG) full (> (rt-size events) RT-SHAPE-CAP)
+        v (rt-new-seq RT-MAP 6)]
+    (s32 RT-SHAPE-LOG (rt-a args))
+    (if full (s32 (+ events 4) RT-SHAPE-CAP) 0)
+    (rs-kv v 0 (z ":value") (rt-b args))
+    (rs-kv v 2 (z ":events") events)
+    (rs-kv v 4 (z ":truncated") (rt-bool full))))
+(fn rs-pair [tag flag value]
+  (rt-set (rt-set (rt-new-seq tag 2) 0 flag) 1 value))
+(fn rs-ok [value] (rs-pair RT-RESULT 6 value))
+(fn rs-err [value] (rs-pair RT-RESULT 2 value))
+(fn rs-some [value] (rs-pair RT-OPTION 6 value))
+(fn rs-none [] (rs-pair RT-OPTION 2 0))
+(fn rs-variant [args]
+  (let [op (rt-a args) payload (rt-b args)
+        v (cond (rt-text-eq op (z "Ok")) (rs-ok payload)
+                (rt-text-eq op (z "Err")) (rs-err payload)
+                (rt-text-eq op (z "Some")) (rs-some payload)
+                :else (rs-none))]
+    (rs-log (z "return") 0 0 payload op (rt-c args)) v))
+(fn rs-branch [args]
+  (let [v (rt-a args) result (rt-text-eq (rt-b args) (z "Result"))
+        yes (= (rt-a (rt-require v (if result RT-RESULT RT-OPTION)
+                              (if result (z "Expected Result") (z "Expected Option")))) 6)]
+    (if (m32 RT-SHAPE-LOG)
+      (rs-log (z "branch") 0 0 0
+        (rt-str (if result (if yes (z "Ok") (z "Err")) (if yes (z "Some") (z "None"))))
+        (rt-c args)) 0)
+    (rt-bool yes)))
+(fn rs-payload [args] (rt-b (rt-a args)))
+(fn rs-links [r keys value name loc i]
+  (if (>= i (rt-size keys)) value
+    (do (rs-log (z "derive") (rt-b r) (rt-nth keys i) value name loc)
+        (rs-links r keys value name loc (+ i 1)))))
+(fn rs-seen [args]
+  (let [r (rt-require (rt-a args) RT-RECORD (z "Expected a record")) key (rt-b args) v (rt-nth args 3)]
+    (cond (not (m32 RT-SHAPE-LOG)) v
+          (= (rt-kind key) RT-VEC) (rs-links r key v (rt-c args) (rt-nth args 4) 0)
+          :else (rs-log (z "derive") (rt-b r) key v (rt-c args) (rt-nth args 4)))))
+(fn rs-read [args]
+  (let [r (rt-require (rt-a args) RT-RECORD (z "Expected a record")) key (rt-b args)]
+    (rs-log (z "read") (rt-b r) key (rt-lookup (rt-c r) key 0) (rt-c args) (rt-nth args 3))))
+
+; A descriptor starts with [kind, display name]. Nominal record identity
+; is local to a compiled program, independent of the printed name.
+(fn rs-is [t name] (rt-text-eq (rt-a t) name))
+(fn rs-member [items value i]
+  (cond (>= i (rt-size items)) false
+        (rt-eq (rt-nth items i) value) true
+        :else (rs-member items value (+ i 1))))
+(fn rs-valid [t v]
+  (let [k (rt-kind v)]
+    (cond
+      (rs-is t (z "Any")) true
+      (rs-is t (z "Int")) (= k RT-SMALL)
+      (rs-is t (z "Number")) (rt-numeric v)
+      (rs-is t (z "String")) (= k RT-STRING)
+      (rs-is t (z "Bool")) (= k RT-BOOL)
+      (rs-is t (z "Keyword")) (= k RT-KEY)
+      (rs-is t (z "Map")) (= k RT-MAP)
+      (rs-is t (z "Vector")) (= k RT-VEC)
+      (rs-is t (z "Nil")) (= v 0)
+      (rs-is t (z "Enum")) (rs-member (rt-c t) v 0)
+      (rs-is t (z "Record")) (and (= k RT-RECORD) (= (rt-c t) (rt-a v)))
+      (rs-is t (z "Option")) (and (= k RT-OPTION) (or (= (rt-a v) 2) (rs-valid (rt-c t) (rt-b v))))
+      (rs-is t (z "Result")) (and (= k RT-RESULT)
+        (rs-valid (rt-nth t (if (= (rt-a v) 6) 2 3)) (rt-b v)))
+      :else false)))
+(fn rs-check [args]
+  (let [t (rt-a args) v (rt-b args)]
+    (if (rs-valid t v) v
+      (do (rt-say (rt-data (rt-c args))) (rt-say (z " "))
+          (rt-fail (rt-data (rt-cat (rt-str (z "Expected ")) (rt-b t))))))))
+(fn rs-error [schema key code expected value loc]
+  (let [issue (rt-new-seq RT-MAP 10) kind (rt-key code)]
+    (rs-kv issue 0 (z ":code") kind)
+    (rs-kv issue 2 (z ":record") (rt-b schema))
+    (rs-kv issue 4 (z ":field") key)
+    (rs-kv issue 6 (z ":expected") expected)
+    (rs-kv issue 8 (z ":actual")
+      (if (rt-eq kind (rt-key (z ":missing"))) (rt-key (z ":missing")) (rt-key (rt-type-name (rt-kind value)))))
+    (rs-log (z "reject") (rt-b schema) key kind expected loc)
+    (rs-err issue)))
+
+; Field entries contain [keyword, JSON key, type, declaration location].
+; Resolve both key encodings explicitly so a null cannot look absent.
+(fn rs-index [raw field]
+  (let [a (rt-find raw (rt-a field) 0) b (rt-find raw (rt-b field) 0)]
+    (cond (< a 0) b (< b 0) a :else -2)))
+(fn rs-declared [fields key i]
+  (if (>= i (rt-size fields)) false
+    (let [f (rt-nth fields i)]
+      (or (rt-eq key (rt-a f)) (rt-eq key (rt-b f)) (rs-declared fields key (+ i 1))))))
+(fn rs-extra [raw fields i]
+  (cond (>= i (rt-size raw)) 0
+        (rs-declared fields (rt-nth raw i) 0) (rs-extra raw fields (+ i 2))
+        :else (rt-nth raw i)))
+(fn rs-inputs [schema raw fields loc i]
+  (if (>= i (rt-size fields)) 0
+    (let [f (rt-nth fields i) j (rs-index raw f) name (rt-b schema) key (rt-a f)]
+      (rs-log (z "declare") name key 0 (rt-b (rt-c f)) (rt-nth f 3))
+      (rs-log (cond (= j -1) (z "absent") (= j -2) (z "ambiguous") :else (z "input"))
+        name key (if (>= j 0) (rt-nth raw (+ j 1)) 0) (rt-b f) loc)
+      (rs-inputs schema raw fields loc (+ i 1)))))
+; JSON object tags are interpreted only for the declared type. A map with a
+; coincidental "ok" or "some" property remains ordinary data elsewhere.
+(fn rs-tagged [schema field t expected input loc]
+  (let [result (rs-is t (z "Result"))
+        flag (rt-lookup input (rt-str (if result (z "ok") (z "some"))) 0)
+        positive (= flag 6) payload (if (or positive result)
+          (rt-find input (rt-str (if positive (z "value") (z "error"))) 0) -1)]
+    (cond
+      (or (not (= (rt-kind flag) RT-BOOL))
+          (not (= (rt-size input) (if (or result positive) 4 2)))
+          (and (or result positive) (< payload 0)))
+        (rs-error schema field (z ":type") expected input loc)
+      (and (not result) (not positive)) (rs-ok (rs-none))
+      :else
+        (let [child (rt-nth t (if positive 2 3))
+              item (rs-value schema field child (rt-b child) (rt-nth input (+ payload 1)) true loc)]
+          (if (= (rt-a item) 2) item
+            (rs-ok (rs-pair (if result RT-RESULT RT-OPTION) flag (rt-b item))))))))
+(fn rs-value [schema field t expected input decode loc]
+  (cond
+    (and decode (= input 0) (not (rs-is t (z "Nil"))) (not (rs-is t (z "Any"))))
+      (rs-error schema field (z ":null") expected 0 loc)
+    (and decode (rs-is t (z "Record")) (= (rt-kind input) RT-MAP))
+      (rs-decode t input true loc)
+    (and decode (= (rt-kind input) RT-MAP) (or (rs-is t (z "Option")) (rs-is t (z "Result"))))
+      (rs-tagged schema field t expected input loc)
+    (rs-valid t input) (rs-ok input)
+    :else (rs-error schema field (if (rs-is t (z "Enum")) (z ":enum") (z ":type")) expected input loc)))
+(fn rs-convert [schema f j input decode loc]
+  (let [field (rt-a f) t (rt-c f) optional (rs-is t (z "Option"))
+        check (if (and optional decode) (rt-c t) t)]
+    (cond
+      (= j -2) (rs-error schema field (z ":duplicate") (rt-b t) 0 loc)
+      (= j -1) (if optional (rs-ok (rs-none)) (rs-error schema field (z ":missing") (rt-b t) 0 loc))
+      :else
+        (let [result (rs-value schema field check (rt-b t) input decode loc)]
+          (if (and optional decode (= (rt-a result) 6)) (rs-ok (rs-some (rt-b result))) result)))))
+(fn rs-fields [schema raw fields i result decode loc]
+  (if (>= i (rt-size fields))
+    (let [other (rs-extra raw fields 0)]
+      (if other (rs-error schema other (z ":unknown-field") (rt-b schema) 0 loc)
+        (rs-ok (rt-set (rt-set (rt-set (rt-new-seq RT-RECORD 3) 0 (rt-c schema)) 1 (rt-b schema)) 2 result))))
+    (let [f (rt-nth fields i) j (rs-index raw f) value (if (>= j 0) (rt-nth raw (+ j 1)) 0)
+          decoded (rs-convert schema f j value decode loc)]
+      (if (= (rt-a decoded) 2) decoded
+        (do (rt-set result (* 2 i) (rt-a f)) (rt-set result (+ 1 (* 2 i)) (rt-b decoded))
+            (rs-log (if decode (z "decode") (z "construct")) (rt-b schema) (rt-a f)
+                    (rt-b decoded) (rt-b (rt-c f)) loc)
+            (rs-fields schema raw fields (+ i 1) result decode loc))))))
+(fn rs-decode [schema raw decode loc]
+  (if (not (= (rt-kind raw) RT-MAP))
+    (rs-error schema 0 (z ":type") (rt-str (z "Map")) raw loc)
+    (let [fields (rt-nth schema 3)]
+      (if (and decode (m32 RT-SHAPE-LOG)) (rs-inputs schema raw fields loc 0) 0)
+      (rs-fields schema raw fields 0 (rt-new-seq RT-MAP (* 2 (rt-size fields))) decode loc))))
+(fn rs-boundary [args]
+  (rs-decode (rt-a args) (rt-b args) true (rt-c args)))
+(fn rs-new [args]
+  (let [r (rs-decode (rt-a args) (rt-b args) false (rt-c args))]
+    (if (= (rt-a r) 6) (rt-b r)
+      (do (rt-say (z "Invalid record ")) (rt-say (rt-data (rt-b (rt-a args))))
+          (rt-say (z " ")) (rt-fail (rt-data (rt-display (rt-b r) true)))))))

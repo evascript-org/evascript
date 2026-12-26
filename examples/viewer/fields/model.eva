@@ -1,0 +1,64 @@
+; Pure model used both for the native view and --dump.
+(import "std/json" :as json)
+(import "./evidence.eva" :as evidence)
+
+(fn check [raw files rows] (evidence/check raw files rows))
+(fn caption [v fallback] (if (evidence/label v) v fallback))
+(fn result [c] (get (get c "run" {}) "value" {}))
+(fn failed [c] (= (get (result c) "ok") false))
+(fn ids [cases only n out]
+  (if (= n 0) out
+    (ids cases only (- n 1)
+      (if (or (not only) (failed (get cases (- n 1)))) (cons n out) out))))
+(fn position [items id i]
+  (cond (>= i (count items)) 0 (= (get items i) id) i :else (position items id (+ i 1))))
+(fn row-id [rows record-name key i]
+  (cond (>= i (count rows)) 0
+        (and (= key (get (get rows i) 1)) (or (= record-name nil) (= record-name (first (get rows i))))) (+ i 1)
+        :else (row-id rows record-name key (+ i 1))))
+(fn find-step [steps op owner key i]
+  (if (< i 0) nil
+    (let [e (get steps i)]
+      (if (and (= op (first e)) (or (= owner nil) (= owner (get e 1)))
+               (or (= key nil) (= key (get e 2)))) e
+        (find-step steps op owner key (- i 1))))))
+(fn last-step [steps op owner key] (find-step steps op owner key (- (count steps) 1)))
+(fn step [s row op] (last-step (get s :steps) op (first row) (get row 1)))
+(fn value [s row]
+  (let [built (step s row "construct") input (step s row "input")]
+    (cond built (get built 3) input (get input 3) (step s row "absent") :absent :else :unseen)))
+(fn title [s row] (caption (get (get s :labels) (get row 1)) (get row 1)))
+(fn derivations [steps field]
+  (filter (lambda [e] (and (= (first e) "derive") (= (get e 4) field))) steps))
+(fn loc-id [s loc]
+  (+ (* (first (get (get s :files) (first loc))) 32768) (get loc 1)))
+(fn model [raw state files rows wanted only requested]
+  (let [data (if (= state 1) (json/decode raw) {})
+        cases (get data "cases" []) errors (ids cases true (count cases) ())
+        filtered (and only (> (count errors) 0))
+        visible (if filtered errors (ids cases false (count cases) ()))
+        pos (position visible wanted 0) number (get visible pos 0)
+        c (get cases (- number 1) {}) issue (get (result c) "error" {})
+        steps (get (get c "run" {}) "events" []) reject (last-step steps "reject" nil nil)
+        key (get issue "field" (caption (get c "focus") nil))
+        focus (if key (row-id rows (get issue "record") key 0) 0)
+        selected (cond (<= 1 requested (count rows)) requested (> focus 0) focus
+                       (> (count rows) 0) 1 :else 0)]
+    {:state state :title (get data "title") :labels (get data "labels" {}) :files files :rows rows
+     :cases cases :only filtered :errors (count errors) :visible visible :pos pos :number number
+     :case c :issue issue :steps steps :reject reject :focus focus :selected selected
+     :row (get rows (- selected 1) []) :failed (failed c)
+     :phase (cond (= state 1) (cond reject "decode" (failed c) "policy" :else "ok") :else "static")}))
+(fn inspect [s]
+  (let [r (get s :row) c (get s :case) v (value s r)]
+    (json/encode
+      {:schema "evascript.field-view/v1"
+       :evidence (get ["missing" "recorded" "invalid" "stale" "limit"] (get s :state))
+       :fields (count (get s :rows)) :declarations (get s :rows)
+       :cases (count (get s :cases)) :failures (get s :errors) :visible (get s :visible)
+       :case (get s :number) :label (get c "label") :outcome (get c "outcome")
+       :record (first r) :name (get r 1) :type (get r 2) :field (get s :selected)
+       :presence (cond (= v :absent) "absent" (= v :unseen) "unseen" :else "present")
+       :value (if (= (type v) :keyword) nil v)
+       :phase (get s :phase) :result (result c) :events (get s :steps)})))
+(export check model inspect caption result failed last-step step value title derivations loc-id)

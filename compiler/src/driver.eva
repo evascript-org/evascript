@@ -1,4 +1,4 @@
-(fn version [] (say (z "EvaScript 2.1.0 (self-hosted, windows-x64 + linux-x64 + wasm32)\n")))
+(fn version [] (say (z "EvaScript 2.2.0 (self-hosted, windows-x64 + linux-x64 + wasm32)\n")))
 (fn usage []
   (version)
   (say (z "  eva self -o eva.exe [--sdk directory]\n"))

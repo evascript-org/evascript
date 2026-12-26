@@ -9,6 +9,32 @@
 (def IX-VALUE 3)
 (def IX-INTENT 4)
 (def IX-HOST 5)
+(def IX-RECORD 6)
+(def IX-FIELDS 136)
+; One row per declared field. The directory stack ends before 18 MiB.
+(fn ix-attr [i] (+ (ix-base 18874368) (* i 24)))
+(fn ix-type-text [n depth]
+  (let [h (ix-head n) tmp (+ (ix-work) 32768)]
+    (cond (> depth 12) (z "?")
+          (same h (z "Option"))
+            (let [inner (ix-type-text (ix-second n) (+ depth 1))]
+              (ix-cat tmp (z "Option<") inner)
+              (ix-dup (ix-zend tmp) (z ">") 1) (ix-store tmp))
+          (same h (z "Enum")) (z "Enum")
+          (same h (z "Result")) (z "Result")
+          (and (ix-name n) (< (ig n 4) 256)) (ix-word n)
+          :else (z "?"))))
+(fn ix-fields [d form key]
+  (if (or (not key) (not d) (ix IX-LIMIT)) 0
+    (let [i (ix IX-FIELDS) row (ix-attr i) t (ix-after form key)]
+      (cond (>= i IX-MAX-DEFS) (ix-bad)
+            (or (not (= (ix-kind key) 58)) (< (ig key 4) 2) (not t))
+              (ix-report (m32 d) (z "E_DECLARATION") key)
+            :else
+              (do (ix-add IX-FIELDS) (s32 row d) (ip row 4 (ix-store (+ (ix-word key) 1)))
+                  (ip row 8 (ix-store (ix-type-text t 0)))
+                  (ip row 12 (ig key 8)) (ip row 16 (ig key 12)) (ip row 20 (ig key 4))
+                  (ix-fields d form (ix-after form t)))))))
 (fn ix-decode-code [dst u]
   (cond (or (< u 32) (and (>= u 55296) (<= u 57343))) 0
         (< u 128) (do (s8 dst u) 1)
@@ -101,6 +127,8 @@
       (cond
         is-import (do (if (not preamble) (ix-report m (z "E_IMPORT_ORDER") n) 0) (ix-import m n false))
         (same h (z "include")) (ix-import m n true)
+        (and (same h (z "record")) (= (ix-kind (ix-third n)) 123))
+          (ix-fields (ix-declare m n IX-RECORD) (ix-third n) (ix-child (ix-third n)))
         (same h (z "fn")) (ix-declare m n IX-FUNCTION)
         (same h (z "def")) (ix-declare m n IX-VALUE)
         (same h (z "intent")) (ix-declare m n IX-INTENT)

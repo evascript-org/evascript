@@ -1,0 +1,125 @@
+(import "../review/design.eva" :as d)
+(import "./model.eva" :as m)
+(import "./zh-CN.eva" :as words)
+
+(fn t [key] (get words/ui key))
+(fn display [item]
+  (cond (= item :absent) (t :default)
+        (= item :unseen) "—"
+        (= (type item) :map)
+          (cond (= (get item "some") false) "None"
+                (= (get item "some") true) (str "Some(" (json (get item "value")) ")")
+                :else (json item))
+        :else (json item)))
+(fn spot [e] (if e (get e 5) nil))
+(fn link [s loc x y]
+  (if loc
+    (d/control ":fd-source" (m/loc-id s loc) (str (first loc) "  ·  " (get loc 1)) x y 142 29 "muted") nil))
+(fn dot [x y color]
+  (d/box x y 16 16 8 color) (d/box (+ x 5) (+ y 5) 6 6 3 d/paper))
+(fn stage [s x y w pitch index title desc loc kind]
+  (let [color (match kind "bad" d/red "next" d/muted "info" d/blue _ d/teal)
+        cy (+ y 14) right (- (+ x w) 162)]
+    (if (< index 4) (d/box (+ x 31) cy 2 pitch 0 d/line) nil)
+    (dot (+ x 24) (- cy 8) color)
+    (d/strong title (+ x 55) y (- w (if loc 222 73)) 27 16 color)
+    (d/text desc (+ x 55) (+ y 27) (- w 76) 25 14 (if (= kind "bad") d/red d/sub))
+    (link s loc right y)))
+(fn validate [s r x w y pitch]
+  (let [item (m/value s r) input (m/step s r "input") missing (m/step s r "absent")
+        reject (m/step s r "reject") decode (m/step s r "decode") key (get r 1)
+        point (if input input missing) actual (display item)]
+    (stage s x y w pitch 1 (str (t :source) "   $." key)
+           (if point (str (t :observed) "    " actual) (t :notTraced))
+           (spot point) (if point "info" "next"))
+    (stage s x (+ y pitch) w pitch 2
+      (cond reject (t :reject) decode (t :accept) :else (t :skip))
+      (cond reject (str (t :expected) (get reject 4) (t :got) actual)
+            decode (str (get decode 4) "   →   " (display (get decode 3)))
+            :else (t :not-run))
+      (spot (if reject reject decode))
+      (cond reject "bad" decode "ok" :else "next"))))
+(fn read-label [event]
+  (let [kind (get event 4)]
+    (str (t :read) "   ·   " (t :inferred) " " (if (starts? kind "Enum(") "Enum" kind))))
+(fn effects [s r]
+  (filter (lambda [e] (and (= (first e) "derive") (= (get e 1) (first r)) (= (get e 2) (get r 1))))
+          (get s :steps)))
+(fn append-output [text e]
+  (str text (if (= text "") "" "     /     ") (get e 4) "  =  " (display (get e 3))))
+(fn inputs [s r x w y pitch]
+  (let [read (m/step s r "read") changes (effects s r) out (first changes)
+        reject (m/step s r "reject") problem (and (get s :failed) (= (get s :selected) (get s :focus)))
+        end (m/last-step (get s :steps) "return" nil nil)]
+    (validate s r x w y pitch)
+    (stage s x (+ y (* 2 pitch)) w pitch 3
+      (if read (read-label read) (t :read))
+      (cond read (str (first r) "." (get r 1) "   =   " (display (get read 3)))
+            (get s :reject) (t :not-run) :else (t :unused))
+      (spot read) (if read "ok" "next"))
+    (stage s x (+ y (* 3 pitch)) w pitch 4
+      (cond out (t :derive) (and problem (not reject)) (t :branch) :else (t :output))
+      (cond out (reduce append-output "" changes)
+            (and problem (not reject)) (str "Err  ·  " (get (get s :issue) "code"))
+            :else (t :notBuilt))
+      (cond out (spot out) (and problem (not reject)) (spot end) :else nil)
+      (cond out "ok" (and problem (not reject)) "bad" :else "next"))))
+(fn outputs [s r built x w y pitch]
+  (let [steps (get s :steps) parents (m/derivations steps (get r 1)) origin (first parents) second (get parents 1)
+        owner (if origin (get origin 1) nil) key (if origin (get origin 2) nil)
+        read (if origin (m/last-step steps "read" owner key) nil)
+        input (if origin (m/last-step steps "input" owner key) nil)
+        absent (if origin (m/last-step steps "absent" owner key) nil)
+        other (if second (m/last-step steps "read" (get second 1) (get second 2)) nil)]
+    (stage s x y w pitch 1 (t :source)
+      (cond input (str "$." key "   =   " (display (get input 3))
+                       (if other (str "     /     $." (get other 2) "   =   " (display (get other 3))) ""))
+            absent (str "$." key "   ·   " (t :default)) :else (t :notTraced))
+      (spot (if input input absent)) (if origin "info" "next"))
+    (stage s x (+ y pitch) w pitch 2
+      (if read (read-label read) (t :read))
+      (if read (str owner "." key "   =   " (display (get read 3))) (t :unused))
+      (spot read) (if read "ok" "next"))
+    (stage s x (+ y (* 2 pitch)) w pitch 3 (if other (read-label other) (t :derive))
+      (cond other (str (get other 1) "." (get other 2) "   =   " (display (get other 3)))
+            origin (str owner "." key "  →  " (get r 1) "   =   " (display (get origin 3)))
+            :else (t :notTraced))
+      (spot (if other other origin)) (if origin "ok" "next"))
+    (stage s x (+ y (* 3 pitch)) w pitch 4 (t :output)
+      (str (if second (str key ", " (get second 2) "  →  ") "") (first r) "." (get r 1) "   =   " (display (get built 3))) (spot (if second origin built)) "ok")))
+(fn outcome [s x w bottom]
+  (let [y (- bottom 122) bad (get s :failed) c (get s :case) issue (get s :issue)
+        color (if bad d/red d/teal) problem (get s :reject)
+        end (if problem problem (m/last-step (get s :steps) "return" nil nil))]
+    (d/box (+ x 16) y (- w 32) 106 12 (if bad "#FFF0EB" "#E4F6F0"))
+    (d/strong (str (if bad "Err" "Ok") "    ·    " (get c "outcome"))
+              (+ x 34) (+ y 9) (- w 203) 28 17 color)
+    (link s (spot end) (- (+ x w) 171) (+ y 9))
+    (d/text (m/caption (get c "detail") (get c "label")) (+ x 34) (+ y 39) (- w 64) 29 16 d/ink)
+    (d/text (if bad (str (if problem (t :badInput) (t :branch)) "    /    " (get issue "field") "  ·  " (get issue "code"))
+                (str (t :ok) "    /    " (get c "label")))
+            (+ x 34) (+ y 68) (- w 61) 26 14 color)))
+(fn draw [s x w bottom]
+  (let [r (get s :row) live (= (get s :state) 1)
+        y 247 pitch (d/divide (- bottom (+ 124 y)) 4)]
+    (if (empty? r)
+      (do (d/strong (t :timeline) (+ x 22) 155 240 45 18 d/ink)
+          (d/center (t :guide) x 295 w 37 16 d/sub))
+      (let [built (m/step s r "construct") loc [(get r 3) (get r 4)]]
+        (d/strong (str (first r) "." (get r 1)) (+ x 23) 158 (- w 183) 41 20 d/ink)
+        (d/text (str (t :definition) "    " (get r 2) "     /     " (m/title s r))
+                (+ x 24) 196 (- w 46) 28 14 d/sub)
+        (link s loc (- (+ x w) 162) 170)
+        (d/divider (+ x 22) 231 (- w 44))
+        (cond (not live)
+                (do (stage s x y w pitch 1 (t :declaredIn) (get r 3) loc "info")
+                    (stage s x (+ y pitch) w pitch 2 (t :type) (get r 2) nil "ok")
+                    (stage s x (+ y (* 2 pitch)) w pitch 3 (t :actual) (t :none) nil "next")
+                    (stage s x (+ y (* 3 pitch)) w pitch 4 (t :timeline) (t :fallback) nil "next"))
+              built (outputs s r built x w y pitch)
+              (or (m/step s r "declare") (m/step s r "input") (m/step s r "read"))
+                (inputs s r x w y pitch)
+              :else
+                (stage s x y w pitch 4 (t :notTraced) (if (get s :failed) (t :notBuilt) (t :none)) nil "next"))
+        (if live (outcome s x w bottom) nil)))))
+(export display draw)

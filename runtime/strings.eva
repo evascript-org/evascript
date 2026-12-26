@@ -120,12 +120,26 @@
       (if is-map (z "}") (z "]")))
     (do (rt-set parts i (if is-map (rt-json-field v (* 2 i)) (rt-json (rt-nth v i))))
         (rt-json-elements v is-map parts (+ 1 i)))))
+(fn rt-json-record [fields i out used]
+  (if (>= i (rt-size fields))
+    (do (s32 (+ out 4) used) (rt-json out))
+    (let [v (rt-nth fields (+ i 1)) optional (= (rt-kind v) RT-OPTION)]
+      (if (and optional (= (rt-a v) 2)) (rt-json-record fields (+ i 2) out used)
+        (do (rt-set out used (rt-nth fields i))
+            (rt-set out (+ used 1) (if optional (rt-b v) v))
+            (rt-json-record fields (+ i 2) out (+ used 2)))))))
 (fn rt-json [v]
   (let [k (rt-kind v)]
     (cond (= v 0) (rt-str (z "null"))
           (= k RT-DOUBLE) (rt-json-number v)
           (or (= k RT-BOOL) (= k RT-SMALL)) (rt-display v false)
           (rt-key? v) (rt-quoted (rt-json-key v))
+          (= k RT-RECORD) (rt-json-record (rt-c v) 0 (rt-new-seq RT-MAP (rt-size (rt-c v))) 0)
+          (= k RT-OPTION) (if (= (rt-a v) 6)
+            (rt-wrap (z "{\"some\":true,\"value\":") (rt-json (rt-b v)) (z "}")) (rt-str (z "{\"some\":false}")))
+          (= k RT-RESULT)
+            (rt-wrap (if (= (rt-a v) 6) (z "{\"ok\":true,\"value\":") (z "{\"ok\":false,\"error\":"))
+                     (rt-json (rt-b v)) (z "}"))
           (and (>= k 3) (<= k 5)) (rt-json-elements v (= k 5) (rt-new-seq 3 (rt-count v)) 0)
           :else (rt-fail (z "Unsupported JSON value")))))
 (fn p-json [args] (rt-json (rt-a args)))

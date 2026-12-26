@@ -1,6 +1,7 @@
 ; Readable forms shared by the source and both projections.
 (def forms
   ["fn" "lambda" "let" "def" "if" "do" "import" "export" "and" "or"
+   "record" "let-ok" "decode-record" "observe-field" "explain" "Ok" "Err" "Some" "None"
    "intent" "example" "require" "quote" "match" "cond" "return" "then"
    "else" "not" "=>" "->" "|>" "extern" "include" "embed" "expose" "callback" "app-icon" "win-call"])
 

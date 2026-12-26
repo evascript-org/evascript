@@ -55,10 +55,11 @@
   (box 0 0 (screen-w) 68 0 (z "#103B38"))
   (draw-app-mark 15 11 46)
   (pg-left (z "EvaView") 69 0 106 68 22 true (z "#FFFFFF"))
-  (pg-left (z "2.1") 167 3 37 68 13 false (z "#BADBD3"))
+  (pg-left (z "2.2") 167 3 37 68 13 false (z "#BADBD3"))
   (pg-tab (z ":structure") PG-STRUCTURE 207)
   (pg-tab (z ":dependencies") PG-MODULES 333)
   (pg-tab (z ":calls") PG-CALLS 459)
+  (pg-tab (z ":fields") PG-FIELDS 585)
   (let [x (- (screen-w) 370)]
     (if (or (pg PG-DEPTH) (pg PG-SITES) (m8 (pg-q)))
       (nav-button (z ":pg-back") (pg-text (z ":back")) x 85) 0)

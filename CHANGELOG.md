@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.0 · Records and visible failure paths
+
+- Add [nominal records, optional fields, enum checks, result patterns and error propagation](docs/records.md). Function contracts apply to direct and indirect calls. Ordinary scripts may remain unannotated.
+- Decode input maps into checked records. Preserve missing, null, invalid and extra fields as distinct outcomes. Keep records and tagged values intact in native workers and nested JSON.
+- Extend the shared project index with record declarations and field locations. Follow observed values, inferred reads, explicit derivations and failed branches in EvaView. Fall back to declarations when a report cannot be linked to the selected sources.
+- Include the [appointment cancellation example](examples/booking/README.md), a reproducible 13-case report and typed versus dynamic checks of 2,882 decisions.
+
 ## 2.1.0 · Explore projects without running them
 
 - Open a folder in EvaView for a file and symbol tree, an import graph and a call graph. Follow call sites to source and return to the selected symbol.

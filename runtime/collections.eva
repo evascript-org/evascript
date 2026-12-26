@@ -26,7 +26,7 @@
       (or (= kind RT-BOOL) (= kind RT-FN) (= kind RT-INTENT)) false
       (not (= (rt-size a) (rt-size b))) false
       (= kind RT-MAP) (rt-eq-map a b 0)
-      (or (= kind RT-VEC) (= kind RT-LIST)) (rt-eq-items a b 0)
+      (or (= kind RT-VEC) (= kind RT-LIST) (rt-structured kind)) (rt-eq-items a b 0)
       :else (rt-eq-bytes (rt-data a) (rt-data b) (rt-size a)))))
 (fn rt-equals [args i]
   (cond (>= i (rt-size args)) 6
@@ -132,14 +132,15 @@
     (cond
       (= kind RT-STRING) (rt-runes (rt-data v) (+ (rt-data v) (rt-size v)) 0)
       (= kind RT-MAP) (quot (rt-size v) 2)
+      (= kind RT-RECORD) (quot (rt-size (rt-c v)) 2)
       (or (= kind RT-VEC) (= kind RT-LIST) (= kind RT-BYTES)) (rt-size v)
       :else (rt-fail (z "Expected a collection")))))
 (fn p-count [args] (rt-small (rt-count (rt-a args))))
 (fn p-empty [args] (rt-bool (= 0 (rt-count (rt-a args)))))
 (fn rt-get [v k fallback]
   (let [kind (rt-kind v)]
-    (if (= kind RT-MAP)
-      (if (rt-key? k) (rt-lookup v k fallback) (rt-fail (z "Invalid map key")))
+    (if (or (= kind RT-MAP) (= kind RT-RECORD))
+      (if (rt-key? k) (rt-lookup (if (= kind RT-RECORD) (rt-c v) v) k fallback) (rt-fail (z "Invalid map key")))
       (let [i (rt-integer k)]
         (cond
           (= kind RT-STRING) (rt-rune-get v i fallback)

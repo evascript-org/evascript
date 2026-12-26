@@ -61,11 +61,19 @@
       (ij (z ",\"kind\":"))
       (ij-string (cond (= k IX-FUNCTION) (z "fn") (= k IX-VALUE) (z "def")
                        (= k IX-INTENT) (z "intent") (= k IX-ENTRY) (z "entry")
-                       :else (z "host")))
+                       (= k IX-RECORD) (z "record") :else (z "host")))
       (ij (z ",\"exported\":")) (ij-bool (ig d 24))
       (ij-location (ig d 12) (ig d 16) (ig d 56))
       (ij (z ",\"endLine\":")) (ij-n (ig d 20))
       (ij-byte 125) (ij-defs (+ i 1))) 0))
+(fn ij-fields [i]
+  (if (< i (ix IX-FIELDS))
+    (let [r (ix-attr i)]
+      (ij-comma i) (ij (z "{\"owner\":")) (ij-n (ig (m32 r) 28))
+      (ij (z ",\"name\":")) (ij-string (ig r 4))
+      (ij (z ",\"type\":")) (ij-string (ig r 8))
+      (ij-location (ig r 12) (ig r 16) (ig r 20))
+      (ij-byte 125) (ij-fields (+ i 1))) 0))
 (fn ij-use-item [u]
   (let [t (ig u 4) k (ig u 20)]
     (ij (z "{\"from\":")) (ij-n (ix-def-id (m32 u)))
@@ -106,6 +114,7 @@
   (ij (z ",\"files\":[")) (ij-files 0)
   (ij (z "],\"imports\":[")) (ij-links 0)
   (ij (z "],\"symbols\":[")) (ij-defs 0)
+  (ij (z "],\"fields\":[")) (ij-fields 0)
   (ij (z "],\"calls\":[")) (ij-uses 0 true 0)
   (ij (z "],\"references\":[")) (ij-uses 0 false 0)
   (ij (z "],\"diagnostics\":[")) (ij-errors 0)

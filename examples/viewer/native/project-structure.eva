@@ -67,7 +67,7 @@
     (pg-wire (+ (pg-file-x) (pg-file-w)) from x y (z "#77BCA8") 3)
     (pg-card x (- y 24) w 48 9 (if hot (z "#168D73") (z "#D3E6DF"))
       (if hot (z "#E3F5EF") (z "#FFFFFF")))
-    (pg-pill (if fn (z "fn") (if (= (ig d 8) IX-VALUE) (z "def") (z "•")))
+    (pg-pill (if fn (z "fn") (cond (= (ig d 8) IX-VALUE) (z "def") (= (ig d 8) IX-RECORD) (z "rec") :else (z "•")))
       (+ x 10) (- y 13) 37 26 (if fn (z "#295C9A") (z "#706143")) (if fn (z "#E7F0FC") (z "#FBF1D8")))
     (pg-left (pg-label d) (+ x 56) (- y 24) (- w 126) 48 15 true (z "#163F40"))
     (let [site (- (+ x w) 63) jump (button (z ":pg-jump") d site (- y 18) 55 36)]

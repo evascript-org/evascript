@@ -15,7 +15,7 @@
   (if (or (< v start) (band v 3)) v
     (let [p (+ base v) k (m32 p) n (m32 (+ p 4))]
       (if (= k -1) n
-        (let [seq (or (= k RT-INTENT) (and (>= k RT-VEC) (<= k RT-FN)))
+        (let [seq (rt-stored-items k)
               size (cond seq (* n 4) (= k RT-DOUBLE) 8 :else (+ n 1))
               dst (rt-object k n size)]
           (mem-copy (rt-data dst) (+ p 8) size)

@@ -25,10 +25,11 @@
   (s64 1232 (app-icon (GetMetrics 11))) (s64 1272 (app-icon (GetMetrics 49)))
   (if (or (= (m64 1232) 0) (= (m64 1272) 0)) (rt-fail (z "Cannot load the EvaView icons")) 0)
   (s64 1240 (LoadCursor 0 32512))
-  (s64 1264 (win-wide (z "EvaScript.EvaView.2.1") WIN-CLASSNAME 128))
+  (s64 1264 (win-wide (z "EvaScript.EvaView.2.2") WIN-CLASSNAME 128))
   (if (= (RegisterClass (ptr WIN-CLASS)) 0) (rt-fail (z "Cannot register EvaView")) 0))
 (fn place-search []
   (cond (m32 REVIEWING) 0
+        (fd-active) 0
         (graphing) (place-edit 45 210 163 23)
         (m32 TREE-HOME) 0
         :else (place-edit (+ (m32 FIND-X) 10) 86 (- (m32 FIND-W) 19) 23)))
@@ -96,7 +97,7 @@
     (and (= msg TEST-MESSAGE) (m32 CLI-TEST))
       (do (run-window-check) (PostMessage window 16 0 0) 0)
     (and (= msg 6) (not (= (band wp 65535) 0)) (graphing) (not (m32 REVIEWING)))
-      (do (ix-recheck) (if (ix IX-STALE) (do (update-caption) (refresh-frame)) 0) 0)
+      (do (fd-verify) (if (or (ix IX-STALE) (= (pg FD-STATE) 3)) (do (update-caption) (refresh-frame)) 0) 0)
     (= msg 5)
       (do (if (= wp 1) 0 (layout-window (band lp 65535) (band (shr lp 16) 65535))) 0)
     (and (= msg 32) (= (band lp 65535) 1)) (cursor-shape)

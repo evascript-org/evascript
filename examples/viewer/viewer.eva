@@ -2,6 +2,8 @@
 ; provides the document control and a read-only view of local files.
 (import "./layout.eva" :as layout)
 (import "./project/zh-CN.eva" :as project)
+(import "./fields/model.eva" :as fields)
+(import "./fields/view.eva" :as lineage)
 (import "./model.eva" :as model)
 (import "./syntax.eva" :as syntax)
 (import "./zh-CN.eva" :as text)
@@ -15,6 +17,10 @@
   {:title text/title
    :labels text/labels
    :project-labels project/labels
+   :field-check fields/check
+   :field-model fields/model
+   :field-inspect fields/inspect
+   :field-draw lineage/draw
    :project-errors project/errors
    :tabs layout/tabs
    :actions layout/actions

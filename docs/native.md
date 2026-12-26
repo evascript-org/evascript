@@ -1,8 +1,14 @@
-# EvaScript 2.1.0 · 编译、运行和自举
+# EvaScript 2.2.0 · 编译、运行和自举
 
-开源源码树中的 `2.1.0` 还提供实验性 Linux x86-64 目标。使用 `.\eva.exe build --linux examples/server/main.eva -o bin/shipping.elf` 从 Windows 交叉编译，在 Linux x86-64 环境运行。详见[容器示例](../examples/server/docker/README.md)。以下 Windows 和 WASM 命令仍然适用。
+开源源码树中的 `2.2.0` 还提供实验性 Linux x86-64 目标。使用 `.\eva.exe build --linux examples/server/main.eva -o bin/shipping.elf` 从 Windows 交叉编译，在 Linux x86-64 环境运行。详见[容器示例](../examples/server/docker/README.md)。以下 Windows 和 WASM 命令仍然适用。
 
 在 Windows x64 上，开发只需 `eva.exe` 和要编译的源码。它能运行脚本、生成独立 EXE、输出 WASM、打包离线网页，也能重新生成编译器自身。以下命令都在开发包或仓库根目录执行。二进制包已包含编译器。只有源码时，可以使用仓库的 `.\bootstrap\eva-1.0-windows-x64.exe self --sdk . -o eva.exe`。
+
+## 记录与字段来源
+
+用 `.\eva.exe run examples/booking/main.eva` 运行[预约取消示例](../examples/booking/README.md)。`record` 声明字段，`Option` 表达可选值，`Result` 表达成功和失败。`match` 检查已知的封闭分支，`let-ok` 在第一处失败时返回。详见[语言规则与示例](records.md)。
+
+运行 `.\eva.exe run --tools tools/build-viewer.eva` 构建查看器。执行 `.\EvaView.exe --folder examples/booking --graph fields --case 2 --field Quote.free` 查看字段来源，改用 `--page failures --case 7` 检查类型错误。项目修改后，在信任源码的前提下显式执行 `.\eva.exe run --tools examples/booking/report.eva` 更新记录，再按 F5。
 
 ## 只读项目分析
 
@@ -61,9 +67,9 @@ EvaView 使用 `evaui/native/folder.eva` 调用 Windows 文件夹选择器。可
 
 ```powershell
 .\eva.exe run examples/server/check.eva
-.\eva.exe build examples/server/main.eva -o bin/v2.1.0/EvaLocal.exe
+.\eva.exe build examples/server/main.eva -o bin/v2.2.0/EvaLocal.exe
 .\eva.exe run --tools tools/build-server.eva
-.\eva.exe run --tools tools/verify.eva -- bin/v2.1.0 EvaLocal
+.\eva.exe run --tools tools/verify.eva -- bin/v2.2.0 EvaLocal
 ```
 
 [标准库手册](http.md)介绍 `std/http`、`std/http/client`、`std/router` 和 `std/json`。[运费项目](../examples/server/README.md)展示如何把同一张路由表用于 Windows 上的实际服务和 WASM 中的离线业务校验。普通控制台应用显式导入网络模块即可使用相应的网络功能。运行未知脚本前需检查其来源。
@@ -81,19 +87,19 @@ EvaView 使用 `evaui/native/folder.eva` 调用 Windows 文件夹选择器。可
 ```powershell
 .\eva.exe run --tools tools/build.eva
 .\eva.exe run --tools tools/verify.eva
-.\eva.exe run --tools tools/build.eva -- examples/calculator/eva06.eva bin/v2.1.0/EvaCalc
-.\eva.exe run --tools tools/verify.eva -- bin/v2.1.0 EvaCalc
+.\eva.exe run --tools tools/build.eva -- examples/calculator/eva06.eva bin/v2.2.0/EvaCalc
+.\eva.exe run --tools tools/verify.eva -- bin/v2.2.0 EvaCalc
 ```
 
 `tools/build.eva` 是普通 EvaScript 程序。它用 `compile-file` 调用当前编译器，分别生成 Windows 程序、WASM 和单文件 HTML。`stdlib/zip.eva` 用字节序列、CRC-32 和小端写入生成确定性的 ZIP。`tools/verify.eva` 读取成品，检查 PE 头、系统 DLL、WASM 导入、网页中嵌入的字节以及 ZIP 内容。
 
 | 目标 | 直接生成单项的命令 |
 | --- | --- |
-| Windows x64 | `.\eva.exe build --windows examples/fluxdrop/main.eva -o bin/v2.1.0/FluxDrop.exe` |
-| WebAssembly | `.\eva.exe build --wasm examples/fluxdrop/main.eva -o bin/v2.1.0/FluxDrop.wasm` |
-| 离线网页 | `.\eva.exe build --web examples/fluxdrop/main.eva -o bin/v2.1.0/FluxDrop.html` |
-| 命令行程序 | `.\eva.exe build examples/orders.eva -o bin/v2.1.0/orders.exe` |
-| 文件工具 | `.\eva.exe build --tools tests/aot/files.eva -o bin/v2.1.0/files.exe` |
+| Windows x64 | `.\eva.exe build --windows examples/fluxdrop/main.eva -o bin/v2.2.0/FluxDrop.exe` |
+| WebAssembly | `.\eva.exe build --wasm examples/fluxdrop/main.eva -o bin/v2.2.0/FluxDrop.wasm` |
+| 离线网页 | `.\eva.exe build --web examples/fluxdrop/main.eva -o bin/v2.2.0/FluxDrop.html` |
+| 命令行程序 | `.\eva.exe build examples/orders.eva -o bin/v2.2.0/orders.exe` |
+| 文件工具 | `.\eva.exe build --tools tests/aot/files.eva -o bin/v2.2.0/files.exe` |
 
 `run` 先把程序编译到新建的临时目录，直接启动原生进程，等它退出后清理本次创建的文件。`--` 后的参数原样传给程序。`check` 只检查、链接并在内存中生成目标代码，不执行入口函数。文件输出会先写入同目录临时文件，完整写入并关闭后再替换原文件。
 
@@ -126,14 +132,14 @@ Get-FileHash .\eva.exe, .\stage2.exe, .\stage3.exe, .\rebuilt.exe
 | 1.8.0 | `eva repair` 接入本机模型，逐轮重放反例、独立全量验收，保留原项目与每轮证据 |
 | 1.9.0 | EvaView 按订单展示差异、反例、AI 修复记录和可撤回的人工判断 |
 | 2.0.0 | 跨项目验收、DeepSeek 可选接口、构建核对、本机切换与回滚 |
-| 2.1.0 | 只读项目索引、结构图、模块依赖、调用与引用、源码定位 |
+| 2.2.0 | 只读项目索引、结构图、模块依赖、调用与引用、源码定位 |
 
 ## 普通脚本的优化
 
 ```powershell
 .\eva.exe check --stats examples/tail_sum.eva
-.\eva.exe build --stats examples/tail_sum.eva -o bin/v2.1.0/sum.exe
-.\bin\v2.1.0\sum.exe
+.\eva.exe build --stats examples/tail_sum.eva -o bin/v2.2.0/sum.exe
+.\bin\v2.2.0\sum.exe
 ```
 
 `sum-to` 和应用里的函数走同一条编译路径，无需添加类型标注。输出 `5000050000`。`--stats` 只在编译时打印统计，不会把计时器或计数器装进程序。数值统计的是生成代码时遇到的调用点、绑定或循环，同一段代码在运行时可能执行多次，也可能从未执行。
@@ -194,7 +200,7 @@ GUI 入口的末值通常是含 `:state`、`:view`、`:update` 和 `:bind` 的�
 ## 文件和二进制
 
 ```powershell
-.\eva.exe run --tools tests/aot/files.eva -- bin/v2.1.0/file-test
+.\eva.exe run --tools tests/aot/files.eva -- bin/v2.2.0/file-test
 .\eva.exe run tests/aot/binary.eva
 .\eva.exe run tests/aot/intents.eva
 .\eva.exe run examples/intent.eva

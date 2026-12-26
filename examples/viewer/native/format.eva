@@ -95,6 +95,16 @@
           (= c 123) (do (out-char 123) (emit-fields (first-of node)) (out-char 125))
           (or (= c 34) (= c 39)) (emit-quoted node)
           :else (out-token node))))
+(fn parameter-text [n]
+  (if n
+    (do (if (= (initial n) 91)
+          (do (out-token (first-of n)) (out-text (z " : ")) (emit-expression (second-of n) 0))
+          (out-token n))
+        (if (after n) (out-text (z ", ")) 0)
+        (parameter-text (after n))) 0))
+(fn parameters [n]
+  (begin-format (m32 FORMAT-BASE) (m32 FORMAT-BASE))
+  (parameter-text n) (format-result))
 (fn readable [n]
   (begin-format (m32 FORMAT-BASE) (m32 FORMAT-BASE))
   (emit-expression n 0) (format-result))
@@ -102,10 +112,10 @@
   (begin-format (m32 FORMAT-BASE) (m32 FORMAT-BASE))
   (emit-sequence n sep) (format-result))
 (fn optional-branch [node]
-  (or (form? node (z "let")) (form? node (z "if"))
+  (or (form? node (z "let")) (form? node (z "let-ok")) (form? node (z "if"))
       (form? node (z "cond")) (form? node (z "match"))))
 (fn structured [node]
-  (cond (or (form? node (z "let")) (form? node (z "cond")) (form? node (z "match"))) true
+  (cond (or (form? node (z "let")) (form? node (z "let-ok")) (form? node (z "cond")) (form? node (z "match"))) true
         (form? node (z "if"))
           (or (optional-branch (third-of node)) (optional-branch (after (third-of node)))
               (> (rt-zlen (readable node)) 54))

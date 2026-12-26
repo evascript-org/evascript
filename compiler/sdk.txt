@@ -27,6 +27,7 @@ stdlib/http/client.eva
 runtime/binary.eva
 runtime/binary.def
 runtime/collections.eva
+runtime/shapes.eva
 runtime/text.eva
 runtime/strings.eva
 runtime/files.eva

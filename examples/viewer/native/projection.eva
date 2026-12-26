@@ -43,8 +43,10 @@
       (project-node value level name (join2 name (z " = ")) (row value))
       (project-bindings (after value) level))))
 (fn project-let [n level binding prefix source]
-  (let [depth (if binding (+ 1 level) level)]
-    (if binding (add-row source level (join2 prefix (z "let")) (z "LET") binding 0) 0)
+  (let [depth (if (or binding (form? n (z "let-ok"))) (+ 1 level) level)]
+    (cond (form? n (z "let-ok"))
+            (add-row source level (join2 prefix (z "let-ok")) (z "LET-OK") (z "Ok") (z "Err -> return"))
+          binding (add-row source level (join2 prefix (z "let")) (z "LET") binding 0) :else 0)
     (project-bindings (first-of (second-of n)) depth)
     (project-forms (third-of n) depth true)))
 (fn project-arms [pair depth match]
@@ -59,7 +61,7 @@
         (project-node value depth key lead (row pair))
         (let [result (readable value)]
           (add-row (row pair) depth (join2 lead result) kind key result)))
-      (if (and (= rest 0) (not default))
+      (if (and (= rest 0) (not default) (not match))
         (add-row (row value) depth (z "else => nil") (z "ELSE") (z "else") (z "nil")) 0)
       (project-arms rest depth match))))
 (fn project-choice [n level binding prefix source]
@@ -80,19 +82,30 @@
              (if binding binding test) (if binding test 0))
     (project-side yes (+ level 1) true (row yes))
     (project-side no (+ level 1) false (if no (row no) (row yes)))))
+(fn project-record [key depth]
+  (if key
+    (let [name (readable key) value (readable (after key))]
+      (add-row (row key) depth (join3 name (z "  ") value) (z "FIELD") name value)
+      (project-record (after (after key)) depth)) 0))
 (fn project-node [n level binding prefix source]
   (let [a (second-of n) b (third-of n)]
     (cond
       (m32 FALLBACK) 0
       (form? n (z "fn"))
-        (let [name (readable a) params (list-text (first-of b) (z ", "))]
-          (add-row source level (join3 (join3 (z "fn ") name (z "(")) params (z ")"))
-                   (z "FN") name params)
-          (project-forms (after b) (+ level 1) true))
+        (let [name (readable a) typed (word? (after b) (z ":returns"))
+              base (parameters (first-of b))
+              suffix (if typed (join2 (z " -> ") (readable (after (after b)))) (z ""))]
+          (add-row source level (join3 (join3 (z "fn ") name (z "(")) base (join2 (z ")") suffix))
+                   (z "FN") name (join2 base suffix))
+          (project-forms (if typed (after (after (after b))) (after b)) (+ level 1) true))
+      (and (form? n (z "record")) (= (initial b) 123))
+        (let [name (readable a)]
+          (add-row source level (join2 (z "record ") name) (z "RECORD") name 0)
+          (project-record (first-of b) (+ level 1)))
       (form? n (z "def"))
         (let [name (readable a)]
           (project-node b level name (join3 (z "def ") name (z " = ")) source))
-      (form? n (z "let")) (project-let n level binding prefix source)
+      (or (form? n (z "let")) (form? n (z "let-ok"))) (project-let n level binding prefix source)
       (or (form? n (z "import")) (form? n (z "export")))
         (let [details (list-text a (z " ")) importing (form? n (z "import"))]
           (add-row source level (join2 (if importing (z "import ") (z "export ")) details)

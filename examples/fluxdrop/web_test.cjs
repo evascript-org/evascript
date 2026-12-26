@@ -4,7 +4,7 @@ const { chromium } = require("playwright-core");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const out = process.env.FLUX_OUT ? path.resolve(process.env.FLUX_OUT) : path.resolve(__dirname, "../../bin/v2.1.0");
+const out = process.env.FLUX_OUT ? path.resolve(process.env.FLUX_OUT) : path.resolve(__dirname, "../../bin/v2.2.0");
 async function check(browser, width, height) {
   const context = await browser.newContext({ viewport:{width,height}, offline:true });
   try {

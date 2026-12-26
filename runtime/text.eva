@@ -9,6 +9,9 @@
         (= kind RT-KEY) (z ":keyword")
         (= kind RT-FN) (z ":function")
         (= kind RT-INTENT) (z ":intent")
+        (= kind RT-RECORD) (z ":record")
+        (= kind RT-OPTION) (z ":option")
+        (= kind RT-RESULT) (z ":result")
         (= kind RT-STRING) (z ":string")
         (= kind RT-BYTES) (z ":bytes")
         (= kind RT-SYMBOL) (z ":symbol")
@@ -100,6 +103,11 @@
       (= k RT-MAP) (rt-wrap (z "{") (rt-join v (z " ") true) (z "}"))
       (= k RT-BYTES) (rt-wrap (z "#<bytes ") (rt-int-text (rt-size v)) (z ">"))
       (= k RT-INTENT) (rt-str (z "#<intent>"))
+      (= k RT-RECORD) (rt-cat (rt-b v) (rt-display (rt-c v) true))
+      (= k RT-OPTION) (if (= (rt-a v) 6) (rt-wrap (z "(Some ") (rt-display (rt-b v) true) (z ")"))
+                        (rt-str (z "(None)")))
+      (= k RT-RESULT) (rt-wrap (if (= (rt-a v) 6) (z "(Ok ") (z "(Err "))
+                        (rt-display (rt-b v) true) (z ")"))
       :else (rt-str (z "#<function>")))))
 ; The input is fully evaluated. With enough free space, write short
 ; fragments at the frontier, without calling the allocator or user code.

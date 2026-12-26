@@ -1,0 +1,222 @@
+; Optional nominal types are checked before the existing optimizer runs.
+; The source locations of generated nodes belong to the original expression.
+(def B-SCHEMA 4)
+(def TYPES-ON 2672)
+(def TYPE-COUNT 2676)
+(def TYPE-TEMP 2680)
+(def TYPE-DEPTH 2684)
+(fn ty-record-form [n]
+  (and (form-is n (z "record")) (= (tag (second n)) SYMBOL) (= (tag (third n)) MAP)))
+(fn ty-variant [s]
+  (or (same s (z "Ok")) (same s (z "Err")) (same s (z "Some")) (same s (z "None"))))
+(fn ty-annotated [n]
+  (cond (not n) false (= (tag n) VECTOR) true :else (ty-annotated (next n))))
+(fn ty-uses [n]
+  (cond (not n) false (form-is n (z "quote")) (ty-uses (next n))
+        (and (= (tag n) LIST) (or (ty-record-form n)
+          (and (= (tag (child n)) SYMBOL) (ty-variant (head n)))
+          (form-is n (z "let-ok")) (form-is n (z "explain"))
+          (form-is n (z "decode-record")) (form-is n (z "observe-field"))
+          (and (form-is n (z "fn"))
+            (or (ty-annotated (child (third n))) (word-is (next (third n)) (z ":returns")))))) true
+        (and (child n) (ty-uses (child n))) true :else (ty-uses (next n))))
+; Private compiler calls contain a space, which a source symbol cannot contain.
+(fn ty-runtime [op name arity]
+  (let [f (find-symbol name)]
+    (if (not f) (die (z "Missing shape runtime function") name) 0)
+    (bind-name (m32 PRIMITIVES) op (callable PRIM f arity arity))))
+(fn ty-include []
+  (s32 TYPES-ON 1) (sdk-include (z "runtime/shapes.eva"))
+  (ty-runtime (z "shape check") (z "rs-check") 3)
+  (ty-runtime (z "shape new") (z "rs-new") 3)
+  (ty-runtime (z "shape decode") (z "rs-boundary") 3)
+  (ty-runtime (z "shape variant") (z "rs-variant") 3)
+  (ty-runtime (z "shape branch") (z "rs-branch") 3)
+  (ty-runtime (z "shape payload") (z "rs-payload") 1)
+  (ty-runtime (z "shape read") (z "rs-read") 4)
+  (ty-runtime (z "shape seen") (z "rs-seen") 5)
+  (ty-runtime (z "shape begin") (z "rs-begin") 0)
+  (ty-runtime (z "shape end") (z "rs-end") 2))
+(fn ty-location [n]
+  (let [src (node-src n) base (dir-end src src)
+        root (dirname (canonical (m32 INPUT)))
+        path (cond (and (m8 root) (has-prefix src root)) (+ src (z-len root))
+                   (and (not (m8 root)) (not (separator (m8 src)))
+                        (not (= (m8 (+ src 1)) 58)) (not (has-prefix src (z "../")))) src
+                   :else base)]
+    (vector-at n (followed (synthetic n STRING path 0) (symbol-at n (itoa (node-line n)))))))
+(fn ty-str [n s] (synthetic n STRING s 0))
+(fn ty-call [n name args] (synthetic n LIST 0 (followed (symbol-at n name) args)))
+(fn ty-replace [n expr]
+  (let [rest (next n)]
+    (mem-copy n expr 32) (put n 12 rest) n))
+(fn ty-temp [n]
+  (inc TYPE-TEMP) (symbol-at n (cat (z "shape local ") (itoa (m32 TYPE-TEMP)))))
+(fn ty-let [n items body]
+  (ty-call n (z "let") (followed (vector-at n items) body)))
+(fn ty-entry [env n type]
+  (let [e (alloc 12)]
+    (s32 e (check-name n)) (put e 4 type) (put e 8 env) e))
+(fn ty-binding [n]
+  (if (not (= (tag n) SYMBOL)) 0
+    (let [u (node-module n) name (token n) slash-at (member-slash name)]
+      (if slash-at
+        (let [other (lookup (at u 4) (copy-text name (- slash-at name)))]
+          (if other (lookup (at other 8) (+ slash-at 1)) 0))
+        (lookup (m32 u) name)))))
+; Type: kind, child or declaration, second child or id, cached wire AST,
+; field table, state (0 unresolved, 1 visiting, 2 resolved).
+(fn ty-new [kind a b]
+  (let [p (alloc 24)]
+    (mem-fill p 0 24) (s32 p kind) (put p 4 a) (put p 8 b) p))
+(fn ty-base [name] (ty-new name 0 0))
+(fn ty-kind [t name] (and t (same (m32 t) name)))
+(fn ty-left [t] (if t (at t 4) 0))
+(fn ty-right [t] (if t (at t 8) 0))
+(fn ty-loose [t] (or (not t) (ty-kind t (z "Any"))))
+(fn ty-enum-text [n]
+  (if (next n) (cat3 (token n) (z "|") (ty-enum-text (next n))) (token n)))
+(fn ty-label [t]
+  (cond (not t) (z "Any")
+        (ty-kind t (z "Record")) (token (second (at t 4)))
+        (ty-kind t (z "Enum")) (cat3 (z "Enum(") (ty-enum-text (at t 4)) (z ")"))
+        (ty-kind t (z "Option")) (cat3 (z "Option<") (ty-label (at t 4)) (z ">"))
+        (ty-kind t (z "Result"))
+          (cat3 (z "Result<") (ty-label (at t 4)) (cat3 (z ", ") (ty-label (at t 8)) (z ">")))
+        :else (m32 t)))
+(fn ty-atomic [name]
+  (or (same name (z "Int")) (same name (z "Number")) (same name (z "String"))
+      (same name (z "Bool")) (same name (z "Keyword")) (same name (z "Map"))
+      (same name (z "Vector")) (same name (z "Nil")) (same name (z "Any"))))
+(fn ty-register [scope n]
+  (let [name (check-name (second n)) b (alloc 16)]
+    (arity-check n 2)
+    (if (or (ty-atomic name) (ty-variant name) (lookup (m32 scope) name))
+      (problem n (z "Duplicate or reserved record name") name) 0)
+    (inc TYPE-COUNT)
+    (s32 b B-SCHEMA) (put b 4 (ty-new (z "Record") n (m32 TYPE-COUNT)))
+    (bind-name (m32 scope) name b)))
+(fn ty-enum-check [n table count]
+  (if n
+    (do (if (or (not (= (tag n) STRING)) (not (= (at n 28) (z-len (token n)))) (>= count 128))
+          (problem n (z "Enum needs up to 128 string literals") 0) 0)
+        (if (lookup table (token n)) (problem n (z "Duplicate enum case") (token n)) 0)
+        (bind-name table (token n) n)
+        (ty-enum-check (next n) table (+ count 1))) 0))
+(fn ty-parse [n]
+  (inc TYPE-DEPTH)
+  (if (> (m32 TYPE-DEPTH) 32) (problem n (z "Type nesting exceeds 32 levels") 0) 0)
+  (let [result (ty-parse-one n)] (dec TYPE-DEPTH) result))
+(fn ty-parse-one [n]
+  (cond
+    (= (tag n) SYMBOL)
+      (let [name (token n) b (ty-binding n)]
+        (cond (ty-atomic name) (ty-base name)
+              (and b (= (m32 b) B-SCHEMA)) (ty-resolve (at b 4))
+              :else (problem n (z "Unknown type") name)))
+    (form-is n (z "Option"))
+      (do (arity-check n 1) (ty-new (z "Option") (ty-parse (second n)) 0))
+    (form-is n (z "Result"))
+      (do (arity-check n 2) (ty-new (z "Result") (ty-parse (second n)) (ty-parse (third n))))
+    (form-is n (z "Enum"))
+      (do (if (not (second n)) (problem n (z "Empty enum") 0) 0)
+          (ty-enum-check (second n) (table 16) 0)
+          (ty-new (z "Enum") (second n) 0))
+    :else (problem n (z "Expected a type") 0)))
+(fn ty-field-types [table n]
+  (if (not n) 0
+    (do (if (or (not (= (tag n) SYMBOL)) (not (= (m8 (token n)) 58)))
+          (problem n (z "Record fields require keyword names") 0) 0)
+        (bind-name table (token n) (ty-parse (next n)))
+        (ty-field-types table (next (next n))))))
+(fn ty-resolve [t]
+  (let [decl (at t 4) state (at t 20)]
+    (cond (= state 2) t
+          (= state 1) (problem decl (z "Recursive record declaration") (ty-label t))
+          :else
+            (let [fields (child (third decl))]
+              (if (> (length fields) 256) (problem decl (z "Too many record fields") 0) 0)
+              (put t 20 1) (put t 16 (table 32))
+              (ty-field-types (at t 16) fields) (put t 20 2) t))))
+(fn ty-field [t key]
+  (let [name (token key) value (if (= (tag key) SYMBOL) (lookup (at t 16) name) 0)]
+    (if value value (problem key (z "Unknown field") name))))
+
+; Build immutable descriptors once. Nested records share references, so a
+; diamond of nested fields cannot cause exponential program growth.
+(def TY-CONSTANT 6)
+(fn ty-array [n]
+  (let [a (data-object (+ 8 (* 4 n)))]
+    (s32 (+ DATA a) 3) (put (+ DATA a) 4 n) a))
+(fn ty-set [a i v] (update-slot (+ (+ DATA a) 8) i v))
+(fn ty-text [s] (static-text 1 s (z-len s)))
+(fn ty-loc-data [n]
+  (let [v (ty-array 2) loc (child (ty-location n))]
+    (ty-set v 0 (ty-text (token loc))) (ty-set v 1 (+ 1 (* 4 (node-line n)))) v))
+(fn ty-field-data [t a key i]
+  (if key
+    (let [field (ty-array 4) name (token key)]
+      (ty-set field 0 (static-text 2 name (z-len name)))
+      (ty-set field 1 (ty-text (+ 1 name)))
+      (ty-set field 2 (ty-wire (ty-field t key)))
+      (ty-set field 3 (ty-loc-data key))
+      (ty-set a i field)
+      (ty-field-data t a (next (next key)) (+ i 1))) a))
+(fn ty-cases-data [a n i]
+  (if n (do (ty-set a i (ty-text (token n))) (ty-cases-data a (next n) (+ i 1))) a))
+(fn ty-wire [t]
+  (if (at t 12) (at t 12)
+    (let [a (ty-array 4) lhs (at t 4)]
+      (put t 12 a)
+      (ty-set a 0 (ty-text (m32 t))) (ty-set a 1 (ty-text (ty-label t)))
+      (cond
+        (ty-kind t (z "Record"))
+          (let [fields (child (third lhs))]
+            (ty-set a 2 (+ 1 (* 4 (at t 8))))
+            (ty-set a 3 (ty-field-data t (ty-array (quot (length fields) 2)) fields 0)))
+        (ty-kind t (z "Enum")) (ty-set a 2 (ty-cases-data (ty-array (length lhs)) lhs 0))
+        (ty-kind t (z "Option")) (ty-set a 2 (ty-wire lhs))
+        (ty-kind t (z "Result")) (do (ty-set a 2 (ty-wire lhs)) (ty-set a 3 (ty-wire (at t 8))))
+        :else 0) a)))
+(fn ty-constant [n t]
+  (let [item (synthetic n TY-CONSTANT 0 0)]
+    (put item 28 (ty-wire t)) item))
+(fn ty-contract [n t expr]
+  (let [file (token (child (ty-location n)))
+        point (cat3 file (z ":") (itoa (node-line n)))]
+    (ty-call n (z "shape check")
+      (followed (ty-constant n t) (followed (only expr) (ty-str n point))))))
+
+; Collect all function contracts before checking bodies, including forward
+; calls. Keep plain parameter names for the direct and closure ABIs.
+(fn ty-param-types [params types i]
+  (if (not params) 0
+    (do (if (= (tag params) VECTOR)
+          (let [arg (child params) annotation (next arg)]
+            (if (or (not annotation) (next annotation))
+              (problem params (z "Expected [parameter Type]") 0) 0)
+            (check-name arg)
+            (update-slot types i (ty-parse annotation))
+            (ty-replace params arg))
+          (update-slot types i 0))
+        (ty-param-types (next params) types (+ i 1)))))
+(fn ty-signatures [n]
+  (if n
+    (do
+      (cond
+        (ty-record-form n) (ty-resolve (at (ty-binding (second n)) 4))
+        (form-is n (z "fn"))
+          (let [b (at n 28) params (third n) start (next params) types (array (at b 12))]
+            (put b 36 types)
+            (ty-param-types (child params) types 0)
+            (if (word-is start (z ":returns"))
+              (do (if (not (next (next start))) (problem start (z "Expected result type and body") 0) 0)
+                  (put b 32 (ty-parse (next start))) (put params 12 (next (next start)))) 0))
+        :else 0)
+      (ty-signatures (next n))) 0))
+(fn ty-params [params types i env guards]
+  (if (not params) env
+    (let [t (if types (nth types i) 0)]
+      (if (not (ty-loose t)) (put guards 12 (ty-contract params t params)) 0)
+      (ty-params (next params) types (+ i 1) (ty-entry env params t)
+        (if (ty-loose t) guards (next guards))))))

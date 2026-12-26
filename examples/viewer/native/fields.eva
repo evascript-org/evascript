@@ -1,0 +1,121 @@
+; Field evidence is data. Only the index can supply destinations for links.
+; Keep the original bytes across frames. Objects made by a paint callback
+; belong to the scratch arena, never to the project or the source document.
+(def CLI-FIELD 2664)
+(def FD-BYTES 2668)
+(def FD-MAX 65536)
+(def FD-STATE 160)
+(def FD-CASE 164)
+(def FD-ONLY 168)
+(def FD-ROW 172)
+(def FD-PREV 176)
+(def FD-NEXT 180)
+(def FD-INIT 184)
+(def FD-ACTUAL 188)
+(def FD-SELECTED 192)
+(def FD-RAW 196)
+(fn fd-init []
+  (s32 FD-BYTES (rt-blob RT-STRING FD-MAX)) (s32 (+ (m32 FD-BYTES) 4) 0))
+(fn fd-active [] (and (graphing) (= PG-FIELDS (pg PG-MODE))))
+(fn fd-owner-row [owner i]
+  (cond (>= i (ix IX-FIELDS)) 0
+        (= owner (m32 (ix-attr i))) (+ 1 i)
+        :else (fd-owner-row owner (+ i 1))))
+(fn fd-open-record [d]
+  (pg! FD-ROW (fd-owner-row d 0)) (pg-open PG-FIELDS (m32 d) d))
+(fn fd-index [out i]
+  (if (>= i (ix IX-FILES)) out
+    (let [m (ix-file i) file (rt-new-seq RT-VEC 3)]
+      (rt-set file 0 (rt-small i)) (rt-set file 1 (rt-small (ig m 8)))
+      (rt-set file 2 (if (ig m 4) (rt-str (ig m 4)) 0))
+      (rt-set out (* i 2) (rt-str (m32 m))) (rt-set out (+ 1 (* i 2)) file)
+      (fd-index out (+ i 1)))))
+(fn fd-files [] (fd-index (rt-new-seq RT-MAP (* 2 (ix IX-FILES))) 0))
+(fn fd-fields [files out i owner name]
+  (if (>= i (ix IX-FIELDS)) out
+    (let [r (ix-attr i) d (m32 r) m (m32 d) row (rt-new-seq RT-VEC 5)
+          label (if (= owner d) name (rt-str (ig d 4)))]
+      (rt-set row 0 label) (rt-set row 1 (rt-str (ig r 4))) (rt-set row 2 (rt-str (ig r 8)))
+      (rt-set row 3 (rt-nth files (* 2 (ig m 64)))) (rt-set row 4 (rt-small (ig r 12)))
+      (rt-set out i row) (fd-fields files out (+ i 1) d label))))
+(fn fd-rows [files] (fd-fields files (rt-new-seq RT-VEC (ix IX-FIELDS)) 0 0 0))
+(fn fd-read []
+  (let [tmp (pg-addr 512) name (z "fields.json")]
+    (s32 tmp name)
+    (if (= (win-attributes (ix-full name)) -1) 0
+      (let [n (ix-read tmp)] (if (= n 0) -1 n)))))
+(fn fd-load []
+  (let [mark (m32 RT-HEAP) n (fd-read) dst (m32 FD-BYTES)]
+    (pg! FD-INIT 1) (pg! FD-RAW n) (s32 (+ dst 4) 0)
+    (pg! FD-STATE
+      (cond (= n 0) 0
+            (or (= n -2) (> n FD-MAX) (> (ix IX-FIELDS) 256) (> (ix IX-FILES) 256)) 4
+            (< n 0) 2
+            (or (not (ix-complete)) (ix IX-OUTSIDE)) 3
+            :else
+              (let [files (fd-files) args (rt-new-seq RT-VEC 3)]
+                (text-copy (rt-data dst) (ix-input) n) (s32 (+ dst 4) n)
+                (rt-set args 0 dst) (rt-set args 1 files) (rt-set args 2 (fd-rows files))
+                (rt-integer (rt-call (cfg (z ":field-check")) args)))))
+    (s32 RT-HEAP mark)))
+(fn fd-check []
+  (if (not (pg FD-INIT)) (fd-load)
+    (if (= (pg FD-STATE) 1)
+      (let [n (fd-read) dst (m32 FD-BYTES)]
+        (if (or (not (= n (pg FD-RAW))) (not (same (ix-input) (rt-data dst))))
+          (pg! FD-STATE 3) 0)) 0)))
+(fn fd-verify []
+  (ix-recheck) (if (fd-active) (fd-check) 0))
+(fn fd-state [] (if (ix IX-STALE) 3 (pg FD-STATE)))
+(fn fd-model []
+  (let [files (fd-files) args (rt-new-seq RT-VEC 7)]
+    (rt-set args 0 (m32 FD-BYTES)) (rt-set args 1 (rt-small (fd-state)))
+    (rt-set args 2 files) (rt-set args 3 (fd-rows files))
+    (rt-set args 4 (rt-small (pg FD-CASE))) (rt-set args 5 (rt-bool (pg FD-ONLY)))
+    (rt-set args 6 (rt-small (pg FD-ROW)))
+    (rt-call (cfg (z ":field-model")) args)))
+(fn fd-paint []
+  (let [args (rt-new-seq RT-VEC 4)]
+    (rt-set args 0 (fd-model)) (rt-set args 1 (rt-small (screen-w)))
+    (rt-set args 2 (rt-small (screen-h))) (rt-set args 3 (rt-str (root-label)))
+    (let [v (rt-call (cfg (z ":field-draw")) args)]
+      (pg! FD-ACTUAL (small-at v 0)) (pg! FD-SELECTED (small-at v 1))
+      (pg! FD-PREV (small-at v 2)) (pg! FD-NEXT (small-at v 3)))))
+(fn fd-dump []
+  (let [mark (m32 RT-HEAP)]
+    (write-z (rt-data (rt-call (cfg (z ":field-inspect")) (rt-one (fd-model)))))
+    (write-z (z "\n")) (s32 RT-HEAP mark)))
+(fn fd-case [id] (pg! FD-CASE id) (pg! FD-ROW 0))
+(fn fd-filter [n] (pg! FD-ONLY n) (fd-case 0))
+(fn fd-source [link]
+  (let [id (quot link 32768) line (band link 32767) state (fd-state)]
+    (fd-verify)
+    (if (and (= state (fd-state)) (not (ix IX-STALE)) (>= id 0) (< id (ix IX-FILES))
+             (> line 0) (<= line (ig (ix-file id) 8)))
+      (pg-source (ix-file id) line 1) 0)))
+(fn fd-step [rows delta]
+  (if (or rows (not (= (fd-state) 1)))
+    (if (ix IX-FIELDS) (pg! FD-ROW (clamp (+ (pg FD-SELECTED) delta) 1 (ix IX-FIELDS))) 0)
+    (let [next (pg (if (< delta 0) FD-PREV FD-NEXT))] (if next (fd-case next) 0))))
+(fn fd-option [name i]
+  (if (>= i (ix IX-FIELDS)) 0
+    (let [row (ix-attr i) s (ig row 4)]
+      (if (or (same name s) (same name (join3 (ig (m32 row) 4) (z ".") s))) (+ i 1)
+        (fd-option name (+ i 1))))))
+(fn fd-options [id page name]
+  (if page (do (require-option (same page (z "failures"))) (fd-filter 1)) 0)
+  (if id
+    (let [n (number-argument id)]
+      (require-option (> n 0)) (fd-case n)
+      (require-option (= n (rt-integer (rt-lookup (fd-model) (rt-key (z ":number")) (rt-small 0)))))) 0)
+  (if name (require-option (pg! FD-ROW (fd-option name 0))) 0))
+(fn fd-command [cmd arg]
+  (cond (same cmd (z ":fd-row")) (pg! FD-ROW arg)
+        (same cmd (z ":fd-case")) (fd-case arg)
+        (same cmd (z ":fd-only")) (fd-filter arg)
+        (same cmd (z ":fd-source")) (fd-source arg)
+        (same cmd (z ":up")) (fd-step false -1)
+        (same cmd (z ":down")) (fd-step false 1)
+        (same cmd (z ":page-up")) (fd-step true -1)
+        (same cmd (z ":page-down")) (fd-step true 1)
+        :else 0))

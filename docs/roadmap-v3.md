@@ -4,7 +4,7 @@
 
 **A high-performance, general-purpose language that coding assistants can write efficiently and people can understand by inspecting a running program.**
 
-[v2.1](project-index.md) adds static project exploration to the [v2.0 baseline](https://github.com/evascript-org/evascript/commit/32f926ebb16d9ed962f58b810c7bf70fe91e16ff). Versions v2.2 through v3.0 are targets. Developers and their existing assistants edit `.eva` files directly. Building, checking and reviewing projects should work offline, without model credentials or weights. The [repair controller](repair.md) remains optional.
+[v2.1](project-index.md) adds static project exploration to the [v2.0 baseline](https://github.com/evascript-org/evascript/commit/32f926ebb16d9ed962f58b810c7bf70fe91e16ff). [v2.2](records.md) adds record and result types and a field view. Versions v2.3 through v3.0 are targets. Developers and their existing assistants edit `.eva` files directly. Building, checking and reviewing projects should work offline, without model credentials or weights. The [repair controller](repair.md) remains optional.
 
 ## What a reviewer should be able to see
 
@@ -44,7 +44,7 @@ A local v2.0 exercise found no failures in 50 whole-hour cases. The same impleme
 
 The [release tool](../tools/projects.eva) and [release view](../examples/viewer/release/session.eva) currently recognize two projects. A future generic viewer must be able to inspect reports without granting authority to deploy. Business labels, test domains and service adapters belong to each project. The acceptance owner still controls changes to approved expectations.
 
-In v2.1, the compiler and EvaView share the `evascript.project/v1` static index. [Tests](../tests/aot/project.cjs) compare the calculator, FluxDrop and a new multi-entry booking fixture, including ambiguous names, dynamic calls, missing imports and side effects. [File change tests](../tests/aot/project-files.ps1) exercise stale navigation. Refresh currently rebuilds the whole index. See the [initial measurements](project-index.md#local-measurements). Field origins and error paths are planned for v2.2, with recorded execution in v2.4.
+In v2.1, the compiler and EvaView share the `evascript.project/v1` static index. [Tests](../tests/aot/project.cjs) compare the calculator, FluxDrop and a new multi-entry booking fixture, including ambiguous names, dynamic calls, missing imports and side effects. [File change tests](../tests/aot/project-files.ps1) exercise stale navigation. Refresh currently rebuilds the whole index. See the [initial measurements](project-index.md#local-measurements). The [v2.2 booking project](../examples/booking/README.md) adds nine fields and thirteen saved scenarios. The [type suite](../tests/aot/shapes.eva) compares 2,882 decisions against a dynamic version. The [viewer suite](../tests/aot/booking.cjs) distinguishes boundary rejections from policy failures. Field links use explicit observations. General execution replay remains a v2.4 target.
 
 For v3.0, five independent participants each judge four randomized changes. Include a correct change, an omission, an unrelated change and incomplete evidence. Target zero unsafe approvals, at least 18 of 20 correct first decisions without opening source, and a median decision time of at most two minutes. Report actual human outcomes separately from automated window tests.
 

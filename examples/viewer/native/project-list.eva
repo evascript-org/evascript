@@ -112,5 +112,6 @@
     (do (pg! PG-TOTAL 0) (pg! PG-SITES u) (pg! PG-SITE-PAGE 0) (pg-site-rows u 0))))
 (fn pg-open-symbol [d]
   (cond (not d) 0
+        (= (ig d 8) IX-RECORD) (fd-open-record d)
         (or (pg-candidate d) (= (ig d 8) IX-ENTRY)) (pg-open PG-CALLS (m32 d) d)
         :else (pg-jump d)))

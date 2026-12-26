@@ -1,0 +1,68 @@
+; A report is an untrusted project artifact, never an executable entry point.
+; Only registered source locations may be offered as navigation targets.
+(import "std/json" :as json)
+
+(fn object [v] (= (type v) :map))
+(fn array [v] (= (type v) :vector))
+(fn label [v] (and (= (type v) :string) (<= 1 (count v) 100)))
+(fn path [v] (and (= (type v) :string) (<= 1 (count v) 1024)))
+(fn point [files loc]
+  (and (array loc) (= (count loc) 2) (path (get loc 0))
+       (let [file (get files (get loc 0)) line (get loc 1)]
+         (and file (= (type line) :number) (<= 1 line (get file 1)) (= (% line 1) 0)))))
+(fn sources [files entries seen i]
+  (if (= i (count entries)) true
+    (let [item (get entries i)]
+      (and (object item)
+           (let [name (get item "path")]
+             (and (path name) (not (get seen name)) (get files name)
+                  (= (get item "sha256") (get (get files name) 2))
+                  (sources files entries (assoc seen name true) (+ i 1))))))))
+(fn declared [rows owner name loc i]
+  (if (>= i (count rows)) false
+    (let [r (get rows i)]
+      (if (and (= (first r) owner) (= (get r 1) name))
+        (and (= (get r 3) (first loc)) (= (get r 4) (get loc 1)))
+        (declared rows owner name loc (+ i 1))))))
+(fn valid-event [e files rows input]
+  (and (array e) (= (count e) 6) (point files (get e 5))
+       (let [op (first e) owner (get e 1) key (get e 2) value (get e 3) detail (get e 4)]
+         (and (label detail)
+              (cond
+                (or (= op "branch") (= op "return"))
+                  (and (= owner nil) (= key nil)
+                       (or (= detail "Ok") (= detail "Err") (= detail "Some") (= detail "None")))
+                (not (and (label owner) (label key))) false
+                (= op "declare") (declared rows owner key (get e 5) 0)
+                (= op "input") (= (get input key :absent) value)
+                (= op "absent") (= (get input key :absent) :absent)
+                :else (or (= op "decode") (= op "reject") (= op "read")
+                          (= op "derive") (= op "construct") (= op "ambiguous")))))))
+(fn events [items files rows input i]
+  (if (= i (count items)) true
+    (and (valid-event (get items i) files rows input) (events items files rows input (+ i 1)))))
+(fn valid-case [c files rows]
+  (and (object c) (label (get c "label")) (label (get c "outcome"))
+       (object (get c "input")) (object (get c "run"))
+       (let [run (get c "run") value (get run "value") steps (get run "events")]
+         (and (= (get run "truncated") false) (object value)
+              (or (and (= (get value "ok") true) (object (get value "value")))
+                  (and (= (get value "ok") false) (object (get value "error"))
+                       (label (get (get value "error") "code")) (label (get (get value "error") "field"))))
+              (array steps) (<= 1 (count steps) 128)
+              (events steps files rows (get c "input") 0)))))
+(fn scenarios [items files rows i]
+  (if (= i (count items)) true
+    (and (valid-case (get items i) files rows) (scenarios items files rows (+ i 1)))))
+(fn check [raw files rows]
+  (let [p (json/parse raw) data (get p :value)]
+    (cond
+      (not (and (get p :ok) (object data) (= (get data "schema") "evascript.fields/v1")
+                (label (get data "title")) (object (get data "labels"))
+                (array (get data "sources")) (array (get data "cases"))
+                (<= 1 (count (get data "cases")) 32))) 2
+      (not (and (= (count files) (count (get data "sources")))
+                (sources files (get data "sources") {} 0))) 3
+      (not (scenarios (get data "cases") files rows 0)) 2
+      :else 1)))
+(export check label object)

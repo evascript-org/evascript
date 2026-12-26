@@ -37,6 +37,9 @@
 (def samples
   ["examples/parallel.eva" "examples/hello.eva" "examples/closures.eva" "examples/quote.eva"
    "examples/intent.eva" "examples/shipping-rule.eva" "examples/triage.eva" "examples/photo_plan.eva"
+   "examples/booking/main.eva" "examples/booking/types.eva" "examples/booking/policy.eva"
+   "examples/booking/cases.eva" "examples/booking/report.eva" "examples/booking/zh-CN.eva"
+   "examples/booking/fields.json" "examples/booking/README.md"
    "examples/orders.eva" "examples/callbacks.eva" "examples/tail_sum.eva"
    "examples/modules/main.eva" "examples/modules/cart.eva" "examples/modules/shipping/express.eva"
    "examples/systems/kernel.eva" "examples/ui/counter.eva" "examples/ui/zh-CN.eva"
@@ -54,6 +57,7 @@
    "tests/aot/binary.eva" "tests/aot/files.eva" "tests/aot/fluxdrop.eva"
    "tests/aot/intents.eva" "tests/aot/sequence.eva" "tests/aot/serialization.eva"
    "tests/aot/game.cjs" "tests/aot/suite.cjs" "tests/aot/isolated.ps1" "tests/aot/timing.ps1"
+   "tests/aot/shapes.eva" "tests/aot/shapes.cjs" "tests/aot/booking.cjs" "docs/records.md"
    "tests/aot/optimizer.eva" "tests/aot/differential.cjs" "tests/aot/viewer.cjs" "tests/aot/viewer-review.cjs"
    "tests/aot/viewer-session.eva"
    "tests/aot/json.eva" "tests/aot/json.cjs" "tests/aot/router.eva"
@@ -68,10 +72,10 @@
    "examples/server/docker/README.md" "examples/server/docker/compose.yaml" "examples/server/docker/Dockerfile"
    "examples/server/docker/start.ps1" "examples/server/docker/verify.eva"
    "tests/aot/project.cjs" "tests/aot/project-files.ps1"
-   "bin/v2.1.0/EvaLocal.exe" "bin/v2.1.0/EvaClient.exe" "bin/v2.1.0/server-check.wasm"
+   "bin/v2.2.0/EvaLocal.exe" "bin/v2.2.0/EvaClient.exe" "bin/v2.2.0/server-check.wasm"
    "tests/aot/viewer-dialog.ps1"])
 (fn outputs [name]
-  (map (lambda [ext] (str "bin/v2.1.0/" name "." ext)) ["exe" "html" "wasm" "zip"]))
+  (map (lambda [ext] (str "bin/v2.2.0/" name "." ext)) ["exe" "html" "wasm" "zip"]))
 (fn prepend [out file] (cons file out))
 (fn files [groups]
   (reduce (lambda [out group] (reduce prepend out group)) () groups))
@@ -81,5 +85,5 @@
                       (outputs "EvaGuard") (outputs "EvaRepair")])
       all (cons ["README.md" (read-bytes "tools/portable.md")] (entries sources))
       archive (zip/archive all)
-      path (get (args) 0 "bin/v2.1.0/EvaScript-2.1.0-windows-x64.zip")]
+      path (get (args) 0 "bin/v2.2.0/EvaScript-2.2.0-windows-x64.zip")]
   (print "Packaged" (count all) "files" path (write-bytes path archive) "bytes"))

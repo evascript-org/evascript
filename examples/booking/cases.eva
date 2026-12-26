@@ -1,0 +1,17 @@
+(fn booking [id minutes member status]
+  {:id id :member member :minutes minutes :status status})
+(def samples
+  [(booking "A-17" 719 true "confirmed")
+   (booking "A-18" 720 true "confirmed")
+   (booking "A-19" 1439 false "confirmed")
+   (booking "A-20" 1440 false "confirmed")
+   {:id "A-21" :member true :status "confirmed"}
+   (booking "A-22" nil true "confirmed")
+   (booking "A-23" "720" true "confirmed")
+   (booking "A-24" 750 true "waiting")
+   (booking "A-25" 750 true "cancelled")
+   (booking "A-26" 750 false "checked-in")
+   (booking "A-27" -1 true "confirmed")
+   (assoc (booking "A-28" 810 true "confirmed") :note "Window seat")
+   (assoc (booking "A-29" 810 true "confirmed") :note nil)])
+(export samples)

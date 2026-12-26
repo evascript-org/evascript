@@ -1,0 +1,111 @@
+; The three panes share the same 1-based selection as the command line.
+(import "../review/design.eva" :as d)
+(import "./model.eva" :as m)
+(import "./details.eva" :as details)
+(import "./zh-CN.eva" :as words)
+
+(fn t [key] (get words/ui key))
+(fn status [s] (get (t :states) (get s :state)))
+(fn live [s] (= (get s :state) 1))
+(fn toolbar [s w root]
+  (d/box 0 68 w 67 0 d/paper) (d/divider 0 134 w)
+  (d/strong (if (live s) (get s :title) root) 25 70 188 61 23 d/ink)
+  (d/box 220 90 1 22 0 d/line)
+  (d/text (if (live s) (str root "   /   fields.json") "record") 244 70 (- w 803) 63 16 d/sub)
+  (let [x (- w 517) caption (if (live s)
+                              (str (t :sample) "    ·    " (count (get s :files)) " " (t :check))
+                              (str (status s) "    ·    " (t :fallback)))]
+    (d/box x 97 10 10 5 (if (live s) "#159471" d/amber))
+    (d/strong caption (+ x 18) 70 313 63 14 (if (live s) d/teal d/amber))
+    (d/control ":pg-refresh" 0 (t :refresh) (- w 169) 83 148 37 "muted")))
+(fn foot [w h]
+  (let [y (- h 41)]
+    (d/box 0 y w 41 0 d/paper) (d/divider 0 y w)
+    (d/box 24 (+ y 16) 9 9 5 "#078168")
+    (d/strong (t :readOnly) 43 y 210 40 14 d/green)
+    (d/text (t :jump) 327 y 395 40 14 d/sub)
+    (d/right (t :keys) (- w 418) y 392 40 13 d/sub)))
+(fn pager [event pos size total ids x y]
+  (if (> total size)
+    (let [start (* (d/divide pos size) size) next (+ start size)
+          a (d/max 0 (- start size)) b (d/min (- total 1) next)]
+      (d/control event (if ids (get ids a) (+ a 1)) "‹" x y 27 27 (if (= start 0) "off" "muted"))
+      (d/control event (if ids (get ids b) (+ b 1)) "›" (+ x 32) y 27 27 (if (>= next total) "off" "muted"))) nil))
+(fn samples [s index stop y pitch]
+  (if (< index stop)
+    (let [id (get (get s :visible) index) c (get (get s :cases) (- id 1)) red (m/failed c)
+          active (= id (get s :number))
+          hot (review-hit ":fd-case" id 28 y 272 (- pitch 2)) color (if red d/red d/teal)]
+      (if (or active hot)
+        (d/box 28 y 272 (- pitch 2) 8 (if active (if red "#FFEBE6" "#D9F4E9") d/fog)) nil)
+      (if active (d/box 28 (+ y 5) 4 (- pitch 12) 2 color) nil)
+      (d/center (if (< id 10) (str "0" id) id) 36 y 30 (- pitch 2) 13 (if active color d/muted))
+      (review-text (get c "label") 76 y 199 (- pitch 2) 15 active 0 (if active color d/ink))
+      (d/box 278 (+ y (- (d/half pitch) 5)) 9 9 5 (if red "#D56143" "#14A47D"))
+      (samples s (+ index 1) stop (+ y pitch) pitch)) nil))
+(fn choices [s bottom]
+  (let [visible (get s :visible) n (count visible) pos (get s :pos) only (get s :only)
+        available (- bottom 250) size (d/max 1 (d/divide available 32))
+        start (* (d/divide pos size) size) stop (d/min n (+ start size))
+        pitch (d/min 53 (d/divide available (d/max 1 (- stop start))))]
+    (d/strong (t :cases) 39 155 160 45 18 d/ink)
+    (pager ":fd-case" pos size n visible 232 166)
+    (d/control ":fd-only" 0 (str (t :all) "   " (count (get s :cases))) 36 201 109 33 (if only "muted" "primary"))
+    (d/control ":fd-only" 1 (str (t :failures) "   " (get s :errors)) 152 201 139 33
+               (cond (= (get s :errors) 0) "off" only "return" :else "muted"))
+    (samples s start stop 241 pitch)))
+(fn guide [s]
+  (d/strong (t :static) 40 163 244 42 19 d/ink)
+  (d/badge (status s) 38 218 250 34 d/sand d/amber)
+  (d/strong (t :stepA) 40 285 251 27 15 d/ink)
+  (d/text (t :stepB) 40 315 251 27 14 d/sub)
+  (d/divider 40 362 247)
+  (d/strong (t :explain) 40 382 251 27 15 d/ink)
+  (d/text (t :stepC) 40 414 251 26 14 d/sub)
+  (d/text (t :stepD) 40 444 251 26 14 d/sub)
+  (d/divider 40 492 247)
+  (d/text (t :guide2) 40 510 251 32 14 d/teal))
+(fn field-list [s id last y pitch x w]
+  (if (<= id last)
+    (let [row (get (get s :rows) (- id 1)) item (m/value s row)
+          active (= id (get s :selected)) bad (and (get s :failed) (= id (get s :focus)))
+          hot (review-hit ":fd-row" id (+ x 9) y (- w 18) (- pitch 2))
+          color (cond bad d/red active d/teal :else d/ink)
+          mid (+ y (d/half pitch)) title-w (- w 208)]
+      (if (or active hot bad)
+        (d/box (+ x 9) y (- w 18) (- pitch 2) 9
+          (cond active (if bad "#FDE7E1" "#DDF5EC") hot d/fog :else "#FFF3EF"))
+        (d/divider (+ x 20) (- (+ y pitch) 2) (- w 40)))
+      (if active (d/box (+ x 9) (+ y 6) 4 (- pitch 14) 2 color) nil)
+      (d/strong (m/title s row) (+ x 22) (- mid 23) title-w 23 15 color)
+      (d/text (str (first row) "." (get row 1)) (+ x 22) (- mid 1) title-w 19 13 (if active color d/sub))
+      (d/text (get row 2) (+ x (+ 22 title-w)) y 102 (- pitch 2) 13 (if active color d/sub))
+      (d/right (if (live s) (details/display item) (str "L" (get row 4)))
+               (- (+ x w) 134) y 113 (- pitch 2) (if (> (count (details/display item)) 10) 13 15) (if (and (= item :unseen) (live s)) d/muted color))
+      (field-list s (+ id 1) last (+ y pitch) pitch x w)) nil))
+(fn table [s x w bottom]
+  (let [n (count (get s :rows)) pos (- (get s :selected) 1)
+        available (- bottom 242) size (d/max 1 (d/divide available 45))
+        start (* (d/divide (d/max 0 pos) size) size) stop (d/min n (+ start size))
+        pitch (d/min 72 (d/divide available (d/max 1 (- stop start))))]
+    (d/strong (str (t :fields) "   " n) (+ x 22) 155 (- w 90) 45 18 d/ink)
+    (pager ":fd-row" pos size n nil (- (+ x w) 75) 166)
+    (d/box (+ x 10) 201 (- w 20) 30 7 "#F0F5F4")
+    (d/text (t :fieldName) (+ x 22) 201 122 30 13 d/sub)
+    (d/text (t :type) (- (+ x w) 186) 201 73 30 13 d/sub)
+    (d/right (if (live s) (t :actual) (t :definition)) (- (+ x w) 109) 201 87 30 13 d/sub)
+    (if (> n 0) (field-list s (+ start 1) stop 234 pitch x w)
+      (d/center (t :noRows) x 295 w 36 16 d/sub))))
+(fn draw [s w h root]
+  (let [bottom (- h 56) height (- bottom 151)
+        middle (d/min 520 (+ 351 (d/divide (- w 1160) 3))) right (+ 341 middle)
+        pos (get s :pos) visible (get s :visible)]
+    (toolbar s w root)
+    (d/panel 18 151 292 height) (d/panel 325 151 middle height)
+    (d/panel right 151 (- w (+ 18 right)) height)
+    (if (live s) (choices s bottom) (guide s))
+    (table s 325 middle bottom)
+    (details/draw s right (- w (+ 18 right)) bottom)
+    (foot w h)
+    [(get s :number) (get s :selected) (get visible (- pos 1) 0) (get visible (+ pos 1) 0)]))
+(export draw)

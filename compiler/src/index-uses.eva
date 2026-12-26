@@ -12,12 +12,15 @@
 (fn ix-push [n scope] (ip n 28 scope) n)
 (fn ix-params [m vec n scope]
   (cond (not n) scope
+        (and (= (ix-kind n) 91) (ix-binding-name (ix-child n)) (ix-second n) (not (ix-third n)))
+          (ix-params m vec (ix-after vec n) (ix-push (ix-child n) scope))
         (not (ix-binding-name n)) (do (ix-report m (z "E_PARAMETER") n) scope)
         :else (ix-params m vec (ix-after vec n) (ix-push n scope))))
 (fn ix-reserved-op [s]
   (or (same s (z "solve")) (same s (z "verify")) (same s (z "predict"))
       (same s (z "counterexample")) (same s (z "diff")) (same s (z "ask"))
-      (same s (z "observe"))))
+      (same s (z "observe")) (same s (z "decode-record")) (same s (z "observe-field"))
+      (same s (z "explain")) (same s (z "Ok")) (same s (z "Err")) (same s (z "Some")) (same s (z "None"))))
 (fn ix-write-use [d n tag spelling role]
   (if (>= (ix IX-USES) IX-MAX-USES) (ix-bad)
     (let [u (ix-use (ix IX-USES))]
@@ -35,19 +38,29 @@
   (if (or (not n) (ix IX-LIMIT)) 0
     (do (ix-expression d n scope)
         (ix-sequence d parent (ix-after parent n) scope))))
+(fn ix-destructure [m form n scope]
+  (if (not n) scope
+    (let [name (ix-after form n)]
+      (if (and (= (ix-kind n) 58) (ix-binding-name name))
+        (ix-destructure m form (ix-after form name) (ix-push name scope))
+        (do (ix-report m (z "E_BINDING") n) scope)))))
 (fn ix-bindings [d vec n scope]
   (if (or (not n) (ix IX-LIMIT)) scope
     (let [expr (ix-after vec n)]
-      (if (or (not expr) (not (ix-binding-name n)))
+      (if (or (not expr) (not (or (ix-binding-name n) (= (ix-kind n) 123))))
         (do (ix-report (m32 d) (z "E_BINDING") n) scope)
         (do (ix-expression d expr scope)
-            (ix-bindings d vec (ix-after vec expr) (ix-push n scope)))))))
+            (ix-bindings d vec (ix-after vec expr)
+              (if (= (ix-kind n) 123) (ix-destructure (m32 d) n (ix-child n) scope) (ix-push n scope))))))))
 (fn ix-body [d form vec scope bindings]
   (if (or (not (= (ix-kind vec) 91)) (not (ix-after form vec)))
     (ix-report (m32 d) (z "E_BODY") form)
     (let [inner (if bindings (ix-bindings d vec (ix-child vec) scope)
-                   (ix-params (m32 d) vec (ix-child vec) scope))]
-      (ix-sequence d form (ix-after form vec) inner))))
+                   (ix-params (m32 d) vec (ix-child vec) scope))
+          start (ix-after form vec)
+          body (if (and (not bindings) (same (ix-word start) (z ":returns")))
+                 (ix-after form (ix-after form start)) start)]
+      (if body (ix-sequence d form body inner) (ix-report (m32 d) (z "E_BODY") form)))))
 (fn ix-role [s]
   (cond (same s (z ":update")) (z "update") (same s (z ":bind")) (z "bind")
         (same s (z ":view")) (z "view") :else 0))
@@ -82,10 +95,10 @@
         (let [h (ix-head n) op (ix-child n) first (ix-second n)]
           (cond
             (or (not op) (same h (z "quote"))) 0
-            (same h (z "let")) (ix-body d n first scope true)
+            (or (same h (z "let")) (same h (z "let-ok"))) (ix-body d n first scope true)
             (same h (z "lambda")) (ix-body d n first scope false)
             (same h (z "->")) (do (ix-expression d first scope) (ix-stages d n (ix-third n) scope))
-            (same h (z "match")) (do (ix-expression d first scope) (ix-arms d n (ix-third n) scope))
+            (same h (z "match")) (do (ix-expression d first scope) (ix-arms d n (ix-third n) scope 0))
             (reserved-name h) (ix-sequence d n first scope)
             :else
               (do
@@ -93,11 +106,19 @@
                   (do (ix-write-use d op IX-INDIRECT (z "<expression>") 0)
                       (ix-expression d op scope)))
                 (ix-sequence d n first scope)))))))
-(fn ix-arms [d form n scope]
-  (if (not n) 0
-    (let [expr (ix-after form n)]
-      (if expr (ix-expression d expr scope) (ix-report (m32 d) (z "E_MATCH") n))
-      (ix-arms d form (ix-after form expr) scope))))
+(fn ix-arm-flag [n]
+  (let [h (ix-head n)]
+    (cond (same h (z "Ok")) 1 (same h (z "Err")) 2
+          (same h (z "Some")) 4 (same h (z "None")) 8
+          (same (ix-word n) (z "_")) 16 :else 0)))
+(fn ix-arms [d form n scope seen]
+  (if (not n)
+    (if (and seen (< seen 16) (not (= seen 3)) (not (= seen 12))) (ix-report (m32 d) (z "E_MATCH") form) 0)
+    (let [expr (ix-after form n) flag (ix-arm-flag n) var (ix-second n)
+          inner (if (and flag (< flag 8) (ix-binding-name var)) (ix-push var scope) scope)]
+      (if (or (not expr) (band flag seen)) (ix-report (m32 d) (z "E_MATCH") n) 0)
+      (if expr (ix-expression d expr inner) 0)
+      (ix-arms d form (ix-after form expr) scope (bor seen flag)))))
 (fn ix-clauses [d form n scope]
   (if (or (not n) (ix IX-LIMIT)) 0
     (let [h (ix-head n) a (ix-second n) b (ix-third n)

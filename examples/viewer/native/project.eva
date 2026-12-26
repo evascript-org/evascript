@@ -31,6 +31,7 @@
 (def PG-MODULES 2)
 (def PG-CALLS 3)
 (def PG-ISSUES 4)
+(def PG-FIELDS 5)
 (fn pg-addr [off] (+ (m32 PG) off))
 (fn pg [off] (m32 (pg-addr off)))
 (fn pg! [off value] (s32 (pg-addr off) value))
@@ -40,13 +41,14 @@
 (fn pg-text [key] (text-of (cfg (z ":project-labels")) key))
 (fn pg-init []
   (let [p (rt-alloc 1500000) arena (rt-alloc IX-BYTES)]
-    (s32 PG p) (mem-fill p 0 1024) (ix-clear arena)
+    (s32 PG p) (mem-fill p 0 1024) (ix-clear arena) (fd-init)
     (s32 SCRATCH-START (m32 RT-HEAP))))
 (fn pg-mode-name [mode]
   (cond (= mode PG-MODULES) (z "dependencies") (= mode PG-CALLS) (z "calls")
-        (= mode PG-ISSUES) (z "issues") :else (z "structure")))
+        (= mode PG-FIELDS) (z "fields") (= mode PG-ISSUES) (z "issues") :else (z "structure")))
 (fn pg-mode-number [s]
   (cond (same s (z "structure")) PG-STRUCTURE (same s (z "dependencies")) PG-MODULES
+        (same s (z "fields")) PG-FIELDS
         (same s (z "calls")) PG-CALLS (same s (z "issues")) PG-ISSUES :else 0))
 (fn pg-analyze []
   (mem-fill (m32 PG) 0 1024) (s8 (pg-q) 0)
@@ -75,7 +77,8 @@
     (if switch (do (s8 (pg-q) 0) (pg! PG-PAGE 0)) 0)
     (pg! PG-MODE mode) (pg! PG-LAST mode)
     (pg! PG-FILE (if sym (m32 sym) m)) (pg! PG-DEF sym)
-    (pg-reset-page) (pg-relist)))
+    (pg-reset-page) (pg-relist)
+    (if (= mode PG-FIELDS) (fd-verify) 0)))
 (fn pg-history [i] (pg-addr (+ 8192 (* i 24))))
 (fn pg-save []
   (let [i (pg PG-DEPTH)]
@@ -107,6 +110,7 @@
       (do (pg-select mode m d) true))))
 (fn pg-inspect []
   (print-pair (z "graph") (if (graphing) (pg-mode-name (pg PG-MODE)) (z "source")))
+  (if (fd-active) (fd-dump) 0)
   (print-number (z "project-files") (ix IX-FILES))
   (print-number (z "project-imports") (ix IX-LINKS))
   (print-number (z "project-functions") (ix IX-FNS))
@@ -130,8 +134,8 @@
 (fn pg-return []
   (if (pg-ready)
     (let [m (pg-document-module) line (if (>= (m32 SELECTED) 0) (+ 1 (origin (m32 SELECTED))) 0)]
-      (ix-recheck) (pg! PG-MODE (pg PG-LAST)) (s32 HOVER 0)
-      (if (and m (not (ix IX-STALE))
+      (pg! PG-MODE (pg PG-LAST)) (fd-verify) (s32 HOVER 0)
+      (if (and m (not (fd-active)) (not (ix IX-STALE))
                (or (not (= m (pg PG-SOURCE))) (not (= line (pg PG-ROW)))))
         (let [d (pg-line-def m (ig m 16) line)]
           (s8 (pg-q) 0)
@@ -139,6 +143,7 @@
         (pg-relist))) 0))
 (fn pg-refresh []
   (let [m (pg PG-FILE) d (pg PG-DEF) mode (pg PG-MODE)
+        picked (pg FD-CASE) only (pg FD-ONLY) row (pg FD-ROW)
         path (if m (piece (m32 m) (ix-len (m32 m))) 0)
         name (if d (piece (ig d 4) (ix-len (ig d 4))) 0)
         root (m32 TREE-ROOT)
@@ -147,7 +152,8 @@
       (do (install-list list) (folder-home)
           (if (pg-analyze)
             (let [next (if path (ix-file-by-name path 0) 0)]
-              (pg-select mode (if next next (ix IX-PRIMARY)) (if (and next name) (ix-lookup next name) 0)))
+              (pg-select mode (if next next (ix IX-PRIMARY)) (if (and next name) (ix-lookup next name) 0))
+              (pg! FD-ONLY only) (pg! FD-CASE picked) (pg! FD-ROW (n-min row (ix IX-FIELDS))))
             0)))))
 (fn pg-expand-to [i path]
   (cond

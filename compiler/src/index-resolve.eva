@@ -61,6 +61,8 @@
 (fn ix-resolve-to [u target]
   (let [tag (ig u 20) d (m32 u)]
     (cond (ig target 52) (ix-unresolved u (z "E_AMBIGUOUS"))
+          (and (= tag IX-DIRECT) (= (ig target 8) IX-RECORD))
+            (do (ip u 20 IX-REFERENCE) (ip u 28 IX-REFERENCE) (ix-resolve-to u target))
           (and (not (= tag IX-REFERENCE)) (not (= (ig target 8) IX-FUNCTION)))
             (do (ip u 20 IX-INDIRECT) (ip u 4 target))
           :else

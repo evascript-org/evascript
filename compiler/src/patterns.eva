@@ -1,0 +1,127 @@
+; Rich patterns are lowered to hygienic lexical bindings and ordinary
+; branches. The target and each initializer are evaluated exactly once.
+(fn ty-pattern [p] (and (= (tag p) LIST) (= (tag (child p)) SYMBOL) (ty-variant (head p))))
+(fn ty-positive [p] (or (form-is p (z "Ok")) (form-is p (z "Some"))))
+(fn ty-result-case [p] (or (form-is p (z "Ok")) (form-is p (z "Err"))))
+(fn ty-arm-value [n temp]
+  (ty-call n (z "shape payload") (only temp)))
+(fn ty-branch [n temp kind]
+  (ty-call n (z "shape branch")
+    (followed (only temp) (followed (ty-str n kind) (ty-location n)))))
+(fn ty-arm [p t env want temp]
+  (let [a (second p) expr (next p)]
+    (if (form-is p (z "None"))
+      (if a (problem p (z "None takes no binding") 0) 0)
+      (if (and (not (word-is p (z "_"))) (or (not a) (next a)))
+        (problem p (z "Pattern needs exactly one binding") (head p)) 0))
+    (if (or (not a) (word-is a (z "_"))) (ty-expr expr env want)
+      (let [bound (if (ty-positive p) (ty-left t) (ty-right t))
+            kind (ty-expr expr (ty-entry env a bound) want)]
+        (ty-replace expr (ty-let p (followed (only a) (ty-arm-value p temp)) (only expr)))
+        kind))))
+(fn ty-sum-match [n t env want]
+  (let [left (third n) right (next (next left)) pos (ty-positive left)
+        result (ty-result-case left) family (if result (z "Result") (z "Option"))
+        missing (if result (if pos (z "Err") (z "Ok")) (if pos (z "None") (z "Some")))]
+    (if (not (or (ty-loose t) (ty-kind t family)))
+      (problem n (cat (z "Expected ") family) (ty-label t)) 0)
+    (if (not right) (problem n (z "Incomplete match, missing") missing) 0)
+    (if (not (or (word-is right (z "_")) (form-is right missing)))
+      (problem right (z "Expected matching alternative") missing) 0)
+    (if (next (next right)) (problem (next (next right)) (z "Unreachable match alternative") 0) 0)
+    (let [temp (ty-temp n)
+          a (ty-arm left t env want temp) b (ty-arm right t env want temp)
+          yes (if pos (next left) (next right)) no (if pos (next right) (next left))
+          test (ty-branch n temp family)
+          branch (ty-call n (z "if") (followed test (followed (only yes) (only no))))]
+      (ty-replace n (ty-let n (followed temp (only (second n))) branch))
+      (ty-join a b))))
+(fn ty-enum-has [options n]
+  (and options (or (and (= (tag n) STRING) (= (at n 28) (z-len (token n)))
+                        (same (token options) (token n))) (ty-enum-has (next options) n))))
+(fn ty-covered [cases item]
+  (and cases (or (word-is cases (z "_"))
+                 (and (= (tag cases) STRING) (same (token item) (token cases)))
+                 (ty-covered (next (next cases)) item))))
+(fn ty-complete [n cases item]
+  (if item
+    (if (ty-covered cases item) (ty-complete n cases (next item))
+      (problem n (z "Incomplete enum match, missing") (token item))) 0))
+(fn ty-literal-arms [p t env want]
+  (if (not p) 0
+    (do
+      (if (ty-pattern p) (problem p (z "Cannot mix scalar and constructor patterns") 0) 0)
+      (if (and (ty-kind t (z "Enum")) (not (word-is p (z "_")))
+               (not (ty-enum-has (at t 4) p)))
+        (problem p (z "Not an enum case") (token p)) 0)
+      (let [a (ty-expr (next p) env want) rest (next (next p))]
+        (if rest (ty-join a (ty-literal-arms rest t env want))
+          (if (or (word-is p (z "_")) (ty-kind t (z "Enum"))) a 0))))))
+(fn ty-match [n env want]
+  (let [target (second n) t (ty-expr target env 0) cases (third n)]
+    (cond (ty-pattern cases) (ty-sum-match n t env want)
+          (or (ty-kind t (z "Result")) (ty-kind t (z "Option")))
+            (problem n (z "Expected constructor patterns for") (ty-label t))
+          :else
+            (do (if (ty-kind t (z "Enum")) (ty-complete n cases (at t 4)) 0)
+                (ty-literal-arms cases t env want)))))
+(fn ty-result-let [n pairs body env want]
+  (if (not pairs)
+    (let [result (ty-seq body env want)]
+      (if (not (or (ty-loose result) (ty-kind result (z "Result"))))
+        (problem body (z "let-ok body must return Result") 0) 0)
+      (let [out (ty-call n (z "do") body)]
+        (if (ty-loose result)
+          (let [any (ty-base (z "Any")) shape (ty-new (z "Result") any any)]
+            (ty-replace n (ty-contract n shape out)) shape)
+          (do (ty-replace n out) result))))
+    (let [expr (next pairs) t (ty-expr expr env 0) temp (ty-temp pairs)]
+      (if (not expr) (problem pairs (z "Missing let-ok value") 0) 0)
+      (if (not (or (ty-loose t) (ty-kind t (z "Result"))))
+        (problem expr (z "let-ok expected Result") (ty-label t)) 0)
+      (if (ty-kind want (z "Result")) (ty-ensure expr (ty-right t) (ty-right want)) 0)
+      (let [inner (only n)
+            success (ty-result-let inner (next expr) body (ty-entry env pairs (ty-left t)) want)
+            yes (ty-let pairs (followed (only pairs) (ty-arm-value pairs temp)) inner)
+            branch (ty-call n (z "if") (followed (ty-branch pairs temp (z "Result"))
+                                          (followed yes (only temp))))]
+        (ty-replace n (ty-let n (followed temp (only expr)) branch))
+        (ty-new (z "Result") (ty-left success) (ty-join (ty-right success) (ty-right t)))))))
+(fn ty-let-ok [n env want]
+  (let [bindings (second n)]
+    (if (or (not (= (tag bindings) VECTOR)) (not (child bindings)) (not (third n)))
+      (problem n (z "Expected let-ok bindings and a body") 0) 0)
+    (ty-result-let n (child bindings) (third n) env want)))
+
+(fn ty-read [n subject key value-type]
+  (ty-call n (z "shape read")
+    (followed (only subject) (followed (only key)
+      (followed (ty-str n (ty-label value-type)) (ty-location n))))))
+(fn ty-unpack [key t temp env output names]
+  (if (not key) env
+    (let [name (next key) value-type (ty-field t key) binding (check-name name)
+          value (ty-read key temp key value-type)]
+      (if (lookup names binding) (problem name (z "Duplicate field binding") binding) 0)
+      (bind-name names binding name)
+      (put output 12 (followed (only name) value))
+      (ty-unpack (next name) t temp (ty-entry env name value-type) value names))))
+(fn ty-bindings [pairs env]
+  (if (not pairs) env
+    (let [expr (next pairs) after (next expr)]
+      (if (not expr) (problem pairs (z "Missing binding value") 0) 0)
+      (let [t (ty-expr expr env 0)]
+        (if (= (tag pairs) MAP)
+          (let [fields (child pairs) temp (ty-temp pairs)]
+            (if (not (ty-kind t (z "Record")))
+              (problem pairs (z "Destructuring requires a known record type") 0) 0)
+            (ty-replace pairs temp) (put expr 12 0)
+            (let [inner (ty-unpack fields t temp env expr (table 16))]
+              (put (last-node expr) 12 after) (ty-bindings after inner)))
+          (ty-bindings after (ty-entry env pairs t)))))))
+(fn ty-explain [n env]
+  (arity-check n 1)
+  (ty-expr (second n) env 0)
+  (let [temp (ty-temp n) init (ty-call n (z "shape begin") 0)
+        end (ty-call n (z "shape end") (followed (only temp) (only (second n))))]
+    (ty-replace n (ty-let n (followed temp init) end))
+    (ty-base (z "Map"))))

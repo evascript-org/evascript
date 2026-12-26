@@ -1,0 +1,14 @@
+(record Booking
+  {:id String
+   :member Bool
+   :minutes Int
+   :status (Enum "confirmed" "cancelled" "checked-in")
+   :note (Option String)})
+
+(record Quote
+  {:id String
+   :threshold Int
+   :free Bool
+   :note String})
+
+(export Booking Quote)

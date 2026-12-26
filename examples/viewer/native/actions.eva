@@ -19,7 +19,7 @@
   (if (hwnd)
     (do (render-frame)
         (increase REPAINTS)
-        (display-field (if (and (not (m32 REVIEWING)) (editing)) 1 0))
+        (display-field (if (and (not (m32 REVIEWING)) (not (fd-active)) (editing)) 1 0))
         (InvalidateRect (hwnd) 0 0)) 0))
 (fn after-change []
   (if (hwnd)
@@ -188,7 +188,7 @@
     (do (mouse-move x y) (s32 DRAG 0) (ReleaseCapture)) 0))
 (fn update-search []
   (if (and (edit) (= (m32 EDIT-LOCK) 0))
-    (do (s32 STATUS 0) (s32 ERROR-TEXT 0) (if (graphing) (pg-search (field-value)) (set-search (field-value))) (refresh-frame)) 0))
+    (do (s32 STATUS 0) (s32 ERROR-TEXT 0) (if (not (fd-active)) (if (graphing) (pg-search (field-value)) (set-search (field-value))) 0) (refresh-frame)) 0))
 (fn receive-drop [handle]
   (let [path (dropped-path handle)]
     (cond (or (m32 CLI-RELEASE) (m32 REVIEW-LOCK)) 0

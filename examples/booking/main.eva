@@ -1,0 +1,9 @@
+(import "std/json" :as json)
+(import "./policy.eva" :as policy)
+
+(fn preview [text]
+  (print (json/encode (policy/cancel (json/decode text)))))
+
+(preview "{\"id\":\"A-17\",\"member\":true,\"minutes\":719,\"status\":\"confirmed\"}")
+(preview "{\"id\":\"A-18\",\"member\":true,\"minutes\":720,\"status\":\"confirmed\"}")
+(preview "{\"id\":\"A-19\",\"member\":true,\"minutes\":null,\"status\":\"confirmed\"}")

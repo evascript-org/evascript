@@ -1,5 +1,5 @@
 # Optional local benchmark. Sample the server PID, never the load generator.
-# Run from the EvaScript root after building bin/v2.1.0/EvaLocal.exe.
+# Run from the EvaScript root after building bin/v2.2.0/EvaLocal.exe.
 $ErrorActionPreference = 'Stop'
 
 $startInfo = [Diagnostics.ProcessStartInfo]::new()
@@ -15,7 +15,7 @@ try{
   Write-Output $first
   if ($first -notmatch 'EvaLocal pid=(\d+)'){throw 'No server process'}
   $srv=Get-Process -Id ([int]$Matches[1])
-  if($srv.Path -ne (Resolve-Path -LiteralPath 'bin/v2.1.0/EvaLocal.exe').Path){throw 'Wrong app'}
+  if($srv.Path -ne (Resolve-Path -LiteralPath 'bin/v2.2.0/EvaLocal.exe').Path){throw 'Wrong app'}
   $a=@()
   do {
     $srv.Refresh()

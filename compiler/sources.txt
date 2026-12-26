@@ -13,6 +13,9 @@ compiler/src/sdk.eva
 compiler/src/modules.eva
 compiler/src/validate.eva
 compiler/src/intent.eva
+compiler/src/shapes.eva
+compiler/src/patterns.eva
+compiler/src/check-types.eva
 compiler/src/infer.eva
 compiler/src/literals.eva
 compiler/src/fast.eva

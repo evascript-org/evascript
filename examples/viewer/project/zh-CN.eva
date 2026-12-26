@@ -3,6 +3,7 @@
   {:structure "项目结构"
    :dependencies "模块依赖"
    :calls "函数调用"
+   :fields "字段来源"
    :issues "诊断"
    :back "←  返回"
    :refresh "重新分析   F5"

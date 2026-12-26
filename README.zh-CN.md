@@ -12,7 +12,25 @@ EvaScript 是一门采用 Lisp 风格语法的自举语言，支持用示例和�
 
 [v2.1 到 v3.0 的开发计划](docs/roadmap-v3.zh-CN.md)以语言能力和可视化为主线。日常编程和审查无需另外接入模型。
 
-## 用 EvaView 2.1 打开项目
+## v2.2 · 为什么这笔预约可以免费取消？
+
+先按[源码构建步骤](#从源码开始)生成编译器和查看器。从仓库根目录打开两个窗口，左边看决策依据，右边看校验失败的位置。
+
+```powershell
+.\EvaView.exe --folder examples/booking --graph fields --case 2 --field Quote.free
+.\EvaView.exe --folder examples/booking --graph fields --page failures --case 7
+```
+
+| 案例 | 输入 | 结果 |
+| --- | --- | --- |
+| 1 | 会员提前 719 分钟取消 | 比免费门槛少一分钟，需要付费 |
+| 2 | 会员提前 720 分钟取消 | 恰好达到门槛，可以免费取消 |
+| 7 | 提前分钟写成了文本 `"720"` | 输入校验返回 `Err`，未计算费用 |
+| 10 | 用户已签到 | 输入校验通过，业务规则拒绝取消 |
+
+[预约示例](examples/booking/README.md)用[记录、可选值、模式匹配和错误结果](docs/records.md)描述策略。选择任一字段，查看声明、实际输入、读取位置和计算结果。EvaView 使用随项目提供的合成案例记录，源码发生变化时只展示声明，浏览过程不执行项目。
+
+## 用 EvaView 2.2 打开项目
 
 在 Windows 上构建后，打开任意 EvaScript 项目目录，即可查看**项目结构图、模块依赖图、函数调用图**。分析在本机完成，浏览时不执行项目代码。
 
@@ -59,6 +77,8 @@ Set-Location evascript
 .\eva.exe run examples/hello.eva
 .\eva.exe run examples/shipping-rule.eva
 .\eva.exe run examples/intent.eva
+.\eva.exe run examples/booking/main.eva
+.\eva.exe run --tools tools/build-viewer.eva
 ```
 
 编译器、运行时和打包工具都用 EvaScript 实现。构建应用不需要 Go、Python 或 Node.js。编译器修改后，用 `self --sdk .` 从当前源码重新构建。单独运行 `self` 会使用已有编译器内嵌的 SDK。
@@ -88,7 +108,7 @@ Set-Location evascript
 
 ```powershell
 .\eva.exe run --tools examples/shipping-repair/build.eva
-.\bin\v2.1.0\EvaRepair.exe
+.\bin\v2.2.0\EvaRepair.exe
 .\eva.exe run --tools examples/shipping-repair/experiment.eva -- bin/recheck retry
 ```
 
@@ -100,10 +120,10 @@ Set-Location evascript
 
 ```powershell
 .\eva.exe run --tools examples/shipping-guard/build.eva
-.\bin\v2.1.0\EvaGuard.exe
+.\bin\v2.2.0\EvaGuard.exe
 ```
 
-点击上方五个场景比较两种验收结果，点击下方的普通用户、会员和修正版查看反例。桌面程序和 `bin/v2.1.0/EvaGuard.html` 都展示本次构建实际采集的记录。[按命令行逐步复现](examples/shipping-guard/README.md)时，单条重放正确仍需完成 404 条全量验收。实际使用时，审核人要把验证器和预期的批准摘要保存在提交者无权修改的地方。
+点击上方五个场景比较两种验收结果，点击下方的普通用户、会员和修正版查看反例。桌面程序和 `bin/v2.2.0/EvaGuard.html` 都展示本次构建实际采集的记录。[按命令行逐步复现](examples/shipping-guard/README.md)时，单条重放正确仍需完成 404 条全量验收。实际使用时，审核人要把验证器和预期的批准摘要保存在提交者无权修改的地方。
 
 ## 看 AI 改错和漏改的地方
 

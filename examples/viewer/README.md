@@ -75,6 +75,20 @@ EvaView 是用 EvaScript 编写的 Windows x64 桌面程序。可按订单审查
 
 应用图标已内嵌在 EXE 中。单独复制 `EvaView.exe` 即可使用。重新构建时，编译器从 [EvaView.ico](assets/EvaView.ico) 写入 16 至 256 像素的十个图像，资源管理器、任务栏和窗口共用这组图标。
 
+## 查看字段来源
+
+选择[预约项目](../booking/README.md)的目录。在项目结构里点记录声明，或切换到「字段来源」。案例列表、字段表和右侧路径共享当前选择。方向键上下切换案例，PgUp、PgDn 切换字段。点行号进入源码，Ctrl+5 返回。
+
+```powershell
+.\EvaView.exe --folder examples/booking --graph fields --case 2 --field Quote.free
+.\EvaView.exe --folder examples/booking --graph fields --page failures --case 7
+.\EvaView.exe --folder examples/booking --graph fields --case 10 --dump | Out-String
+```
+
+第 2 例显示两个输入怎样影响免费取消。第 7 例在解码时拒绝了文本分钟数，第 10 例在校验通过后才被业务规则拒绝。筛选后保留原始编号，从 1 开始。源码声明来自静态索引，读取点带有编译器推断的类型，本次值来自 `fields.json`。输入与输出间的计算关系由 `observe-field` 显式标注。界面说明由项目提供。
+
+查看器只读取本地索引与记录，无法证明记录的作者或执行环境。缺少记录、源码不符、位置越界、记录截断或超限时只显示声明。按 F5 可重新扫描。`--dump` 含运行数据，分享前请检查隐私。详见[记录规范与限制](../../docs/records.md)。
+
 ## 读懂一笔运算
 
 1. 选择「计算器示例」，点击 `200 + 10%`。右侧依次显示 `ratio = 0.1`、`operand = 20`、`valid = true`。第 11 行返回 `220`。
@@ -124,7 +138,7 @@ Clean 用缩进和中缀运算表示结构，保留减法、除法等操作的�
 
 ## 构建
 
-在有 `eva.exe` 的目录执行。单独的查看器源码压缩包也可以配合 2.1.0 编译器使用。更新原地 EXE 前先关闭它。
+在有 `eva.exe` 的目录执行。单独的查看器源码压缩包也可以配合 2.2.0 编译器使用。更新原地 EXE 前先关闭它。
 
 ```powershell
 .\eva.exe check --host examples/viewer/desktop.eva examples/viewer/viewer.eva
@@ -132,7 +146,7 @@ Clean 用缩进和中缀运算表示结构，保留减法、除法等操作的�
 .\eva.exe run --tools tools/build-viewer.eva
 ```
 
-第三条命令同时更新根目录的 EXE，生成 `bin/v2.1.0/EvaView.exe` 和带源码的 `EvaView.zip`。指定 `-- out/EvaView` 即可只写自定义路径。`--host` 是有系统调用权限的可信模块，只能用于可信源码。
+第三条命令同时更新根目录的 EXE，生成 `bin/v2.2.0/EvaView.exe` 和带源码的 `EvaView.zip`。指定 `-- out/EvaView` 即可只写自定义路径。`--host` 是有系统调用权限的可信模块，只能用于可信源码。
 
 ## 无界面验证
 

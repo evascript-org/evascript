@@ -27,6 +27,7 @@
 (include "./native/review.eva")
 (include "./native/release.eva")
 (include "./native/project.eva")
+(include "./native/fields.eva")
 (include "./native/project-list.eva")
 (include "./native/project-frame.eva")
 (include "./native/project-sidebar.eva")
@@ -56,7 +57,7 @@
   (if (or (m32 CLI-INDEX) (m32 CLI-GRAPH) (m32 CLI-FOCUS)) (require-option (and (pg-ready) (not (m32 REVIEWING)))) 0)
   (if (m32 CLI-INDEX) (do (ix-json) (stop (if (ix-complete) 0 1))) 0)
   (if (m32 CLI-INSPECT) (if (m32 REVIEWING) (review-print (if (m32 CLI-RELEASE) (z ":release-inspect") (z ":review-inspect"))) (inspect-view)) 0)
-  (if (m32 CLI-DUMP) (if (m32 REVIEWING) (review-print (if (m32 CLI-RELEASE) (z ":release-inspect") (z ":review-export"))) (write-z (doc-text (active)))) 0)
+  (if (m32 CLI-DUMP) (if (m32 REVIEWING) (review-print (if (m32 CLI-RELEASE) (z ":release-inspect") (z ":review-export"))) (if (fd-active) (fd-dump) (write-z (doc-text (active))))) 0)
   (if (or (m32 CLI-SNAPSHOT) (m32 CLI-TEST)
           (not (or (m32 CLI-DUMP) (m32 CLI-INSPECT))))
     (do

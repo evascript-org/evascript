@@ -64,7 +64,7 @@
     (box 0 0 (screen-w) TOP-H 0 (z "#123A37"))
     (draw-app-mark 13 10 48)
     (caption (z "EvaView") 68 0 112 TOP-H 22 true ALIGN-LEFT (z "#FFFFFF"))
-    (caption (z "2.1") 167 3 48 TOP-H 12 false ALIGN-LEFT (z "#A8CEC5"))
+    (caption (z "2.2") 167 3 48 TOP-H 12 false ALIGN-LEFT (z "#A8CEC5"))
     (paint-group tabs 0 198 6 false)
     (paint-group actions 0 (- (- (screen-w) 20) (group-width actions 0 8)) 8 false)))
 (fn search-count []

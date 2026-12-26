@@ -185,6 +185,7 @@
   (let [kind (tag n) op (child n) args (next op)]
     (cond
       (= n 0) (do (c-int 0) T-NIL)
+      (= kind TY-CONSTANT) (do (c-int (at n 28)) T-ANY)
       (= kind VECTOR) (high-collection 3 op false)
       (= kind MAP) (high-collection 5 op false)
       (not (= kind LIST)) (high-atom n false)
@@ -227,7 +228,7 @@
     (high-seq (next params) true)))
 (fn high-init-form [n]
   (cond
-    (or (form-is n (z "export")) (form-is n (z "fn"))) (c-int 0)
+    (or (form-is n (z "export")) (form-is n (z "fn")) (ty-record-form n)) (c-int 0)
     (form-is n (z "def"))
       (let [b (resolve-binding (second n))]
         (c-int (at b 4)) (high-expr (third n) false) (memory-store 54))

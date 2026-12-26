@@ -1,0 +1,229 @@
+; A missing inference fact (0) is dynamic, never evidence for an optimization.
+; Declared boundaries are enforced at runtime even for indirect calls.
+(fn ty-subset [options allowed]
+  (if options
+    (and (ty-enum-has allowed options) (ty-subset (next options) allowed)) true))
+; Use the same normalized decimal spelling as literal patterns. The carrier
+; is a tagged signed 30-bit integer, not just a token without a decimal point.
+(fn ty-scaled [v exponent]
+  (if (> exponent 0) (ty-scaled (* 10 v) (- exponent 1)) v))
+(fn ty-small [n]
+  (let [k (number-key n) digits (+ k 7) end (after-digits digits)]
+    (or (same k (z "number0"))
+        (let [power (atoi (+ end 1))]
+          (and (>= power 0) (<= (+ (- end digits) power) 9)
+               (<= (ty-scaled (atoi (copy-text digits (- end digits))) power)
+                   (if (= (m8 (+ k 6)) 45) 536870912 536870911)))))))
+(fn ty-possible [actual want]
+  (cond (or (ty-loose actual) (ty-loose want) (= actual want) (ty-kind actual (z "Never"))) true
+        (and (ty-kind want (z "Number")) (ty-kind actual (z "Int"))) true
+        (and (ty-kind want (z "Int")) (ty-kind actual (z "Number"))) (not (ty-left actual))
+        (and (ty-kind want (z "Enum")) (ty-kind actual (z "Enum")))
+          (ty-subset (ty-left actual) (ty-left want))
+        (and (ty-kind want (z "String")) (ty-kind actual (z "Enum"))) true
+        (and (ty-kind want (z "Enum")) (ty-kind actual (z "String")))
+          (or (not (ty-left actual)) (ty-enum-has (ty-left want) (ty-left actual)))
+        (not (same (m32 actual) (m32 want))) false
+        (ty-kind want (z "Record")) (= (at actual 8) (at want 8))
+        (ty-kind want (z "Option")) (ty-possible (ty-left actual) (ty-left want))
+        (ty-kind want (z "Result")) (and (ty-possible (ty-left actual) (ty-left want))
+                                       (ty-possible (ty-right actual) (ty-right want)))
+        :else true))
+(fn ty-ensure [n actual want]
+  (if (not (ty-possible actual want))
+    (problem n (cat3 (z "Expected ") (ty-label want) (z ", found")) (ty-label actual)) 0)
+  actual)
+(fn ty-join [a b]
+  (cond (= a b) a
+        (ty-kind a (z "Never")) b (ty-kind b (z "Never")) a
+        (or (ty-loose a) (ty-loose b) (not (same (m32 a) (m32 b)))) 0
+        (ty-kind a (z "Record")) (if (= (at a 8) (at b 8)) a 0)
+        (ty-kind a (z "String")) (ty-base (z "String"))
+        (ty-kind a (z "Number")) (ty-base (z "Number"))
+        (ty-kind a (z "Enum")) (if (same (ty-label a) (ty-label b)) a (ty-base (z "String")))
+        (ty-kind a (z "Option")) (ty-new (z "Option") (ty-join (ty-left a) (ty-left b)) 0)
+        (ty-kind a (z "Result"))
+          (ty-new (z "Result") (ty-join (ty-left a) (ty-left b)) (ty-join (ty-right a) (ty-right b)))
+        :else a))
+(fn ty-seq [n env want]
+  (cond (not n) 0 (not (next n)) (ty-expr n env want)
+        :else (do (ty-expr n env 0) (ty-seq (next n) env want))))
+(fn ty-atom [n env]
+  (let [s (token n)]
+    (cond
+      (= (tag n) STRING) (ty-new (z "String") n 0)
+      (not (= (tag n) SYMBOL)) 0
+      (= (m8 s) 58) (ty-base (z "Keyword"))
+      (or (same s (z "true")) (same s (z "false"))) (ty-base (z "Bool"))
+      (same s (z "nil")) (ty-base (z "Nil"))
+      (is-integer s) (if (ty-small n) (ty-base (z "Int")) (ty-new (z "Number") n 0))
+      :else
+        (let [local (chain-lookup env s) b (if local 0 (ty-binding n))]
+          (cond local (at local 4)
+                (and b (= (m32 b) SLOT)) (at b 8)
+                (and b (= (m32 b) B-SCHEMA)) (problem n (z "Record name requires a constructor call") s)
+                :else 0)))))
+(fn ty-variant-call [n env]
+  (let [op (head n) none (same op (z "None")) error (same op (z "Err"))]
+    (arity-check n (if none 0 1))
+    (let [arg (if none (symbol-at n (z "nil")) (second n))
+          never (ty-base (z "Never")) t (if none never (ty-expr arg env 0))]
+      (ty-replace n (ty-call n (z "shape variant")
+        (followed (ty-str n op) (followed (only arg) (ty-location n)))))
+      (cond (or none (same op (z "Some"))) (ty-new (z "Option") t 0)
+            error (ty-new (z "Result") never t)
+            :else (ty-new (z "Result") t never)))))
+(fn ty-required [n t fields keys]
+  (if fields
+    (do (if (and (not (lookup keys (token fields))) (not (ty-kind (ty-field t fields) (z "Option"))))
+          (problem n (z "Missing record field") (token fields)) 0)
+        (ty-required n t (next (next fields)) keys)) 0))
+(fn ty-member-values [t key keys env]
+  (if key
+    (let [want (ty-field t key) expr (next key)]
+      (bind-name keys (token key) key)
+      (ty-expr expr env want)
+      (ty-member-values t (next expr) keys env)) 0))
+(fn ty-construct [n env t]
+  (arity-check n 1)
+  (let [input (second n) keys (table 16)]
+    (if (not (= (tag input) MAP)) (problem n (z "Constructor needs a literal field map, use decode-record for input") 0) 0)
+    (ty-member-values t (child input) keys env)
+    (ty-required n t (child (third (ty-left t))) keys)
+    (ty-replace n (ty-call n (z "shape new")
+      (followed (ty-constant n t) (followed (only input) (ty-location n)))))
+    t))
+(fn ty-decode [n env]
+  (arity-check n 2)
+  (let [t (ty-parse (second n)) raw (third n)]
+    (if (not (ty-kind t (z "Record"))) (problem n (z "decode-record expects a record type") 0) 0)
+    (ty-expr raw env 0)
+    (ty-replace n (ty-call n (z "shape decode")
+      (followed (ty-constant n t) (followed (only raw) (ty-location n)))))
+    (ty-new (z "Result") t (ty-base (z "Map")))))
+(fn ty-links [t fields seen]
+  (if fields
+    (do (ty-field t fields)
+        (if (lookup seen (token fields)) (problem fields (z "Duplicate input field") (token fields)) 0)
+        (bind-name seen (token fields) fields)
+        (ty-links t (next fields) seen)) 0))
+(fn ty-observe [n env]
+  (arity-check n 4)
+  (let [record (second n) t (ty-expr record env 0) key (third n) label (next key) v (next label)]
+    (if (not (ty-kind t (z "Record"))) (problem n (z "observe-field expects a known record") 0) 0)
+    (if (= (tag key) VECTOR)
+      (if (child key) (ty-links t (child key) (table 8)) (problem key (z "Expected at least one input field") 0))
+      (ty-field t key))
+    (if (or (not (= (tag label) SYMBOL)) (not (= (m8 (token label)) 58)))
+      (problem label (z "Expected an observation label keyword") 0) 0)
+    (let [kind (ty-expr v env 0)]
+      (put v 12 (ty-location n)) (put n 8 (followed (symbol-at n (z "shape seen")) record)) kind)))
+(fn ty-get [n env]
+  (let [v (second n) key (third n) t (ty-expr v env 0)]
+    (ty-seq key env 0)
+    (cond
+      (or (ty-kind t (z "Option")) (ty-kind t (z "Result")))
+        (problem n (z "Use match to inspect") (ty-label t))
+      (and key (ty-kind t (z "Record")) (or (= (tag key) STRING) (= (m8 (token key)) 58)))
+        (let [kind (ty-field t key)]
+          (cond
+            (not (next key)) (ty-replace n (ty-read n v key kind))
+            (not (next (next key)))
+              ; The default expression is eager even for a known field.
+              (let [temp (ty-temp n) ignored (ty-temp n)
+                    pairs (followed temp (followed (only v) (followed ignored (only (next key)))))]
+                (ty-replace n (ty-let n pairs (ty-read n temp key kind))))
+            :else 0)
+          kind)
+      :else 0)))
+(fn ty-cond [n env want]
+  (if (not n) 0
+    (let [expr (next n) rest (next expr)]
+      (if (not (word-is n (z ":else"))) (ty-expr n env 0) 0)
+      (let [a (ty-expr expr env want)]
+        (if rest (ty-join a (ty-cond rest env want)) (if (word-is n (z ":else")) a 0))))))
+(fn ty-arguments [args env b i]
+  (if args
+    (let [wanted (if (and b (at b 36) (< i (at b 12))) (nth (at b 36) i) 0)]
+      (ty-expr args env wanted) (ty-arguments (next args) env b (+ i 1))) 0))
+
+(fn ty-general-call [n env]
+  (let [op (child n) args (next op) named (= (tag op) SYMBOL) name (token op)
+        local (and named (chain-lookup env name)) b (if local 0 (ty-binding op))]
+    (cond (and b (= (m32 b) B-SCHEMA)) (ty-construct n env (at b 4))
+          (and (not (or local b)) named (ty-variant name)) (ty-variant-call n env)
+          (and (not (or local b)) (word-is op (z "get"))) (ty-get n env)
+          :else
+            (let [fn-binding (if (and b (= (m32 b) USER)) b 0)]
+              (if (not named) (ty-expr op env 0) 0)
+              (ty-arguments args env fn-binding 0)
+              (cond fn-binding (at fn-binding 32)
+                    (or local b (not named)) 0
+                    (or (same name (z "=")) (same name (z "not")) (same name (z "<"))
+                        (same name (z ">")) (same name (z ">=")) (same name (z "<="))) (ty-base (z "Bool"))
+                    (or (same name (z "str")) (same name (z "json"))) (ty-base (z "String"))
+                    :else 0)))))
+(fn ty-pipeline [n value stage]
+  (if (not stage) value
+    (do (if (not (and (= (tag stage) LIST) (child stage)))
+          (problem stage (z "Expected a pipeline call") 0) 0)
+        (let [temp (ty-temp stage) step (only stage)]
+          (put (last-node (child step)) 12 (only temp))
+          (ty-let stage (followed temp value) (ty-pipeline n step (next stage)))))))
+(fn ty-list [n env want]
+  (let [op (child n) a (second n) b (third n)]
+    (cond
+      (or (not op) (word-is op (z "quote"))) 0
+      (word-is op (z "let"))
+        (if (= (tag a) VECTOR) (ty-seq b (ty-bindings (child a) env) want)
+          (problem n (z "Expected bindings and a body") 0))
+      (and (or (word-is op (z "let-ok")) (word-is op (z "explain"))
+               (word-is op (z "decode-record")) (word-is op (z "observe-field")))
+           (or (chain-lookup env (token op)) (ty-binding op))) (ty-general-call n env)
+      (word-is op (z "let-ok")) (ty-let-ok n env want)
+      (word-is op (z "match")) (ty-match n env want)
+      (word-is op (z "cond")) (ty-cond a env want)
+      (word-is op (z "do")) (ty-seq a env want)
+      (word-is op (z "if"))
+        (do (ty-expr a env 0)
+            (ty-join (ty-expr b env want) (ty-expr (next b) env want)))
+      (word-is op (z "lambda"))
+        (do (ty-seq b (ty-params (child a) 0 0 env 0) 0) 0)
+      (word-is op (z "->"))
+        (if b (ty-expr (ty-replace n (ty-pipeline n (only a) b)) env want)
+          (problem n (z "Expected a pipeline value and a call") 0))
+      (word-is op (z "decode-record")) (ty-decode n env)
+      (word-is op (z "observe-field")) (ty-observe n env)
+      (word-is op (z "explain")) (ty-explain n env)
+      :else (ty-general-call n env))))
+(fn ty-expr [n env want]
+  (let [kind (tag n)
+        t (cond (not n) 0
+                (= kind LIST) (ty-list n env want)
+                (= kind MAP) (do (ty-seq (child n) env 0) (ty-base (z "Map")))
+                (= kind VECTOR) (do (ty-seq (child n) env 0) (ty-base (z "Vector")))
+                :else (ty-atom n env))]
+    (ty-ensure n t want)))
+(fn ty-function [n]
+  (let [b (at n 28) params (third n) body (next params) want (at b 32)
+        guard (symbol-at n (z "start")) env (ty-params (child params) (at b 36) 0 0 guard)]
+    (let [inferred (ty-seq body env want)]
+      ; Only propagate closed shapes proven on every path. Calls that are
+      ; still unresolved, recursive or higher-order remain dynamic.
+      (if (and (not want) (or (ty-kind inferred (z "Record")) (ty-kind inferred (z "Option"))
+                              (ty-kind inferred (z "Result"))))
+        (put b 32 inferred) 0))
+    (put (last-node guard) 12
+      (if (ty-loose want) body (ty-contract n want (ty-call n (z "do") body))))
+    (put params 12 (next guard))))
+(fn ty-bodies [n]
+  (if n
+    (do
+      (cond (or (ty-record-form n) (form-is n (z "export"))) 0
+            (form-is n (z "def")) (put (ty-binding (second n)) 8 (ty-expr (third n) 0 0))
+            (form-is n (z "fn")) (ty-function n)
+            :else (ty-expr n 0 0))
+      (ty-bodies (next n))) 0))
+(fn ty-unit [n]
+  (if (and (not (m32 TYPES-ON)) (ty-uses n)) (ty-include) 0)
+  (if (m32 TYPES-ON) (do (ty-signatures n) (ty-bodies n)) 0))

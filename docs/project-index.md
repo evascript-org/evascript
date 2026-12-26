@@ -1,6 +1,6 @@
 # Exploring an EvaScript project
 
-EvaView 2.1 and `eva inspect` use the same [read-only index](../compiler/src/index.eva) on Windows x64. Opening a project reads source locally. It never evaluates top-level forms, launches the application or loads its host extensions. There is no registration step or model service.
+EvaView 2.2 and `eva inspect` use the same [read-only index](../compiler/src/index.eva) on Windows x64. Opening a project reads source locally. It never evaluates top-level forms, launches the application or loads its host extensions. There is no registration step or model service.
 
 ## Two walks through the examples
 
@@ -45,6 +45,7 @@ The CLI writes an `evascript.project/v1` object. Check its status before drawing
 | `files` | Relative paths, SHA-256 digests of original bytes, line counts, entry flags and per-file status. |
 | `imports` | Importing file, normalized path and alias, resolved relative target if available, classification, include and cycle flags. |
 | `symbols` | Definitions and synthetic nodes. Identify them within this snapshot by `id`. Keep the file and name together when searching across scans. |
+| `fields` | Record fields with an `owner` symbol ID, field `name` without the keyword prefix, display `type` and token location. The owning symbol has kind `record`. Enum values are omitted. |
 | `calls` | One record per indexed call site. `from` and a resolved `to` refer to symbol IDs. Dynamic, outside and unknown targets can have a null `to`. |
 | `references` | Function values and recognized application callbacks, including the callback role when available. |
 | `diagnostics` | Error codes and locations. Project-wide issues can have a null file. |
@@ -53,17 +54,32 @@ Locations use one-based lines and UTF-8 byte columns, excluding the initial BOM.
 
 The index shares [syntax rules](../compiler/src/syntax.eva) with the compiler and uses a tolerant reader to preserve unaffected files. It tracks local bindings, imports, exports and statically visible calls. Higher-order calls may remain unresolved. Counts describe code locations. Execution order, actual branch choices and runtime frequencies require a trace.
 
-The scan is bounded by 1,024 files, 4,096 directories, 48 directory levels, 512 KiB and 32,000 lines per source, 16 MiB of total source, 8,192 imports, 24,576 symbols, 98,304 uses and 2,048 diagnostics. Reader depth, string storage and work budgets can stop analysis earlier. Narrow the folder or inspect an entry to focus a large project.
+The scan is bounded by 1,024 files, 4,096 directories, 48 directory levels, 512 KiB and 32,000 lines per source, 16 MiB of total source, 8,192 imports, 24,576 symbols, 24,576 record fields, 98,304 uses and 2,048 diagnostics. Reader depth, string storage and work budgets can stop analysis earlier. Narrow the folder or inspect an entry to focus a large project.
 
 ## Local measurements
 
-On one Windows x64 machine, each project had one warm-up followed by seven fresh, hidden native viewer processes. The table shows medians. Opening starts at process launch and ends after the window is idle, has the expected project caption and handles a synchronous message. Refresh measures a synchronous F5 key message in the project view. The memory column reports the process peak working set at that point. The filesystem cache was warm and other tests were running. These figures exclude desktop composition and are not cold-boot measurements.
+On one Windows x64 machine, v2.1 and v2.2 opened the same v2.2 folders, alternating order. Each row has one warm-up and seven fresh hidden viewer processes. Times are medians in milliseconds. Opening ends after input idle, a matching caption and a synchronous message. Refresh measures synchronous F5 handling. Memory is peak working set at that point. The filesystem cache was warm. This excludes desktop composition and cold-boot time.
 
-| Folder | Files | Open (ms) | Full refresh (ms) | Peak working set (MiB) |
-| --- | ---: | ---: | ---: | ---: |
-| Calculator | 7 | 38.89 | 10.40 | 30.67 |
-| FluxDrop | 4 | 40.87 | 9.29 | 30.75 |
-| EvaView | 57 | 70.41 | 41.63 | 31.34 |
+| Folder and initial view | v2.1 open | v2.2 open | v2.1 refresh | v2.2 refresh | v2.2 peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Calculator, structure | 38.62 | 38.01 | 10.44 | 10.27 | 30.84 |
+| FluxDrop, structure | 40.94 | 42.43 | 8.97 | 9.21 | 30.92 |
+| EvaView, structure | 75.43 | 73.78 | 44.38 | 43.40 | 31.57 |
+| Booking, fields, case 2, `Quote.free` | — | 40.67 | — | 12.37 | 31.05 |
+
+The [field view](records.md#following-a-field-in-evaview) uses the same static declarations. Its optional observations are loaded separately from `fields.json`. A project index export does not contain sample inputs or event values.
+
+For an additional CLI comparison, a synchronous child process compiled each source to a Windows executable and ran it immediately. The table reports medians of seven pairs after one warm-up. The last column uses 15 separate launches of the unchanged executable after a warm-up. All launches include process creation, stdout capture and exit. Newly written executables showed higher and more variable launch times. These are end-to-end times on one machine, unsuitable for drawing conclusions about arithmetic throughput.
+
+| Program | Compiler | Build ms | EXE bytes | Run after build ms | Repeated launch ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `hello.eva` | 2.1 | 25.65 | 84,480 | 53.11 | 17.80 |
+| `hello.eva` | 2.2 | 25.62 | 84,992 | 61.49 | 17.76 |
+| `tail_sum.eva` | 2.1 | 26.93 | 83,456 | 65.49 | 17.88 |
+| `tail_sum.eva` | 2.2 | 25.04 | 83,968 | 76.28 | 17.53 |
+| `tests/aot/optimizer.eva` | 2.1 | 25.16 | 107,520 | 59.43 | 18.18 |
+| `tests/aot/optimizer.eva` | 2.2 | 26.90 | 108,032 | 86.65 | 17.80 |
+| `booking/main.eva` | 2.2 | 26.48 | 120,320 | 86.55 | 17.56 |
 
 ## Verification
 

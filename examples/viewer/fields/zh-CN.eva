@@ -1,0 +1,23 @@
+(def ui
+  {:cases "运行案例" :all "全部" :failures "失败分支" :decl "字段声明" :fields "记录字段"
+   :type "类型" :actual "本次值" :timeline "字段来源" :total "个字段" :sample "项目运行记录"
+   :check "份源码已核对" :refresh "重新扫描  F5" :readOnly "只读 · 未运行项目"
+   :jump "点击行号可查看源码，按 Ctrl+5 返回" :keys "↑ ↓  切换案例     PgUp / PgDn  切换字段"
+   :source "请求输入" :default "未提供" :not-run "未执行" :none "无记录" :blocked "未生成"
+   :definition "声明" :read "读取" :inferred "推断" :observed "运行值" :output "生成" :derive "计算" :link "关联"
+   :accept "通过校验" :reject "校验失败" :skip "未到达此步骤" :optional "可选字段未提供"
+   :expected "需要 " :got "，收到 " :missing "缺少必填字段" :empty "显式空值 null"
+   :branch "业务规则拒绝" :badInput "请求未通过校验" :ok "正常返回" :errorAt "失败字段"
+   :unused "本次没有读取该字段" :notBuilt "本次没有构造这个字段"
+   :notTraced "没有该字段的运行事件" :from "来自 " :as "写入 " :required "必填"
+   :inputPath "输入路径" :locate "查看声明" :static "只读声明" :noRows "项目中没有记录声明"
+   :guide "选择一个带有 record 声明的项目" :guide2 "示例目录  examples/booking"
+   :stepA "打开包含 .eva 文件的项目" :stepB "点选字段可查看类型和声明位置"
+   :stepC "在可信项目中生成 fields.json" :stepD "按 F5 刷新已保存的运行记录"
+   :explain "用 explain 记录一次执行" :local "仅查看本地数据" :fallback "当前只显示声明"
+   :project "项目" :definitionHint "类型来自项目源码" :fieldName "字段名" :declaredIn "声明文件"
+   :states ["未找到 fields.json" "项目运行记录" "记录无效或不完整" "源码或记录已变化" "运行记录超出查看上限"]})
+(def problems
+  {"missing" "缺少必填值" "null" "显式空值 null" "type" "类型不符"
+   "enum" "值不在枚举中" "duplicate" "重复的字段名" "unknown-field" "未知字段"})
+(export ui problems)

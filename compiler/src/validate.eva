@@ -50,9 +50,9 @@
       (if map-mode
         (if (not (or (= (tag pairs) STRING) (and (= (tag pairs) SYMBOL) (= (m8 s) 58))))
           (problem pairs (z "Map keys must be literal keywords or strings") s) 0)
-        (if (not (or (scalar-pattern pairs) (word-is pairs (z "_"))))
+        (if (not (or (scalar-pattern pairs) (word-is pairs (z "_")) (ty-pattern pairs)))
           (problem pairs (z "Expected a literal pattern") s) 0))
-      (let [key (literal-key pairs)]
+      (let [key (if (ty-pattern pairs) (cat (z "case:") (head pairs)) (literal-key pairs))]
         (if (> (lookup keys key) 0)
           (problem pairs (if map-mode (z "Duplicate map key") (z "Duplicate match pattern")) s) 0)
         (bind-name keys key pairs))

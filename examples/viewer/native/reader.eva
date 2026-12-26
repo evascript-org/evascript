@@ -97,22 +97,30 @@
 (fn name? [node]
   (let [c (initial node)]
     (and c (not (opener? c)) (not (= c 39)) (not (scalar? node)))))
+(fn pattern-binding [n]
+  (or (and (form? n (z "None")) (= (children n) 1))
+      (and (or (form? n (z "Some")) (form? n (z "Ok")) (form? n (z "Err")))
+           (= (children n) 2) (name? (second-of n)))))
 (fn names-valid [node step]
-  (cond (= node 0) true (not (name? node)) false
+  (cond (= node 0) true
+        (not (or (name? node)
+                 (and (= step 1) (= (initial node) 91) (= (children node) 2) (name? (first-of node)))
+                 (and (= step 2) (= (initial node) 123) (= (% (children node) 2) 0)))) false
         :else (names-valid (if (= step 2) (after (after node)) (after node)) step)))
 (fn arms-valid [node match]
   (let [value (after node)]
     (cond (= node 0) true (= value 0) false
           (word? node (if match (z "_") (z ":else"))) (= (after value) 0)
-          (and match (not (scalar? node))) false
+          (and match (not (or (scalar? node) (pattern-binding node)))) false
           :else (arms-valid (after value) match))))
 (fn form-valid [n]
   (let [count (children n) a (second-of n) b (third-of n)]
     (cond
       (form? n (z "fn")) (and (>= count 4) (name? a) (= (initial b) 91)
-                                 (names-valid (first-of b) 1))
+                                 (names-valid (first-of b) 1)
+                                 (or (not (word? (after b) (z ":returns"))) (>= count 6)))
       (form? n (z "lambda")) (and (>= count 3) (= (initial a) 91) (names-valid (first-of a) 1))
-      (form? n (z "let")) (and (>= count 3) (= (initial a) 91) (= (% (children a) 2) 0)
+      (or (form? n (z "let")) (form? n (z "let-ok"))) (and (>= count 3) (= (initial a) 91) (= (% (children a) 2) 0)
                                   (names-valid (first-of a) 2))
       (form? n (z "def")) (and (= count 3) (name? a))
       (form? n (z "if")) (or (= count 3) (= count 4))
@@ -129,7 +137,8 @@
     :else (validate-tree (after node))))
 (fn declaration? [node]
   (and (name? (second-of node))
-       (or (form? node (z "fn")) (form? node (z "def")) (form? node (z "intent"))
+       (or (form? node (z "fn")) (form? node (z "def"))
+           (and (form? node (z "record")) (= (initial (third-of node)) 123)) (form? node (z "intent"))
            (form? node (z "extern")) (form? node (z "callback")) (form? node (z "embed")))))
 (fn scan-definitions [node]
   (if (= node 0) 0

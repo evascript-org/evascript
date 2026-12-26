@@ -1,0 +1,33 @@
+(def title "预约取消")
+(def cases
+  ["会员 · 提前 719 分钟" "会员 · 提前 720 分钟"
+   "普通 · 提前 1,439 分钟" "普通 · 提前 1,440 分钟"
+   "未提供提前时间" "提前时间为空" "把分钟写成了文本"
+   "无法识别的状态" "预约已取消" "用户已签到" "已过预约时间"
+   "有备注的预约" "备注显式为空"])
+(def fields
+  {:id "预约编号" :member "会员身份" :minutes "提前分钟" :status "预约状态"
+   :note "预约备注" :free "是否免费" :threshold "免费门槛"})
+(def reasons
+  {:missing "缺少必填字段" :null "字段值为空" :type "字段类型不符" :enum "状态不在允许范围"
+   :already-cancelled "不能重复取消" :already-arrived "已签到，不能取消" :in-past "已过预约时间"})
+(fn outcome [result]
+  (match result
+    (Ok value) (if (get value :free) "免费取消" "需付费")
+    (Err issue) (get reasons (get issue :code) "输入无效")))
+(fn detail [input result]
+  (match result
+    (Ok offer)
+      (str (get input "minutes") (if (get offer :free) " ≥ " " < ")
+           (get offer :threshold) " 分钟，" (outcome result))
+    (Err issue)
+      (match (get issue :code)
+        :missing "请求里没有这个必填字段"
+        :null "显式传入 null，不能当作未填写"
+        :type "文本不会自动转换成整数"
+        :enum "只接受已确认、已取消或已签到"
+        :already-cancelled "本次预约已经取消，不能再次取消"
+        :already-arrived "用户已签到，不再允许取消"
+        :in-past "预约时间已过，不能再取消"
+        _ "输入无效")))
+(export title cases fields outcome detail)

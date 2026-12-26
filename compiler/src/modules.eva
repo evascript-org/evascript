@@ -74,7 +74,8 @@
 (def ABI-DIRECT 1)
 (def ABI-CLOSURE 2)
 (fn callable [kind f low high]
-  (let [b (alloc 32) id (m32 FUNCTION-IDS)]
+  (let [b (alloc 40) id (m32 FUNCTION-IDS)]
+    (mem-fill b 0 40)
     (if (>= id 8192) (die (z "Too many functions") 0) 0)
     (s32 b kind) (put b 4 f) (put b 8 (make-closure id low high))
     (put b 12 low) (put b 16 high) (put b 20 id)
@@ -113,11 +114,12 @@
 (fn global-slot []
   (let [b (alloc 24) slot (m32 ROOT-TOP)]
     (if (>= slot 65536) (die (z "Too many global bindings") 0) 0)
-    (s32 b SLOT) (put b 4 slot) (s32 ROOT-TOP (+ slot 4)) b))
+    (s32 b SLOT) (put b 8 0) (put b 4 slot) (s32 ROOT-TOP (+ slot 4)) b))
 (fn unit-defs [scope n]
   (if (= n 0) 0
     (do
       (cond
+        (ty-record-form n) (ty-register scope n)
         (or (form-is n (z "fn")) (form-is n (z "def")))
           (let [name (check-name (second n)) table (m32 scope)]
             (if (> (lookup table name) 0)
@@ -156,7 +158,7 @@
   (validate-tree forms false)
   (if (and (= (m32 INTENT-NS) 0) (intent-usage forms)) (include-intent) 0)
   (if (> (m32 INTENT-NS) 0) (expand-intents forms true) 0)
-  (unit-defs u forms) (unit-exports u forms) (discover forms)
+  (unit-defs u forms) (unit-exports u forms) (ty-unit forms) (discover forms)
   (put u 12 forms) (put u 20 1)
   (if (= (m32 INIT-FIRST) 0) (s32 INIT-FIRST u) (put (m32 INIT-LAST) 16 u))
   (s32 INIT-LAST u) u)

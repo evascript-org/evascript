@@ -19,6 +19,14 @@
 (def RT-BOOL 10)
 (def RT-SMALL 11)
 (def RT-INTENT 12)
+; Records contain [declaration id, name, field map]. Sums contain
+; [success/presence boolean, payload]. All children are tagged values.
+(def RT-RECORD 13)
+(def RT-OPTION 14)
+(def RT-RESULT 15)
+(fn rt-structured [kind] (and (>= kind RT-RECORD) (<= kind RT-RESULT)))
+(fn rt-stored-items [kind]
+  (or (= kind RT-INTENT) (rt-structured kind) (and (>= kind RT-VEC) (<= kind RT-FN))))
 (def RT-PROBE 272)
 (def RT-BUDGET 276)
 (def RT-GUARD 352)
@@ -117,7 +125,7 @@
     (= (m32 v) -1) (rt-size v)
     :else
       (let [kind (m32 v) len (rt-size v)
-            seq (or (= kind RT-INTENT) (and (>= kind RT-VEC) (<= kind RT-FN)))
+            seq (rt-stored-items kind)
             size (cond seq (* len 4) (= kind RT-DOUBLE) 8 :else (+ len 1))
             copy (rt-object kind len size)]
         (mem-copy (rt-data copy) (rt-data v) size)
