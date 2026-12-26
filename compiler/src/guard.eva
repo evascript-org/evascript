@@ -13,25 +13,28 @@
       (or (same a (z "--approved")) (same a (z "--pin"))
           (same a (z "--case")) (same a (z "--cases")) (same a (z "--root")) (guard-flag (+ i 1))))))
 (fn guard-operation [op]
-  (or (same op (z "approve")) (same op (z "replay")) (same op (z "repair"))
+  (or (same op (z "approve")) (same op (z "replay")) (same op (z "repair")) (same op (z "audit"))
       (and (same op (z "review")) (guard-flag 1))))
 (fn guard-options []
-  (s32 GUARD-CLI (if (same (arg-at 0) (z "repair")) 2 1))
+  (s32 GUARD-CLI (cond (same (arg-at 0) (z "repair")) 2 (same (arg-at 0) (z "audit")) 3 :else 1))
   ; A verifier and its child probes never need the optional provider key.
-  (if (= (m32 GUARD-CLI) 1) (WEnvSet (win-wide (z "DEEPSEEK_API_KEY") 1760 128) 0) 0)
+  (if (not (= (m32 GUARD-CLI) 2)) (WEnvSet (win-wide (z "DEEPSEEK_API_KEY") 1760 128) 0) 0)
   (s32 FILE-TOOLS 1) (s32 RUN 1) (s32 RUN-ARGS 0)
   (s32 REVIEW-JSON (review-has-json 1))
-  (s32 INPUT (if (= (m32 GUARD-CLI) 2) (z "stdlib/repair.eva") (z "stdlib/guard-cli.eva"))))
+  (s32 INPUT (cond (= (m32 GUARD-CLI) 2) (z "stdlib/repair.eva")
+                   (= (m32 GUARD-CLI) 3) (z "stdlib/audit.eva") :else (z "stdlib/guard-cli.eva"))))
 ; Never expose a workstation path or switch to the legacy report schema if
 ; creating the temporary controller fails before it can format a response.
 (fn guard-aborted []
-  (if (m32 REVIEW-JSON)
+  (if (= (m32 GUARD-CLI) 3)
+    (say (z "{\"schema\":\"evascript.audit/v1\",\"status\":\"incomplete\",\"accepted\":false,\"error\":\"controller_aborted\"}\n"))
+    (if (m32 REVIEW-JSON)
     (do (say (if (= (m32 GUARD-CLI) 2)
               (z "{\"schema\":\"evascript.repair/v1\",\"operation\":\"")
               (z "{\"schema\":\"evascript.guard/v1\",\"operation\":\"")))
         (say (arg-at 0))
         (say (z "\",\"status\":\"incomplete\",\"accepted\":false,\"error\":{\"stage\":\"controller\",\"code\":\"aborted\"}}\n")))
-    (say (z "INCOMPLETE  Acceptance controller unavailable or interrupted.\n")))
+    (say (z "INCOMPLETE  Acceptance controller unavailable or interrupted.\n"))))
   3)
 (fn guard-cleanup [root]
   (WRemoveTemp (win-path (cat root (z "/batch.bin"))))
@@ -83,6 +86,7 @@
     (m32 GUARD-CLI)
       (if (or (same path (z "stdlib/guard.eva")) (same path (z "stdlib/evidence.eva"))
               (same path (z "stdlib/guard-cli.eva"))
+              (and (= (m32 GUARD-CLI) 3) (same path (z "stdlib/audit.eva")))
               (and (= (m32 GUARD-CLI) 2)
                 (or (same path (z "stdlib/repair.eva")) (same path (z "stdlib/patch.eva"))
                     (same path (z "stdlib/model.eva")))))

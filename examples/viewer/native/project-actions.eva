@@ -19,12 +19,13 @@
                    :else (pg-rows))]
     (pg! off (clamp (+ (pg off) (* direction step)) 0 (pg-last-page total step)))))
 (fn pg-wheel [x ticks]
+  (if (wb-active) (wb-step (- 0 ticks))
   (if (fd-active) (if (and (dv-active) (>= x 318)) (dv-move (- 0 ticks))
                     (fd-step (>= x 318) (- 0 ticks)))
     (pg-page (cond (< x PG-X) PG-PAGE (pg PG-SITES) PG-SITE-PAGE
                  (= (pg PG-MODE) PG-ISSUES) PG-RIGHT
                  (and (< x (pg-center)) (pg PG-IN)) PG-LEFT :else PG-RIGHT)
-             (- 0 ticks))))
+             (- 0 ticks)))))
 (fn pg-import-site [l] (pg-source (m32 l) (ig l 20) (ig l 24)))
 (fn pg-follow [item left]
   (let [target (pg-adjacent item left)]
@@ -38,7 +39,7 @@
       (do (pg! PG-MODE 0) (s32 HOVER 0)))))
 (fn pg-rotate [direction]
   (let [mode (pg PG-MODE) next (+ mode direction)]
-    (pg-change (cond (> next PG-DEBUG) PG-STRUCTURE (< next 1) PG-DEBUG
+    (pg-change (cond (> next PG-WORK) PG-STRUCTURE (< next 1) PG-WORK
                      (= next PG-ISSUES) (if (> direction 0) PG-FIELDS PG-CALLS) :else next))))
 (fn pg-command [cmd arg]
   (cond
@@ -65,6 +66,7 @@
     (same cmd (z ":clean")) (pg-open-source CLEAN)
     (same cmd (z ":visual")) (pg-open-source VISUAL)
     (dv-active) (dv-command cmd arg)
+    (wb-active) (wb-command cmd arg)
     (and (fd-active) (not (or (same cmd (z ":left")) (same cmd (z ":right"))))) (fd-command cmd arg)
     (same cmd (z ":find")) (do (place-search) (focus-field))
     (same cmd (z ":pg-clear")) (pg-search (z ""))

@@ -202,8 +202,9 @@
     (s32 BUTTON-COUNT 0)
     (box 0 0 (screen-w) (screen-h) 0 (z "#EFF5F3"))
     (pg-top)
-    (if (fd-active) (fd-paint)
-      (do (pg-heading) (pg-sidebar) (pg-surface) (pg-paint) (pg-footer)))
+    (cond (wb-active) (wb-paint)
+          (fd-active) (fd-paint)
+          :else (do (pg-heading) (pg-sidebar) (pg-surface) (pg-paint) (pg-footer)))
     (s32 RT-HEAP mark) (s32 FRAME-READY 1)))
 (fn render-frame []
   (cond (m32 REVIEWING) (render-review) (graphing) (render-project) :else (render-document)))

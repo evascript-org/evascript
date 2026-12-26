@@ -1,0 +1,7 @@
+(import "std/review" :as review)
+(fn rule [input]
+  (let [minutes (first input) member (get input 1)]
+    (if member
+      (review/expect "member-12h" (>= minutes 720))
+      (review/expect "standard-24h" (>= minutes 1440)))))
+(export rule)

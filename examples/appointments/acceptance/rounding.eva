@@ -1,0 +1,6 @@
+(import "../packages/booking/window.eva" :as window)
+(fn free? [minutes member]
+  (let [extra (+ minutes 59)
+        rounded (- extra (% extra 60))]
+    (>= (if member rounded minutes) (window/notice member))))
+(export free?)

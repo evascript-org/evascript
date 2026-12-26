@@ -33,6 +33,7 @@
 (def PG-ISSUES 4)
 (def PG-FIELDS 5)
 (def PG-DEBUG 6)
+(def PG-WORK 7)
 (fn pg-addr [off] (+ (m32 PG) off))
 (fn pg [off] (m32 (pg-addr off)))
 (fn pg! [off value] (s32 (pg-addr off) value))
@@ -42,23 +43,23 @@
 (fn pg-text [key] (text-of (cfg (z ":project-labels")) key))
 (fn pg-init []
   (let [p (rt-alloc 1500000) arena (rt-alloc IX-BYTES)]
-    (s32 PG p) (mem-fill p 0 1024) (ix-clear arena) (fd-init)
+    (s32 PG p) (mem-fill p 0 1024) (ix-clear arena) (fd-init) (wb-init)
     (s32 SCRATCH-START (m32 RT-HEAP))))
 (fn pg-mode-name [mode]
-  (cond (= mode PG-MODULES) (z "dependencies") (= mode PG-CALLS) (z "calls")
+  (cond (= mode PG-WORK) (wb-kind) (= mode PG-MODULES) (z "dependencies") (= mode PG-CALLS) (z "calls")
         (= mode PG-DEBUG) (z "debug") (= mode PG-FIELDS) (z "fields")
         (= mode PG-ISSUES) (z "issues") :else (z "structure")))
 (fn pg-mode-number [s]
   (cond (same s (z "structure")) PG-STRUCTURE (same s (z "dependencies")) PG-MODULES
         (same s (z "fields")) PG-FIELDS
         (same s (z "debug")) PG-DEBUG
-        (same s (z "calls")) PG-CALLS (same s (z "issues")) PG-ISSUES :else 0))
+        (same s (z "calls")) PG-CALLS (same s (z "issues")) PG-ISSUES :else (wb-choose s)))
 (fn pg-analyze []
   (mem-fill (m32 PG) 0 1024) (s8 (pg-q) 0)
   (if (ix-build (m32 IX) (m32 TREE-ROOT) IX-CORE-TABLE IX-BINARY-TABLE IX-FILES-TABLE)
     (do (pg! PG-READY 1) (pg! PG-FILE (ix IX-PRIMARY))
         (pg! PG-MODE PG-STRUCTURE) (pg! PG-LAST PG-STRUCTURE)
-        (pg! PG-POS -1) (pg-relist) true)
+        (pg! WB-TAB (m32 CLI-WORK)) (pg! PG-POS -1) (pg-relist) true)
     (report-error (z ":folder-error"))))
 (fn pg-candidate [d] (and d (= (ig d 8) IX-FUNCTION)))
 (fn pg-first-fn [m i any]
@@ -81,7 +82,7 @@
     (pg! PG-MODE mode) (pg! PG-LAST mode)
     (pg! PG-FILE (if sym (m32 sym) m)) (pg! PG-DEF sym)
     (pg-reset-page) (pg-relist)
-    (if (fd-active) (fd-verify) 0)))
+    (if (or (fd-active) (wb-active)) (fd-verify) 0)))
 (fn pg-history [i] (pg-addr (+ 8192 (* i 24))))
 (fn pg-save []
   (let [i (pg PG-DEPTH)]
@@ -114,6 +115,7 @@
 (fn pg-inspect []
   (print-pair (z "graph") (if (graphing) (pg-mode-name (pg PG-MODE)) (z "source")))
   (if (fd-active) (fd-dump) 0)
+  (if (wb-active) (wb-dump) 0)
   (print-number (z "project-files") (ix IX-FILES))
   (print-number (z "project-imports") (ix IX-LINKS))
   (print-number (z "project-functions") (ix IX-FNS))
@@ -138,7 +140,7 @@
   (if (pg-ready)
     (let [m (pg-document-module) line (if (>= (m32 SELECTED) 0) (+ 1 (origin (m32 SELECTED))) 0)]
       (pg! PG-MODE (pg PG-LAST)) (fd-verify) (s32 HOVER 0)
-      (if (and m (not (fd-active)) (not (ix IX-STALE))
+      (if (and m (not (fd-active)) (not (wb-active)) (not (ix IX-STALE))
                (or (not (= m (pg PG-SOURCE))) (not (= line (pg PG-ROW)))))
         (let [d (pg-line-def m (ig m 16) line)]
           (s8 (pg-q) 0)
@@ -147,7 +149,7 @@
 (fn pg-refresh []
   (let [m (pg PG-FILE) d (pg PG-DEF) mode (pg PG-MODE)
         picked (pg FD-CASE) only (pg FD-ONLY) row (pg FD-ROW) cursor (pg DV-STEP)
-        point (pg DV-STOP) paired (pg DV-PIN)
+        point (pg DV-STOP) paired (pg DV-PIN) tab (pg WB-TAB) pos (pg WB-POS) filter (pg WB-FILTER)
         path (if m (piece (m32 m) (ix-len (m32 m))) 0)
         name (if d (piece (ig d 4) (ix-len (ig d 4))) 0)
         root (m32 TREE-ROOT)
@@ -156,6 +158,7 @@
       (do (install-list list) (folder-home)
           (if (pg-analyze)
             (let [next (if path (ix-file-by-name path 0) 0)]
+              (pg! WB-TAB tab) (pg! WB-POS pos) (pg! WB-FILTER filter)
               (pg-select mode (if next next (ix IX-PRIMARY)) (if (and next name) (ix-lookup next name) 0))
               (pg! FD-ONLY only) (pg! FD-CASE picked) (pg! DV-STEP cursor)
               (pg! DV-PIN paired) (if (m32 CLI-LIVE) (pg! DV-STOP point) 0)

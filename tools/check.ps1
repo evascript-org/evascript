@@ -91,6 +91,7 @@ try {
         Invoke-EvaCheck $node @('tests/aot/repair-ui.cjs', 'bin/check')
         Invoke-EvaCheck $node @('tests/aot/viewer.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/booking.cjs', $eva, 'bin/check/EvaView.exe')
+        Invoke-EvaCheck $node @('tests/aot/audit.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/trace.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/project.cjs', $eva, 'bin/check/EvaView.exe')
         & .\tests\aot\project-files.ps1 -Program 'bin/check/EvaView.exe'

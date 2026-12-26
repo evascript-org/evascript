@@ -1,0 +1,12 @@
+; Explicit inclusion keeps work trees, generated databases and local logs
+; outside of portable distributions.
+(def application
+  ["examples/appointments/README.md" "examples/appointments/audit.json"
+   "examples/appointments/acceptance/matrix.json" "examples/appointments/acceptance/approved.lock"
+   "examples/appointments/acceptance/oracle.eva" "examples/appointments/acceptance/adapter.eva"
+   "examples/appointments/acceptance/baseline.eva" "examples/appointments/acceptance/spec.eva"
+   "examples/appointments/acceptance/rounding.eva"
+   "examples/appointments/packages/booking/policy.eva" "examples/appointments/packages/booking/window.eva"
+   "tools/pilot/registry.eva" "tools/studio-files.eva" "docs/audit.md"
+   "tests/aot/workspace.cjs" "tests/aot/audit.cjs"])
+(export application)

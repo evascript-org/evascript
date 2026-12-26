@@ -47,8 +47,8 @@
     (box x y w h 8 bg)
     (pg-center-text s x y w h 14 true fg)))
 (fn pg-tab [key mode x]
-  (let [w (if (< (screen-w) 1210) 108 118) selected (= (pg PG-MODE) mode)
-        left (if (= w 108) (- x (* 10 (quot (- x 207) 126))) x)
+  (let [w (n-min 114 (- (quot (- (screen-w) 577) 6) 6)) selected (= (pg PG-MODE) mode)
+        left (+ 207 (* x (+ w 6)))
         hot (button (z ":pg-mode") mode left 13 w 42)]
     (if (or selected hot) (box left 13 w 42 9 (if selected (z "#8AEBC8") (z "#295751"))) 0)
     (pg-center-text (pg-text key) left 13 w 42 16 true
@@ -58,11 +58,12 @@
   (draw-app-mark 15 11 46)
   (pg-left (z "EvaView") 69 0 106 68 22 true (z "#FFFFFF"))
   (pg-left (z "2.3") 167 3 37 68 13 false (z "#BADBD3"))
-  (pg-tab (z ":structure") PG-STRUCTURE 207)
-  (pg-tab (z ":dependencies") PG-MODULES 333)
-  (pg-tab (z ":calls") PG-CALLS 459)
-  (pg-tab (z ":fields") PG-FIELDS 585)
-  (pg-tab (if (m32 CLI-LIVE) (z ":live") (z ":debug")) PG-DEBUG 711)
+  (pg-tab (z ":structure") PG-STRUCTURE 0)
+  (pg-tab (z ":dependencies") PG-MODULES 1)
+  (pg-tab (z ":calls") PG-CALLS 2)
+  (pg-tab (z ":fields") PG-FIELDS 3)
+  (pg-tab (if (m32 CLI-LIVE) (z ":live") (z ":debug")) PG-DEBUG 4)
+  (pg-tab (z ":work") PG-WORK 5)
   (let [x (- (screen-w) 370)]
     (if (or (pg PG-DEPTH) (pg PG-SITES) (m8 (pg-q)))
       (nav-button (z ":pg-back") (pg-text (z ":back")) x 85) 0)

@@ -320,3 +320,4 @@
     [(code (get result :status))
      (if (member? argv "--json") (json output) (render result all))]))
 (export command read-approval inspect read-source digest)
+(export valid-path? tag? integer? member? capture inspect-files role-path modules invoke)

@@ -1,0 +1,110 @@
+; Read-only project evidence. Validate the full inventory once. Drawing
+; selects a bounded window and never evaluates an imported expression.
+(import "std/json" :as wire)
+(import "../review/design.eva" :as d)
+
+(def labels ["unchanged" "intended" "unexpected" "missed" "wrong" "needs_decision"])
+(fn object [v] (= (type v) :map))
+(fn array [v] (= (type v) :vector))
+(fn label [v] (and (= (type v) :string) (<= 1 (count v) 256)))
+(fn integer [x n] (and (= (type x) :number) (= (% x 1) 0) (<= 0 x n)))
+(fn hash [v] (work-digest (json v)))
+(fn all [xs f] (reduce (lambda [a v] (and a (f v))) true xs))
+(fn parse [raw tab]
+  (let [doc (get (wire/parse raw) :value)]
+    (if (and (object doc) (= (get doc "schema") "evascript.audit/v1")
+             (array (get doc "batches")) (<= 1 (count (get doc "batches")) 64)
+             (all (get doc "batches") (lambda [b] (and (object b) (array (get b "rows"))))))
+      {:doc doc :rows (work-rows (get doc "batches")) :tab tab} nil)))
+(fn sources [items files]
+  (and (array items) (<= 1 (count items) 256)
+       (all items (lambda [s]
+                    (and (array s) (= (count s) 2) (label (first s)) (get files (first s))
+                         (label (get s 1)) (= (get s 1) (get (get files (first s)) 2)))))))
+(fn point [loc files]
+  (and (array loc) (= (count loc) 2) (label (first loc)) (get files (first loc))
+       (integer (get loc 1) (d/min 32767 (get (get files (first loc)) 1))) (> (get loc 1) 0)))
+(fn link [loc files] (if (point loc files) (+ (* 32768 (first (get files (first loc)))) (get loc 1)) 0))
+(fn expected [r]
+  (let [old (get r 3) value (get r 4) target (get r 5)]
+    (cond (get r 7) "needs_decision"
+          (= target value) (if (= value old) "unchanged" "intended")
+          (= target old) "unexpected"
+          (= value old) "missed"
+          :else "wrong")))
+(fn valid-rows [rows hidden width i]
+  (if (= i (count rows)) true
+    (let [r (get rows i)]
+      (and (array r) (= (count r) 8) (= (first r) i)
+           (if hidden
+             (and (all (slice r 2) (lambda [x] (= x nil))) (label (get r 1)))
+             (and (array (get r 2)) (= (count (get r 2)) width)
+                  (label (get r 6)) (or (= (get r 7) nil) (label (get r 7)))
+                  (= (get r 1) (expected r))))
+           (valid-rows rows hidden width (+ i 1))))))
+(fn valid-blocks [blocks i start version loc]
+  (if (= (count blocks) i) true
+    (let [b (get blocks i) rows (get b "rows") n (count rows) proof (get b "oracle")]
+      (and (= (get b "start") start) (<= 1 n 1024) (= (get b "count") n)
+           (= (get b "version") version) (= (get b "source") loc) (label proof)
+           (= (hash [version start n proof rows]) (get b "hash"))
+           (valid-blocks blocks (+ 1 i) (+ start n) version loc)))))
+(fn totals [rows key] (reduce (lambda [v r] (if (= (get r 1) key) (+ 1 v) v)) 0 rows))
+(fn valid-counts [doc rows]
+  (let [s (get doc "counts")]
+    (and (object s) (= (count s) (count labels))
+         (all labels (lambda [key] (= (totals rows key) (get s key))))
+         (= (count rows) (reduce (lambda [n key] (+ n (get s key))) 0 labels))
+         (let [issues (+ (get s "wrong") (get s "missed") (get s "unexpected"))
+               status (cond (> issues 0) "fail" (> (get s "needs_decision") 0) "needs_decision" :else "pass")]
+           (and (= (get doc "violations") issues) (= (get doc "status") status)
+                (= (get doc "accepted") (= status "pass")))))))
+(fn check [cache files]
+  (let [doc (get cache :doc) rows (get cache :rows) n (count rows) version (get doc "version")
+        blocks (get doc "batches") loc (get (first blocks) "source") cols (get doc "columns")
+        edits (get doc "proposal") protected (get doc "sources") hidden (get doc "redacted")
+        display (get doc "display")]
+    (cond
+      (not (and (= (get doc "operation") "check") (= (get doc "authority") false)
+                (label (get doc "name")) (label version) (label (get doc "pin")) (label (get doc "unit"))
+                (or (= hidden true) (= hidden false))
+                (= n (get doc "checked")) (= n (get doc "scope")) (<= 1 n 32768)
+                (array cols) (<= 1 (count cols) 13) (all cols label)
+                (or (= display nil)
+                    (and (object display) (label (get display "yes")) (label (get display "no"))
+                         (label (get display "title")) (array (get display "columns"))
+                         (all (get display "columns") label) (= (count cols) (count (get display "columns"))))))) 2
+      (not (and (sources edits files) (sources protected files)
+                (point loc files) (= (first loc) (first (first edits))))) 3
+      (not (and (valid-rows rows hidden (count cols) 0) (valid-counts doc rows)
+                (valid-blocks blocks 0 0 version loc)
+                (= (hash [(get doc "pin") version n edits protected (get doc "name") cols (get doc "unit") display
+                          (map (lambda [b] (get b "hash")) blocks)])
+                   (get doc "digest")))) 2
+      :else 1)))
+(fn problem [r] (let [k (get r 1)] (not (or (= k "unchanged") (= k "intended")))))
+(fn interesting [rows i]
+  (cond (>= i (count rows)) 0 (not (= (get (get rows i) 1) "unchanged")) i
+        :else (interesting rows (+ i 1))))
+(fn model [cache state tab filter-id pos detail height files extra]
+  (let [doc (if cache (get cache :doc) {}) rows (if cache (get cache :rows) [])
+        items (match filter-id 1 (filter (lambda [r] (not (= (get r 1) "unchanged"))) rows)
+                               2 (filter problem rows) _ rows)
+        ids (map first items) n (count ids)
+        first-bad (if (and (< pos 0) (> n 0)) (first (filter problem items)) nil)
+        rank (cond (= n 0) -1 (>= pos 0) (d/min pos (- n 1))
+                   (and first-bad (= filter-id 0)) (first first-bad) :else (interesting items 0))
+        size (d/min 21 (d/max 3 (d/divide (- height 422) 52)))
+        start (if (< rank 0) 0 (* (d/divide rank size) size))
+        loc (if cache (get (first (get doc "batches")) "source") nil)]
+    {:state state :tab tab :filter filter-id :detail detail :pos rank :ids ids :total n
+     :selected (if (>= rank 0) (get items rank) nil) :visible (slice items start (+ start size))
+     :size size :start start :loc loc :link (link loc files) :doc doc :extra extra}))
+(fn inspect [s]
+  (let [doc (get s :doc)]
+    (json {:schema "evascript.workbench/v1" :state (get s :state) :tab (get s :tab)
+           :authority false :verified false :scope (get doc "scope") :counts (get doc "counts")
+           :status (get doc "status") :pin (get doc "pin") :digest (get doc "digest")
+           :selected (get s :selected) :source (get s :loc) :page (get s :visible)
+           :filtered (get s :total) :first (get s :start) :size (get s :size)})))
+(export parse check model inspect)

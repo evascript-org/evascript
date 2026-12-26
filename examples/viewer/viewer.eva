@@ -6,6 +6,8 @@
 (import "./fields/view.eva" :as lineage)
 (import "./debug/model.eva" :as timeline)
 (import "./debug/view.eva" :as replay)
+(import "./workbench/model.eva" :as work)
+(import "./workbench/view.eva" :as work-ui)
 (import "./model.eva" :as model)
 (import "./syntax.eva" :as syntax)
 (import "./zh-CN.eva" :as text)
@@ -27,6 +29,11 @@
    :debug-model timeline/model
    :debug-inspect timeline/inspect
    :debug-draw replay/draw
+   :work-parse work/parse
+   :work-check work/check
+   :work-model work/model
+   :work-inspect work/inspect
+   :work-draw work-ui/draw
    :project-errors project/errors
    :tabs layout/tabs
    :actions layout/actions

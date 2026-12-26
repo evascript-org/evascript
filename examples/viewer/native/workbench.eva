@@ -1,0 +1,158 @@
+; A bounded cache keeps parsed JSON alive between paints. Never dispatch a
+; command, path, callback or module supplied by a report. Only the project
+; index, rechecked at the point of use, can authorize a source location.
+(def CLI-WORK 2660)
+(def WB-ARENA 11304)
+(def WB-MAX 1048576)
+(def WB-CACHE 8388608)
+(def WB-TAB 244)
+(def WB-STATE 248)
+(def WB-LOADED 252)
+(def WB-DATA 256)
+(def WB-HASH 260)
+(def WB-FILTER 264)
+(def WB-POS 268)
+(def WB-COUNT 272)
+(def WB-SPAN 276)
+(def WB-DETAIL 280)
+(def WB-CHOICE 284)
+(def WB-LINK 288)
+(def WB-EXTRA 292)
+(fn wb-init [] (pg! WB-ARENA (rt-alloc WB-CACHE)))
+(fn wb-active [] (and (graphing) (= (pg PG-MODE) PG-WORK)))
+(fn wb-kind [] (z "changes"))
+(fn wb-choose [name] (if (same name (z "changes")) PG-WORK 0))
+(fn wb-filename [] (z "audit.json"))
+(fn wb-count-rows [blocks i n]
+  (if (= i (rt-size blocks)) n
+    (let [rows (rt-lookup (rt-require (rt-nth blocks i) RT-MAP (z "Invalid block")) (rt-str (z "rows")) 0)]
+      (rt-require rows RT-VEC (z "Expected rows"))
+      (wb-count-rows blocks (+ i 1) (+ n (rt-size rows))))))
+(fn wb-copy-rows [blocks out i n]
+  (if (= i (rt-size blocks)) out
+    (let [rows (rt-lookup (rt-nth blocks i) (rt-str (z "rows")) 0)]
+      (mem-copy (rt-addr out n) (rt-data rows) (* 4 (rt-size rows)))
+      (wb-copy-rows blocks out (+ i 1) (+ n (rt-size rows))))))
+(fn wb-rows [a]
+  (let [blocks (rt-require (rt-a a) RT-VEC (z "Expected blocks"))]
+    (if (> (rt-size blocks) 64) (rt-fail (z "Block limit")) 0)
+    (wb-copy-rows blocks (rt-new-seq RT-VEC (wb-count-rows blocks 0 0)) 0 0)))
+(expose work-rows wb-rows 1)
+(expose work-digest p-guard-hash 1)
+(fn wb-read [dst]
+  (let [rel (wb-filename)]
+    (if (= (win-attributes (ix-full rel)) -1) 0
+      (let [n (ix-read-into rel (rt-data dst) WB-MAX)]
+        (s32 (+ dst 4) (n-max 0 n)) (if n n -1)))))
+(fn wb-parse [raw]
+  (let [args (rt-two raw (rt-small (pg WB-TAB)))]
+    (pg! WB-HASH (sha-value raw))
+    (pg! WB-DATA (rt-call (cfg (z ":work-parse")) args))))
+(fn wb-validate [unused]
+  (pg! WB-STATE (rt-integer (rt-call (cfg (z ":work-check")) (rt-two (pg WB-DATA) (fd-files))))))
+(fn wb-load [raw]
+  (let [mark (m32 RT-HEAP) limit (m32 RT-LIMIT)]
+    (s32 RT-HEAP (pg WB-ARENA)) (s32 RT-LIMIT (+ (pg WB-ARENA) WB-CACHE))
+    (pg! WB-STATE 2) (pg! WB-DATA 0)
+    (let [err (guard-call wb-parse raw)]
+      (s32 RT-HEAP mark) (s32 RT-LIMIT limit)
+      (if (or err (not (pg WB-DATA))) (pg! WB-STATE (if err 4 2))
+        (if (guard-call wb-validate 0) (pg! WB-STATE 2) 0)))))
+(fn wb-check []
+  (let [mark (m32 RT-HEAP) raw (rt-blob RT-STRING (+ WB-MAX 1)) n (wb-read raw)
+        id (+ (pg WB-TAB) 1)]
+    (if (= (pg WB-LOADED) id)
+      (if (and (= (pg WB-STATE) 1)
+               (or (<= n 0) (not (same (rt-data (sha-value raw)) (rt-data (pg WB-HASH))))))
+        (pg! WB-STATE 3) 0)
+      (do (pg! WB-LOADED id)
+          (cond (= n 0) (pg! WB-STATE 0)
+                (= n -2) (pg! WB-STATE 4)
+                (< n 0) (pg! WB-STATE 2)
+                (or (not (ix-complete)) (ix IX-OUTSIDE)) (pg! WB-STATE 3)
+                :else (wb-load raw))))
+    (s32 RT-HEAP mark)))
+(fn wb-state [] (if (ix IX-STALE) 3 (pg WB-STATE)))
+(fn wb-model []
+  (let [args (rt-new-seq RT-VEC 9)]
+    (rt-set args 0 (if (= (wb-state) 1) (pg WB-DATA) 0))
+    (rt-set args 1 (rt-small (wb-state))) (rt-set args 2 (rt-small (pg WB-TAB)))
+    (rt-set args 3 (rt-small (pg WB-FILTER))) (rt-set args 4 (rt-small (- (pg WB-POS) 1)))
+    (rt-set args 5 (rt-small (pg WB-DETAIL))) (rt-set args 6 (rt-small (screen-h)))
+    (rt-set args 7 (fd-files)) (rt-set args 8 (rt-small (pg WB-EXTRA)))
+    (rt-call (cfg (z ":work-model")) args)))
+(fn wb-dump []
+  (let [mark (m32 RT-HEAP)]
+    (write-z (rt-data (rt-call (cfg (z ":work-inspect")) (rt-one (wb-model)))))
+    (write-z (z "\n")) (s32 RT-HEAP mark)))
+(fn wb-paint []
+  (let [args (rt-new-seq RT-VEC 4)]
+    (rt-set args 0 (wb-model)) (rt-set args 1 (rt-small (screen-w)))
+    (rt-set args 2 (rt-small (screen-h))) (rt-set args 3 (rt-str (root-label)))
+    (let [v (rt-call (cfg (z ":work-draw")) args)]
+      (pg! WB-POS (+ 1 (small-at v 0))) (pg! WB-COUNT (small-at v 1))
+      (pg! WB-SPAN (small-at v 2)) (pg! WB-CHOICE (small-at v 3))
+      (pg! WB-LINK (small-at v 4)))))
+(fn wb-options [id page]
+  (if page
+    (pg! WB-FILTER (cond (same page (z "all")) 0 (same page (z "changed")) 1
+                         (same page (z "failures")) 2 :else (do (require-option false) 0))) 0)
+  (if id
+    (let [n (number-argument id) wanted (wb-model)
+          list (rt-lookup wanted (rt-key (z ":ids")) 0)]
+      (require-option (and (>= n 0) list))
+      (let [i (rt-find-id list (rt-small n) 0)]
+        (require-option (>= i 0)) (pg! WB-POS (+ 1 i)))) 0))
+(fn rt-find-id [xs value i]
+  (cond (>= i (rt-size xs)) -1 (= value (rt-nth xs i)) i :else (rt-find-id xs value (+ i 1))))
+(fn wb-step [by]
+  (pg! WB-DETAIL 0) (pg! WB-EXTRA 0)
+  (pg! WB-POS (if (pg WB-COUNT) (clamp (+ (pg WB-POS) by) 1 (pg WB-COUNT)) 0)))
+(fn wb-reset []
+  (pg! WB-DETAIL 0) (pg! WB-EXTRA 0) (pg! WB-POS 0) (pg! WB-FILTER 0))
+(fn wb-switch [id]
+  (wb-reset) (pg! WB-TAB id) (pg! WB-LOADED 0) (fd-verify))
+(fn wb-command [cmd arg]
+  (cond (same cmd (z ":wb-tab")) (wb-switch arg)
+        (same cmd (z ":wb-filter")) (do (wb-reset) (pg! WB-FILTER arg) (pg! WB-POS 1))
+        (same cmd (z ":wb-row")) (do (pg! WB-POS (+ 1 arg)) (pg! WB-DETAIL 0) (pg! WB-EXTRA 0))
+        (same cmd (z ":wb-detail")) (pg! WB-DETAIL arg)
+        (same cmd (z ":wb-extra")) (pg! WB-EXTRA arg)
+        (same cmd (z ":wb-source"))
+          (do (fd-verify) (if (and (= (wb-state) 1) (= arg (pg WB-LINK))) (fd-source arg) 0))
+        (same cmd (z ":wb-first")) (wb-step -32768)
+        (same cmd (z ":wb-last")) (wb-step 32768)
+        (or (same cmd (z ":wb-next")) (same cmd (z ":page-down"))) (wb-step (pg WB-SPAN))
+        (or (same cmd (z ":wb-prev")) (same cmd (z ":page-up"))) (wb-step (- 0 (pg WB-SPAN)))
+        (same cmd (z ":up")) (wb-step -1)
+        (same cmd (z ":down")) (wb-step 1)
+        (same cmd (z ":left")) (pg-rotate -1)
+        (same cmd (z ":right")) (pg-rotate 1)
+        :else 0))
+(fn wb-test-window []
+  (let [status (wb-state) count (pg WB-COUNT)]
+    (check-view (and (wb-active) (hwnd) (screen)) (z "workbench window"))
+    (if (> count (pg WB-SPAN))
+      (do (if (> (pg WB-POS) 1) (test-press (z ":wb-first") 0) 0)
+          (test-press (z ":wb-next") 0)
+          (check-view (> (pg WB-POS) (pg WB-SPAN)) (z "page forward"))
+          (if (< (pg WB-POS) count) (test-press (z ":wb-last") 0) 0)
+          (check-view (= count (pg WB-POS)) (z "last record"))
+          (test-press (z ":wb-first") 0)) 0)
+    (if (and (= (pg WB-TAB) 0) count)
+      (do (test-press (z ":wb-detail") 1)
+          (test-press (z ":wb-detail") 2)
+          (test-press (z ":wb-filter") 2)
+          (test-press (z ":wb-filter") 0)
+          (check-view (= count (pg WB-COUNT)) (z "clear filter"))) 0)
+    (if (pg WB-LINK)
+      (do (test-press (z ":wb-source") (pg WB-LINK))
+          (check-view (not (graphing)) (z "workbench source"))
+          (test-press (z ":project") 0)) 0)
+    (test-press (z ":pg-mode") PG-STRUCTURE)
+    (test-press (z ":pg-mode") PG-WORK)
+    (check-view (and (wb-active) (= status (wb-state))) (z "workbench return"))
+    (route-key 116 false false false) (layout-window 1160 720)
+    (check-view (= (wb-state) status) (z "rescan evidence"))
+    (s32 WINDOW-TESTED 1)
+    (write-z (z "EvaView workbench window passed\n"))))

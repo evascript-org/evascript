@@ -1,0 +1,20 @@
+(def labels
+  {:work "应用审查" :changes "行为变更" :refresh "重新读取" :title "这次改动影响了谁？"
+   :read "只读记录" :coverage "核对范围" :unchanged "保持不变" :intended "预期变化"
+   :errors "不符合规则" :waiting "待确认" :items " 项" :batches " 批" :all "全部"
+   :changed "有变化" :failed "需关注" :source "定位实现" :next "下一页" :prev "上一页"
+   :noRows "这个筛选条件下没有记录" :inputs "输入" :before "原有行为" :after "当前行为" :goal "独立规则"
+   :record "案例" :first "首条" :last "末条" :replay "结果回放" :rule "规则" :scope "按输入逐条比对"
+   :hidden "项目已隐藏业务值，仅展示分类与编号" :check "在受信目录用 eva audit verify 独立复核"
+   :tip "↑ ↓ 切换案例    PgUp / PgDn 翻页    F5 刷新"
+   :info "本地报告 · 打开项目不会执行代码，也不会授权发布"
+   :missing "未找到本页记录" :invalid "记录不完整或内容核对失败"
+   :stale "源码或记录已变化，请重新生成并刷新" :limit "超出查看器的安全读取上限"
+   :prepare "用项目对应的命令生成记录，放在所选目录中。" :why "为避免误读，已隐藏数值与源码链接。"
+   :step1 "1   看原结果" :step2 "2   看改动" :step3 "3   核对规则"
+   :matches "符合已给出的规则" :miss "没有按要求改变" :incorrect "结果不符合规则"
+   :extra "原本正确的结果被改动" :decide "需要人工确认" :yes "是" :no "否" :none "无"})
+(def kinds {"intended" "预期变化" "unchanged" "不变" "missed" "漏改" "wrong" "错误"
+            "unexpected" "意外影响" "needs_decision" "待确认"})
+(fn t [k] (get labels k))
+(export labels kinds t)

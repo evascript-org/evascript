@@ -1,0 +1,3 @@
+(import "../packages/booking/policy.eva" :as policy)
+(fn adapt [f] (lambda [input] (f (first input) (get input 1))))
+{:implementation policy/free? :adapt adapt}

@@ -1,0 +1,6 @@
+; Deployment adapters remain a closed set. Local reports go through the
+; workbench and cannot manufacture a recognized release profile.
+(def domains {"returns" 680 "shipping" 404})
+(fn accepts [id n]
+  (and (= (type id) :string) (= (type n) :number) (= (get domains id) n)))
+(export accepts)

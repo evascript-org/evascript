@@ -1,0 +1,254 @@
+; The controller alone constructs the ordered domain and the verdict. The
+; two isolated probes never see each other's modules or unapproved files.
+(import "std/json" :as wire)
+(import "std/review" :as review)
+(import "./guard.eva" :as guard)
+(import "./evidence.eva" :as evidence)
+
+(def schema "evascript.audit/v1")
+(def format "eva-audit-lock/1")
+(def required ["baseline" "spec" "oracle" "adapter"])
+(def blank {"unchanged" 0 "intended" 0 "unexpected" 0 "missed" 0 "wrong" 0 "needs_decision" 0})
+(fn array? [x] (= (type x) :vector))
+(fn object? [x] (= (type x) :map))
+(fn within [v low high] (and (guard/integer? v) (<= low v high)))
+(fn every [f xs] (reduce (lambda [ok v] (and ok (f v))) true xs))
+(fn text-at [v i] (if (and (array? v) (< i (count v))) (get v i) nil))
+(fn blocked [code] {:error code :status :blocked})
+(fn failed [code] {:error code :status :incomplete})
+(fn digest [v] (guard/digest (json v)))
+(fn number [s]
+  (let [n (if (and s (<= (count s) 6)) (get (wire/parse s) :value) nil)]
+    (if (and (within n 0 32767) (= (str n) s)) n nil)))
+(fn options [xs i allowed out]
+  (if (= i (count xs)) out
+    (let [key (get xs i) value (get xs (+ i 1))]
+      (if (and value (guard/member? allowed key) (not (get out key)))
+        (options xs (+ i 2) allowed (assoc out key value)) nil))))
+(fn arguments [xs]
+  (let [mode (get xs 1) input (get xs 2)
+        allowed (match mode "seal" ["--root" "-o"] "verify" ["--root" "--pin" "--report"]
+                          "check" ["--root" "--pin" "-o"] "replay" ["--root" "--pin" "--case" "-o"] _ nil)
+        opts (if (and input allowed) (options xs 3 allowed {}) nil)
+        one (if opts (number (get opts "--case")) nil)]
+    (if (and opts (if (= mode "seal") (and (guard/valid-path? input ".json") (get opts "-o"))
+                   (and (get opts "--pin") (or (not (= mode "verify")) (get opts "--report"))
+                        (or (not (= mode "replay")) (not (= one nil))))))
+      (assoc opts :op mode :one one :input input :base (absolute (get opts "--root" ".")))
+      (failed "invalid_arguments"))))
+(fn unique-variants [xs seen i]
+  (if (>= i (count xs)) true
+    (let [v (get xs i)]
+      (and (array? v) (<= (count v) 12)
+           (every (lambda [u] (not (= v u))) seen)
+           (unique-variants xs (cons v seen) (+ i 1))))))
+(fn inventory [pairs i paths roles]
+  (if (= (count pairs) i)
+    (every (lambda [role] (get roles role)) required)
+    (let [p (get pairs i) role (text-at p 0) path (text-at p 1)]
+      (and (array? p) (= (count p) 2) (guard/valid-path? path ".eva") (not (get paths path))
+           (or (= role "shared") (and (guard/member? required role) (not (get roles role))))
+           (inventory pairs (+ i 1) (assoc paths path true) (assoc roles role true))))))
+(fn editable [items paths i]
+  (if (= i (count items)) paths
+    (let [p (get items i)]
+      (if (and (guard/valid-path? p ".eva") (not (get paths p)))
+        (editable items (assoc paths p true) (+ 1 i)) nil))))
+(fn matrix? [m]
+  (let [axis (get m "axis") variants (get m "variants") cols (get m "columns")
+        from (get axis "from") through (get axis "through") step (get axis "step")
+        boundaries (get axis "boundaries") n (get m "count") batch (get m "batch")]
+    (and (object? axis) (= (count axis) 5) (guard/tag? (get axis "unit"))
+         (within from -10000000 10000000) (within through from 10000000) (within step 1 10000000)
+         (= (% (- through from) step) 0) (array? boundaries) (<= (count boundaries) 32)
+         (every (lambda [x] (within x -10000000 10000000)) boundaries)
+         (array? variants) (<= 1 (count variants) 64) (unique-variants variants () 0)
+         (array? cols) (<= 1 (count cols) 13) (every guard/tag? cols)
+         (every (lambda [xs] (= (+ (count xs) 1) (count cols))) variants)
+         (within n 1 32768) (= n (* (count variants) (+ 1 (/ (- through from) step))))
+         (within batch 1 1024) (<= n (* 64 batch)))))
+(fn valid? [m]
+  (let [proposals (get m "editable") files (get m "files") display (get m "display")]
+    (and (object? m) (= (get m "schema") "evascript.matrix/v1") (= (count m) (if display 12 11))
+         (guard/tag? (get m "name")) (guard/tag? (get m "version"))
+         (guard/member? ["synthetic" "redacted"] (get m "disclosure"))
+         (matrix? m) (array? proposals) (<= 1 (count proposals) 16)
+         (or (= display nil)
+             (and (object? display) (= (count display) 4) (guard/tag? (get display "title"))
+                  (guard/tag? (get display "yes")) (guard/tag? (get display "no"))
+                  (array? (get display "columns")) (every guard/tag? (get display "columns"))
+                  (= (count (get display "columns")) (count (get m "columns")))))
+         (array? files) (<= 4 (count files) 48)
+         (let [paths (editable proposals {} 0)] (and paths (inventory files 0 paths {}))))))
+(fn suggestions [m]
+  (let [axis (get m "axis") a (get axis "from") b (get axis "through") step (get axis "step")]
+    (map (lambda [t]
+           (map (lambda [x] {:value x :inScope (and (<= a x b) (= (% (- x a) step) 0))})
+                [(- t 1) t (+ t 1)]))
+         (get axis "boundaries"))))
+
+; The index is zero based. A local probe uses 0..batch-1, and its output
+; is checked against the requested input before restoring the global id.
+(fn input [m id]
+  (let [axis (get m "axis") variants (get m "variants") width (count variants)
+        rest-id (% id width) index (/ (- id rest-id) width)
+        value (+ (get axis "from") (* index (get axis "step")))]
+    (apply vector (cons value (get variants rest-id)))))
+(fn range [n out] (if (= n 0) out (range (- n 1) (cons (- n 1) out))))
+(fn oracle [files inputs]
+  (let [n (count inputs) entry (guard/role-path files "oracle")
+        result (guard/invoke "oracle" entry "" {:role "oracle" :count n :inputs inputs}
+                 (guard/modules files ["oracle" "spec" "baseline" "shared"]))
+        sources (get result :sources) rows (get result :rows)]
+    (if (and (not (get result :error)) (= (get result :count) n) (= (count rows) n)
+             (evidence/locate? (get sources "spec") (guard/role-path files "spec"))
+             (evidence/locate? (get sources "baseline") (guard/role-path files "baseline"))
+             (every (lambda [i]
+                      (let [r (get rows i)]
+                        (and (array? r) (= (count r) 4) (= (first r) i) (= (get r 1) (get inputs i))
+                             (object? (get r 3))))) (range n ())))
+      result (failed (if (get result :error)
+                        (str "oracle_" (get (get result :error) :code (get (get result :error) "code")))
+                        "oracle_failed")))))
+(fn observed [files edits plan]
+  (let [entry (guard/role-path files "adapter")
+        items (map (lambda [r] [(first r) (get r 1)]) (get plan :rows))
+        sources (reduce (lambda [all pair] (cons pair all)) (guard/modules files ["adapter" "shared"]) edits)
+        answer (guard/invoke "proposal" entry "" {:role "proposal" :items items} sources)]
+    (let [issue (evidence/validate-execution plan answer (first (first edits)))]
+      (cond issue (failed (str "proposal_" (get issue :code)))
+            (get answer :error) (failed (str "proposal_" (get (get answer :error) "code")))
+            :else answer))))
+(fn classify [row actual id disclose]
+  (let [rule (get row 3) question (get rule "question") target (get rule "expected")
+        before (get row 2) kind (if question :needs_decision (review/classify before actual target))]
+    (if disclose [id kind (get row 1) before actual target (get rule "rule") question]
+      [id kind nil nil nil nil nil nil])))
+(fn slice-size [m start] (let [left (- (get m "count") start) n (get m "batch")] (if (< left n) left n)))
+(fn batch [m files edits start trusted select]
+  (let [n (slice-size m start) ids (range n ()) inputs (map (lambda [i] (input m (+ start i))) ids)
+        plan (oracle files inputs)]
+    (if (get plan :error) plan
+      (let [oracle-rows (get plan :rows) version (get m "version")
+            proof (digest [version start n oracle-rows])]
+        (cond (not edits) proof
+              (not (= proof trusted)) (blocked "oracle_digest_changed")
+              :else
+                (let [subset (not (= select nil)) i (if subset (- select start) 0)
+                      requested (if subset (assoc plan :rows [(assoc-row (get oracle-rows i))]) plan)
+                      r (observed files edits requested)]
+                  (if (get r :error) r
+                    (let [public (= (get m "disclosure") "synthetic")
+                          rows (map (lambda [v]
+                                      (let [offset (if subset i (first v))]
+                                        (classify (get oracle-rows offset) (get v 2) (+ start offset) public)))
+                                    (get r :rows))
+                          pos (+ start i)]
+                      {:start pos :count (count rows) :version version :oracle proof
+                       :source (get (get r :sources) "proposal")
+                       :hash (digest [version pos (count rows) proof rows]) :rows rows}))))))))
+(fn assoc-row [r] [0 (get r 1) (get r 2) (get r 3)])
+(fn collect [m files edits trusted select start index out bytes-used]
+  (if (>= start (get m "count")) {:items out}
+    (let [n (slice-size m start) single (not (= select nil))]
+      (if (and single (not (<= start select (- (+ start n) 1))))
+        (collect m files edits trusted select (+ start n) (+ 1 index) out bytes-used)
+        (let [part (__guard-batch
+                     (lambda [] (json (batch m files edits start (if trusted (get trusted index) nil) select))))
+              length (+ bytes-used (count (utf8 part)))]
+          (cond (> length 990000) (failed "report_limit")
+                :else
+                  (let [v (wire/decode part)]
+                    (if (and (object? v) (get v "error"))
+                      {:status (get v "status") :error (get v "error") :start start}
+                      (collect m files edits trusted select (+ start n) (+ 1 index) (cons v out) length)))))))))
+(fn reverse-list [xs] (reduce (lambda [a x] (cons x a)) () xs))
+(fn load-policy [base path]
+  (let [raw (guard/read-source base path) m (if raw (get (wire/parse raw) :value) nil)]
+    (if (not (and (object? m) (object? (get m "axis")) (valid? m))) (failed "invalid_matrix")
+      (let [files (map (lambda [pair] (guard/capture base pair)) (get m "files"))]
+        (if (every (lambda [f] (get f 2)) files)
+          {:manifest path :policy raw :matrix m :sources files}
+          (failed "missing_or_unsafe_source"))))))
+(fn seal [args]
+  (let [policy (load-policy (get args :base) (get args :input))]
+    (if (get policy :error) policy
+      (let [m (get policy :matrix) sources (get policy :sources)
+            out (collect m sources nil nil nil 0 0 () 0)]
+        (if (get out :error) out
+          (let [record (json {:format format :manifest (get policy :manifest) :policy (get policy :policy)
+                               :sources sources :batches (reverse-list (get out :items))})]
+            (cond (> (count (utf8 record)) 1048576) (failed "lock_limit")
+                  (not (__guard-create (get args "-o") record)) (failed "new_file_required")
+                  :else {:schema schema :status :sealed :authority false :accepted false
+                         :pin (guard/digest record) :version (get m "version")
+                         :scope (get m "count") :batches (count (get out :items))
+                         :suggestions (suggestions m)})))))))
+(fn load-lock [args]
+  (let [base (get args :base) text (__guard-read (get args :input) 4194304)]
+    (if (or (not text) (not (= (guard/digest text) (get args "--pin")))) (blocked "pin_mismatch")
+      (let [parsed (get (wire/parse text) :value) doc (if (object? parsed) parsed {}) path (get doc "manifest")
+            policy (if (guard/valid-path? path ".json") (load-policy base path) nil)
+            hashes (get doc "batches")]
+        (cond (not (and (= (get doc "format") format) policy (array? hashes))) (blocked "invalid_lock")
+              (or (get policy :error) (not (= (get doc "policy") (get policy :policy))))
+                (blocked "matrix_changed")
+              (not (= (get doc "sources") (get policy :sources))) (blocked "protected_file_changed")
+              (not (= (count hashes) (batch-count (get policy :matrix)))) (blocked "batch_inventory")
+              :else (assoc policy :batches hashes))))))
+(fn batch-count [m]
+  (let [n (get m "count") b (get m "batch") r (% n b)]
+    (+ (/ (- n r) b) (if (= r 0) 0 1))))
+(fn edits [base m]
+  (map (lambda [p] [p (guard/read-source base p)]) (get m "editable")))
+(fn add-row [acc row]
+  (let [kind (get row 1)] (assoc acc kind (+ 1 (get acc kind)))))
+(fn report [args m protected changes list]
+  (let [stats (reduce (lambda [s b] (reduce add-row s (get b "rows"))) blank list)
+        issues (+ (get stats "wrong") (get stats "unexpected") (get stats "missed"))
+        questions (get stats "needs_decision") n (get m "count") one (get args :one)
+        full (= one nil) pin (get args "--pin") version (get m "version")
+        sources (map (lambda [f] [(get f 1) (guard/digest (get f 2))]) protected)
+        proposals (map (lambda [edit] [(first edit) (guard/digest (get edit 1))]) changes)
+        state (cond (> issues 0) :fail (> questions 0) :needs_decision full :pass :else :matched)
+        display (get m "display") unit (get (get m "axis") "unit")
+        summary (digest [pin version n proposals sources (get m "name") (get m "columns") unit display
+                         (map (lambda [b] (get b "hash")) list)])]
+    {:schema schema :operation (if full "check" "replay") :status state :accepted (= state :pass)
+     :authority false :name (get m "name") :version version :pin pin :proposal proposals :sources sources
+     :scope n :checked (if full n 1) :violations issues :counts stats :digest summary
+     :columns (get m "columns") :display display :unit unit :suggestions (suggestions m)
+     :redacted (= (get m "disclosure") "redacted") :batches list}))
+(fn execute [args]
+  (let [policy (load-lock args)]
+    (if (get policy :error) policy
+      (let [m (get policy :matrix) base (get args :base) changes (edits base m) one (get args :one)]
+        (cond (and (not (= one nil)) (>= one (get m "count"))) (failed "case_out_of_range")
+              (not (every (lambda [v] (get v 1)) changes)) (blocked "editable_missing")
+              :else
+                (let [parts (collect m (get policy :sources) changes (get policy :batches) one 0 0 () 0)]
+                  (cond (get parts :error) parts
+                        (or (get (load-lock args) :error) (not (= changes (edits base m))))
+                          (blocked "project_changed")
+                        :else (report args m (get policy :sources) changes (reverse-list (get parts :items))))))))))
+(fn exit-code [status]
+  (match status "sealed" 0 "pass" 0 "fail" 1 "needs_decision" 2 "blocked" 4 "matched" 5 _ 3))
+(fn reject [state]
+  (let [e (assoc state :schema schema :accepted false :authority false)]
+    [(exit-code (get (wire/decode (json e)) "status")) (json e)]))
+(fn command [args]
+  (let [mode (get args :op) r (cond (get args :error) args (= mode "seal") (seal args) :else (execute args))]
+    (if (get r :error) (reject r)
+      (let [text (json r) code (exit-code (get (wire/decode (json [(get r :status)])) 0))
+            file (get args "-o")]
+        (cond (= mode "seal") [0 text]
+              (or (> (count (utf8 text)) 1048576) (not (get (wire/parse text) :ok)))
+                (reject (failed "report_limit"))
+              (= mode "verify")
+                (if (= text (__guard-read (get args "--report") 2097152))
+                  [code (json {:status (get r :status) :verified true :checked (get r :checked)
+                               :accepted (get r :accepted) :authority false :digest (get r :digest)})]
+                  (reject (blocked "report_mismatch")))
+              (and file (not (__guard-create file text))) (reject (failed "new_file_required"))
+              :else [code text])))))
+(command (arguments (args)))

@@ -43,6 +43,16 @@
     (WRemoveTemp (win-path packet)) (WRemoveTemp (win-path program))
     (WRemoveTemp (win-path output)) result))
 
+; Each batch produces one immutable JSON string. Keep only those bytes so
+; the next batch does not inherit the probe's transient vectors.
+(fn p-guard-batch [args]
+  (rt-effect)
+  (let [mark (m32 RT-HEAP) text (rt-text (rt-call (rt-a args) (rt-new-seq RT-VEC 0)))
+        n (rt-size text)]
+    (if (< text mark) (do (s32 RT-HEAP mark) text)
+      (do (s32 RT-HEAP mark)
+          (let [copy (rt-alloc (+ n 9))]
+            (mem-copy copy text (+ n 9)) copy)))))
 (fn guard-entry [unused]
   (let [result (rt-init) message (rt-text (rt-b result))]
     (if (not (= (stdout (rt-data message) (rt-size message)) (rt-size message))) (stop 3) 0)
@@ -50,9 +60,11 @@
 (fn main []
   (rt-memory 0)
   (guard-call guard-entry 0)
-  (rt-say (if (and (= (rt-zlen (arg-at 0)) 6) (rt-eq-bytes (arg-at 0) (z "repair") 6))
+  (rt-say (cond (and (= (rt-zlen (arg-at 0)) 6) (rt-eq-bytes (arg-at 0) (z "repair") 6))
             (z "{\"schema\":\"evascript.repair/v1\",\"operation\":\"")
-            (z "{\"schema\":\"evascript.guard/v1\",\"operation\":\"")))
+            (and (= (rt-zlen (arg-at 0)) 5) (rt-eq-bytes (arg-at 0) (z "audit") 5))
+            (z "{\"schema\":\"evascript.audit/v1\",\"operation\":\"")
+            :else (z "{\"schema\":\"evascript.guard/v1\",\"operation\":\"")))
   (rt-say (arg-at 0))
   (rt-say (z "\",\"status\":\"incomplete\",\"accepted\":false,\"error\":{\"stage\":\"controller\",\"code\":\"invalid_data_or_io\"}}\n"))
   3)

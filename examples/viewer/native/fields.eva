@@ -69,7 +69,7 @@
         (if (or (not (= n (pg FD-RAW))) (not (same (ix-input) (rt-data dst))))
           (pg! FD-STATE 3) 0)) 0)))
 (fn fd-verify []
-  (ix-recheck) (if (fd-active) (fd-check) 0))
+  (ix-recheck) (cond (fd-active) (fd-check) (wb-active) (wb-check) :else 0))
 (fn fd-state [] (if (ix IX-STALE) 3 (pg FD-STATE)))
 (fn fd-model []
   (let [files (fd-files) args (rt-new-seq RT-VEC (if (dv-active) 13 7))]

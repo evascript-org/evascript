@@ -19,7 +19,7 @@
   (if (hwnd)
     (do (render-frame)
         (increase REPAINTS)
-        (display-field (if (and (not (m32 REVIEWING)) (not (fd-active)) (editing)) 1 0))
+        (display-field (if (and (not (m32 REVIEWING)) (not (fd-active)) (not (wb-active)) (editing)) 1 0))
         (InvalidateRect (hwnd) 0 0)) 0))
 (fn after-change []
   (if (hwnd)

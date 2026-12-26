@@ -1,0 +1,2 @@
+(fn previous [input] (>= (first input) 1440))
+(export previous)

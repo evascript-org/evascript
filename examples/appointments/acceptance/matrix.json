@@ -1,0 +1,58 @@
+{
+  "schema": "evascript.matrix/v1",
+  "name": "Cancellation",
+  "display": {
+    "title": "会员可提前 12 小时免费取消",
+    "columns": ["提前分钟数", "会员"],
+    "yes": "免费取消",
+    "no": "收取费用"
+  },
+  "version": "cancellation-1",
+  "disclosure": "synthetic",
+  "count": 2882,
+  "batch": 512,
+  "columns": [
+    "minutes",
+    "member"
+  ],
+  "axis": {
+    "from": 0,
+    "through": 1440,
+    "step": 1,
+    "unit": "minutes",
+    "boundaries": [
+      720,
+      1440
+    ]
+  },
+  "variants": [
+    [
+      false
+    ],
+    [
+      true
+    ]
+  ],
+  "editable": [
+    "packages/booking/policy.eva",
+    "packages/booking/window.eva"
+  ],
+  "files": [
+    [
+      "baseline",
+      "acceptance/baseline.eva"
+    ],
+    [
+      "spec",
+      "acceptance/spec.eva"
+    ],
+    [
+      "oracle",
+      "acceptance/oracle.eva"
+    ],
+    [
+      "adapter",
+      "acceptance/adapter.eva"
+    ]
+  ]
+}

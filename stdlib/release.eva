@@ -3,7 +3,7 @@
 (import "./provenance.eva" :as proof)
 ; One reconstruction for any approved project. Compile only after the
 ; complete initial run, patches, replays and final run have reproduced.
-(def compiler "2.3.0")
+(def compiler "2.4.0")
 (fn require [x] (proof/require x))
 (fn measured [ctx root output]
   (let [args ["review" "--approved" (get ctx :lock) "--pin" (get ctx :pin) "--root" root "--all"]]
@@ -32,7 +32,7 @@
           {:replay (get (get step "replay") "checked") :remaining (get (get step "replay") "violations")
            :full (get (get step "full") "checked") :failed (get (get step "full") "violations")
            :outcome (get step "outcome")}) (get controller "rounds"))]
-    (require (<= (count selected) 64))
+    (require (<= 1 (count selected) (count rows)))
     {:checked (count rows) :changed change :unchanged (get (get report "counts") "unchanged")
      :initial (get start "violations") :failed (get report "violations") :unreviewed (get report "unreviewed")
      :live live :model (if live (get controller "model") (get ctx :model))

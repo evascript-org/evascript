@@ -125,3 +125,4 @@
     [(status-code (get out :status))
      (if machine (json (export-report out all)) (summary out all))]))
 (export expect question check summary export-report)
+(export classify)

@@ -1,0 +1,126 @@
+; All coordinates are logical pixels on the native EvaUI canvas.
+(import "../review/design.eva" :as d)
+(import "./zh-CN.eva" :as zh)
+(fn t [key] (zh/t key))
+(fn shade [key] (if (= key "needs_decision") [d/sand d/amber] (d/mark key)))
+(fn value [v] (cond (= v true) (t :yes) (= v false) (t :no) (= v nil) (t :none)
+                    (= (type v) :string) v :else (json v)))
+(fn display [doc key fallback]
+  (let [m (get doc "display")] (if m (get m key fallback) fallback)))
+(fn outcome [doc v]
+  (cond (= v true) (display doc "yes" (t :yes)) (= v false) (display doc "no" (t :no))
+        :else (value v)))
+(fn toolbar [s w root]
+  (d/box 0 68 w 66 0 d/paper)
+  (d/strong root 24 70 191 60 18 d/ink)
+  (d/control ":wb-tab" 0 (t :changes) 218 84 112 34 "selected")
+  (d/control ":pg-refresh" 0 (t :refresh) (- w 126) 84 104 34 "neutral")
+  (d/divider 0 133 w))
+(fn note [s w h]
+  (let [state (get s :state) left (- (d/half w) 339) top (- (d/half h) 60)]
+    (d/panel left top 678 225)
+    (d/badge "audit.json" (+ left 30) (+ top 26) 130 29 d/ice d/blue)
+    (d/strong (t (match state 0 :missing 2 :invalid 3 :stale _ :limit)) (+ left 30) (+ top 74) 614 39 23 d/ink)
+    (d/text (t (if (= state 0) :prepare :why)) (+ left 30) (+ top 118) 612 33 16 d/sub)
+    (d/text (t :info) (+ left 30) (+ top 165) 610 30 14 d/teal)))
+(fn counter [x span label number color]
+  (d/box (- x 16) 167 1 53 0 d/line)
+  (d/text (t label) x 161 span 24 14 d/sub)
+  (d/strong number x 185 span 40 26 color))
+(fn summary [s w]
+  (let [doc (get s :doc) totals (get doc "counts") span (d/divide (- w 380) 5)
+        errors (get doc "violations")]
+    (d/panel 18 148 (- w 36) 91)
+    (d/strong (display doc "title" (get doc "name")) 40 160 299 34 21 d/ink)
+    (d/text (str (get doc "version") "   /   " (count (get doc "batches")) (t :batches)) 40 195 275 27 14 d/sub)
+    (counter 360 span :coverage (get doc "scope") d/ink)
+    (counter (+ 360 span) span :unchanged (get totals "unchanged") d/sub)
+    (counter (+ 360 (* 2 span)) span :intended (get totals "intended") d/teal)
+    (counter (+ 360 (* 3 span)) span :errors errors (if (> errors 0) d/red d/teal))
+    (counter (+ 360 (* 4 span)) span :waiting (get totals "needs_decision") d/amber)))
+(fn filter-button [s i label x]
+  (d/control ":wb-filter" i (t label) x 270 83 33 (if (= i (get s :filter)) "selected" "neutral")))
+(fn list-rows [s i w]
+  (let [items (get s :visible)]
+    (if (< i (count items))
+      (let [r (get items i) rank (+ i (get s :start)) current (= rank (get s :pos))
+            palette (shade (get r 1)) y (+ 316 (* i 52))
+            hot (review-hit ":wb-row" rank 30 y (- w 24) 48)]
+        (d/box 30 y (- w 24) 48 9 (cond current "#E2F3ED" hot d/fog :else d/paper))
+        (if current (d/box 30 (+ y 9) 4 30 2 d/teal) nil)
+        (d/text (str "#" (first r)) 44 y 67 48 14 (if current d/teal d/muted))
+        (d/strong (if (get r 2) (inputs (display (get s :doc) "columns" (get (get s :doc) "columns"))
+                                       (get r 2) 0) "···") 114 y (- w 204) 48 14 d/ink)
+        (d/badge (get zh/kinds (get r 1)) (- w 77) (+ y 10) 75 28 (first palette) (get palette 1))
+        (list-rows s (+ i 1) w)) nil)))
+(fn pager [s w y]
+  (let [start (get s :start) n (get s :total) end (+ start (count (get s :visible)))
+        before (if (> (get s :pos) 0) "neutral" "off")
+        after (if (< (+ 1 (get s :pos)) n) "neutral" "off")]
+    (d/divider 36 (- y 12) (- w 36))
+    (d/control ":wb-first" 0 (t :first) 34 y 47 31 before)
+    (d/control ":wb-prev" 0 (t :prev) 86 y 63 31 (if (> start 0) "neutral" "off"))
+    (d/center (str (if (> n 0) (+ start 1) 0) "–" end " / " n) 150 y (- w 264) 31 13 d/sub)
+    (d/control ":wb-next" 0 (t :next) (- w 111) y 63 31 (if (< end n) "neutral" "off"))
+    (d/control ":wb-last" 0 (t :last) (- w 43) y 47 31 after)))
+(fn cases [s w bottom]
+  (d/panel 18 254 w (- bottom 254))
+  (filter-button s 0 :all 36) (filter-button s 1 :changed 125) (filter-button s 2 :failed 214)
+  (d/right (str (get s :total) (t :items)) 304 270 (- w 307) 33 14 d/muted)
+  (list-rows s 0 w)
+  (pager s w (- bottom 46)))
+(fn inputs [keys data i]
+  (if (>= i (count data)) ""
+    (str (if (= i 0) "" "      ") (get keys i) "  " (value (get data i)) (inputs keys data (+ i 1)))))
+(fn explain [row]
+  (match (get row 1) "wrong" (t :incorrect) "unexpected" (t :extra) "missed" (t :miss)
+         "needs_decision" (get row 7) _ (t :matches)))
+(fn tile [x y width key data color bg selected]
+  (d/box x y width 99 12 (if selected color d/line))
+  (d/box (+ 1 x) (+ 1 y) (- width 2) 97 11 (if selected bg d/canvas))
+  (d/text (t key) (+ 16 x) (+ y 10) (- width 32) 29 14 d/sub)
+  (d/strong data (+ 16 x) (+ y 40) (- width 32) 46 (if (> (count data) 12) 16 23) color))
+(fn step [s i key x y]
+  (d/control ":wb-detail" i (t key) x y 121 34 (if (= i (get s :detail)) "primary" "neutral")))
+(fn details [s x width bottom]
+  (let [r (get s :selected) doc (get s :doc) left (+ x 23) w (- width 46)
+        right (+ left w) unit (d/divide (- w 24) 3) detail (get s :detail)]
+    (d/panel x 254 width (- bottom 254))
+    (if (not r) (d/center (t :noRows) x 337 width 80 17 d/sub)
+      (let [k (get r 1) palette (shade k) color (get palette 1) bg (first palette)
+            redacted (get doc "redacted") show (or (= detail 0) (= detail 3))]
+        (d/strong (str (t :record) "  #" (first r)) left 269 158 36 19 d/ink)
+        (d/badge (get zh/kinds k) (+ left 158) 273 90 29 bg color)
+        (d/control ":wb-source" (get s :link) (t :source) (- right 102) 271 102 33 "neutral")
+        (d/divider left 319 w)
+        (d/text (t :inputs) left 331 68 33 15 d/sub)
+        (d/strong (if redacted (t :hidden) (inputs (display doc "columns" (get doc "columns")) (get r 2) 0))
+                  (+ left 72) 331 (- w 72) 33 17 d/ink)
+        (d/text (t :rule) left 365 68 31 15 d/sub)
+        (d/text (if redacted "···" (get r 6)) (+ left 72) 365 (- w 72) 31 16 d/sub)
+        (tile left 412 unit :before (if redacted "···" (outcome doc (get r 3))) d/sub d/fog (= detail 1))
+        (tile (+ left unit 12) 412 unit :after
+              (if (or redacted (= detail 1)) "···" (outcome doc (get r 4))) color bg (or show (= detail 2)))
+        (tile (+ left (* unit 2) 24) 412 unit :goal
+              (if (or redacted (not show)) "···" (if (get r 7) (t :waiting) (outcome doc (get r 5)))) d/blue d/ice show)
+        (d/box left 527 w 45 9 (if show bg d/fog))
+        (d/strong (cond redacted (t :hidden) show (explain r) (= detail 1) (t :before) :else (t :after))
+                  (+ left 13) 527 (- w 26) 45 16 color)
+        (if (> bottom 727)
+          (d/text (str (first (get s :loc)) "  ·  " (get (get s :loc) 1) "     " (slice (get doc "digest") 0 14))
+                  left 588 w 32 13 d/muted) nil)
+        (d/text (t :replay) left (- bottom 56) 98 34 14 d/sub)
+        (step s 1 :step1 (+ left 100) (- bottom 56))
+        (step s 2 :step2 (+ left 231) (- bottom 56))
+        (step s 3 :step3 (+ left 362) (- bottom 56))))))
+(fn draw [s w h root]
+  (let [bottom (- h 48) span (d/min 524 (d/divide (* 37 w) 100))
+        x (+ span 34) r (get s :selected)]
+    (toolbar s w root)
+    (if (= (get s :state) 1)
+      (do (summary s w) (cases s span bottom) (details s x (- w (+ x 18)) bottom))
+      (note s w h))
+    (d/text (t :tip) 24 (+ bottom 3) 410 43 13 d/sub)
+    (d/right (t :info) 437 (+ bottom 3) (- w 464) 43 13 d/sub)
+    [(get s :pos) (get s :total) (get s :size) (if r (first r) -1) (if r (get s :link) 0)]))
+(export draw)

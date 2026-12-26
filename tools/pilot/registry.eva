@@ -1,0 +1,19 @@
+(import "../../examples/returns/project.eva" :as returns)
+; Optional deployment pilots only. No entry is needed for eva audit.
+(def shipping
+  {:id "shipping" :lock "examples/shipping-guard/shipping.lock"
+   :pin "88cb13c8676845da53b886c72c5aeaf8d4ed50b67ddba60d2c8dfd5d51244f29"
+   :entry "examples/server/main.eva" :previous "examples/shipping-repair/previous.eva"
+   :fixture "examples/shipping-guard/fixtures/regression.eva"
+   :fixtureHash "8f3e4476ca8a44ec1fe26ae377cad3a98cb6604aa3f4ce397408b2d4db6e099a"
+   :record "examples/shipping-repair/record" :model "Qwen3.5-4B-Q4_K_M"
+   :focus "body.shipping"
+   :context (str "Each input is [method, amount, member]. Both methods use the same pricing. "
+                 "Use expected transitions for each member status to update the inclusive fee "
+                 "thresholds and corresponding metadata. Preserve the response structure.")})
+
+(def profiles {"shipping" shipping "returns" returns/profile})
+(fn lookup [id]
+  (let [profile (get profiles id)]
+    (if profile profile (fail "No deployment adapter for this project"))))
+(export lookup)

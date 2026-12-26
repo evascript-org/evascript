@@ -1,0 +1,2 @@
+(fn notice [member] (if member 720 1440))
+(export notice)

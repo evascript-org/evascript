@@ -55,6 +55,7 @@ runtime/measure.eva
 runtime/measure.def
 stdlib/measure.eva
 stdlib/guard.eva
+stdlib/audit.eva
 stdlib/guard-cli.eva
 stdlib/patch.eva
 stdlib/repair.eva

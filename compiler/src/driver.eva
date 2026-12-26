@@ -1,4 +1,4 @@
-(fn version [] (say (z "EvaScript 2.3.0 (self-hosted, windows-x64 + linux-x64 + wasm32)\n")))
+(fn version [] (say (z "EvaScript 2.4.0 (self-hosted, windows-x64 + linux-x64 + wasm32)\n")))
 (fn usage []
   (version)
   (say (z "  eva self -o eva.exe [--sdk directory]\n"))
@@ -7,6 +7,8 @@
   (say (z "  eva trace [--root directory] file.eva -o trace.json [-- arguments...]\n"))
   (say (z "  eva debug [--root directory] [--at path.eva:line] file.eva [-- arguments...]\n"))
   (say (z "  eva review file.eva [--json] [--all]\n"))
+  (say (z "  eva audit seal manifest.json --root folder -o new.lock\n"))
+  (say (z "  eva audit check|replay|verify approval.lock --pin sha256 --root folder [--case n|--report file] [-o new.json]\n"))
   (say (z "  eva approve manifest.json -o approval.lock [--root project] [--json]\n"))
   (say (z "  eva review --approved approval.lock --pin sha256 [--root project] [--json] [--all]\n"))
   (say (z "  eva replay --approved approval.lock --pin sha256 (--case index | --cases i,j,...) [--root project] [--json]\n"))

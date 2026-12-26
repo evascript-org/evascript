@@ -1,6 +1,7 @@
 ; Build a portable SDK without copying unrelated workspace files.
 (import "../stdlib/zip.eva" :as zip)
 (import "./viewer-files.eva" :as viewer)
+(import "./studio-files.eva" :as studio)
 (fn manifest [file]
   (filter (lambda [path] (not (empty? path)))
           (split (replace (read-text file) "\r" "") "\n")))
@@ -81,7 +82,7 @@
 (fn files [groups]
   (reduce (lambda [out group] (reduce prepend out group)) () groups))
 (let [sources (files [project (manifest "compiler/sources.txt") (manifest "compiler/sdk.txt")
-                      samples review-files guard-files repair-files viewer/sources release-files returns-files
+                      samples studio/application review-files guard-files repair-files viewer/sources release-files returns-files
                       (outputs "FluxDrop") (outputs "EvaCalc") (outputs "EvaReview")
                       (outputs "EvaGuard") (outputs "EvaRepair")])
       all (cons ["README.md" (read-bytes "tools/portable.md")] (entries sources))

@@ -54,22 +54,22 @@
   (if (and (< (ix-len rel) 8192) (ix-relative rel)
            (not (band (win-attributes (ix IX-ROOT)) 1024)))
     (let [path (ix-full rel)] (ix-ordinary path (+ path (ix-len (ix IX-ROOT))))) false))
-(fn ix-read-bytes [h]
-  (let [info (ix-work) src (ix-input)]
+(fn ix-read-buffer [h src limit]
+  (let [info (ix-work)]
     (cond
       (or (not (= (IXType h) 1)) (= (IXInfo h (ptr info)) 0)
           (> (band (m32 info) 1040) 0) (= (WFileSize h (ptr 1048)) 0)) -1
-      (> (m64 1048) IX-MAX-SOURCE) -2
-      (or (= (WRead h (ptr src) (+ IX-MAX-SOURCE 1) (ptr 1040) 0) 0)
+      (> (m64 1048) limit) -2
+      (or (= (WRead h (ptr src) (+ limit 1) (ptr 1040) 0) 0)
           (not (= (m64 1048) (m32 1040)))) -1
       :else (let [n (m32 1040)]
               (s32 (+ src n) 0)
               (if (and (= (ix-len src) n) (rt-valid-utf8 src (+ src n))) n -3)))))
-(fn ix-read [m]
-  (let [rel (m32 m)]
-    (if (not (ix-readable rel)) -1
-      (let [h (WCreate (win-path (ix-path)) -2147483648 7 0 3 2097152 0)]
-        (if (= h -1) -1 (let [n (ix-read-bytes h)] (WClose h) n))))))
+(fn ix-read-into [rel src limit]
+  (if (not (ix-readable rel)) -1
+    (let [h (WCreate (win-path (ix-path)) -2147483648 7 0 3 2097152 0)]
+      (if (= h -1) -1 (let [n (ix-read-buffer h src limit)] (WClose h) n)))))
+(fn ix-read [m] (ix-read-into (m32 m) (ix-input) IX-MAX-SOURCE))
 (fn ix-same-source [m]
   (let [n (ix-read m)]
     (if (< n 0) (= (ig m 48) n)
