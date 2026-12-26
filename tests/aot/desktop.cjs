@@ -22,7 +22,33 @@ function build(name,target="storage"){
   return exe;
 }
 const frames=log=>native(log).map(f=>JSON.parse(f.copy));
-async function supervisor(service,old,desk,info){
+// The live UI uses HTTP. EvaView joins independently collected preview and
+// transaction records. Follow its links instead of locating a matching result.
+function reviewCases(){
+  const records=name=>JSON.parse(read(src(name+".json"))).body.records;
+  const states=records("components"),writes=records("data");
+  const cases=records("journey").map(({links})=>({
+    preview:states[links.components[2]].observation,
+    tx:writes[links.data].transaction
+  }));
+  assert.deepEqual(cases.map(c=>c.preview.minutes),[719,720]);
+  return cases;
+}
+function matchReview(rows,cases){
+  for(const [i,{preview,tx}] of cases.entries()){
+    const step=i===0?5:7;
+    const {synced,service,readOnly,...live}=rows[step];
+    assert(synced&&service===2&&!readOnly);
+    assert.deepEqual(live,preview,"Preview and HTTP desktop diverged at "+preview.minutes);
+    for(const [row,db] of [[rows[step-1],tx.before],[live,tx.after]]){
+      assert.deepEqual({A:row.A,B:row.B},db.seats);
+      assert.equal(row.events,db.events);
+      assert.deepEqual(db.bookings[0].slice(0,3),["R-01",row.slot,row.status]);
+    }
+    assert.equal(tx.committed,live.reply==="closed");
+  }
+}
+async function supervisor(service,old,desk,info,cases){
   // The supervisor resolves siblings beside its image, independent of cwd.
   const folder=file("demo space Ω"), bin=name=>path.join(folder,name+".exe");
   fs.mkdirSync(folder);
@@ -47,13 +73,17 @@ async function supervisor(service,old,desk,info){
   // Two simultaneous applications own different databases and ephemeral ports.
   await Promise.all(["left-01","right_02"].map(async name=>{
     const result=await execFile(launcher,["--exercise",name],{windowsHide:true,cwd:dir,timeout:25000});
-    assert.deepEqual(frames(result.stdout).map(r=>[r.reply,r.events]),[
+    const rows=frames(result.stdout);
+    assert.deepEqual(rows.map(r=>[r.reply,r.events]),[
       ["loaded",0],["booked",1],["replay",1],["moved",2],["fee",2],["fee-required",2],["free",2],["closed",3]
     ]);
+    matchReview(rows,cases);
   }));
   for(const name of ["left-01","right_02"]){
     const session=path.join(folder,"session-"+name);
-    assert.equal(info(session).receipts,3);
+    const snapshot=info(session);
+    assert.equal(snapshot.receipts,3);
+    assert.deepEqual(snapshot,cases[1].tx.after);
     const db=()=>hash(fs.readFileSync(path.join(session,"appointments.db")));
     const before=db();
     open("exercise",name,1);
@@ -85,7 +115,8 @@ async function main(){
   assert(lib(desk).includes("winhttp.dll")&&lib(service).includes("winsqlite3.dll"));
   assert.match(run(compiler,["check","--wasm",src("desktop.eva")],1),/requires a Windows application/);
   const info=(cwd=dir)=>JSON.parse(run(reader,[],0,{cwd}));
-  await supervisor(service,old,desk,info);
+  const cases=reviewCases();
+  await supervisor(service,old,desk,info,cases);
   const input=(port,keys,mode="--inspect")=>[mode,...keys,"--","--port",port];
   const app=(port,keys=[],mode)=>frames(run(desk,input(port,keys,mode),0,{cwd:dir}));
   const asyncApp=async(port,keys)=>frames((await execFile(desk,input(port,keys).map(String),{windowsHide:true,cwd:dir,timeout:16000})).stdout);
@@ -107,6 +138,7 @@ async function main(){
     picture(port,"blocked",["Left","3"]);
   });
   const moved=info();
+  assert.deepEqual(moved,cases[0].tx.after);
   assert.deepEqual(moved,{seats:{A:1,B:0},bookings:[["R-01","B","confirmed",2]],events:2,receipts:2,version:2});
   await serve(old,dir,3+(dest?1:0),async(req,port)=>{
     const rows=app(port,["1","2","3","r","Escape"]);
@@ -125,6 +157,7 @@ async function main(){
     picture(port,"restarted",[]);
   });
   const closed=info();
+  assert.deepEqual(closed,cases[1].tx.after);
   assert.deepEqual(closed,{seats:{A:1,B:1},bookings:[["R-01","B","cancelled",3]],events:3,receipts:3,version:2});
   await serve(old,dir,1,async(_,port)=>{
     const r=app(port)[0];assert(r.readOnly);assert.equal(r.status,"cancelled");assert.equal(r.B,1);
@@ -162,6 +195,6 @@ async function main(){
   fs.writeFileSync(cli,'(import "std/cli" :as cli)\n(print (json [(cli/arguments) (cli/options)]))\n');
   assert.deepEqual(JSON.parse(run(compiler,["run",cli,"--","first","--","space Ω",""])),
     [["first","--","space Ω",""],["space Ω",""]]);
-  console.log("Desktop passed: two simultaneous native sessions, Win32 booking, retry, move, 719/720, restart, read-only rollback, lost acknowledgment, invalid snapshot.");
+  console.log("Desktop passed: two simultaneous native sessions, Win32 booking, retry, move, 719/720 matched EvaView and disk, restart, read-only rollback, lost acknowledgment, invalid snapshot.");
 }
 main().catch(e=>{console.error(e);process.exitCode=1}).finally(clean);

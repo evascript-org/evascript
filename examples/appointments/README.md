@@ -34,6 +34,12 @@ The native [launcher](../../tools/appointments/host.eva) starts its own loopback
 
 For noninteractive exercises, pipe `& $open --exercise example1 | Out-String` to capture the eight desktop states. This command requires a new session. `--probe example1` and `--probe-read-only example1` inspect an existing session without submitting an action. The standalone `Preview.exe` and `Preview.html` use in-memory data and have no service connection.
 
+The [desktop check](../../tests/aot/desktop.cjs) starts two independent
+sessions and follows the links in EvaView's two cancellation cards. It
+compares each live HTTP result with the selected preview and the seat,
+booking and event counts before and after the write. It also opens the
+database with a separate reader and checks both final snapshots.
+
 ## Reproduce acceptance
 
 Run the [reproduction tool](../../tools/recheck-appointments.eva) in this
