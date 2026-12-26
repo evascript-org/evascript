@@ -88,10 +88,23 @@ try {
     } finally { [IO.File]::WriteAllBytes($manifestPath,$original) }
     Invoke-PortableStep $hostExe @('run','--tools','tools/verify-sdk.eva')
     Invoke-PortableStep $hostExe @('run','--tools','tools/build-appointments.eva','--','bin/rebuilt/appointments') 1
-    [IO.File]::AppendAllText((Join-Path $folder 'examples/appointments/packages/booking/policy.eva'), " ")
-    Invoke-PortableStep $hostExe @('run','--tools','tools/verify-sdk.eva') 1
-    Invoke-PortableStep $hostExe @('run','--tools','tools/build-appointments.eva','--','bin/changed') 1
-    if (Test-Path -LiteralPath 'bin/changed/AppointmentDesk.exe') { throw 'Built despite changed dependency' }
+    $policy = Join-Path $folder 'examples/appointments/packages/booking/policy.eva'
+    $original = [IO.File]::ReadAllBytes($policy)
+    try {
+        [IO.File]::AppendAllText($policy, ' ')
+        Invoke-PortableStep $hostExe @('run','--tools','tools/verify-sdk.eva') 1
+        Invoke-PortableStep $hostExe @('run','--tools','tools/build-appointments.eva','--','bin/changed') 1
+        if (Test-Path -LiteralPath 'bin/changed/AppointmentDesk.exe') { throw 'Built despite changed dependency' }
+    } finally { [IO.File]::WriteAllBytes($policy,$original) }
+    # Prove recovery and leave the caller with the successful build's exit status.
+    Invoke-PortableStep $hostExe @('run','--tools','tools/verify-sdk.eva')
+    Invoke-PortableStep $hostExe @('run','--tools','tools/build-appointments.eva','--','bin/restored')
+    foreach ($app in 'AppointmentDesk.exe','BookingService.exe') {
+        if ((Get-FileHash -LiteralPath "bin/restored/$app").Hash -ne
+            (Get-FileHash -LiteralPath "bin/v3.0.0/appointments/$app").Hash) {
+            throw "Restored build differs for $app"
+        }
+    }
     Write-Output 'Portable SDK, desktop, locked dependencies and tamper checks passed'
 } finally {
     $env:Path = $oldPath
