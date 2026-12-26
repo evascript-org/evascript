@@ -1,0 +1,265 @@
+; Scoped debugger. Only the trace compiler profile calls these probes. The
+; private state is live synchronously (never across a collector safepoint).
+; Rows are [operation, label, preview, [path, line], depth, field sources].
+(def TT 2672)
+(def TT-CAP 2048)
+(def TT-PARENT 0)
+(def TT-LOG 1)
+(def TT-ROWS 2)
+(def TT-CUT 3)
+(def TT-DEPTH 4)
+(def TT-FRAME 5)
+(def TT-DEPS 6)
+(def TT-OPEN 7)
+(def TT-PREP 8)
+(def TT-NEXT 9)
+(def TT-ARGS 10)
+(def TT-SLOTS 11)
+(def TT-PRIVATE 12)
+(def TT-BYTES 13)
+(def TT-OWN 14)
+(def TT-CLOSURES 15)
+(def TT-ENV 16)
+(def TT-TARGETS 0)
+(fn tt-get [i] (rt-nth (m32 TT) i))
+(fn tt-put [i v] (rt-set (m32 TT) i v))
+(fn tt-cutoff [] (tt-put TT-CUT 1))
+(fn tt-live [] (and (m32 TT) (= (tt-get TT-OWN) (m32 RT-SHAPE-LOG)) (not (tt-get TT-CUT))))
+(fn tt-begin [args]
+  (let [parent (m32 TT) log (rs-begin 0) ctx (rt-new-seq RT-VEC 17)
+        rows (rt-new-seq RT-VEC TT-CAP)]
+    (mem-fill (rt-data ctx) 0 68) (s32 (+ rows 4) 0)
+    (rt-set ctx TT-OWN (m32 RT-SHAPE-LOG))
+    (s32 TT ctx) (tt-put TT-PARENT parent) (tt-put TT-LOG log) (tt-put TT-ROWS rows)
+    parent))
+(fn tt-end [args]
+  (let [outer (tt-get TT-PARENT) rows (tt-get TT-ROWS) out (rt-new-seq RT-MAP 8)
+        events (m32 RT-SHAPE-LOG) full (> (rt-size events) RT-SHAPE-CAP)]
+    (if full (s32 (+ events 4) RT-SHAPE-CAP) 0)
+    (rs-kv out 0 (z ":value") (rt-b args))
+    (rs-kv out 2 (z ":events") events)
+    (rs-kv out 4 (z ":truncated") (rt-bool (or full (tt-get TT-CUT))))
+    (rs-kv out 6 (z ":steps") rows)
+    (s32 RT-SHAPE-LOG (tt-get TT-LOG)) (s32 TT outer) out))
+
+; Never expand arbitrary object graphs into a snapshot. Mask common secret
+; names and subsequent uses of the same handle. This is a display aid, not
+; a substitute for using synthetic inputs or reviewing a trace before sharing.
+(fn tt-fold [c] (if (and (>= c 65) (<= c 90)) (+ c 32) c))
+(fn tt-prefix [p end q]
+  (or (not (m8 q)) (and (< p end) (= (tt-fold (m8 p)) (m8 q)) (tt-prefix (+ p 1) end (+ q 1)))))
+(fn tt-secret [p end]
+  (and (< p end)
+    (or (tt-prefix p end (z "password")) (tt-prefix p end (z "passwd"))
+        (tt-prefix p end (z "secret")) (tt-prefix p end (z "token"))
+        (tt-prefix p end (z "api-key")) (tt-prefix p end (z "api_key"))
+        (tt-prefix p end (z "apikey")) (tt-prefix p end (z "authorization"))
+        (tt-prefix p end (z "cookie")) (tt-prefix p end (z "email"))
+        (tt-prefix p end (z "phone")) (tt-secret (+ p 1) end))))
+(fn tt-masked [name]
+  (and name (or (> (rt-size name) 120) (tt-secret (rt-data name) (+ (rt-data name) (rt-size name))))))
+(fn tt-hidden [v items]
+  (and items (or (= (rt-a items) v) (tt-hidden v (rt-b items)))))
+(fn tt-mask [v]
+  (if (or (= (rt-kind v) RT-STRING) (= (rt-kind v) RT-KEY))
+    (tt-put TT-PRIVATE (rt-two v (tt-get TT-PRIVATE))) 0)
+  (rt-str (z "[hidden]")))
+(fn tt-short [v] (if (> (rt-size v) 160) (rt-str (z "[long value]")) v))
+(fn tt-summary [v level]
+  (let [k (rt-kind v)]
+    (cond (> level 2) (rt-str (z "..."))
+          (tt-hidden v (tt-get TT-PRIVATE)) (rt-str (z "[hidden]"))
+          (= k RT-RECORD) (tt-short (rt-b v))
+          (= k RT-OPTION)
+            (if (= (rt-a v) 6) (rt-wrap (z "Some(") (tt-summary (rt-b v) (+ level 1)) (z ")"))
+              (rt-str (z "None")))
+          (= k RT-RESULT)
+            (if (= (rt-a v) 6) (rt-wrap (z "Ok(") (tt-summary (rt-b v) (+ level 1)) (z ")"))
+              (let [e (rt-b v) code (if (= (rt-kind e) RT-MAP) (rt-lookup e (rt-key (z ":code")) 0) 0)]
+                (rt-wrap (z "Err(") (tt-summary (if code code e) (+ level 1)) (z ")"))))
+          (or (= k RT-MAP) (= k RT-VEC) (= k RT-LIST) (= k RT-BYTES))
+            (rt-wrap (+ (rt-type-name k) 1) (rt-wrap (z "[") (rt-int-text (rt-count v)) (z "]")) (z ""))
+          (and (or (rt-key? v) (= k RT-SYMBOL))
+               (or (> (rt-size v) 96) (tt-masked v)
+                   (and (= k RT-STRING) (or (= (m8 (rt-data v)) 123) (= (m8 (rt-data v)) 91)))))
+            (rt-str (z "[text]"))
+          :else (tt-short (rt-display v true)))))
+(fn tt-preview [name value]
+  (if (tt-masked name) (tt-mask value) (tt-summary value 0)))
+
+; Dependency lists reference actual field-read events. A lexical slot and
+; its activation, never equality of two values, determine what a read used.
+(fn tt-add [refs row i]
+  (cond
+    (and refs (< i (rt-size refs)))
+      (if (and (rt-eq (rt-b row) (rt-b (rt-nth refs i))) (rt-eq (rt-c row) (rt-c (rt-nth refs i))))
+        refs (tt-add refs row (+ i 1)))
+    (>= i 12) (do (if (not (tt-get TT-CUT)) (tt-cutoff) 0) refs)
+    :else
+      (let [v (rt-new-seq RT-VEC (+ i 1))]
+        (if i (mem-copy (rt-data v) (rt-data refs) (* i 4)) 0)
+        (rt-set v i row))))
+(fn tt-merge [refs more i]
+  (if (or (not more) (>= i (rt-size more))) refs
+    (tt-merge (tt-add refs (rt-nth more i) 0) more (+ i 1))))
+(fn tt-use [items] (tt-put TT-DEPS (tt-merge (tt-get TT-DEPS) items 0)))
+(fn tt-field-name [owner key]
+  (rt-cat (tt-short owner) (rt-cat (rt-str (z ".")) (tt-short (rt-json-key key)))))
+(fn tt-names [refs names i]
+  (if (>= i (rt-size names)) names
+    (let [r (rt-nth refs i)]
+      (rt-set names i (tt-short (tt-field-name (rt-b r) (rt-c r))))
+      (tt-names refs names (+ i 1)))))
+; Count escaped bytes, including long field names and control characters.
+; Release temporary encoder allocations before retaining the next row.
+(fn tt-width [item]
+  (let [mark (m32 RT-HEAP) n (rt-size (rt-json item))]
+    (s32 RT-HEAP mark) n))
+(fn tt-emit [op name text loc refs]
+  (let [rows (tt-get TT-ROWS) i (rt-size rows) n (if refs (rt-size refs) 0)]
+    (if (or (tt-get TT-CUT) (>= i TT-CAP) (> (tt-get TT-DEPTH) 128) (> (rt-size (rt-a loc)) 256))
+      (if (not (tt-get TT-CUT)) (tt-cutoff) 0)
+      (let [r (rt-new-seq RT-VEC 6)]
+        (rt-set r 0 (rt-str op)) (rt-set r 1 (tt-short name)) (rt-set r 2 (tt-short text))
+        (rt-set r 3 loc) (rt-set r 4 (rt-small (tt-get TT-DEPTH)))
+        (rt-set r 5 (tt-names refs (rt-new-seq RT-VEC n) 0))
+        (let [used (+ (tt-get TT-BYTES) (+ 1 (tt-width r)))]
+          (if (> used 262016) (tt-cutoff)
+            (do (rt-set rows i r) (s32 (+ rows 4) (+ i 1)) (tt-put TT-BYTES used))))))))
+(fn tt-event [v op name loc]
+  (if (tt-live) (tt-emit (rt-data op) name (tt-preview name v) loc (tt-get TT-DEPS)) 0)
+  v)
+(fn tt-open []
+  (if (tt-live)
+    (do (tt-put TT-OPEN (rt-two (tt-get TT-DEPS) (tt-get TT-OPEN))) (tt-put TT-DEPS 0)) 0))
+(fn tt-pop []
+  (let [v (tt-get TT-DEPS) p (tt-get TT-OPEN)]
+    (if p (do (tt-put TT-DEPS (rt-a p)) (tt-put TT-OPEN (rt-b p))) 0) v))
+(fn tt-commit [] (if (tt-live) (tt-use (tt-pop)) 0))
+(fn tt-slot [slot refs]
+  (tt-put TT-SLOTS (rt-two (rt-two slot refs) (tt-get TT-SLOTS))))
+(fn tt-find [items slot]
+  (cond (not items) 0 (= slot (rt-a (rt-a items))) (rt-b (rt-a items))
+        :else (tt-find (rt-b items) slot)))
+(fn tt-ref [slot]
+  (if (tt-live) (tt-use (tt-find (tt-get TT-SLOTS) slot)) 0))
+(fn tt-bind [v slot name loc]
+  (if (tt-live)
+    (let [refs (tt-pop)]
+      (tt-slot slot refs)
+      (if name (tt-emit (z "let") name (tt-preview name v) loc refs) 0)) 0))
+(fn tt-unscope [n loc]
+  (if (tt-live) (tt-emit (z "scope") (rt-str (z "let")) (rt-int-text n) loc 0) 0))
+
+; Argument evaluation can itself call other functions. Do not consume the
+; caller's pending arguments until the callee is actually entered.
+(fn tt-prepare [n]
+  (if (tt-live) (tt-put TT-PREP (rt-two (rt-new-seq RT-VEC n) (tt-get TT-PREP))) 0))
+(fn tt-send [i]
+  (if (tt-live) (rt-set (rt-a (tt-get TT-PREP)) i (tt-pop)) 0))
+(fn tt-ready []
+  (if (tt-live)
+    (let [p (tt-get TT-PREP)] (tt-put TT-NEXT (rt-a p)) (tt-put TT-PREP (rt-b p))) 0))
+(fn tt-closure [v loc]
+  (if (tt-live)
+    (do (tt-put TT-CLOSURES (rt-two (rt-two v (tt-get TT-SLOTS)) (tt-get TT-CLOSURES)))
+        (tt-emit (z "eval") (rt-str (z "lambda")) (rt-str (z "<function>")) loc 0)) 0) v)
+(fn tt-consume [args i]
+  (if (< i (rt-size args)) (do (tt-use (rt-nth args i)) (tt-consume args (+ i 1))) 0))
+(fn tt-apply [f args]
+  (let [id (rt-call-id f (rt-size args))]
+    (if (tt-live)
+      (do (tt-ready)
+          (if (not (m8 (+ TT-TARGETS id)))
+            (do (tt-consume (tt-get TT-NEXT) 0) (tt-put TT-NEXT 0)) 0)) 0)
+    (rt-dispatch f args id)))
+(fn tt-enter [name loc closure]
+  (if (tt-live)
+    (let [f (rt-new-seq RT-VEC 5)]
+      (rt-set f 0 (tt-get TT-FRAME)) (rt-set f 1 (tt-get TT-SLOTS))
+      (rt-set f 2 (tt-get TT-ARGS)) (rt-set f 3 (tt-get TT-DEPS))
+      (rt-set f 4 (tt-get TT-ENV))
+      (tt-put TT-ENV (if closure (tt-find (tt-get TT-CLOSURES) closure) 0))
+      (tt-put TT-FRAME f) (tt-put TT-SLOTS 0) (tt-put TT-ARGS (tt-get TT-NEXT))
+      (tt-put TT-NEXT 0) (tt-put TT-DEPS 0)
+      (tt-put TT-DEPTH (+ 1 (tt-get TT-DEPTH)))
+      (tt-emit (z "call") name (rt-str (z "")) loc 0)) 0))
+(fn tt-param [v slot i name loc]
+  (if (tt-live)
+    (let [args (tt-get TT-ARGS) refs (cond (< i 0) (tt-find (tt-get TT-ENV) (- -1 i))
+                                          (and args (< i (rt-size args))) (rt-nth args i) :else 0)]
+      (tt-slot slot refs)
+      (tt-emit (if (< i 0) (z "capture") (z "arg")) name (tt-preview name v) loc refs)) 0))
+(fn tt-leave []
+  (let [f (tt-get TT-FRAME) used (tt-get TT-DEPS)]
+    (tt-put TT-DEPTH (- (tt-get TT-DEPTH) 1))
+    (tt-put TT-FRAME (rt-a f)) (tt-put TT-SLOTS (rt-b f)) (tt-put TT-ARGS (rt-c f))
+    (tt-put TT-ENV (rt-nth f 4))
+    (tt-put TT-DEPS (tt-merge (rt-nth f 3) used 0))))
+(fn tt-tail [name loc]
+  (if (tt-live)
+    (do (tt-emit (z "tail") name (rt-str (z "")) loc (tt-get TT-DEPS)) (tt-leave)) 0))
+(fn tt-exit [v name loc]
+  (if (tt-live)
+    (do (tt-emit (z "return") name (tt-preview name v) loc (tt-get TT-DEPS)) (tt-leave)) 0)
+  v)
+
+(fn tt-bool-text [value] (rt-str (if value (z "true") (z "false"))))
+(fn tt-test [v op loc]
+  (if (tt-live) (tt-emit (z "branch") op (tt-bool-text (rt-truth v)) loc (tt-get TT-DEPS)) 0)
+  v)
+(fn tt-case [yes name loc]
+  (if (tt-live) (tt-emit (z "match") name (tt-bool-text yes) loc (tt-get TT-DEPS)) 0)
+  yes)
+(fn tt-binary [name]
+  (or (rt-text-eq name (z "=")) (rt-text-eq name (z ">=")) (rt-text-eq name (z "<="))
+      (rt-text-eq name (z ">")) (rt-text-eq name (z "<")) (rt-text-eq name (z "%"))
+      (rt-text-eq name (z "+")) (rt-text-eq name (z "-"))
+      (rt-text-eq name (z "*")) (rt-text-eq name (z "/"))))
+(fn tt-eval [v args name loc]
+  (if (tt-live)
+    (let [pair (and (= (rt-size args) 2) (tt-binary name))
+          field (and (rt-text-eq name (z "get")) (rt-key? (rt-b args)))
+          title (cond pair (rt-cat (tt-summary (rt-a args) 0)
+                             (rt-cat (rt-wrap (z " ") name (z " ")) (tt-summary (rt-b args) 0)))
+                      field (rt-cat (rt-str (z "get ")) (tt-short (rt-b args)))
+                      :else name)]
+      (tt-emit (z "eval") title (tt-preview (if field (rt-b args) name) v) loc (tt-get TT-DEPS))) 0)
+  v)
+(fn tt-derive [items i key value loc]
+  (if (and items (< i (rt-size items)))
+    (let [r (rt-nth items i)]
+      (rs-log (z "derive") (rt-b r) (rt-c r) value key loc)
+      (tt-derive items (+ i 1) key value loc)) 0))
+(fn tt-field [v owner key loc]
+  (if (tt-live)
+    (let [refs (tt-pop)]
+      (tt-derive refs 0 key v loc)
+      (tt-emit (z "write") (tt-field-name owner key) (tt-preview key v) loc refs)
+      (tt-use refs)) 0)
+  v)
+(fn tt-shape [v op loc]
+  (if (tt-live)
+    (let [events (m32 RT-SHAPE-LOG) n (rt-size events)
+          last (if (and (> n 0) (<= n RT-SHAPE-CAP)) (rt-nth events (- n 1)) 0)]
+      (cond
+        (> n RT-SHAPE-CAP) (tt-cutoff)
+        (and last (rt-text-eq op (z "read")))
+          (do (tt-put TT-DEPS (tt-add (tt-get TT-DEPS) last 0))
+              (tt-emit (z "read") (tt-field-name (rt-b last) (rt-c last))
+                (tt-preview (rt-c last) v) loc (tt-add 0 last 0)))
+        (and last (rt-text-eq op (z "branch")))
+          (let [choice (rt-nth last 4)]
+            (tt-emit (z "branch")
+              (rt-str (if (or (rt-text-eq choice (z "Ok")) (rt-text-eq choice (z "Err")))
+                        (z "Result") (z "Option"))) choice loc (tt-get TT-DEPS)))
+        (rt-text-eq op (z "decode"))
+          (if (= (rt-a v) 6)
+            (tt-emit (z "decode") (rt-b (rt-b v)) (tt-summary v 0) loc 0)
+            (let [issue (rt-b v) record (rt-lookup issue (rt-key (z ":record")) 0)
+                  key (rt-lookup issue (rt-key (z ":field")) 0)]
+              (tt-emit (z "reject") (if key (tt-field-name record key) record) (tt-summary v 0) loc 0)))
+        (rt-text-eq op (z "variant"))
+          (tt-emit (z "result") (rt-nth last 4) (tt-summary v 0) loc (tt-get TT-DEPS))
+        :else 0)) 0)
+  v)

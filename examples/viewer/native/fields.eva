@@ -15,8 +15,8 @@
 (def FD-SELECTED 192)
 (def FD-RAW 196)
 (fn fd-init []
-  (s32 FD-BYTES (rt-blob RT-STRING FD-MAX)) (s32 (+ (m32 FD-BYTES) 4) 0))
-(fn fd-active [] (and (graphing) (= PG-FIELDS (pg PG-MODE))))
+  (s32 FD-BYTES (rt-blob RT-STRING DV-MAX)) (s32 (+ (m32 FD-BYTES) 4) 0))
+(fn fd-active [] (and (graphing) (or (= PG-FIELDS (pg PG-MODE)) (= PG-DEBUG (pg PG-MODE)))))
 (fn fd-owner-row [owner i]
   (cond (>= i (ix IX-FIELDS)) 0
         (= owner (m32 (ix-attr i))) (+ 1 i)
@@ -39,27 +39,31 @@
       (rt-set row 3 (rt-nth files (* 2 (ig m 64)))) (rt-set row 4 (rt-small (ig r 12)))
       (rt-set out i row) (fd-fields files out (+ i 1) d label))))
 (fn fd-rows [files] (fd-fields files (rt-new-seq RT-VEC (ix IX-FIELDS)) 0 0 0))
-(fn fd-read []
-  (let [tmp (pg-addr 512) name (z "fields.json")]
+(fn fd-file []
+  (let [tmp (pg-addr 512) name (if (pg DV-SINGLE) (z "trace.json") (z "fields.json"))]
     (s32 tmp name)
     (if (= (win-attributes (ix-full name)) -1) 0
       (let [n (ix-read tmp)] (if (= n 0) -1 n)))))
+(fn fd-read [] (if (and (m32 CLI-LIVE) (dv-active)) (lv-read) (fd-file)))
 (fn fd-load []
+  (pg! DV-SINGLE (and (dv-active) (or (m32 CLI-LIVE) (not (= (win-attributes (ix-full (z "trace.json"))) -1)))))
   (let [mark (m32 RT-HEAP) n (fd-read) dst (m32 FD-BYTES)]
-    (pg! FD-INIT 1) (pg! FD-RAW n) (s32 (+ dst 4) 0)
+    (pg! FD-INIT (pg PG-MODE)) (pg! FD-RAW n) (s32 (+ dst 4) 0)
     (pg! FD-STATE
       (cond (= n 0) 0
-            (or (= n -2) (> n FD-MAX) (> (ix IX-FIELDS) 256) (> (ix IX-FILES) 256)) 4
+            (or (= n -2) (> n (if (pg DV-SINGLE) DV-MAX FD-MAX))
+                (> (ix IX-FIELDS) 256) (> (ix IX-FILES) 256)) 4
             (< n 0) 2
             (or (not (ix-complete)) (ix IX-OUTSIDE)) 3
             :else
-              (let [files (fd-files) args (rt-new-seq RT-VEC 3)]
+              (let [files (fd-files) args (rt-new-seq RT-VEC (if (dv-active) 4 3))]
                 (text-copy (rt-data dst) (ix-input) n) (s32 (+ dst 4) n)
                 (rt-set args 0 dst) (rt-set args 1 files) (rt-set args 2 (fd-rows files))
-                (rt-integer (rt-call (cfg (z ":field-check")) args)))))
+                (if (dv-active) (rt-set args 3 (rt-bool (pg DV-SINGLE))) 0)
+                (rt-integer (rt-call (cfg (if (dv-active) (z ":debug-check") (z ":field-check"))) args)))))
     (s32 RT-HEAP mark)))
 (fn fd-check []
-  (if (not (pg FD-INIT)) (fd-load)
+  (if (not (= (pg FD-INIT) (pg PG-MODE))) (fd-load)
     (if (= (pg FD-STATE) 1)
       (let [n (fd-read) dst (m32 FD-BYTES)]
         (if (or (not (= n (pg FD-RAW))) (not (same (ix-input) (rt-data dst))))
@@ -68,24 +72,26 @@
   (ix-recheck) (if (fd-active) (fd-check) 0))
 (fn fd-state [] (if (ix IX-STALE) 3 (pg FD-STATE)))
 (fn fd-model []
-  (let [files (fd-files) args (rt-new-seq RT-VEC 7)]
+  (let [files (fd-files) args (rt-new-seq RT-VEC (if (dv-active) 13 7))]
     (rt-set args 0 (m32 FD-BYTES)) (rt-set args 1 (rt-small (fd-state)))
     (rt-set args 2 files) (rt-set args 3 (fd-rows files))
     (rt-set args 4 (rt-small (pg FD-CASE))) (rt-set args 5 (rt-bool (pg FD-ONLY)))
-    (rt-set args 6 (rt-small (pg FD-ROW)))
-    (rt-call (cfg (z ":field-model")) args)))
+    (if (dv-active) (dv-model args)
+      (do (rt-set args 6 (rt-small (pg FD-ROW)))
+          (rt-call (cfg (z ":field-model")) args)))))
 (fn fd-paint []
   (let [args (rt-new-seq RT-VEC 4)]
     (rt-set args 0 (fd-model)) (rt-set args 1 (rt-small (screen-w)))
     (rt-set args 2 (rt-small (screen-h))) (rt-set args 3 (rt-str (root-label)))
-    (let [v (rt-call (cfg (z ":field-draw")) args)]
+    (let [v (rt-call (cfg (if (dv-active) (z ":debug-draw") (z ":field-draw"))) args)]
+      (if (dv-active) (dv-paint v) 0)
       (pg! FD-ACTUAL (small-at v 0)) (pg! FD-SELECTED (small-at v 1))
       (pg! FD-PREV (small-at v 2)) (pg! FD-NEXT (small-at v 3)))))
 (fn fd-dump []
   (let [mark (m32 RT-HEAP)]
-    (write-z (rt-data (rt-call (cfg (z ":field-inspect")) (rt-one (fd-model)))))
+    (write-z (rt-data (rt-call (cfg (if (dv-active) (z ":debug-inspect") (z ":field-inspect"))) (rt-one (fd-model)))))
     (write-z (z "\n")) (s32 RT-HEAP mark)))
-(fn fd-case [id] (pg! FD-CASE id) (pg! FD-ROW 0))
+(fn fd-case [id] (pg! FD-CASE id) (pg! FD-ROW 0) (if (not (m32 CLI-LIVE)) (dv-reset) 0))
 (fn fd-filter [n] (pg! FD-ONLY n) (fd-case 0))
 (fn fd-source [link]
   (let [id (quot link 32768) line (band link 32767) state (fd-state)]

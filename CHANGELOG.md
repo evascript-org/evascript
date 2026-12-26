@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.0 · Visual debugging
+
+- Step through native Windows console scripts with `eva debug`. Stop at a source line, step over a call, inspect an earlier frame or run to the next decision.
+- Save a bounded execution with `eva trace` or capture a single expression with `(trace expr)`. Ordinary builds omit the probes.
+- Compare two recorded cases in EvaView. The viewer verifies the source digests, shows the first split and hides stale observations.
+- Follow the [booking demo](examples/booking/README.md) from a 719-minute refusal to a 720-minute waiver without manual field links. See [controls and limits](docs/debug.md).
+
 ## 2.2.0 · Records and visible failure paths
 
 - Add [nominal records, optional fields, enum checks, result patterns and error propagation](docs/records.md). Function contracts apply to direct and indirect calls. Ordinary scripts may remain unannotated.

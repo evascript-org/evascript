@@ -10,7 +10,7 @@
        "(import \"std/json\" :as json)\n"
        "(def snapshot (json/decode " (json data) "))\n"
        "{:state (panel/start snapshot) :view panel/view :update panel/update :bind panel/bind}\n"))
-(let [base (get (args) 0 "bin/v2.2.0") parts (split base "/")]
+(let [base (get (args) 0 "bin/v2.3.0") parts (split base "/")]
   (if (not (and (= (count parts) 2) (= (first parts) "bin")
                 (= base (path-join "bin" (path-name base))) (not (= (path-name base) ".."))))
     (fail "Use a bin/<name> output directory") nil)

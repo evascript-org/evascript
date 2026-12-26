@@ -1,6 +1,6 @@
 # Exploring an EvaScript project
 
-EvaView 2.2 and `eva inspect` use the same [read-only index](../compiler/src/index.eva) on Windows x64. Opening a project reads source locally. It never evaluates top-level forms, launches the application or loads its host extensions. There is no registration step or model service.
+EvaView 2.3 and `eva inspect` use the same [read-only index](../compiler/src/index.eva) on Windows x64. Opening a project reads source locally. It never evaluates top-level forms, launches the application or loads its host extensions. There is no registration step or model service. The [debugger](debug.md) checks recorded locations against this index.
 
 ## Two walks through the examples
 

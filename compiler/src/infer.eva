@@ -59,7 +59,8 @@
 (fn load-binding [n]
   (let [local (get-local (token n))]
     (if (> local 0)
-      (do (load-local (at local 4)) (at local 12))
+      (do (load-local (at local 4))
+          (if (dbg-source n) (dbg-reference (at local 4)) 0) (at local 12))
       (let [b (resolve-binding n)]
         (if (= (m32 b) SLOT)
           (do (c-int (at b 4)) (memory-load 40) T-ANY)

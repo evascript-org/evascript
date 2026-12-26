@@ -1,5 +1,5 @@
 ; User-facing strings only.
-(def title "EvaView 2.2   ·   EvaScript 查看器")
+(def title "EvaView 2.3   ·   EvaScript 查看器")
 (def review "审查   4")
 (def eva "Eva  源码   1")
 (def clean "Clean  简洁   2")

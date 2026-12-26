@@ -85,7 +85,7 @@
                    [".exe" ".wasm" ".html"])]
     (require (= original (zip/archive files)) "ZIP differs from current artifacts")
     (print (str (path-name base) ".zip") (count original) "bytes, three matching entries")))
-(let [folder (get (args) 0 "bin/v2.2.0") name (get (args) 1 "FluxDrop")
+(let [folder (get (args) 0 "bin/v2.3.0") name (get (args) 1 "FluxDrop")
       base (path-join folder name)
       compiler (path-join folder "eva.exe")]
   (inspect-pe (if (file? compiler) compiler "eva.exe") 3)

@@ -20,7 +20,7 @@
   (or (same s (z "solve")) (same s (z "verify")) (same s (z "predict"))
       (same s (z "counterexample")) (same s (z "diff")) (same s (z "ask"))
       (same s (z "observe")) (same s (z "decode-record")) (same s (z "observe-field"))
-      (same s (z "explain")) (same s (z "Ok")) (same s (z "Err")) (same s (z "Some")) (same s (z "None"))))
+      (same s (z "explain")) (same s (z "trace")) (same s (z "Ok")) (same s (z "Err")) (same s (z "Some")) (same s (z "None"))))
 (fn ix-write-use [d n tag spelling role]
   (if (>= (ix IX-USES) IX-MAX-USES) (ix-bad)
     (let [u (ix-use (ix IX-USES))]

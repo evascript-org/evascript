@@ -9,7 +9,7 @@
   {:path name :sha256 (sha256 (read-bytes (path-join root name)))})
 (fn sample [rows raw]
   (let [input (json/decode (json/encode raw))
-        run (explain (policy/cancel input))
+        run (trace (policy/cancel input))
         item {:label (get labels/cases (count rows))
               :outcome (labels/outcome (get run :value))
               :focus (if (= (count rows) 11) "note" "minutes")

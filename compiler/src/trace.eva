@@ -1,0 +1,317 @@
+; Instrument the checked program during code generation. Probes preserve the
+; tagged stack result, never re-evaluate an operand and never evaluate an
+; untaken branch. Only trace builds link the collector.
+(def DBG-ON 2692)
+(def DBG-OUT 2696)
+(def DBG-FILES 2700)
+(def DBG-N 2704)
+(def DBG-ROOT 2708)
+(def DBG-LIVE 2712)
+(def DBG-BREAK 2716)
+(def DBG-TEST 2720)
+(fn dbg-enable []
+  (if (m32 DBG-ON) 0
+    (do (s32 DBG-ON 1) (sdk-include (z "runtime/trace.eva"))
+        (ty-runtime (z "trace begin") (z "tt-begin") 0)
+        (ty-runtime (z "trace end") (z "tt-end") 2))))
+(fn dbg-link []
+  (mark-name (z "tt-enter")) (mark-name (z "tt-exit")) (mark-name (z "tt-tail"))
+  (mark-name (z "tt-param")) (mark-name (z "tt-open")) (mark-name (z "tt-bind"))
+  (mark-name (z "tt-commit"))
+  (mark-name (z "tt-apply")) (mark-name (z "tt-closure"))
+  (mark-name (z "tt-unscope")) (mark-name (z "tt-ref"))
+  (mark-name (z "tt-prepare")) (mark-name (z "tt-send")) (mark-name (z "tt-ready"))
+  (mark-name (z "tt-event")) (mark-name (z "tt-test")) (mark-name (z "tt-case"))
+  (mark-name (z "tt-eval")) (mark-name (z "tt-field")) (mark-name (z "tt-shape"))
+  (if (m32 DBG-OUT)
+    (do (mark-name (z "tt-file-start")) (mark-name (z "tt-site")) (mark-name (z "tt-save"))
+        (if (m32 DBG-LIVE) (mark-name (z "live-start")) 0)) 0))
+; Install the fault hook only in the ephemeral CLI image. The standard
+; runtime and scoped library traces keep their original failure behavior.
+(fn dbg-install []
+  (sdk-include (z "runtime/trace-file.eva"))
+  (if (m32 DBG-LIVE)
+    (do (sdk-include (z "runtime/process.eva")) (sdk-include (z "runtime/trace-live.eva"))
+        (let [body (last-node (third (at (find-symbol (z "tt-emit")) 8)))
+              limit (last-node (third (at (find-symbol (z "tt-cutoff")) 8)))]
+          (put body 12 (ty-call body (z "live-pulse") 0))
+          (put limit 12 (ty-call limit (z "live-limit") 0))))
+    (sdk-include (z "runtime/trace-writer.eva")))
+  (ty-runtime (z "args") (z "tt-argv") 0)
+  (let [params (third (at (find-symbol (z "rt-fail")) 8))]
+    (put params 12 (followed (ty-call params (z "tt-abort") 0) (next params)))))
+(fn dbg-site [name n]
+  (if (m32 DBG-OUT) (do (dbg-text name) (dbg-point n) (dbg-probe (z "tt-site"))) 0))
+; Only instrumented functions consume a shadow argument vector. In
+; particular, a primitive called via a variable may itself call a closure.
+(fn dbg-target-list [p i]
+  (if (>= i (m32 FUNCTION-IDS)) 0
+    (let [b (nth (m32 DISPATCH) i)]
+      (if (and (= (m32 b) USER) (dbg-source (at (at b 4) 8))) (s8 (+ p i) 1) 0)
+      (dbg-target-list p (+ i 1)))))
+(fn dbg-targets []
+  (let [p (static (m32 FUNCTION-IDS))]
+    (put (find-symbol (z "TT-TARGETS")) 16 p)
+    (dbg-target-list (+ DATA p) 0)))
+(fn dbg-source [n]
+  (and (m32 DBG-ON) n
+    (let [u (node-module n)]
+      (not (or (= u (m32 JSON-NS)) (= u (m32 INTENT-NS)) (= u (m32 REVIEW-NS))
+               (= u (m32 ROUTER-NS)) (= u (m32 HTTP-NS)) (= u (m32 HTTP-CLIENT-NS))
+               (= u (m32 PARALLEL-NS)))))))
+(fn dbg-text [s] (c-int (ty-text s)))
+(fn dbg-point [n] (c-int (ty-loc-data n)))
+(fn dbg-probe [s] (call-name s) (discard))
+(fn dbg-event [op name n]
+  (dbg-text op) (dbg-text name) (dbg-point n) (call-name (z "tt-event")))
+(fn dbg-open [] (dbg-probe (z "tt-open")))
+(fn dbg-commit [] (dbg-probe (z "tt-commit")))
+(fn dbg-reference [slot] (c-int slot) (dbg-probe (z "tt-ref")))
+(fn dbg-bindable [n expr]
+  (and (dbg-source n) (not (or (form-is expr (z "trace begin")) (form-is expr (z "shape begin"))))))
+(fn dbg-bind [n]
+  (let [slot (at (m32 LOCALS) 4) name (token n)]
+    (load-local slot) (c-int slot)
+    (if (has-prefix name (z "shape local ")) (c-int 0) (dbg-text name))
+    (dbg-point n) (dbg-probe (z "tt-bind"))))
+(fn dbg-count [n count]
+  (if n (dbg-count (next (next n)) (+ count (if (has-prefix (token n) (z "shape local ")) 0 1))) count))
+(fn dbg-unscope [args]
+  (let [count (dbg-count (child args) 0)]
+    (if count (do (c-int count) (dbg-point args) (dbg-probe (z "tt-unscope"))) 0)))
+(fn dbg-fn-name [n]
+  (if (form-is n (z "fn")) (token (second n)) (cat (z "lambda@") (itoa (node-line n)))))
+(fn dbg-params [n i]
+  (if n
+    (let [slot (at (get-local (token n)) 4)]
+      (load-local slot) (c-int slot) (c-int i) (dbg-text (token n)) (dbg-point n)
+      (dbg-probe (z "tt-param")) (dbg-params (next n) (+ i 1))) 0))
+(fn dbg-captures [env n]
+  (if env
+    (let [name (m32 env) slot (at (get-local name) 4)]
+      (if (or (has-prefix name (z "shape local ")) (mentions (child (second n)) name)) 0
+        (do (load-local slot) (c-int slot) (c-int (- -1 (at env 4))) (dbg-text name) (dbg-point n)
+            (dbg-probe (z "tt-param"))))
+      (dbg-captures (at env 8) n)) 0))
+(fn dbg-enter [n params f]
+  (dbg-text (dbg-fn-name n)) (dbg-point n)
+  (if (form-is n (z "lambda")) (load-local 0) (c-int 0)) (dbg-probe (z "tt-enter"))
+  (dbg-captures (at f 40) n) (dbg-params (child params) 0))
+(fn dbg-exit [n]
+  (let [params (if (form-is n (z "fn")) (third n) (second n)) last (last-node (next params))
+        where (if (and (form-is last (z "shape check")) (form-is (third last) (z "do")))
+                (last-node (second (third last))) last)]
+    (dbg-text (dbg-fn-name n)) (dbg-point where)
+    (call-name (z "tt-exit"))))
+(fn dbg-test [n op]
+  (dbg-text op) (dbg-point n) (call-name (z "tt-test")))
+(fn dbg-default [n pattern]
+  (c-int 1) (dbg-text (if pattern (z "_") (z ":else"))) (dbg-point n) (dbg-probe (z "tt-case")))
+(fn dbg-choice [n tmp]
+  (if (< tmp 0)
+    (let [kind (high-expr n false)] (dbg-test n (z "cond")) (truth-test kind))
+    (do (if (not (scalar-pattern n)) (problem n (z "Expected literal pattern") 0) 0)
+        (load-local tmp) (high-atom n false) (call-name (z "rt-eq"))
+        (dbg-text (if (= (tag n) STRING) (cat3 (z "\"") (token n) (z "\"")) (token n)))
+        (dbg-point n) (call-name (z "tt-case"))))
+  (begin-if))
+(fn dbg-if [n tail]
+  (let [test (second n) yes (third n) no (next yes)]
+    (if (or (not yes) (next no)) (problem n (z "Expected if test, then and optional else") 0) 0)
+    (dbg-open)
+    (let [kind (high-expr test false)]
+      (if (not (form-is test (z "shape branch"))) (dbg-test test (z "if")) 0)
+      (dbg-commit)
+      (truth-test kind))
+    (let [mark (begin-if) a (high-expr yes tail) skip (otherwise mark) b (high-expr no tail)]
+      (end-if skip) (type-join a b))))
+; Record fields get independent provenance accumulators. The value already
+; on the stack flows into the normal constructor exactly once.
+(fn dbg-members [key owner i]
+  (if key
+    (let [v (next key)]
+      (c-int i) (high-atom key false) (call-name (z "rt-set"))
+      (c-int (+ i 1)) (dbg-open) (high-expr v false)
+      (dbg-text owner) (high-atom key false) (dbg-point v) (call-name (z "tt-field"))
+      (call-name (z "rt-set")) (dbg-members (next v) owner (+ i 2))) 0))
+(fn dbg-new [n b]
+  (let [t (second n) values (third n) fields (child values)
+        desc (+ DATA (at t 28)) name (+ (+ DATA (at desc 12)) 8)]
+    (high-expr t false)
+    (c-int 5) (c-int (length fields)) (call-name (z "rt-new-seq"))
+    (dbg-members fields name 0) (high-expr (next values) false)
+    (let [v (inbound-vector 3)] (spill-arguments v 3) (c-int v))
+    (dbg-site name n)
+    (call-fn (at b 4)) T-ANY))
+(fn dbg-args [args i]
+  (if args
+    (do (dbg-open) (high-expr args false) (c-int i) (dbg-probe (z "tt-send"))
+        (dbg-args (next args) (+ i 1))) 0))
+(fn dbg-direct [n b tail]
+  (let [f (at b 4) arity (at b 12)]
+    (c-int arity) (dbg-probe (z "tt-prepare"))
+    (dbg-args (second n) 0) (dbg-probe (z "tt-ready"))
+    (if (and tail (= (m32 CURRENT) f))
+      (do (dbg-text (dbg-fn-name (at f 8))) (dbg-point n) (dbg-probe (z "tt-tail"))
+          (restart-fn arity))
+      (call-fn f))
+    T-ANY))
+(fn dbg-vector-items [args i]
+  (if args
+    (do (c-int i) (dbg-open) (high-expr args false) (c-int i) (dbg-probe (z "tt-send"))
+        (call-name (z "rt-set")) (dbg-vector-items (next args) (+ 1 i))) 0))
+(fn dbg-indirect [n args argc]
+  (high-expr (child n) false)
+  (c-int argc) (dbg-probe (z "tt-prepare"))
+  (if (<= argc 32)
+    (let [v (inbound-vector argc)]
+      (dbg-args args 0) (spill-arguments v argc) (c-int v))
+    (do (c-int 3) (c-int argc) (call-name (z "rt-new-seq")) (dbg-vector-items args 0)))
+  (dbg-site (z "call") n) (call-name (z "tt-apply")) T-ANY)
+(fn dbg-library [n b]
+  (dbg-open)
+  (if (= (at b 24) ABI-DIRECT) (direct-arguments (second n) -1)
+    (do (c-int (at b 8)) (high-arguments (second n) -1)))
+  (dbg-site (head n) n) (call-fn (at b 4))
+  (dbg-event (z "eval") (head n) n) (dbg-commit) T-ANY)
+(fn dbg-primitive [n b]
+  (let [name (head n) args (second n) tmp (take-local)
+        local (not (or (has-prefix name (z "shape ")) (has-prefix name (z "trace "))))]
+    (if local (dbg-open) 0)
+    (high-arguments args -1) (save-local tmp) (load-local tmp)
+    (dbg-site (if (has-prefix name (z "shape ")) (+ name 6) name) n)
+    (call-fn (at b 4))
+    (cond
+      (or (same name (z "shape read")) (same name (z "shape branch"))
+          (same name (z "shape decode")) (same name (z "shape variant")))
+        (do (dbg-text (+ name 6)) (dbg-point n) (call-name (z "tt-shape")))
+      (or (has-prefix name (z "shape ")) (has-prefix name (z "trace "))) 0
+      :else
+        (do (load-local tmp) (dbg-text name) (dbg-point n) (call-name (z "tt-eval")) (dbg-commit)))
+    (s32 LOCAL-TOP tmp) T-ANY))
+(fn dbg-list [n tail]
+  (let [op (child n)]
+    (cond
+      (word-is op (z "if")) (dbg-if n tail)
+      (word-is op (z "lambda"))
+        (do (high-lambda n) (dbg-point n) (call-name (z "tt-closure")) T-FUNCTION)
+      (or (word-is op (z "let")) (word-is op (z "do")) (word-is op (z "match"))
+          (word-is op (z "cond")) (word-is op (z "and")) (word-is op (z "or"))
+          (word-is op (z "quote")) (word-is op (z "->")))
+        (high-normal n tail)
+      :else
+        (let [b (known-binding op) args (next op) argc (length args)]
+          (if (or (= b 0) (= (m32 b) SLOT))
+            (dbg-indirect n args argc)
+            (do
+              (if (or (< argc (at b 12)) (and (>= (at b 16) 0) (> argc (at b 16))))
+                (problem n (z "Wrong argument count for") (token op)) 0)
+              (cond
+                (word-is op (z "shape new")) (dbg-new n b)
+                (= (m32 b) PRIM) (dbg-primitive n b)
+                (not (dbg-source (at (at b 4) 8))) (dbg-library n b)
+                (= (at b 24) ABI-DIRECT) (dbg-direct n b tail)
+                :else (known-call b args tail -1))))))))
+
+; The trace command hashes the exact byte buffers given to the parser. It
+; passes a closed list of relative filenames to the short-lived executable.
+(fn dbg-absolute [name]
+  (let [wide (alloc 65536) path (alloc 131072)]
+    (if (and (win-absolute name wide) (win-utf8 (ptr wide) path 131072)) (canonical path)
+      (die (z "Invalid trace path") name))))
+(fn dbg-options []
+  (let [root (and (> (arg-count) 1) (same (arg-at 1) (z "--root")))
+        i (if root 3 1) count (+ i 3)]
+    (if (or (< (arg-count) count) (not (same (arg-at (+ i 1)) (z "-o")))
+            (not (has-suffix (arg-at (+ i 2)) (z ".json")))
+            (and (> (arg-count) count) (not (same (arg-at count) (z "--")))))
+      (die (z "Usage: eva trace [--root directory] file.eva -o trace.json [-- arguments...]") 0) 0)
+    (s32 INPUT (dbg-absolute (arg-at i))) (s32 DBG-OUT (arg-at (+ i 2))) (s32 RUN 1)
+    (s32 DBG-ROOT (if root
+      (let [p (dbg-absolute (arg-at 2))] (if (has-suffix p (z "/")) p (cat p (z "/"))))
+      (dirname (m32 INPUT))))
+    (s32 RUN-ARGS (lo (arg-count) (+ count 1))))
+  (if (not (= (win-attributes (m32 DBG-OUT)) -1))
+    (die (z "Choose a new trace file, path exists:") (m32 DBG-OUT)) 0))
+(fn dbg-digest [raw]
+  (let [alg (alloc 8) buffer (alloc 64) bytes (alloc 32) text (alloc 65)]
+    (if (not (= (IXOpenHash (ptr alg) (win-wide (z "SHA256") buffer 24) 0 0) 0))
+      (die (z "Cannot initialize trace source check") 0) 0)
+    (let [result (IXHash (m64 alg) 0 0 (ptr raw) (z-len raw) (ptr bytes) 32)]
+      (IXCloseHash (m64 alg) 0)
+      (if (not (= result 0)) (die (z "Cannot hash trace source") 0) 0))
+    (ix-digest-hex bytes text 0) text))
+(fn dbg-live-args [i]
+  (let [arg (arg-at i)]
+    (cond
+      (not arg) (die (z "Usage: eva debug [--root directory] [--at path.eva:line] file.eva [-- arguments...]") 0)
+      (and (same arg (z "--window-test")) (not (m32 DBG-TEST)))
+        (do (s32 DBG-TEST 1) (dbg-live-args (+ i 1)))
+      (and (same arg (z "--root")) (not (m32 DBG-ROOT)))
+        (let [p (dbg-absolute (option-value i arg))]
+          (s32 DBG-ROOT (if (has-suffix p (z "/")) p (cat p (z "/"))))
+          (dbg-live-args (+ i 2)))
+      (and (same arg (z "--at")) (not (m32 DBG-BREAK)))
+        (do (s32 DBG-BREAK (option-value i arg)) (dbg-live-args (+ i 2)))
+      (or (= (m8 arg) 45) (and (arg-at (+ i 1)) (not (same (arg-at (+ i 1)) (z "--")))))
+        (die (z "Unexpected debug option or argument") arg)
+      :else (do (s32 INPUT (dbg-absolute arg))
+                (if (not (m32 DBG-ROOT)) (s32 DBG-ROOT (dirname (m32 INPUT))) 0)
+                (s32 RUN-ARGS (lo (arg-count) (+ i 2)))))))
+(fn dbg-live-options []
+  (s32 RUN 1) (s32 DBG-LIVE 1)
+  (let [self (exe-path)]
+    (if (not self) (die (z "Cannot find compiler directory") 0) 0)
+    (s32 DBG-OUT (cat (dirname self) (z "EvaView.exe")))
+    (if (= (win-attributes (m32 DBG-OUT)) -1)
+      (die (z "Build EvaView.exe next to the compiler first") 0) 0))
+  (dbg-live-args 1))
+(fn dbg-decimal [p]
+  (or (not (m8 p)) (and (digit (m8 p)) (dbg-decimal (+ p 1)))))
+(fn dbg-breakpoint [p target]
+  (if (not p) (die (z "Expected an imported relative path and a positive line number") target)
+    (let [name (m32 p) sep (+ target (z-len name))]
+      (if (and (has-prefix target name) (= (m8 sep) 58) (digit (m8 (+ sep 1)))
+               (<= (z-len (+ sep 1)) 5) (dbg-decimal (+ sep 1)))
+        (let [n (atoi (+ sep 1)) point (ty-array 2)]
+          (if (or (<= n 0) (> n 32000) (not (same (itoa n) (+ sep 1)))) (die (z "Invalid line") target) 0)
+          (if (> n (at p 12)) (die (z "Line exceeds source length") target) 0)
+          (ty-set point 0 (ty-text name)) (ty-set point 1 (+ 1 (* 4 n))) point)
+        (dbg-breakpoint (at p 8) target)))))
+(fn dbg-lines [p n]
+  (cond (not (m8 p)) n
+        (and (= (m8 p) 10) (m8 (+ p 1))) (dbg-lines (+ p 1) (+ n 1))
+        :else (dbg-lines (+ p 1) n)))
+(fn dbg-parse [path scope]
+  (let [root (m32 DBG-ROOT) rel (+ path (z-len root))
+        p (alloc 16)]
+    (if (or (not (has-prefix path root)) (not (ix-relative rel))
+            (> (z-len rel) 256) (>= (m32 DBG-N) 128))
+      (die (z "Trace source outside --root or over limit (128 files, paths up to 256 bytes)") path) 0)
+    (let [raw (load-text path)]
+      (s32 p rel) (put p 4 (dbg-digest raw)) (put p 8 (m32 DBG-FILES))
+      (if (m32 DBG-BREAK) (put p 12 (dbg-lines raw 1)) 0)
+      (s32 DBG-FILES p) (inc DBG-N)
+      (parse-memory path scope raw))))
+(fn dbg-source-list [p v i]
+  (if (not p) v
+    (let [row (ty-array 4)]
+      (s32 (+ DATA row) 5)
+      (ty-set row 0 (ty-text (z "path"))) (ty-set row 1 (ty-text (m32 p)))
+      (ty-set row 2 (ty-text (z "sha256"))) (ty-set row 3 (ty-text (at p 4)))
+      (ty-set v i row) (dbg-source-list (at p 8) v (- i 1)))))
+(fn dbg-entry []
+  (let [point (ty-array 2) path (+ (m32 INPUT) (z-len (m32 DBG-ROOT)))]
+    (ty-set point 0 (ty-text path)) (ty-set point 1 5) (c-int point)))
+(fn dbg-start []
+  (dbg-text (m32 DBG-OUT))
+  (c-int (dbg-source-list (m32 DBG-FILES) (ty-array (m32 DBG-N)) (- (m32 DBG-N) 1)))
+  (call-name (z "tt-file-start"))
+  (if (m32 DBG-LIVE)
+    (do (dbg-text (m32 DBG-ROOT)) (dbg-entry)
+        (c-int (if (m32 DBG-BREAK) (dbg-breakpoint (m32 DBG-FILES) (m32 DBG-BREAK)) 0))
+        (c-int (m32 DBG-TEST)) (dbg-probe (z "live-start"))) 0))
+(fn dbg-save []
+  (let [n (last-node (at (m32 APP-ENTRY) 12))]
+    (if n (dbg-point n) (dbg-entry)))
+  (call-name (z "tt-save")))

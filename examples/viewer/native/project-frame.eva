@@ -47,24 +47,33 @@
     (box x y w h 8 bg)
     (pg-center-text s x y w h 14 true fg)))
 (fn pg-tab [key mode x]
-  (let [selected (= (pg PG-MODE) mode) hot (button (z ":pg-mode") mode x 13 118 42)]
-    (if (or selected hot) (box x 13 118 42 9 (if selected (z "#8AEBC8") (z "#295751"))) 0)
-    (pg-center-text (pg-text key) x 13 118 42 16 true
+  (let [w (if (< (screen-w) 1210) 108 118) selected (= (pg PG-MODE) mode)
+        left (if (= w 108) (- x (* 10 (quot (- x 207) 126))) x)
+        hot (button (z ":pg-mode") mode left 13 w 42)]
+    (if (or selected hot) (box left 13 w 42 9 (if selected (z "#8AEBC8") (z "#295751"))) 0)
+    (pg-center-text (pg-text key) left 13 w 42 16 true
       (if selected (z "#0B423B") (z "#E0F4EE")))))
 (fn pg-top []
   (box 0 0 (screen-w) 68 0 (z "#103B38"))
   (draw-app-mark 15 11 46)
   (pg-left (z "EvaView") 69 0 106 68 22 true (z "#FFFFFF"))
-  (pg-left (z "2.2") 167 3 37 68 13 false (z "#BADBD3"))
+  (pg-left (z "2.3") 167 3 37 68 13 false (z "#BADBD3"))
   (pg-tab (z ":structure") PG-STRUCTURE 207)
   (pg-tab (z ":dependencies") PG-MODULES 333)
   (pg-tab (z ":calls") PG-CALLS 459)
   (pg-tab (z ":fields") PG-FIELDS 585)
+  (pg-tab (if (m32 CLI-LIVE) (z ":live") (z ":debug")) PG-DEBUG 711)
   (let [x (- (screen-w) 370)]
     (if (or (pg PG-DEPTH) (pg PG-SITES) (m8 (pg-q)))
       (nav-button (z ":pg-back") (pg-text (z ":back")) x 85) 0)
     (nav-button (z ":pg-source") (pg-text (z ":fileTree")) (+ x 94) 111)
-    (nav-button (z ":open-folder") (pg-text (z ":open")) (+ x 215) 135)))
+    (cond (and (m32 CLI-LIVE) (dv-active) (pg DV-TOTAL) (= (pg LV-STATE) 1))
+            (pg-nav (z ":dv-toggle") 0
+              (pg-text (if (= (pg DV-STOP) (pg DV-STEP)) (z ":clearStop") (z ":markStop")))
+              (+ x 215) 14 135 40 false)
+          (and (m32 CLI-LIVE) (dv-active))
+            (pg-nav (z ":end") 0 (pg-text (z ":latest")) (+ x 215) 14 135 40 false)
+          :else (nav-button (z ":open-folder") (pg-text (z ":open")) (+ x 215) 135))))
 (fn pg-counter [n key x w]
   (let [s (digits n) span (+ 6 (* 13 (rt-zlen s)))]
     (box (- x 16) 94 1 21 0 (z "#DDE9E5"))

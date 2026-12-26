@@ -1,7 +1,11 @@
 ; Exercise a real hidden HWND, its native EDIT control and the same events
 ; used in the desktop app. No global keyboard or clipboard state is changed.
+(fn test-error [text]
+  (if (m32 CLI-LIVE)
+    (WWrite (WGetStd -12) (ptr text) (rt-zlen text) (ptr 1040) 0)
+    (write-z text)))
 (fn check-view [condition where]
-  (if condition 0 (do (write-z (z "FAILED ")) (write-z where) (write-z (z "\n")) (stop 1))))
+  (if condition 0 (do (test-error (z "FAILED ")) (test-error where) (test-error (z "\n")) (stop 1))))
 ; The shell can return a different case or the long form of a short path.
 ; Compare volume serial and 64-bit file index from BY_HANDLE_FILE_INFORMATION.
 (extern ViewFolderInfo "kernel32.dll" "GetFileInformationByHandle" 2)

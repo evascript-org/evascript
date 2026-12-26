@@ -3,7 +3,7 @@
 (import "./provenance.eva" :as proof)
 ; One reconstruction for any approved project. Compile only after the
 ; complete initial run, patches, replays and final run have reproduced.
-(def compiler "2.2.0")
+(def compiler "2.3.0")
 (fn require [x] (proof/require x))
 (fn measured [ctx root output]
   (let [args ["review" "--approved" (get ctx :lock) "--pin" (get ctx :pin) "--root" root "--all"]]

@@ -116,4 +116,4 @@
     (details/draw s right (- w (+ 18 right)) bottom)
     (foot w h)
     [(get s :number) (get s :selected) (get visible (- pos 1) 0) (get visible (+ pos 1) 0)]))
-(export draw)
+(export draw choices)

@@ -73,6 +73,7 @@
   (if (and (= (win-attributes dst) -1) (= (save-file dst IMAGE size) size)) 0 3))
 (fn guard-forms [path scope]
   (cond
+    (m32 DBG-OUT) (dbg-parse path scope)
     (m32 EVIDENCE)
       (let [source (lookup (m32 EVIDENCE) path)]
         (if (= source 0) (die (z "Unapproved module") 0) 0)

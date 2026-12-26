@@ -1,7 +1,7 @@
 (import "./types.eva" :as t)
 
 (fn window [[booking t/Booking]] :returns Int
-  (observe-field booking :member :threshold (if (get booking :member) 720 1440)))
+  (if (get booking :member) 720 1440))
 
 (fn decide [[booking t/Booking]] :returns (Result t/Quote Map)
   (let [{:status status :minutes minutes} booking]
@@ -12,13 +12,14 @@
         (if (< minutes 0)
           (Err {:code :in-past :field :minutes})
           (let [threshold (window booking)
-                free (observe-field booking [:minutes :member] :free (>= minutes threshold))
-                text (observe-field booking :note :note
-                       (match (get booking :note)
-                         (Some value) value
-                         (None) ""))]
-            (Ok (t/Quote {:id (observe-field booking :id :id (get booking :id))
-                          :threshold threshold :free free :note text})))))))
+                free (>= minutes threshold)
+                text (match (get booking :note)
+                       (Some value) value
+                       (None) "")]
+            (Ok (t/Quote {:id (get booking :id)
+                          :threshold threshold
+                          :free free
+                          :note text})))))))
 
 (fn cancel [input] :returns (Result t/Quote Map)
   (let-ok [booking (decode-record t/Booking input)]

@@ -54,6 +54,7 @@
   (if (= p 0) n (count-functions (at p 24) (+ n 1))))
 (fn link-program []
   (mark-name (z "main"))
+  (if (m32 DBG-ON) (dbg-link) 0)
   (if (> (m32 INTENT-NS) 0) (mark-name (z "rt-query-step")) 0)
   (if (= (m32 TARGET) 1) (mark-name (z "ExitProcess")) 0)
   (mark-name (z "rt-init")) (mark-name (z "rt-dispatch"))
@@ -67,6 +68,7 @@
         (mark-name (z "eva-input")) (mark-name (z "eva-tick")) (mark-name (z "eva-heap"))) 0)
   (mark-units (m32 INIT-FIRST))
   (link-callables 0 (m32 FUNCTION-IDS) 0)
+  (if (m32 DBG-ON) (dbg-targets) 0)
   (make-call-kinds)
   ; Only programs that index text need a one-byte literal lookup table.
   (if (= (at (find-symbol (z "rt-rune-get")) 44) 1)

@@ -1,0 +1,47 @@
+(def labels
+  {:title "调试回放" :timeline "执行过程" :step "第 " :of " 步" :first "回到起点"
+   :prev "← 上一步" :next "下一步 →" :play "▶  播放" :pause "Ⅱ  暂停"
+   :over "跳过调用" :branch "下个判断" :refresh "重扫  F5" :replay "重播"
+   :done "已结束" :live "正在回放" :paused "已暂停" :ready "等待播放" :break "暂停点"
+   :frames "调用栈" :current "当前步骤" :variables "变量快照" :source "来源"
+   :empty "此时还没有绑定变量" :input "输入" :new "新增" :change "更新"
+   :here "本步" :nextUp "接下来" :dep "相关字段" :field "查看字段" :from "来自"
+   :selected "命中" :miss "跳过" :then "进入真分支" :else "进入假分支"
+   :short "短路，停止求值" :continue "继续判断" :pass "通过校验" :error "未通过校验"
+   :matched "选择分支" :doneCase "本次回放结束" :local "只读回放 · 不重新执行项目"
+   :point "点时间线圆点设置暂停点，点文件名看源码" :keys "← →  单步     ↑ ↓  案例     空格  播放     F12  源码"
+   :liveKeys "← →  单步     F9  暂停点     F10  跳过调用     F12  源码"
+   :file "本地运行记录" :partial "记录已截断 · 仅显示已捕获部分"
+   :verified "已核对源码" :single "脚本运行" :count "个步骤" :files "份源码" :hash "源码已核对"
+   :explain "选中一条执行记录" :inspect "查看变量和调用栈" :jump "点击文件名跳到对应源码"
+   :back "按 Ctrl+5 回到当前步骤" :pausedAt "已到暂停点" :emptyTitle "暂无可回放步骤"
+   :states ["没有找到运行记录" "已核对源码" "运行记录无效" "源码或记录已变化" "记录超过查看上限" "只有字段记录，缺少执行步骤"]
+   :guideA "在可信项目中运行下面的命令" :guideB "将 trace.json 放在入口脚本旁，然后按 F5 重新扫描。"
+   :guideC "打开文件夹不会运行项目。请先确认脚本可信，再生成新的记录。"
+   :guideD "无法核对的快照和源码链接已隐藏。" :sample "预约示例" :missing "当前尚未记录"
+   :computed "上一步" :exit "离开作用域" :locals "个局部变量" :top "脚本" :close "收起"
+   :case "案例" :finished "执行结束" :nothing "无" :record "记录" :jumpField "字段来源"
+   :compare "设为对照" :baseline "对照" :missingValue "未提供" :changed "变化" :split " 步路径分开"
+   :reopen "恢复原来的源码后按 F5，或关闭窗口，用新版本重新启动调试。"
+   :mismatch "实时会话只接受启动时的项目源码。"
+   :debug "实时调试" :running "运行中" :waiting "进程暂停" :past "历史步骤" :liveEnd "进程结束"
+   :port "本机进程" :detached "连接已断开" :continueRun "继续执行" :nextEvent "单步执行"
+   :stay "查看历史时，进程保持暂停" :finish "继续执行到暂停点或结束"
+   :resume "回到暂停位置" :hint "关闭窗口将停止已暂停的程序"
+   :stepHint "按下一步，继续执行一次" :waitingFor "等待程序返回下一步"
+   :limit "已到追踪上限" :beyond "继续执行，不再记录" :limited "进程已暂停，后续步骤无法记录"
+   :missed "未执行指定行" :missedHelp "程序已结束，查看走过的分支"
+   :pointAt "暂停点" :pointHint "再次执行此处时暂停" :remove "清除暂停点" :toggle "F9 可在当前步骤设置暂停点"
+   :noStop "运行到程序结束" :endHint "可回看任意步骤" :breakHit "命中暂停点"
+   :status ["只读回放" "实时调试 · 进程暂停" "实时调试 · 程序运行中" "进程已结束 · 只读回放" "连接已断开" "已到追踪上限 · 进程暂停" "进程已结束 · 未执行指定行"]})
+(def ops
+  {"call" "调用" "start" "开始" "arg" "参数" "error" "错误" "capture" "捕获" "global" "全局" "let" "绑定" "scope" "离开"
+   "read" "读取" "write" "写入" "eval" "计算" "decode" "解码" "reject" "拒绝"
+   "match" "匹配" "branch" "分支" "result" "结果" "return" "返回" "tail" "尾调用" "end" "结束"})
+(def messages
+  {"start" "程序已加载，即将执行入口脚本" "call" "进入函数，开始一个新的调用" "error" "运行已中止，详细错误见原终端" "arg" "参数进入当前函数" "capture" "从外层作用域读取变量"
+   "global" "建立全局绑定" "let" "表达式结果绑定到局部变量" "read" "读取记录字段"
+   "write" "写入新记录的字段" "eval" "表达式已求值" "decode" "输入符合记录声明"
+   "reject" "输入不符合声明，停止解码" "result" "生成本次结果" "tail" "下一次调用复用当前栈帧"
+   "return" "将结果交还给调用方" "end" "脚本执行结束"})
+(export labels ops messages)

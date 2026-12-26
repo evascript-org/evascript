@@ -47,7 +47,7 @@
 (fn prepare-loop [f]
   (s32 ACTIVE-LOOP 0) (s32 WIDE-LOCALS (if (and (wasm) (= (at f 32) BODY-SUM)) 1 0))
   ; Queries count every user call, so keep their normal entry points.
-  (if (and (= (at f 32) BODY-USER) (= (m32 INTENT-NS) 0)
+  (if (and (= (at f 32) BODY-USER) (= (m32 INTENT-NS) 0) (not (m32 DBG-ON))
            (= (at (at f 36) 24) ABI-DIRECT)
            (> (at f 12) 0) (<= (at f 12) 4))
     (let [params (third (at f 8))]

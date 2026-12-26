@@ -61,4 +61,4 @@
        :presence (cond (= v :absent) "absent" (= v :unseen) "unseen" :else "present")
        :value (if (= (type v) :keyword) nil v)
        :phase (get s :phase) :result (result c) :events (get s :steps)})))
-(export check model inspect caption result failed last-step step value title derivations loc-id)
+(export check model inspect caption result failed last-step step value title derivations loc-id ids position row-id)

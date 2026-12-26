@@ -30,6 +30,8 @@ __pycache__/
 *.png
 *.prof
 *.trace
+trace.json
+!examples/shipping-repair/record/trace.json
 !bootstrap/eva-1.0-windows-x64.exe
 
 # Workstation metadata and private configuration

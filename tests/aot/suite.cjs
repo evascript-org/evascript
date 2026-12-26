@@ -47,7 +47,7 @@ function reject(code,message,opts=[],mode="check"){
 }
 try{
   const version=run(exe,["--version"]);
-  assert.match(version,/EvaScript (?:1\.(?:3\.[012]|[4-9]\.0)|2\.[012]\.0)\b/);
+  assert.match(version,/EvaScript (?:1\.(?:3\.[012]|[4-9]\.0)|2\.[0-3]\.0)\b/);
   const [major,minor]=version.split(" ")[1].split(".").map(Number);
   if(major>=2){
     reject('(tool-env "SAMPLE")',/--tools/);

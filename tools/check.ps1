@@ -50,12 +50,13 @@ try {
              'tests/aot/sequence.eva', 'tests/aot/json.eva', 'tests/aot/router.eva',
              'tests/aot/intents.eva', 'tests/aot/optimizer.eva', 'tests/aot/parallel.eva',
              'tests/aot/review.eva', 'tests/aot/review-api.eva', 'tests/aot/guard-protocol.eva',
-             'tests/aot/repair-core.eva', 'tests/aot/viewer-session.eva') {
+             'tests/aot/repair-core.eva', 'tests/aot/viewer-session.eva', 'tests/aot/trace.eva') {
         Invoke-EvaCheck $eva @('run', $script)
     }
     Invoke-EvaCheck $eva @('review', 'examples/shipping-review/api.eva')
     Invoke-EvaCheck $eva @('build', '--linux', 'tests/aot/review-api.eva', '-o', 'bin/check/review-api.elf')
     Invoke-EvaCheck $eva @('build', '--linux', 'tests/aot/shapes.eva', '-o', 'bin/check/shapes.elf')
+    Invoke-EvaCheck $eva @('build', '--linux', 'tests/aot/trace.eva', '-o', 'bin/check/trace.elf')
     Invoke-EvaCheck $eva @('build', '--linux', 'tests/aot/guard-protocol.eva', '-o', 'bin/check/guard-protocol.elf')
     Invoke-EvaCheck $eva @('build', '--linux', 'tests/aot/repair-core.eva', '-o', 'bin/check/repair-core.elf')
     Invoke-EvaCheck $eva @('build', '--wasm', 'examples/server/check.eva', '-o', 'bin/check/orders.wasm')
@@ -90,6 +91,7 @@ try {
         Invoke-EvaCheck $node @('tests/aot/repair-ui.cjs', 'bin/check')
         Invoke-EvaCheck $node @('tests/aot/viewer.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/booking.cjs', $eva, 'bin/check/EvaView.exe')
+        Invoke-EvaCheck $node @('tests/aot/trace.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/project.cjs', $eva, 'bin/check/EvaView.exe')
         & .\tests\aot\project-files.ps1 -Program 'bin/check/EvaView.exe'
         Invoke-EvaCheck $node @('tests/aot/viewer-review.cjs', $eva, 'bin/check/EvaView.exe')

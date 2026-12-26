@@ -1,9 +1,11 @@
-(fn version [] (say (z "EvaScript 2.2.0 (self-hosted, windows-x64 + linux-x64 + wasm32)\n")))
+(fn version [] (say (z "EvaScript 2.3.0 (self-hosted, windows-x64 + linux-x64 + wasm32)\n")))
 (fn usage []
   (version)
   (say (z "  eva self -o eva.exe [--sdk directory]\n"))
   (say (z "  eva inspect <folder|entry.eva> [--json]\n"))
   (say (z "  eva run [--tools] file.eva [-- arguments...]\n"))
+  (say (z "  eva trace [--root directory] file.eva -o trace.json [-- arguments...]\n"))
+  (say (z "  eva debug [--root directory] [--at path.eva:line] file.eva [-- arguments...]\n"))
   (say (z "  eva review file.eva [--json] [--all]\n"))
   (say (z "  eva approve manifest.json -o approval.lock [--root project] [--json]\n"))
   (say (z "  eva review --approved approval.lock --pin sha256 [--root project] [--json] [--all]\n"))
@@ -125,7 +127,9 @@
     (same (arg-at 0) (z "--view")) (open-viewer)
     (same (arg-at 0) (z "inspect")) (inspect-command)
     :else
-      (do (options 0)
+      (do (cond (same (arg-at 0) (z "trace")) (dbg-options)
+                (same (arg-at 0) (z "debug")) (dbg-live-options)
+                :else (options 0))
           (if (and (> (m32 DESKTOP-HOST) 0) (> (m32 SDK-EXPORT) 0))
             (die (z "sdk does not accept --host") 0) 0)
           (if (and (= (m32 RUN) 0) (= (m32 CHECK-ONLY) 0) (= (m32 OUTPUT) 0))

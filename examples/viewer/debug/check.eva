@@ -1,0 +1,79 @@
+; Treat a saved trace as untrusted data. Bind every jump to the exact
+; digested file set and reject impossible frame or lexical transitions.
+(import "std/json" :as json)
+(import "../fields/evidence.eva" :as evidence)
+
+(fn whole [v lo hi] (and (= (type v) :number) (<= lo v hi) (= (% v 1) 0)))
+(fn text [v] (and (= (type v) :string) (<= (count v) 160)))
+(fn names [v i]
+  (if (= i (count v)) true
+    (and (text (get v i)) (names v (+ i 1)))))
+(fn amount [v]
+  (let [n (get (json/parse v) :value)]
+    (if (and (whole n 1 2048) (= v (str n))) n 0)))
+(fn change [kind] (or (= kind "arg") (= kind "capture") (= kind "let") (= kind "global")))
+(fn exit [kind] (or (= kind "return") (= kind "tail")))
+(fn decision [kind] (or (= kind "branch") (= kind "match") (= kind "reject") (= kind "error")))
+(fn branch [op name v]
+  (cond (= op "match") (or (= v "true") (= v "false"))
+        (= name "Option") (or (= v "Some") (= v "None"))
+        (= name "Result") (or (= v "Ok") (= v "Err"))
+        :else (and (or (= name "if") (= name "cond") (= name "and") (= name "or"))
+                   (or (= v "true") (= v "false")))))
+(fn shape [e files]
+  (and (evidence/array e) (= (count e) 6)
+       (text (first e)) (text (get e 1)) (text (get e 2))
+       (evidence/point files (get e 3)) (whole (get e 4) 0 128)
+       (evidence/array (get e 5)) (<= (count (get e 5)) 12) (names (get e 5) 0)))
+(fn stack [items i files frames partial]
+  (if (= i (count items)) (or partial (= (count frames) 1))
+    (let [e (get items i) top (first frames) size (get top 1)]
+      (and (shape e files)
+        (let [op (first e) name (get e 1) value (get e 2) depth (get e 4)
+              valid (= depth (if (= op "call") (count frames) (- (count frames) 1)))
+              next
+                (cond
+                  (not valid) nil
+                  (= op "start") (if (and (= depth 0) (= i 0)) frames nil)
+                  (= op "call") (cons [name 0] frames)
+                  (exit op) (if (and (> depth 0) (= name (first top))) (rest frames) nil)
+                  (= op "scope")
+                    (let [n (amount value)]
+                      (if (<= 1 n size) (cons [(first top) (- size n)] (rest frames)) nil))
+                  (change op) (cons [(first top) (+ size 1)] (rest frames))
+                  (or (= op "match") (= op "branch")) (if (branch op name value) frames nil)
+                  (= op "end") (if (and (= depth 0) (= (+ i 1) (count items))) frames nil)
+                  (or (= op "read") (= op "write") (= op "eval") (= op "decode")
+                      (= op "reject") (= op "result")) frames
+                  :else nil)]
+          (if (= op "error") (and valid (= (+ i 1) (count items)) (= value "runtime"))
+            (and next (stack items (+ i 1) files next partial))))))))
+(fn steps [run files]
+  (let [items (get run "steps") partial (get run "truncated")]
+    (and (= (type partial) :bool) (evidence/array items) (<= 1 (count items) 2048)
+         (stack items 0 files [["main" 0]] partial))))
+(fn case-steps [cases files i]
+  (if (= i (count cases)) true
+    (and (steps (get (get cases i) "run") files) (case-steps cases files (+ i 1)))))
+(fn subset [files sources i out]
+  (if (= i (count sources)) out
+    (let [p (get (get sources i) "path")] (subset files sources (+ i 1) (assoc out p (get files p))))))
+(fn check [raw files rows standalone]
+  (let [data (get (json/parse raw) :value)]
+    (cond
+      (not (evidence/object data)) 2
+      standalone
+        (let [sources (get data "sources")]
+          (cond (not (and (= (get data "schema") "evascript.trace/v1") (evidence/array sources)
+                          (<= 1 (count sources) 128))) 2
+                (not (evidence/sources files sources {} 0)) 3
+                (not (steps data (subset files sources 0 {}))) 2
+                :else (let [items (get data "steps") last (first (get items (- (count items) 1)))]
+                        (if (or (get data "truncated") (= last "end") (= last "error")) 1 2))))
+      :else
+        (let [state (evidence/check raw files rows)]
+          (cond (not (= state 1)) state
+                (= (get (get (first (get data "cases")) "run") "steps" :absent) :absent) 5
+                (not (case-steps (get data "cases") files 0)) 2
+                :else 1)))))
+(export check amount change exit decision)

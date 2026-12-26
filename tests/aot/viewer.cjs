@@ -105,7 +105,7 @@ try {
   assert.equal(pe.readUInt16LE(header+24+68),2);
   const ico=fs.readFileSync(path.join(root,"examples/viewer/assets/EvaView.ico"));
   verifyAppIcon(pe,header,ico);
-  assert.match(invoke(["--help"]),/EvaView 2\.2/);
+  assert.match(invoke(["--help"]),/EvaView 2\.3/);
   assert.match(invoke(["--window-test"]),/native window passed/);
   const otherDriveCase = dir.replace(/^[a-z]:/i, drive =>
     drive === drive.toUpperCase() ? drive.toLowerCase() : drive.toUpperCase());

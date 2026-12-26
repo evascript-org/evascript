@@ -25,7 +25,7 @@
   (s64 1232 (app-icon (GetMetrics 11))) (s64 1272 (app-icon (GetMetrics 49)))
   (if (or (= (m64 1232) 0) (= (m64 1272) 0)) (rt-fail (z "Cannot load the EvaView icons")) 0)
   (s64 1240 (LoadCursor 0 32512))
-  (s64 1264 (win-wide (z "EvaScript.EvaView.2.2") WIN-CLASSNAME 128))
+  (s64 1264 (win-wide (z "EvaScript.EvaView.2.3") WIN-CLASSNAME 128))
   (if (= (RegisterClass (ptr WIN-CLASS)) 0) (rt-fail (z "Cannot register EvaView")) 0))
 (fn place-search []
   (cond (m32 REVIEWING) 0
@@ -63,7 +63,7 @@
       (SendMessage window 128 0 (ClassValue window -34))
       (create-edit 1024)
       (set-field (if (graphing) (pg-q) (m32 QUERY))) (update-caption)
-      (AcceptDrop window 1)
+      (if (not (m32 CLI-LIVE)) (AcceptDrop window 1) 0)
       (layout-window client-w client-h)
       (s32 WIN-READY 1))))
 (fn window-paint [window]
@@ -94,6 +94,10 @@
           (s32 (+ (offset lp) 28) (n-min 616 (n-max 350 (- (GetMetrics 1) 80)))) 0)
     (= msg 307) (edit-colors wp)
     (not (m32 WIN-READY)) (DefProc window msg wp lp)
+    (and (= msg 275) (= wp DV-TIMER)) (dv-tick)
+    (and (= msg 275) (= wp LV-TIMER)) (lv-tick)
+    (and (= msg 6) (= (band wp 65535) 0) (dv-active) (pg DV-PLAY))
+      (do (dv-pause) (refresh-frame) 0)
     (and (= msg TEST-MESSAGE) (m32 CLI-TEST))
       (do (run-window-check) (PostMessage window 16 0 0) 0)
     (and (= msg 6) (not (= (band wp 65535) 0)) (graphing) (not (m32 REVIEWING)))
@@ -104,6 +108,7 @@
     (= msg 273) (do (if (= lp (edit)) (field-event wp) 0) 0)
     (= msg 563) (do (receive-drop wp) 0)
     (= msg 256) (do (route-key wp (key-down 17) (key-down 16) (editing)) 0)
+    (and (= msg 260) (= wp 121) (dv-active)) (do (route-key wp false false false) 0)
     (within msg 512 515) (do (mouse-event msg lp) 0)
     (or (= msg 522) (= msg 526)) (do (wheel wp lp (= msg 526)) 0)
     (= msg 533) (do (s32 DRAG 0) 0)

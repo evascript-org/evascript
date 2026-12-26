@@ -15,7 +15,7 @@ public static class EvaIndexWindow {
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint msg,IntPtr w,IntPtr l);
   public static IntPtr Find(int pid) {
     IntPtr h=IntPtr.Zero;
-    while((h=FindWindowEx(IntPtr.Zero,h,"EvaScript.EvaView.2.2",null))!=IntPtr.Zero) {
+    while((h=FindWindowEx(IntPtr.Zero,h,"EvaScript.EvaView.2.3",null))!=IntPtr.Zero) {
       uint found;
       GetWindowThreadProcessId(h,out found);
       if(found==pid) return h;

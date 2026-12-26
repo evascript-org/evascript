@@ -59,6 +59,7 @@ jobs:
             bin/check/orders.elf
             bin/check/review-api.elf
             bin/check/shapes.elf
+            bin/check/trace.elf
             bin/check/guard-protocol.elf
             bin/check/repair-core.elf
           if-no-files-found: error
@@ -81,10 +82,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          chmod +x shapes.elf orders.elf shipping.elf returns.elf review-api.elf guard-protocol.elf repair-core.elf
+          chmod +x shapes.elf trace.elf orders.elf shipping.elf returns.elf review-api.elf guard-protocol.elf repair-core.elf
           node tests-source/tests/aot/returns.cjs ./returns.elf
           ./orders.elf | grep -F '202 GET and 202 POST orders and route checks passed'
           ./shapes.elf | grep -F 'Shapes passed'
+          ./trace.elf | grep -F 'Trace passed'
           ./review-api.elf | grep -F 'Shipping review passed'
           ./guard-protocol.elf | grep -F 'Guard protocol checks passed'
           ./repair-core.elf | grep -F 'Repair patch and scope checks passed'

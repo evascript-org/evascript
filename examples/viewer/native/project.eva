@@ -32,6 +32,7 @@
 (def PG-CALLS 3)
 (def PG-ISSUES 4)
 (def PG-FIELDS 5)
+(def PG-DEBUG 6)
 (fn pg-addr [off] (+ (m32 PG) off))
 (fn pg [off] (m32 (pg-addr off)))
 (fn pg! [off value] (s32 (pg-addr off) value))
@@ -45,10 +46,12 @@
     (s32 SCRATCH-START (m32 RT-HEAP))))
 (fn pg-mode-name [mode]
   (cond (= mode PG-MODULES) (z "dependencies") (= mode PG-CALLS) (z "calls")
-        (= mode PG-FIELDS) (z "fields") (= mode PG-ISSUES) (z "issues") :else (z "structure")))
+        (= mode PG-DEBUG) (z "debug") (= mode PG-FIELDS) (z "fields")
+        (= mode PG-ISSUES) (z "issues") :else (z "structure")))
 (fn pg-mode-number [s]
   (cond (same s (z "structure")) PG-STRUCTURE (same s (z "dependencies")) PG-MODULES
         (same s (z "fields")) PG-FIELDS
+        (same s (z "debug")) PG-DEBUG
         (same s (z "calls")) PG-CALLS (same s (z "issues")) PG-ISSUES :else 0))
 (fn pg-analyze []
   (mem-fill (m32 PG) 0 1024) (s8 (pg-q) 0)
@@ -78,7 +81,7 @@
     (pg! PG-MODE mode) (pg! PG-LAST mode)
     (pg! PG-FILE (if sym (m32 sym) m)) (pg! PG-DEF sym)
     (pg-reset-page) (pg-relist)
-    (if (= mode PG-FIELDS) (fd-verify) 0)))
+    (if (fd-active) (fd-verify) 0)))
 (fn pg-history [i] (pg-addr (+ 8192 (* i 24))))
 (fn pg-save []
   (let [i (pg PG-DEPTH)]
@@ -143,7 +146,8 @@
         (pg-relist))) 0))
 (fn pg-refresh []
   (let [m (pg PG-FILE) d (pg PG-DEF) mode (pg PG-MODE)
-        picked (pg FD-CASE) only (pg FD-ONLY) row (pg FD-ROW)
+        picked (pg FD-CASE) only (pg FD-ONLY) row (pg FD-ROW) cursor (pg DV-STEP)
+        point (pg DV-STOP) paired (pg DV-PIN)
         path (if m (piece (m32 m) (ix-len (m32 m))) 0)
         name (if d (piece (ig d 4) (ix-len (ig d 4))) 0)
         root (m32 TREE-ROOT)
@@ -153,7 +157,9 @@
           (if (pg-analyze)
             (let [next (if path (ix-file-by-name path 0) 0)]
               (pg-select mode (if next next (ix IX-PRIMARY)) (if (and next name) (ix-lookup next name) 0))
-              (pg! FD-ONLY only) (pg! FD-CASE picked) (pg! FD-ROW (n-min row (ix IX-FIELDS))))
+              (pg! FD-ONLY only) (pg! FD-CASE picked) (pg! DV-STEP cursor)
+              (pg! DV-PIN paired) (if (m32 CLI-LIVE) (pg! DV-STOP point) 0)
+              (pg! FD-ROW (n-min row (ix IX-FIELDS))))
             0)))))
 (fn pg-expand-to [i path]
   (cond

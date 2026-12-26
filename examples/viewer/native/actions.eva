@@ -52,7 +52,12 @@
   (if (hwnd) (SetFocus (hwnd)) 0))
 (fn command [cmd arg]
   (s32 STATUS 0) (s32 ERROR-TEXT 0)
+  (if (and (pg-ready) (pg DV-PLAY) (not (same cmd (z ":dv-play")))) (dv-pause) 0)
   (cond
+    (and (m32 CLI-LIVE)
+         (or (equal-z cmd (z ":open")) (equal-z cmd (z ":open-folder"))
+             (equal-z cmd (z ":demo")) (equal-z cmd (z ":self")) (equal-z cmd (z ":review"))))
+      (do (if (not (graphing)) (pg-return) 0) (if (not (dv-active)) (pg-change PG-DEBUG) 0))
     (m32 REVIEWING) (review-command cmd arg)
     (equal-z cmd (z ":review")) (enter-review)
     (equal-z cmd (z ":demo"))
@@ -104,7 +109,8 @@
     (rt-set args 2 (rt-bool shift)) (rt-set args 3 (rt-bool in-field))
     (rt-call (m32 KEY-BINDING) args)))
 (fn route-key [vk ctrl shift in-field]
-  (let [decision (cond (and (graphing) (= vk 123)) (rt-key (z ":pg-source"))
+  (let [decision (cond (and (dv-active) (not ctrl) (not in-field) (dv-key vk)) (rt-key (dv-key vk))
+                        (and (graphing) (= vk 123)) (rt-key (z ":pg-source"))
                         (and (graphing) (not in-field) (= vk 8)) (rt-key (z ":pg-back"))
                         (and (graphing) (not in-field) (= vk 13)) (rt-key (z ":pg-source"))
                         :else (key-action vk ctrl shift in-field))]

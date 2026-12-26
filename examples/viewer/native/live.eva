@@ -1,0 +1,120 @@
+; Interactive mode is entered only by the explicit debug command with
+; private pipe handles. It accepts the same checked trace as offline
+; replay. The viewer can send a step choice and a prior event index only.
+(extern LivePeek "kernel32.dll" "PeekNamedPipe" 6)
+(extern LiveSleep "kernel32.dll" "Sleep" 1)
+(def CLI-LIVE 2684)
+(def LV-TIMER 2302)
+; Reserved persistent bytes between navigation history and the list area.
+(def LV-STATE 11264)
+(def LV-BUF 11268)
+(def LV-SCRATCH 11272)
+(def LV-HEADER 11276)
+(def LV-END 11280)
+(def LV-USED 11284)
+(def LV-AVAILABLE 11288)
+(def LV-COUNT 11292)
+(def LV-CMD 11296)
+(def LV-ANCHOR 11300)
+(fn lv-ready []
+  (and (m32 CLI-LIVE) (= (pg LV-STATE) 1) (= (fd-state) 1)
+       (pg DV-TOTAL) (= (pg DV-STEP) (pg DV-TOTAL))))
+(fn lv-waiting [] (and (m32 CLI-LIVE) (= (pg LV-STATE) 2)))
+(fn lv-limit [] (and (m32 CLI-LIVE) (= (pg LV-STATE) 5) (= (fd-state) 1) (= (pg DV-STEP) (pg DV-TOTAL))))
+(fn lv-read []
+  (let [v (pg LV-BUF) n (rt-size v)]
+    (if n (do (mem-copy (ix-input) (rt-data v) (+ n 1)) n) 0)))
+(fn lv-take [p n]
+  (and (WRead (WGetStd -10) (ptr p) n (ptr (pg-addr LV-COUNT)) 0)
+       (= (pg LV-COUNT) n)))
+(fn lv-receive []
+  (let [bytes (pg LV-AVAILABLE) size (pg LV-HEADER)]
+    (cond
+      (not size)
+        (cond (< bytes 8) 0
+              (not (lv-take (pg-addr LV-HEADER) 8)) -1
+              (or (< (pg LV-HEADER) 1) (> (pg LV-HEADER) DV-MAX)
+                  (< (pg LV-END) 0) (> (pg LV-END) 4)) -1
+              :else (do (pg! LV-AVAILABLE (- bytes 8)) (lv-receive)))
+      (not bytes) 0
+      :else
+        (let [dst (pg LV-SCRATCH) p (rt-data dst) used (pg LV-USED) n (n-min bytes (- size used))]
+          (cond (not (lv-take (+ p used) n)) -1
+                (< (pg! LV-USED (+ n used)) size) 0
+                :else
+                  (do (s8 (+ p size) 0)
+                      (if (and (= size (rt-zlen p)) (rt-valid-utf8 p (+ p size)))
+                        (do (s32 (+ dst 4) size) (pg! LV-SCRATCH (pg LV-BUF)) (pg! LV-BUF dst)
+                            (pg! LV-HEADER 0) (pg! LV-USED 0)
+                            (pg! LV-STATE (cond (= (pg LV-END) 1) 3 (= (pg LV-END) 2) 5
+                                                (= (pg LV-END) 4) 6 :else 1)) 1) -1)))))))
+(fn lv-poll []
+  (if (not (LivePeek (WGetStd -10) 0 0 0 (ptr (pg-addr LV-AVAILABLE)) 0)) -1
+    (lv-receive)))
+; Only startup and the noninteractive smoke check wait synchronously.
+(fn lv-wait [left]
+  (let [rc (lv-poll)]
+    (cond (not (= rc 0)) rc (not left) -1
+          :else (do (LiveSleep 5) (lv-wait (- left 1))))))
+(fn lv-init []
+  (require-option (and (m32 CLI-FOLDER) (= (m32 CLI-GRAPH) PG-DEBUG)
+                       (not (or (m32 CLI-DUMP) (m32 CLI-INSPECT) (m32 CLI-SNAPSHOT)
+                                (m32 CLI-REPORT) (m32 CLI-RELEASE) (m32 CLI-REVIEW)
+                                (m32 CLI-CASE) (m32 CLI-STEP) (m32 CLI-COMPARE) (m32 CLI-PAGE)))
+                       (= (IXType (WGetStd -10)) 3) (= (IXType (WGetStd -11)) 3)))
+  (mem-fill (pg-addr LV-STATE) 0 40)
+  (pg! LV-BUF (rt-blob RT-STRING DV-MAX)) (pg! LV-SCRATCH (rt-blob RT-STRING DV-MAX))
+  (s32 (+ (pg LV-BUF) 4) 0) (s32 SCRATCH-START (m32 RT-HEAP))
+  (require-option (= (lv-wait 2000) 1)))
+(fn lv-latest []
+  (let [mark (m32 RT-HEAP)]
+    (pg! DV-STEP (rt-integer (rt-lookup (fd-model) (rt-key (z ":total")) (rt-small 0))))
+    (pg! DV-TOTAL (pg DV-STEP))
+    (if (= (pg LV-END) 3) (pg! DV-STOP (pg DV-STEP)) 0)
+    (pg! DV-STACK 0) (pg! DV-OFFSET 0) (s32 RT-HEAP mark)))
+(fn lv-lost []
+  (pg! LV-STATE 4) (dv-pause) (if (hwnd) (KillTimer (hwnd) LV-TIMER) 0))
+(fn lv-request [mode]
+  (fd-verify)
+  (if (or (lv-ready) (and (= mode 4) (lv-limit)))
+    (do (pg! LV-CMD mode) (pg! LV-ANCHOR (pg DV-STOP))
+        (if (and (SetTimer (hwnd) LV-TIMER 32 0)
+                 (WWrite (WGetStd -11) (ptr (pg-addr LV-CMD)) 8 (ptr (pg-addr LV-COUNT)) 0)
+                 (= (pg LV-COUNT) 8))
+          (pg! LV-STATE 2) (lv-lost))) (dv-pause)))
+(fn lv-accept [rc]
+  (if (= rc -1) (lv-lost)
+    (do (KillTimer (hwnd) LV-TIMER)
+        (if (dv-active)
+          (do (ix-recheck) (fd-load) (lv-latest)
+              (if (or (not (lv-ready)) (= (pg DV-STEP) (pg DV-STOP))) (dv-pause) 0))
+          (do (pg! FD-INIT 0) (dv-pause)))))
+  (refresh-frame))
+(fn lv-tick []
+  (if (lv-waiting)
+    (let [rc (lv-poll)] (if rc (lv-accept rc) 0))
+    (KillTimer (hwnd) LV-TIMER)) 0)
+(fn lv-test-step [cmd]
+  (if (or (lv-ready) (and (lv-limit) (same cmd (z ":lv-run"))))
+    (let [at (pg DV-STEP)]
+      (test-press cmd 0)
+      (check-view (lv-waiting) (z "live step pending"))
+      (lv-accept (lv-wait 2000))
+      (check-view (and (= (fd-state) 1) (or (> (pg DV-STEP) at) (= (pg LV-STATE) 3) (lv-limit)))
+                  (z "live step response"))) 0))
+(fn lv-test-window []
+  (check-view (and (dv-active) (hwnd) (= (fd-state) 1)) (z "live window"))
+  (if (> (pg DV-STEP) 1)
+    (let [at (pg DV-STEP)]
+      (test-press (z ":left") 0) (test-press (z ":right") 0)
+      (check-view (and (not (lv-waiting)) (= (pg DV-STEP) at)) (z "history is local"))) 0)
+  (lv-test-step (z ":right"))
+  (lv-test-step (z ":dv-over"))
+  (lv-test-step (z ":dv-branch"))
+  (lv-test-step (z ":lv-run"))
+  (if (lv-ready)
+    (do (check-view (= (pg DV-STEP) (pg DV-STOP)) (z "return to a marked execution point"))
+        (route-key 120 false false false) (lv-test-step (z ":lv-run"))) 0)
+  (if (lv-limit) (lv-test-step (z ":lv-run")) 0)
+  (check-view (or (= (pg LV-STATE) 3) (= (pg LV-STATE) 6)) (z "live completion"))
+  (s32 WINDOW-TESTED 1))

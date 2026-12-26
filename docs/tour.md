@@ -4,6 +4,8 @@ Build `eva.exe` using the [quick start](../README.md#build-on-windows-x64). Ever
 
 The [record and result guide](records.md) adds an optional typed boundary to these forms. Run the [booking example](../examples/booking/README.md) to follow a failed request into EvaView.
 
+Run `.\eva.exe debug examples/booking/main.eva` to step through the native program, or evaluate `(trace (your-function input))` to get the value and steps as data. The [debugger guide](debug.md) explains both options.
+
 ## Read from the first word
 
 In `(* 6 7)` the first word names the operation and the rest are its arguments. Square brackets form vectors, braces form maps, and a leading colon denotes a keyword. Strings and keyword keys are distinct.

@@ -28,6 +28,10 @@ runtime/binary.eva
 runtime/binary.def
 runtime/collections.eva
 runtime/shapes.eva
+runtime/trace.eva
+runtime/trace-file.eva
+runtime/trace-writer.eva
+runtime/trace-live.eva
 runtime/text.eva
 runtime/strings.eva
 runtime/files.eva

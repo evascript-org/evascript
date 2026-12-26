@@ -4,6 +4,8 @@
 (import "./project/zh-CN.eva" :as project)
 (import "./fields/model.eva" :as fields)
 (import "./fields/view.eva" :as lineage)
+(import "./debug/model.eva" :as timeline)
+(import "./debug/view.eva" :as replay)
 (import "./model.eva" :as model)
 (import "./syntax.eva" :as syntax)
 (import "./zh-CN.eva" :as text)
@@ -21,11 +23,17 @@
    :field-model fields/model
    :field-inspect fields/inspect
    :field-draw lineage/draw
+   :debug-check timeline/check
+   :debug-model timeline/model
+   :debug-inspect timeline/inspect
+   :debug-draw replay/draw
    :project-errors project/errors
    :tabs layout/tabs
    :actions layout/actions
    :project-actions [[:project (get project/labels :return) 159] [:reload text/reload 72]
                      [:open text/open 94] [:open-folder text/folder 114]]
+   :live-actions [[:project (get project/labels :return) 159] [:reload text/reload 72]
+                  [:open-folder (get project/labels :session) 114]]
    :tools layout/tools
    :sidebar layout/sidebar
    :keywords syntax/forms

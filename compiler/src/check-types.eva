@@ -177,7 +177,7 @@
       (word-is op (z "let"))
         (if (= (tag a) VECTOR) (ty-seq b (ty-bindings (child a) env) want)
           (problem n (z "Expected bindings and a body") 0))
-      (and (or (word-is op (z "let-ok")) (word-is op (z "explain"))
+      (and (or (word-is op (z "let-ok")) (word-is op (z "explain")) (word-is op (z "trace"))
                (word-is op (z "decode-record")) (word-is op (z "observe-field")))
            (or (chain-lookup env (token op)) (ty-binding op))) (ty-general-call n env)
       (word-is op (z "let-ok")) (ty-let-ok n env want)
@@ -194,7 +194,8 @@
           (problem n (z "Expected a pipeline value and a call") 0))
       (word-is op (z "decode-record")) (ty-decode n env)
       (word-is op (z "observe-field")) (ty-observe n env)
-      (word-is op (z "explain")) (ty-explain n env)
+      (word-is op (z "explain")) (ty-explain n env false)
+      (word-is op (z "trace")) (ty-explain n env true)
       :else (ty-general-call n env))))
 (fn ty-expr [n env want]
   (let [kind (tag n)

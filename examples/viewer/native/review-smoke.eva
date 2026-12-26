@@ -137,6 +137,8 @@
 (fn run-window-check []
   (cond (m32 CLI-RELEASE) (run-release-check)
         (m32 REVIEWING) (run-review-check)
+        (m32 CLI-LIVE) (lv-test-window)
+        (dv-active) (dv-test-window)
         (fd-active) (fd-test-window)
         (and (graphing) (m32 CLI-GRAPH)) (pg-test-window)
         :else (do (pg! PG-MODE 0) (refresh-frame) (run-source-check))))

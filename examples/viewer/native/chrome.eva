@@ -30,7 +30,8 @@
   (box x y 7 5 2 color)
   (box x (+ y 2) 16 11 2 color))
 (fn nav-button [command text x w]
-  (let [projection (or (equal-z command (z ":clean")) (equal-z command (z ":visual")))
+  (let [session (and (m32 CLI-LIVE) (equal-z command (z ":open-folder")))
+        projection (or (equal-z command (z ":clean")) (equal-z command (z ":visual")))
         locked (or (and (m32 FALLBACK) projection)
                    (and (m32 TREE-HOME) (or projection (equal-z command (z ":eva")))))
         selected (equal-z command (mode-key (m32 MODE)))
@@ -40,8 +41,9 @@
         bg (cond locked (z "#244A47") (or primary selected) (if hot (z "#95F6D6") (z "#7CE6C0"))
                  hot (z "#38655F") :else (z "#29534F"))]
     (box x 14 w 40 8 bg)
-    (if primary (folder-glyph (+ x 9) 27 fg) 0)
-    (caption text (+ x (if primary 30 2)) 14 (- w (if primary 34 4)) 40 14 true ALIGN-CENTER fg)))
+    (if (and primary (not session)) (folder-glyph (+ x 9) 27 fg) 0)
+    (if session (caption (pg-text (z ":session")) x 14 w 40 14 true ALIGN-CENTER fg)
+      (caption text (+ x (if primary 30 2)) 14 (- w (if primary 34 4)) 40 14 true ALIGN-CENTER fg))))
 (fn tool-button [command text x w]
   (let [copy (equal-z command (z ":copy"))
         disabled (or (and (or (equal-z command (z ":previous")) (equal-z command (z ":next")))
@@ -60,11 +62,12 @@
       (if tools (tool-button command text x w) (nav-button command text x w))
       (paint-group items (+ i 1) (+ x (+ w gap)) gap tools))))
 (fn toolbar []
-  (let [tabs (cfg (z ":tabs")) actions (cfg (if (pg-ready) (z ":project-actions") (z ":actions")))]
+  (let [tabs (cfg (z ":tabs")) actions (cfg (cond (m32 CLI-LIVE) (z ":live-actions")
+                                                  (pg-ready) (z ":project-actions") :else (z ":actions")))]
     (box 0 0 (screen-w) TOP-H 0 (z "#123A37"))
     (draw-app-mark 13 10 48)
     (caption (z "EvaView") 68 0 112 TOP-H 22 true ALIGN-LEFT (z "#FFFFFF"))
-    (caption (z "2.2") 167 3 48 TOP-H 12 false ALIGN-LEFT (z "#A8CEC5"))
+    (caption (z "2.3") 167 3 48 TOP-H 12 false ALIGN-LEFT (z "#A8CEC5"))
     (paint-group tabs 0 198 6 false)
     (paint-group actions 0 (- (- (screen-w) 20) (group-width actions 0 8)) 8 false)))
 (fn search-count []
@@ -166,7 +169,8 @@
   (cond
     (m32 ERROR-TEXT) (m32 ERROR-TEXT)
     (m32 STATUS) (m32 STATUS)
-    (and (m32 HOVER) (equal-z (m32 (m32 HOVER)) (z ":open-folder"))) (label (z ":folder-hint"))
+    (and (m32 HOVER) (equal-z (m32 (m32 HOVER)) (z ":open-folder")))
+      (if (m32 CLI-LIVE) (pg-text (z ":session")) (label (z ":folder-hint")))
     (and (tree-active) (m32 HOVER) (equal-z (m32 (m32 HOVER)) (z ":file"))
          (within (int-at (m32 HOVER) 1) 0 (m32 FILE-COUNT))) (tree-path (int-at (m32 HOVER) 1))
     (m32 FALLBACK)

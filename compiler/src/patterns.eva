@@ -118,10 +118,11 @@
             (let [inner (ty-unpack fields t temp env expr (table 16))]
               (put (last-node expr) 12 after) (ty-bindings after inner)))
           (ty-bindings after (ty-entry env pairs t)))))))
-(fn ty-explain [n env]
+(fn ty-explain [n env debug]
   (arity-check n 1)
   (ty-expr (second n) env 0)
-  (let [temp (ty-temp n) init (ty-call n (z "shape begin") 0)
-        end (ty-call n (z "shape end") (followed (only temp) (only (second n))))]
+  (if debug (dbg-enable) 0)
+  (let [temp (ty-temp n) init (ty-call n (if debug (z "trace begin") (z "shape begin")) 0)
+        end (ty-call n (if debug (z "trace end") (z "shape end")) (followed (only temp) (only (second n))))]
     (ty-replace n (ty-let n (followed temp init) end))
     (ty-base (z "Map"))))

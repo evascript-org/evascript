@@ -1,0 +1,42 @@
+; Shared Windows session envelope for saved and interactive traces. The
+; selected output sink receives previews, never raw argument maps.
+(fn tt-argv-items [v i n]
+  (if (= i n) v (do (rt-set v i (rt-str (arg-at i))) (tt-argv-items v (+ i 1) n))))
+(fn tt-argv [args]
+  (rt-effect) (let [n (arg-count)] (tt-argv-items (rt-new-seq RT-VEC n) 0 n)))
+(def TT-PATH 2676)
+(def TT-SOURCES 2680)
+(def TT-ROOT 2684)
+(def TT-SITE 2692)
+(def TT-OP 2696)
+(fn tt-file-start [path sources]
+  (s32 TT-PATH path) (s32 TT-SOURCES sources)
+  (tt-begin 0) (tt-put TT-BYTES (tt-width sources)) (s32 TT-ROOT (m32 TT)) 0)
+(fn tt-site [op loc] (s32 TT-OP op) (s32 TT-SITE loc))
+(fn tt-packet [rows limited]
+  (let [report (rt-new-seq RT-MAP 8)]
+    (rs-kv report 0 (z ":schema") (rt-str (z "evascript.trace/v1")))
+    (rs-kv report 2 (z ":sources") (m32 TT-SOURCES))
+    (rs-kv report 4 (z ":truncated") limited)
+    (rs-kv report 6 (z ":steps") rows)
+    (let [wire (rt-json report)]
+      (if (> (rt-size wire) 262144) (rt-fail (z "Trace exceeds the 256 KiB replay limit")) 0)
+      wire)))
+(fn tt-write [rows limited]
+  (let [path (m32 TT-PATH)]
+    (s32 TT-PATH 0)
+    (tt-output path (tt-packet rows limited))))
+(fn tt-save [parent value loc]
+  (if (and loc (tt-live))
+    (tt-emit (z "end") (rt-str (z "main")) (tt-summary value 0) loc 0) 0)
+  (let [run (tt-end (rt-two parent value))]
+    (tt-write (rt-nth run 7) (rt-nth run 5))) value)
+(fn tt-abort []
+  ; Never include an arbitrary exception string. Preserve the original
+  ; console failure and do not recurse if writing the trace itself failed.
+  (if (and (m32 TT-PATH) (m32 TT-ROOT) (m32 TT-SITE)
+           (> (- (m32 RT-LIMIT) (m32 RT-HEAP)) 16777216))
+    (do (s32 TT (m32 TT-ROOT))
+        (if (not (tt-get TT-CUT))
+          (tt-emit (z "error") (m32 TT-OP) (rt-str (z "runtime")) (m32 TT-SITE) 0) 0)
+        (tt-write (tt-get TT-ROWS) (rt-bool (tt-get TT-CUT)))) 0))

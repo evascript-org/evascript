@@ -1,0 +1,86 @@
+; Cross-target recording tests through separately compiled functions.
+(record Input {:lhs Int :rhs Int :use-left Bool})
+(record Output {:left Int :right Int :picked Int :total Int})
+(fn assert [ok reason] (if ok true (fail reason)))
+(fn pair [a b] (+ a b))
+(fn difference [[x Input]]
+  (let [captured (get x :lhs)
+        callback (lambda [other] (- captured other))
+        indirect (if true pair pair)]
+    (Output {:left (get x :lhs) :right (get x :rhs)
+             :picked (callback (get x :rhs))
+             :total (indirect (get x :rhs) (get x :lhs))})))
+(fn select [[x Input]] :returns Int
+  (if (get x :use-left) (get x :lhs) (get x :rhs)))
+(fn calculate [[x Input]] :returns Output
+  (let [{:lhs a :rhs b} x
+        chosen (select x)
+        total (pair a b)]
+    (Output {:left a :right b :picked chosen :total total})))
+(fn read [r op]
+  (filter (lambda [e] (= (first e) op)) (get r :steps)))
+(fn sources [r i] (get (get (read r "write") i) 5))
+; A deliberately faulty implementation rounds member time up to an hour.
+; The production policy and the independent oracle stay in the shape suite.
+(fn rounded [minutes member]
+  (if member
+    (let [biased (+ minutes 59) rounded-minutes (- biased (% biased 60))]
+      (>= rounded-minutes 720))
+    (>= minutes 1440)))
+(fn inspect-minute [n mistakes changed samples]
+  (if (> n 1440) [mistakes changed samples]
+    (let [correct (>= n 720) baseline (>= n 1440) wrong (not (= correct (rounded n true)))]
+      (assert (= (rounded n false) baseline) "non-member behavior")
+      (assert (= wrong (and (> n 660) (< n 720))) "incorrect interval")
+      (inspect-minute (+ n 1) (+ mistakes (if wrong 1 0)) (+ changed (if (= correct baseline) 0 1))
+                      (+ samples (if (and wrong (= (% n 60) 0)) 1 0))))))
+(fn recurse [n sum]
+  (if (= n 0) sum (recurse (- n 1) (+ sum n))))
+(fn f [x]
+  (let [plus (lambda [a] (+ a x)) y (map plus [1 2])]
+    (cond (and false (fail "must not run")) nil
+          (or (= x 2) (fail "must not run")) y
+          :else nil)))
+(fn once [v] (print "once") v)
+(fn match-one [v]
+  (match (once v) "on" 7 "off" (fail "unselected literal") _ 9))
+(fn blocked [v]
+  (let-ok [first v second (fail "unselected binding")] (Ok first)))
+
+(let [input (Input {:lhs 7 :rhs 7 :use-left true})
+      actual (calculate input)
+      run (trace (calculate input))]
+  (assert (= actual (get run :value)) "result changed")
+  (assert (= (sources run 0) ["Input.lhs"]) "left source")
+  (assert (= (sources run 1) ["Input.rhs"]) "equal value, distinct source")
+  (assert (= (sources run 2) ["Input.use-left" "Input.lhs"]) "taken branch only")
+  (assert (= (sources run 3) ["Input.lhs" "Input.rhs"]) "callee arguments")
+  (assert (= (count (read run "call")) 3) "missing direct call")
+  (assert (= (count (read run "return")) 3) "missing return"))
+(let [input (Input {:lhs 7 :rhs 7 :use-left true})
+      run (trace (difference input))]
+  (assert (= (sources run 2) ["Input.lhs" "Input.rhs"]) "closure and dynamic argument")
+  (assert (= (sources run 3) ["Input.rhs" "Input.lhs"]) "dynamic named call")
+  (assert (= (get (first (read run "capture")) 5) ["Input.lhs"]) "captured source"))
+(let [a (trace (match-one "on"))
+      b (trace (blocked (Err :invalid)))
+      c (trace (f 2))]
+  (assert (= (get a :value) 7) "match")
+  (assert (= (count (read a "match")) 1) "unselected pattern")
+  (assert (= (get b :value) (Err :invalid)) "early return")
+  (assert (= (get c :value) [3 4]) "closure values")
+  (assert (= (count (read c "capture")) 2) "closure snapshots")
+  (assert (= (count (read c "branch")) 4) "short circuit"))
+(let [outer (trace (do (pair 1 2) (trace (pair 3 4)) (explain (pair 5 6)) (pair 7 8)))]
+  (assert (= (get outer :value) 15) "nested trace")
+  (assert (= (count (read outer "call")) 2) "nested isolation"))
+(let [bounded (trace (recurse 10000 0))]
+  (assert (get bounded :truncated) "a missing gap marker")
+  (assert (= (count (get bounded :steps)) 2048) "capture bound")
+  (assert (= (get bounded :value) 50005000) "tail call after capture bound"))
+(let [run (trace (rounded 719 true)) vars (read run "let")]
+  (assert (get run :value) "counterexample disappeared")
+  (assert (= (get (get vars 1) 1) "rounded-minutes") "find rounding")
+  (assert (= (get (get vars 1) 2) "720") "rounding snapshot")
+  (assert (= (inspect-minute 0 0 0 0) [59 720 0]) "minute sweep"))
+(print "Trace passed")

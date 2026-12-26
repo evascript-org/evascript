@@ -44,9 +44,11 @@
     (let [name (check-name n)]
       (if (= (next n) 0) (problem n (z "Missing binding value for") name) 0)
       (let [expr (next n) rest (next expr)
-            key (if (and (= rest 0) (not (= (projectable expr) 0)))
+            key (if (and (not (m32 DBG-ON)) (= rest 0) (not (= (projectable expr) 0)))
                   (projection-use name after) 0)]
+        (if (dbg-bindable n expr) (dbg-open) 0)
         (save-binding name expr key)
+        (if (dbg-bindable n expr) (dbg-bind n) 0)
         (high-bind rest after)))))
 (fn high-let [args tail]
   (let [locals (m32 LOCALS) top (m32 LOCAL-TOP)]
@@ -54,6 +56,7 @@
       (problem args (z "Expected bindings and a body") 0) 0)
     (high-bind (child args) (next args))
     (let [kind (high-seq (next args) tail)]
+      (if (dbg-source args) (dbg-unscope args) 0)
       (s32 LOCALS locals) (s32 LOCAL-TOP top) kind)))
 (fn high-if [args tail]
   (if (or (< (length args) 2) (> (length args) 3))
@@ -66,6 +69,7 @@
         (= (next n) 0) (high-expr n tail)
         :else
           (let [tmp (take-local) kind (high-expr n false)]
+            (if (dbg-source n) (dbg-test n (if all (z "and") (z "or"))) 0)
             (save-local tmp) (load-local tmp) (truth-test kind)
             (let [mark (begin-if)]
               (if all (high-logic (next n) all tail) (load-local tmp))
@@ -85,9 +89,11 @@
       (= (next n) 0) (problem n (z "Missing branch result") 0)
       (word-is n (if pattern (z "_") (z ":else")))
         (do (if (> (next (next n)) 0) (problem n (z "Default must be last") 0) 0)
+            (if (dbg-source n) (dbg-default n pattern) 0)
             (high-expr (next n) tail))
       :else
-        (let [mark (if pattern (begin-pattern n tmp) (begin-condition n))
+        (let [mark (cond (dbg-source n) (dbg-choice n tmp)
+                         pattern (begin-pattern n tmp) :else (begin-condition n))
               a (high-expr (next n) tail) skip (otherwise mark)
               b (high-branches (next (next n)) tmp tail)]
           (end-if skip) (type-join a b)))))
@@ -182,6 +188,9 @@
     (high-expr n false)
     (let [kind (high-steps (next n) tail tmp)] (s32 LOCAL-TOP tmp) kind)))
 (fn high-expr [n tail]
+  (if (and (dbg-source n) (= (tag n) LIST) (child n)) (dbg-list n tail)
+    (high-normal n tail)))
+(fn high-normal [n tail]
   (let [kind (tag n) op (child n) args (next op)]
     (cond
       (= n 0) (do (c-int 0) T-NIL)
@@ -225,13 +234,17 @@
   (let [n (at f 8) params (if (form-is n (z "fn")) (third n) (second n))]
     (high-env (at f 40) 0) (high-params (child params) 0 (table 16) (at (at f 36) 24))
     (optimized-loop (at f 12))
-    (high-seq (next params) true)))
+    (if (dbg-source n) (dbg-enter n params f) 0)
+    (let [kind (high-seq (next params) true)]
+      (if (dbg-source n) (dbg-exit n) 0) kind)))
 (fn high-init-form [n]
   (cond
     (or (form-is n (z "export")) (form-is n (z "fn")) (ty-record-form n)) (c-int 0)
     (form-is n (z "def"))
       (let [b (resolve-binding (second n))]
-        (c-int (at b 4)) (high-expr (third n) false) (memory-store 54))
+        (c-int (at b 4)) (high-expr (third n) false)
+        (if (dbg-source n) (dbg-event (z "global") (token (second n)) n) 0)
+        (memory-store 54))
     :else (high-expr n false)))
 (fn high-init-forms [n]
   (if (= n 0) (do (c-int 0) T-NIL)
@@ -261,7 +274,9 @@
     (= (at f 32) BODY-SUM) (emit-sum)
     (= (at f 32) BODY-FP) (x-fp-body (at f 36))
     (= (at f 32) BODY-INIT)
-      (do (high-init (m32 INIT-FIRST))
+      (do (if (m32 DBG-OUT) (dbg-start) 0)
+          (high-init (m32 INIT-FIRST))
+          (if (m32 DBG-OUT) (dbg-save) 0)
           (cond (m32 EVIDENCE) (emit-measure)
                 (m32 REVIEW-MODE) (emit-review)
                 :else 0))
@@ -309,9 +324,12 @@
     (do (sdk-include (z "runtime/guard.eva"))
         (primitive-file (z "runtime/guard.def"))) 0)
   (if (> (m32 DESKTOP-HOST) 0) (load-desktop-host) 0)
+  (if (m32 DBG-OUT) (do (ty-include) (dbg-enable) (dbg-install)) 0)
   (if (m32 REVIEW-MODE) (load-unit (z "std/review") 0) 0)
   (s32 APP-ENTRY (load-unit (canonical src) 0))
   (if (program-ui (last-node (at (m32 APP-ENTRY) 12))) (s32 GUI 1) 0)
+  (if (and (m32 DBG-OUT) (or (m32 GUI) (m32 WORKER-RT) (m32 HTTP-CLIENT-NS)))
+    (die (z "trace requires a single-threaded console program") 0) 0)
   (if (and (m32 REVIEW-MODE) (m32 GUI)) (die (z "review requires a console suite") 0) 0)
   (if (and (linux) (m32 GUI)) (die (z "Linux target supports console programs only") 0) 0)
   (if (and (m32 PARALLEL-NS) (m32 GUI)) (die (z "std/parallel requires a Windows console application") 0) 0)

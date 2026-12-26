@@ -65,4 +65,4 @@
                 (sources files (get data "sources") {} 0))) 3
       (not (scenarios (get data "cases") files rows 0)) 2
       :else 1)))
-(export check label object)
+(export check label object array sources point)

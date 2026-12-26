@@ -1,0 +1,106 @@
+; One immutable replay model drives both the canvas and --dump. A frame
+; remains visible at its return event, then disappears on the next step.
+(import "std/json" :as json)
+(import "../fields/model.eva" :as fields)
+(import "./check.eva" :as guard)
+
+(fn check [raw files rows single] (guard/check raw files rows single))
+(fn branch [e] (guard/decision (first e)))
+(fn changed [op] (guard/change op))
+(fn drop [items n] (if (or (= n 0) (empty? items)) items (drop (rest items) (- n 1))))
+(fn binding [vars name]
+  (cond (empty? vars) nil
+        (= (get (first vars) 1) name) (first vars)
+        :else (binding (rest vars) name)))
+(fn track [items stop i frames]
+  (if (>= i stop) frames
+    (let [e (get items i) op (first e) name (get e 1) frame (first frames) vars (get frame 1)
+          after
+            (cond
+              (= op "call") (cons [name () (+ i 1)] frames)
+              (and (guard/exit op) (< (+ i 1) stop)) (rest frames)
+              (changed op)
+                (let [old (binding vars name) row [op name (get e 2) (+ i 1) (if old (get old 2) nil)]]
+                  (cons [(first frame) (cons row vars) (get frame 2)] (rest frames)))
+              (= op "scope")
+                (cons [(first frame) (drop vars (guard/amount (get e 2))) (get frame 2)] (rest frames))
+              :else frames)]
+      (track items stop (+ i 1) after))))
+(fn next-branch [items i]
+  (cond (>= i (count items)) 0 (branch (get items i)) (+ i 1) :else (next-branch items (+ i 1))))
+(fn resume [items i depth]
+  (cond (>= i (count items)) (count items)
+        (< (get (get items i) 4) depth) (+ i 1)
+        :else (resume items (+ i 1) depth)))
+(fn step-over [items cursor]
+  (let [e (get items (- cursor 1)) after (get items cursor)]
+    (cond (not after) 0
+          (= (first e) "call") (resume items cursor (get e 4))
+          (= (first after) "call") (resume items (+ cursor 1) (get after 4))
+          :else (+ cursor 1))))
+(fn focus-field [rows e]
+  (if (and e (or (= (first e) "write") (= (first e) "read") (= (first e) "reject")))
+    (let [path (split (get e 1) ".")]
+      (if (= (count path) 2) (fields/row-id rows (first path) (get path 1) 0) 0)) 0))
+; Compare two executions only up to the first control-flow difference.
+; Evaluations include their actual operands in the label, so compare
+; source span, role and depth for these instead of comparing display text.
+(fn compatible [a b]
+  (and a b (= (first a) (first b)) (= (get a 3) (get b 3)) (= (get a 4) (get b 4))
+       (or (= (first a) "eval") (= (get a 1) (get b 1)))))
+(fn split-at [items baseline i]
+  (cond (and (= i (count items)) (= i (count baseline))) 0
+        (or (>= i (count items)) (>= i (count baseline))) (+ i 1)
+        :else
+          (let [a (get items i) b (get baseline i)]
+            (if (and (compatible a b) (or (not (branch a)) (= (get a 2) (get b 2))))
+              (split-at items baseline (+ i 1)) (+ i 1)))))
+(fn compare-vars [vars baseline]
+  (map (lambda [v]
+         (let [prior (get baseline (- (get v 3) 1)) prior-value (get prior 2)]
+           [(get v 1) prior-value (get v 2) (get v 3)])) vars))
+(fn model [raw state files rows wanted only requested stack-index offset stop playing pinned live]
+  (let [data (if (= state 1) (json/decode raw) {}) single (= (get data "schema") "evascript.trace/v1")
+        cases (if single [{"run" data}] (get data "cases" []))
+        errors (fields/ids cases true (count cases) ())
+        filtered (and only (> (count errors) 0))
+        visible (if filtered errors (fields/ids cases false (count cases) ()))
+        pos (fields/position visible wanted 0) number (get visible pos 0)
+        c (get cases (- number 1) {}) run (get c "run" {}) items (get run "steps" [])
+        total (count items) cursor (if (or (< requested 1) (> requested total)) (if (> total 0) 1 0) requested)
+        index (- cursor 1) e (get items index)
+        frames (track items cursor 0 [["main" () 0]])
+        selected (if (< stack-index (count frames)) stack-index 0)
+        active (get frames selected) vars (get active 1)
+        at (if (< offset (count vars)) offset 0)
+        pin (if (and (not single) (<= 1 pinned (count cases))) pinned 0)
+        compare (and (> pin 0) (not (= pin number)))
+        baseline (if compare (get (get (get cases (- pin 1)) "run") "steps") [])
+        point (if compare (split-at items baseline 0) 0)
+        aligned (and compare (or (= point 0) (> point cursor)
+                     (and (= point cursor) (compatible e (get baseline index)))))
+        differences (if aligned (filter (lambda [r] (not (= (get r 1) (get r 2)))) (compare-vars vars baseline)) [])]
+    {:state state :files files :title (get data "title") :labels (get data "labels" {})
+     :single single :only filtered :cases cases :case c :number number :pos pos :visible visible
+     :errors (count errors) :partial (and (not (or (= live 1) (= live 2))) (get run "truncated" false))
+     :live live :ready (and (= live 1) (> total 0) (= total cursor))
+     :cursor cursor :total total :items items :step e :before (get items (- index 1)) :after (get items cursor)
+     :stack frames :active selected :frame active :vars vars :offset at
+     :next-branch (next-branch items cursor) :over (step-over items cursor)
+     :pin pin :compare compare :aligned aligned :split point :changes differences
+     :reference (if aligned (get baseline index) nil)
+     :stop (if (<= 1 stop total) stop 0) :playing playing
+     :field (if single 0 (focus-field rows e)) :source (if e (fields/loc-id {:files files} (get e 3)) 0)}))
+(fn inspect [s]
+  (json/encode
+    {:schema "evascript.debug-view/v1"
+     :evidence (get ["missing" "recorded" "invalid" "stale" "limit" "no-steps"] (get s :state))
+     :standalone (get s :single) :truncated (get s :partial)
+     :case (get s :number) :cases (count (get s :cases)) :visible (get s :visible)
+     :label (get (get s :case) "label") :step (get s :cursor) :count (get s :total)
+     :event (get s :step) :previous (get s :before) :next (get s :after)
+     :stack (map first (get s :stack)) :frame (first (get s :frame)) :variables (get s :vars)
+     :field (get s :field) :nextBranch (get s :next-branch) :over (get s :over)
+     :compare (get s :pin) :aligned (get s :aligned) :split (get s :split)
+     :reference (get s :reference) :changes (get s :changes)}))
+(export check model inspect changed branch)

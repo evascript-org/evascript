@@ -15,7 +15,7 @@
   (cond (not n) false (form-is n (z "quote")) (ty-uses (next n))
         (and (= (tag n) LIST) (or (ty-record-form n)
           (and (= (tag (child n)) SYMBOL) (ty-variant (head n)))
-          (form-is n (z "let-ok")) (form-is n (z "explain"))
+          (form-is n (z "let-ok")) (form-is n (z "explain")) (form-is n (z "trace"))
           (form-is n (z "decode-record")) (form-is n (z "observe-field"))
           (and (form-is n (z "fn"))
             (or (ty-annotated (child (third n))) (word-is (next (third n)) (z ":returns")))))) true
@@ -39,7 +39,7 @@
   (ty-runtime (z "shape end") (z "rs-end") 2))
 (fn ty-location [n]
   (let [src (node-src n) base (dir-end src src)
-        root (dirname (canonical (m32 INPUT)))
+        root (if (m32 DBG-OUT) (m32 DBG-ROOT) (dirname (canonical (m32 INPUT))))
         path (cond (and (m8 root) (has-prefix src root)) (+ src (z-len root))
                    (and (not (m8 root)) (not (separator (m8 src)))
                         (not (= (m8 (+ src 1)) 58)) (not (has-prefix src (z "../")))) src

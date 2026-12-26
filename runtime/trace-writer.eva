@@ -1,0 +1,6 @@
+; CREATE_NEW keeps an existing recording intact, including in a race.
+(fn tt-output [path wire]
+  (let [n (rt-size wire) h (WCreate (win-path (rt-data path)) 1073741824 0 0 1 128 0)]
+    (if (= h -1) (rt-fail (z "Cannot create new trace file")) 0)
+    (let [ok (WWrite h (ptr (rt-data wire)) n (ptr 1040) 0) closed (WClose h)]
+      (if (or (not ok) (not closed) (not (= (m32 1040) n))) (rt-fail (z "Trace write failed")) 0))))

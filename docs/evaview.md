@@ -4,6 +4,10 @@
 
 Open a folder using **Ctrl+Shift+O**, drag a folder onto the viewer, or run `.\eva.exe --view examples/calculator`. The structure, dependency and call views share one read-only [index](project-index.md). Use the left and right arrow keys to switch views, Ctrl+F to narrow the list, F12 to read a definition, Ctrl+5 to return, and F5 to refresh. The [Chinese guide](../examples/viewer/README.md) covers the native controls and examples.
 
+## Debug a script
+
+Use `.\eva.exe debug --at policy.eva:15 examples/booking/main.eva` for a live session. The debugger tab uses **←** and **→** to step, **F9** to mark a pause point, **F10** to step over a call and **F12** to open the source. To compare recorded cases offline, use `.\EvaView.exe --folder examples/booking --graph debug --case 2 --step 24 --compare 1`. Click a binding to see when it appeared. The [debugger guide](debug.md) covers the recording format, flags and privacy boundaries.
+
 ## Follow a field
 
 Use `.\EvaView.exe --folder examples/booking --graph fields --case 2 --field Quote.free`. Choose a field to see its declaration, inferred reads, recorded values and output. Click a line badge to navigate, then Ctrl+5 to return. Select the failure filter or add `--page failures --case 7` in place of the current case and field. The one-based case numbers stay stable while filtering. Select cases with Up and Down and fields with Page Up and Page Down.
@@ -14,7 +18,7 @@ The [field guide](records.md#following-a-field-in-evaview) documents local evide
 
 For the 2.0 release workflow, see [rehearsing a release](release.md). Run `.\eva.exe run --tools tools/release.eva -- demo returns auto recorded` to open a supervised review. `EvaView.exe --release plan.json` and `--release result.json` open read-only views. The earlier shipping study and report viewer below remain independent of the release gate.
 
-EvaView 2.2 is a native Windows x64 application with Chinese labels. The shipping review can hide source and runs offline. The example covers integer CNY amounts from 0 through 100, two membership states and GET and POST requests, for 404 requests across 202 distinct orders. These counts do not measure traffic or money lost.
+EvaView 2.3 is a native Windows x64 application with Chinese labels. The shipping review can hide source and runs offline. The example covers integer CNY amounts from 0 through 100, two membership states and GET and POST requests, for 404 requests across 202 distinct orders. These counts do not measure traffic or money lost.
 
 From the repository root with a [built compiler](../README.md#build-on-windows-x64), run the following commands.
 

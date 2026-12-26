@@ -1,0 +1,106 @@
+; One debuggee, one sibling EvaView. Anonymous inherited pipes carry
+; bounded JSON and two small integers. No project file or socket is used.
+(extern LivePipe "kernel32.dll" "CreatePipe" 4)
+(extern LiveFlags "kernel32.dll" "SetHandleInformation" 3)
+(def LIVE-READ 2800)
+(def LIVE-WRITE 2808)
+(def LIVE-IN 2816)
+(def LIVE-OUT 2824)
+(def LIVE-PROCESS 2832)
+(def LIVE-HEADER 2840)
+(def LIVE-COUNT 2848)
+(def LIVE-MODE 2852)
+(def LIVE-POINT 2856)
+(def LIVE-DEPTH 2860)
+(def LIVE-TEST 2864)
+(def LIVE-ACTIVE 2868)
+(def LIVE-INITIAL 2872)
+(def LIVE-ROOT 2876)
+(fn live-fail [message]
+  (s32 TT-PATH 0) (rt-say (z "EvaScript debug: ")) (rt-say message) (rt-say (z "\n")) (stop 3) 0)
+(fn live-channels []
+  (let [sa (rt-alloc 24)]
+    (mem-fill sa 0 24) (s32 sa 24) (s32 (+ sa 16) 1)
+    (if (not (and (LivePipe (ptr LIVE-IN) (ptr LIVE-WRITE) (ptr sa) 262144)
+                  (LivePipe (ptr LIVE-READ) (ptr LIVE-OUT) (ptr sa) 64)
+                  (LiveFlags (m64 LIVE-WRITE) 1 0) (LiveFlags (m64 LIVE-READ) 1 0)))
+      (live-fail (z "Cannot open the local debugger channels")) 0)
+    (LiveFlags (WGetStd -10) 1 0) (LiveFlags (WGetStd -11) 1 0) (LiveFlags (WGetStd -12) 1 0)))
+(fn live-viewer [path root test]
+  (let [exe (rt-data path) args (rt-alloc 24) cmd (rt-alloc 131072) limit (+ cmd 131070)]
+    (s32 args (z "--folder")) (s32 (+ args 4) (rt-data root))
+    (s32 (+ args 8) (z "--graph")) (s32 (+ args 12) (z "debug"))
+    (s32 (+ args 16) (z "--live")) (s32 (+ args 20) (z "--window-test"))
+    (s8 cmd 34)
+    (if (not (win-command args (if test 6 5) (win-quote exe (+ cmd 1) limit 0) limit))
+      (live-fail (z "Project or viewer path is too long")) 0)
+    (let [command (win-wide cmd 1966080 32768) app (win-path exe)]
+      (mem-fill 1600 0 144) (s32 1600 104) (s32 1660 256)
+      (s64 1680 (m64 LIVE-IN)) (s64 1688 (m64 LIVE-OUT))
+      (if test (do (LiveFlags (WGetStd -12) 1 1) (s64 1696 (WGetStd -12))) 0)
+      (if (or (not app) (not command) (not (WLaunch app command 0 0 1 0 0 0 (ptr 1600) (ptr 1712))))
+        (live-fail (z "Cannot launch EvaView.exe")) 0)
+      (WClose (m64 LIVE-IN)) (WClose (m64 LIVE-OUT)) (WClose (m64 1720))
+      (s64 LIVE-PROCESS (m64 1712)))))
+(fn live-send [p size]
+  (if (or (not (WWrite (m64 LIVE-WRITE) (ptr p) size (ptr LIVE-COUNT) 0))
+          (not (= (m32 LIVE-COUNT) size))) (live-fail (z "EvaView disconnected")) 0))
+; A frame can be paused, complete, at a capture limit, at the selected
+; point, or complete without reaching the requested line. Start the UI
+; on the first frame so a long run to --at cannot time out at startup.
+(fn live-frame [path wire state]
+  (if (not (m64 LIVE-PROCESS)) (live-viewer path (m32 LIVE-ROOT) (m32 LIVE-TEST)) 0)
+  (s32 LIVE-HEADER (rt-size wire)) (s32 (+ LIVE-HEADER 4) state)
+  (live-send LIVE-HEADER 8) (live-send (rt-data wire) (rt-size wire)))
+(fn tt-output [path wire]
+  (if (m32 LIVE-ACTIVE)
+    (do (s32 LIVE-ACTIVE 0) (live-frame path wire (if (m32 LIVE-INITIAL) 4 1))
+        (WClose (m64 LIVE-WRITE)) (WClose (m64 LIVE-READ))
+        (if (m32 LIVE-TEST)
+          (if (or (not (= (WWait (m64 LIVE-PROCESS) 15000) 0))
+                  (not (WStatus (m64 LIVE-PROCESS) (ptr LIVE-COUNT))) (not (= (m32 LIVE-COUNT) 0)))
+            (live-fail (z "EvaView live check failed")) 0) 0)
+        (WClose (m64 LIVE-PROCESS))) 0))
+(fn live-wait [last rows]
+  (if (or (not (WRead (m64 LIVE-READ) (ptr LIVE-HEADER) 8 (ptr LIVE-COUNT) 0))
+          (not (= (m32 LIVE-COUNT) 8))) (live-fail (z "Stopped when EvaView closed")) 0)
+  (let [mode (m32 LIVE-HEADER) anchor (m32 (+ LIVE-HEADER 4))]
+    (if (or (< mode 1) (> mode 4) (< anchor 0) (> anchor (rt-size rows)))
+      (live-fail (z "Invalid step request")) 0)
+    (s32 LIVE-MODE mode)
+    (s32 LIVE-POINT (if anchor (rt-nth rows (- anchor 1)) 0))
+    (s32 LIVE-DEPTH (- (tt-get TT-DEPTH) (if (rt-text-eq (rt-a last) (z "call")) 1 0)))))
+(fn live-hit [last op]
+  (let [initial (m32 LIVE-INITIAL) point (m32 LIVE-POINT) at (rt-nth last 3)]
+    (if initial (rt-eq initial at)
+      (and point (rt-eq at (rt-nth point 3)) (rt-eq (rt-a point) op)
+           (or (rt-text-eq op (z "eval")) (rt-eq (rt-b point) (rt-b last)))))))
+(fn live-break [op]
+  (let [mode (m32 LIVE-MODE)]
+    (or (= mode 1)
+        (and (= mode 2) (or (rt-text-eq op (z "branch")) (rt-text-eq op (z "match"))
+                             (rt-text-eq op (z "reject"))))
+        (and (= mode 3) (<= (tt-get TT-DEPTH) (m32 LIVE-DEPTH))))))
+(fn live-pause [rows last state]
+  (let [mark (m32 RT-HEAP)]
+    (live-frame (m32 TT-PATH) (tt-packet rows 6) state)
+    (s32 RT-HEAP mark)
+    (live-wait last rows)))
+(fn live-limit []
+  (if (and (m32 LIVE-ACTIVE) (= (m32 TT) (m32 TT-ROOT)) (rt-size (tt-get TT-ROWS)))
+    (let [rows (tt-get TT-ROWS)]
+      (s32 LIVE-INITIAL 0)
+      (live-pause rows (rt-nth rows (- (rt-size rows) 1)) 2)
+      (if (not (= (m32 LIVE-MODE) 4)) (live-fail (z "Stopped at trace limit")) 0)) 0))
+(fn live-pulse []
+  (if (and (m32 LIVE-ACTIVE) (= (m32 TT) (m32 TT-ROOT)) (tt-live))
+    (let [rows (tt-get TT-ROWS) last (rt-nth rows (- (rt-size rows) 1)) op (rt-a last)]
+      (cond (or (rt-text-eq op (z "end")) (rt-text-eq op (z "error"))) 0
+            (live-hit last op) (do (s32 LIVE-INITIAL 0) (live-pause rows last 3))
+            (live-break op) (live-pause rows last 0)
+            :else 0)) 0))
+(fn live-start [root entry point test]
+  (live-channels) (s32 LIVE-ROOT root)
+  (s32 LIVE-ACTIVE 1) (s32 LIVE-TEST test)
+  (s32 LIVE-MODE (if point 4 1)) (s32 LIVE-INITIAL point)
+  (tt-emit (z "start") (rt-str (z "main")) (rt-str (z "")) entry 0) 0)
