@@ -95,9 +95,9 @@
             (if (and (= (load-file path p n) n) (= (rt-zlen p) n)
                      (rt-valid-utf8 p (+ p n))) v 0)))))))
 ; An approval always creates a new file, even if another writer raced us.
-(fn p-guard-create [args]
-  (let [name (fs-path (rt-a args)) text (rt-text (rt-b args))
-        out (WCreate (win-path name) 1073741824 0 0 1 128 0)]
+(fn p-guard-create [args] (fs-exclusive (fs-path (rt-a args)) (rt-text (rt-b args))))
+(fn fs-exclusive [name text]
+  (let [out (WCreate (win-path name) 1073741824 0 0 1 128 0)]
     (if (= out -1) 2
       (let [n (rt-size text) ok (WWrite out (ptr (rt-data text)) n (ptr 1040) 0)
             closed (WClose out)]

@@ -1,8 +1,10 @@
-(fn version [] (say (z "EvaScript 2.4.0 (self-hosted, windows-x64 + linux-x64 + wasm32)\n")))
+(fn version [] (say (z "EvaScript 2.5.0 (self-hosted, windows-x64 + linux-x64 + wasm32)\n")))
 (fn usage []
   (version)
   (say (z "  eva self -o eva.exe [--sdk directory]\n"))
   (say (z "  eva inspect <folder|entry.eva> [--json]\n"))
+  (say (z "  eva package lock --root folder -o new.lock\n"))
+  (say (z "  eva package check|report|build project.lock --root folder [--target windows|linux|wasm|web|tools --entry app.eva] [-o output]\n"))
   (say (z "  eva run [--tools] file.eva [-- arguments...]\n"))
   (say (z "  eva trace [--root directory] file.eva -o trace.json [-- arguments...]\n"))
   (say (z "  eva debug [--root directory] [--at path.eva:line] file.eva [-- arguments...]\n"))

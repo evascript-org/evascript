@@ -6,3 +6,6 @@
 (__guard-time p-guard-time 0 0)
 (__guard-directory p-guard-directory 1 1)
 (__guard-batch p-guard-batch 1 1)
+(__guard-index p-guard-index 1 1)
+(__guard-image p-guard-image 2 2)
+(__guard-output p-guard-output 2 2)

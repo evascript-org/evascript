@@ -1,0 +1,11 @@
+; Stable, data-only wire format for read-only application observations.
+; Source links are pairs of project-relative file and 1-based line.
+(fn metric [label value tone] [label value tone])
+(fn fact [label value detail] [label value detail])
+(fn item [key title badge tone summary values source]
+  {:key key :title title :badge badge :tone tone :summary summary :facts values :source source})
+(fn board [kind title note metrics records sources]
+  {:kind kind :title title :note note :metrics metrics :records records :sources sources})
+(fn document [body hash]
+  (json {:schema "evascript.insight/v1" :authority false :digest (hash (json body)) :body body}))
+(export metric fact item board document)

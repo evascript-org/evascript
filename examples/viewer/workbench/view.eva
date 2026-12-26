@@ -1,6 +1,7 @@
 ; All coordinates are logical pixels on the native EvaUI canvas.
 (import "../review/design.eva" :as d)
 (import "./zh-CN.eva" :as zh)
+(import "./board.eva" :as board)
 (fn t [key] (zh/t key))
 (fn shade [key] (if (= key "needs_decision") [d/sand d/amber] (d/mark key)))
 (fn value [v] (cond (= v true) (t :yes) (= v false) (t :no) (= v nil) (t :none)
@@ -13,13 +14,13 @@
 (fn toolbar [s w root]
   (d/box 0 68 w 66 0 d/paper)
   (d/strong root 24 70 191 60 18 d/ink)
-  (d/control ":wb-tab" 0 (t :changes) 218 84 112 34 "selected")
+  (board/tabs (get s :tab))
   (d/control ":pg-refresh" 0 (t :refresh) (- w 126) 84 104 34 "neutral")
   (d/divider 0 133 w))
 (fn note [s w h]
   (let [state (get s :state) left (- (d/half w) 339) top (- (d/half h) 60)]
     (d/panel left top 678 225)
-    (d/badge "audit.json" (+ left 30) (+ top 26) 130 29 d/ice d/blue)
+    (d/badge (board/path (get s :tab)) (+ left 30) (+ top 26) 180 29 d/ice d/blue)
     (d/strong (t (match state 0 :missing 2 :invalid 3 :stale _ :limit)) (+ left 30) (+ top 74) 614 39 23 d/ink)
     (d/text (t (if (= state 0) :prepare :why)) (+ left 30) (+ top 118) 612 33 16 d/sub)
     (d/text (t :info) (+ left 30) (+ top 165) 610 30 14 d/teal)))
@@ -118,9 +119,11 @@
         x (+ span 34) r (get s :selected)]
     (toolbar s w root)
     (if (= (get s :state) 1)
-      (do (summary s w) (cases s span bottom) (details s x (- w (+ x 18)) bottom))
+      (if (> (get s :tab) 0) (board/draw s w bottom pager)
+        (do (summary s w) (cases s span bottom) (details s x (- w (+ x 18)) bottom)))
       (note s w h))
     (d/text (t :tip) 24 (+ bottom 3) 410 43 13 d/sub)
     (d/right (t :info) 437 (+ bottom 3) (- w 464) 43 13 d/sub)
-    [(get s :pos) (get s :total) (get s :size) (if r (first r) -1) (if r (get s :link) 0)]))
+    [(get s :pos) (get s :total) (get s :size)
+     (if r (if (> (get s :tab) 0) (get s :id) (first r)) -1) (if r (get s :link) 0)]))
 (export draw)

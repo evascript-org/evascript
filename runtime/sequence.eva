@@ -1,0 +1,26 @@
+; O(n) builders. Published values stay immutable. Never retain pointers to
+; a caller's temporary argument vector after returning.
+(fn seq-ids [v i n]
+  (if (>= i n) v (do (rt-set v i (rt-small i)) (seq-ids v (+ i 1) n))))
+(fn p-sequence-ids [a]
+  (let [n (rt-integer (rt-a a))]
+    (if (or (< n 0) (> n 1048576)) (rt-fail (z "Invalid sequence length"))
+      (seq-ids (rt-new-seq RT-VEC n) 0 n))))
+(fn seq-width [xs i n]
+  (cond (> n 1048576) (rt-fail (z "Joined sequence too long"))
+        (= i (rt-size xs)) n
+        :else (seq-width xs (+ i 1) (+ n (rt-size (rt-seq (rt-nth xs i)))))))
+(fn seq-paste [xs out i used]
+  (if (= i (rt-size xs)) out
+    (let [v (rt-nth xs i) n (rt-size v)]
+      (mem-copy (rt-addr out used) (rt-data v) (* n 4))
+      (seq-paste xs out (+ i 1) (+ used n)))))
+(fn p-sequence-join [a]
+  (let [xs (rt-seq (rt-a a))]
+    (seq-paste xs (rt-new-seq RT-VEC (seq-width xs 0 0)) 0 0)))
+(fn seq-back [v out i j]
+  (if (< i 0) out
+    (do (rt-set out j (rt-nth v i)) (seq-back v out (- i 1) (+ j 1)))))
+(fn p-sequence-back [a]
+  (let [v (rt-seq (rt-a a)) n (rt-size v)]
+    (seq-back v (rt-new-seq RT-VEC n) (- n 1) 0)))

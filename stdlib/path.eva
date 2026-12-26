@@ -1,0 +1,29 @@
+; Portable, lexical project paths. Symlink and authorization checks belong
+; to the filesystem operation, never to string normalization.
+(fn segments [xs]
+  (reduce (lambda [left x] (if (empty? left) x (str left "/" x))) "" xs))
+(fn walk [parts i stack]
+  (if (= i (count parts))
+    (Ok (if (empty? stack) "." (segments (back stack ()))))
+    (let [p (get parts i)]
+      (cond (or (empty? p) (= p ".")) (walk parts (+ i 1) stack)
+            (= p "..") (if (empty? stack) (Err :escapes-root) (walk parts (+ i 1) (rest stack)))
+            (or (> (count (split p ":")) 1) (ends? p " ") (ends? p ".")) (Err :invalid-segment)
+            :else (walk parts (+ i 1) (cons p stack))))))
+(fn back [stack out] (if (empty? stack) out (back (rest stack) (cons (first stack) out))))
+(fn normalize [path]
+  (let [s (replace path "\\" "/")]
+    (cond (starts? s "/") (Err :absolute)
+          (> (count s) 1024) (Err :too-long)
+          :else (walk (split s "/") 0 ()))))
+(fn join [dir leaf]
+  (if (or (starts? leaf "/") (starts? leaf "\\")) (Err :absolute)
+    (normalize (str (if (empty? dir) "." dir) "/" leaf))))
+(fn name [s] (path-name (replace s "\\" "/")))
+(fn parent [s]
+  (let [parts (split (replace s "\\" "/") "/")]
+    (if (< (count parts) 2) "." (segments (slice parts 0 (- (count parts) 1))))))
+(fn extension [s]
+  (let [base (name s) parts (split base ".") n (count parts)]
+    (if (or (< n 2) (and (= n 2) (empty? (first parts)))) "" (get parts (- n 1)))))
+(export normalize join name parent extension)

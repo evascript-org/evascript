@@ -2,6 +2,7 @@
 ; selects a bounded window and never evaluates an imported expression.
 (import "std/json" :as wire)
 (import "../review/design.eva" :as d)
+(import "./insight.eva" :as insight)
 
 (def labels ["unchanged" "intended" "unexpected" "missed" "wrong" "needs_decision"])
 (fn object [v] (= (type v) :map))
@@ -12,10 +13,11 @@
 (fn all [xs f] (reduce (lambda [a v] (and a (f v))) true xs))
 (fn parse [raw tab]
   (let [doc (get (wire/parse raw) :value)]
-    (if (and (object doc) (= (get doc "schema") "evascript.audit/v1")
+    (cond (> tab 0) (insight/parse doc tab)
+      (and (object doc) (= (get doc "schema") "evascript.audit/v1")
              (array (get doc "batches")) (<= 1 (count (get doc "batches")) 64)
              (all (get doc "batches") (lambda [b] (and (object b) (array (get b "rows"))))))
-      {:doc doc :rows (work-rows (get doc "batches")) :tab tab} nil)))
+      {:doc doc :rows (work-rows (get doc "batches")) :tab tab} :else nil)))
 (fn sources [items files]
   (and (array items) (<= 1 (count items) 256)
        (all items (lambda [s]
@@ -60,6 +62,8 @@
            (and (= (get doc "violations") issues) (= (get doc "status") status)
                 (= (get doc "accepted") (= status "pass")))))))
 (fn check [cache files]
+  (if (> (get cache :tab) 0) (insight/check cache files sources point) (check-audit cache files)))
+(fn check-audit [cache files]
   (let [doc (get cache :doc) rows (get cache :rows) n (count rows) version (get doc "version")
         blocks (get doc "batches") loc (get (first blocks) "source") cols (get doc "columns")
         edits (get doc "proposal") protected (get doc "sources") hidden (get doc "redacted")
@@ -87,6 +91,9 @@
   (cond (>= i (count rows)) 0 (not (= (get (get rows i) 1) "unchanged")) i
         :else (interesting rows (+ i 1))))
 (fn model [cache state tab filter-id pos detail height files extra]
+  (if (> tab 0) (insight/model cache state tab filter-id pos detail height files extra link)
+    (audit-model cache state tab filter-id pos detail height files extra)))
+(fn audit-model [cache state tab filter-id pos detail height files extra]
   (let [doc (if cache (get cache :doc) {}) rows (if cache (get cache :rows) [])
         items (match filter-id 1 (filter (lambda [r] (not (= (get r 1) "unchanged"))) rows)
                                2 (filter problem rows) _ rows)
@@ -101,6 +108,8 @@
      :selected (if (>= rank 0) (get items rank) nil) :visible (slice items start (+ start size))
      :size size :start start :loc loc :link (link loc files) :doc doc :extra extra}))
 (fn inspect [s]
+  (if (> (get s :tab) 0) (insight/inspect s) (inspect-audit s)))
+(fn inspect-audit [s]
   (let [doc (get s :doc)]
     (json {:schema "evascript.workbench/v1" :state (get s :state) :tab (get s :tab)
            :authority false :verified false :scope (get doc "scope") :counts (get doc "counts")

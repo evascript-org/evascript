@@ -1,0 +1,101 @@
+; A single local registry with one selected version of each package. No
+; implicit search paths, downloads, post-install scripts or user caches.
+(import "std/json" :as wire)
+(import "std/collections" :as seq)
+(import "./guard.eva" :as guard)
+(def schema "evascript.package/v1")
+(def targets ["windows" "linux" "wasm" "web" "tools"])
+(def capabilities ["tools" "network.listen" "network.client" "ui" "native-host" "workers"])
+(fn issue [code path] {:status "blocked" :error code :path path})
+(fn invalid [v] (and (= (type v) :map) (get v :error)))
+(fn array [v] (= (type v) :vector))
+(fn object [v] (= (type v) :map))
+(fn unique [v] (= (count v) (count (seq/unique v))))
+(fn tags [v] (and (array v) (<= (count v) 256) (seq/every? guard/tag? v) (unique v)))
+(fn portable [s]
+  (and (guard/tag? s) (= 1 (count (split s "/"))) (guard/valid-path? s "")))
+(fn module? [s]
+  (and (guard/tag? s) (guard/valid-path? (replace s "zh-CN.eva" "zh-cn.eva") ".eva")))
+(fn component [x]
+  (let [num (if (<= 1 (count x) 6) (get (wire/parse x) :value) nil)]
+    (if (and (guard/integer? num) (>= num 0) (= (str num) x)) num nil)))
+(fn version [s]
+  (let [parts (if (guard/tag? s) (split s ".") [])]
+    (if (= (count parts) 3)
+      (let [v (map component parts)] (if (seq/every? guard/integer? v) v nil)) nil)))
+(fn base-version [s]
+  (if (and (guard/tag? s) (or (starts? s "^") (starts? s "~") (starts? s "=")))
+    (version (slice s 1)) (version s)))
+(fn at-least [v low]
+  (or (> (first v) (first low))
+      (and (= (first v) (first low)) (or (> (get v 1) (get low 1))
+           (and (= (get v 1) (get low 1)) (>= (get v 2) (get low 2)))))))
+(fn satisfies [actual spec]
+  (let [v (version actual) b (base-version spec)]
+    (and v b (at-least v b) (= (first v) (first b))
+         (cond (starts? spec "^") (or (> (first b) 0)
+                  (and (= (get b 1) (get v 1)) (or (> (get b 1) 0) (= b v))))
+               (starts? spec "~") (= (get b 1) (get v 1))
+               :else (= b v)))))
+(fn required [pair] (and (array pair) (= (count pair) 2) (portable (first pair)) (base-version (get pair 1))))
+(fn exported [pair]
+  (and (array pair) (= (count pair) 2) (module? (first pair)) (tags (get pair 1))
+       (> (count (get pair 1)) 0)))
+(fn pairs [items pred]
+  (and (array items) (<= (count items) 64) (seq/every? pred items) (unique (map first items))))
+(fn allowed [items choices]
+  (and (tags items) (seq/every? (lambda [x] (seq/contains? choices x)) items)))
+(fn correct [m root]
+  (and (object m) (= (get m "schema") schema) (portable (get m "name")) (version (get m "version"))
+       (= (count m) (if root 9 8))
+       (if root (and (tags (get m "packages")) (<= (count (get m "packages")) 48)
+                     (seq/every? portable (get m "packages"))) true)
+       (tags (get m "modules")) (> (count (get m "modules")) 0)
+       (seq/every? module? (get m "modules"))
+       (pairs (get m "exports") exported)
+       (seq/every? (lambda [p] (seq/contains? (get m "modules") (first p))) (get m "exports"))
+       (pairs (get m "requires") required)
+       (allowed (get m "targets") targets) (> (count (get m "targets")) 0)
+       (allowed (get m "capabilities") capabilities)))
+(fn prefix [id] (if id (str "packages/" id "/") ""))
+(fn read-unit [root id]
+  (let [path (str (prefix id) (if id "package.json" "eva.json"))
+        src (guard/read-source root path) obj (if src (get (wire/parse src) :value) nil)]
+    (cond (not src) (issue "missing_manifest" [path])
+          (not (correct obj (not id))) (issue "invalid_manifest" [path])
+          (and id (not (= id (get obj "name")))) (issue "wrong_package" [path id (get obj "name")])
+          :else {:name (get obj "name") :version (get obj "version") :manifest path :digest (sha256 src)
+                 :requires (get obj "requires") :targets (get obj "targets") :prefix (prefix id)
+                 :capabilities (get obj "capabilities") :exports (get obj "exports")
+                 :packages (get obj "packages" [])
+                 :modules (map (lambda [x] (str (prefix id) x)) (get obj "modules"))})))
+(fn read-all [root]
+  (let [app (read-unit root nil)]
+    (if (invalid app) app
+      (let [units (cons app (map (lambda [id] (read-unit root id)) (get app :packages)))
+            err (first (filter invalid units))]
+        (cond err err
+              (not (unique (map (lambda [u] (get u :name)) units))) (issue "duplicate_package" ["eva.json"])
+              (not (unique (seq/flat-map (lambda [u] (get u :modules)) units))) (issue "duplicate_module" ["eva.json"])
+              :else {:app app :units units :lookup (seq/index-by (lambda [u] (get u :name)) units)})))))
+(fn visit [lookup id path done]
+  (let [u (get lookup id) trace (seq/append path id)]
+    (cond (not u) (issue "missing_dependency" trace)
+          (seq/contains? path id) (issue "dependency_cycle" trace)
+          (get done id) done
+          :else
+            (let [next (reduce (lambda [out pair]
+                        (if (invalid out) out
+                          (let [dep (first pair) v (get lookup dep) constraint (get pair 1)]
+                            (if (and v (not (satisfies (get v :version) constraint)))
+                              (issue "version_conflict" (seq/concat [trace [dep constraint (get v :version)]]))
+                              (visit lookup dep trace out))))) done (get u :requires))]
+              (if (invalid next) next (assoc next id true))))))
+(fn resolve [root]
+  (let [all (read-all root)]
+    (if (invalid all) all
+      (let [done (visit (get all :lookup) (get (get all :app) :name) [] {})]
+        (cond (invalid done) done
+              (not (= (count done) (count (get all :units)))) (issue "unreachable_package" ["eva.json"])
+              :else all)))))
+(export schema targets capabilities issue invalid array object unique tags portable module? version satisfies resolve)

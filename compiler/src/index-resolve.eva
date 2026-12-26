@@ -106,7 +106,8 @@
     (let [partial (ix IX-LIMIT)]
       ; A discovery limit still leaves a bounded, useful set of files to read.
       (ix! IX-LIMIT 0)
-      (ix-primitives files (ix-primitives binary (ix-primitives core 0)))
+      (ix! IX-FILE-APIS (ix-primitives binary (ix-primitives core 0)))
+      (ix-primitives files (ix IX-FILE-APIS))
       (ix-read-units 0) (ix-close-hash) (ix-entries 0) (ix-resolve 0)
       (if (ix IX-LIMIT) (ix-pending 0) 0)
       (if partial (ix! IX-LIMIT 1) 0)

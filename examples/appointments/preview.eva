@@ -1,0 +1,14 @@
+(import "std/ui" :as ui)
+(import "./packages/booking/policy.eva" :as policy)
+(import "./zh-CN.eva" :as text)
+(fn update [n action] (match action "late" 719 "early" 720 _ n))
+(fn view [n]
+  {:title text/title :width 540 :height 300 :keys {"Left" "late" "Right" "early"}
+   :body (ui/panel "#ECF4F2" 0 24
+     (ui/column [0 58] 16
+       [(ui/label "result" "" 25 "#10453D" :center)
+        (ui/row [0 0] 10 [(ui/button "late" text/late "late") (ui/button "early" text/early "early")])]))})
+(fn bind [n]
+  (let [value (if (policy/free? n true) text/free text/fee)]
+    {:nodes {"result" {:text (str text/member n text/minutes value)}} :mark true}))
+{:state 720 :view view :update update :bind bind}

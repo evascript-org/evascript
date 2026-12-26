@@ -151,7 +151,8 @@
       (import-units scope (next n)))))
 ; Module: local names, aliases, exports, body, next in init order, complete.
 (fn new-unit [path]
-  (let [u (alloc 24)]
+  (let [u (alloc 28)]
+    (put u 24 0)
     (s32 u (table 128)) (put u 4 (table 16)) (put u 8 (table 64))
     (bind-name (m32 MODULES) path u)))
 (fn finish-unit [u forms]
@@ -173,9 +174,20 @@
     (problem owner (z "std/http requires a Windows console application") 0) 0)
   (if (or (m32 HTTP-NS) (m32 HTTP-CLIENT-NS)) 0
     (sdk-include (z "runtime/http-shared.eva"))))
+(def SEQUENCE-NS 2724)
 (fn standard-unit [name owner u]
+  (put u 24 1)
   (let [file
     (cond
+      (same name (z "std/date")) (z "stdlib/date.eva")
+      (same name (z "std/time")) (z "stdlib/time.eva")
+      (same name (z "std/path")) (z "stdlib/path.eva")
+      (same name (z "std/test")) (z "stdlib/test.eva")
+      (same name (z "std/ui")) (z "evaui/ui.eva")
+      (same name (z "std/insight")) (z "stdlib/insight.eva")
+      (same name (z "std/collections"))
+        (do (s32 SEQUENCE-NS u) (sdk-include (z "runtime/sequence.eva"))
+            (primitive-file (z "runtime/sequence.def")) (z "stdlib/collections.eva"))
       (same name (z "std/review"))
         (do (s32 REVIEW-NS u)
             (if (m32 INTENT-NS) 0 (include-intent))
@@ -257,6 +269,7 @@
         (let [primitive (lookup (m32 PRIMITIVES) name) solver (intent-built-in n name)]
           (cond (> solver 0) solver
                 (or (= primitive 0)
+                    (and (has-prefix name (z "__sequence-")) (not (= scope (m32 SEQUENCE-NS))))
                     (and (has-prefix name (z "__intent-")) (not (= scope (m32 INTENT-NS))))
                     (and (has-prefix name (z "__review-")) (not (= scope (m32 REVIEW-NS))))
                     (and (has-prefix name (z "__json-")) (not (= scope (m32 JSON-NS))))

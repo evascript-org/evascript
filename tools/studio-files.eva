@@ -2,6 +2,10 @@
 ; outside of portable distributions.
 (def application
   ["examples/appointments/README.md" "examples/appointments/audit.json"
+   "examples/appointments/eva.json" "examples/appointments/eva.lock" "examples/appointments/packages.json"
+   "examples/appointments/main.eva" "examples/appointments/preview.eva" "examples/appointments/quote.eva"
+   "examples/appointments/zh-CN.eva" "examples/appointments/packages/booking/package.json"
+   "tests/aot/packages.cjs" "tests/aot/library.eva" "docs/packages.md"
    "examples/appointments/acceptance/matrix.json" "examples/appointments/acceptance/approved.lock"
    "examples/appointments/acceptance/oracle.eva" "examples/appointments/acceptance/adapter.eva"
    "examples/appointments/acceptance/baseline.eva" "examples/appointments/acceptance/spec.eva"

@@ -1,0 +1,19 @@
+; Pure UTC seconds and durations. Pass a clock explicitly for time-dependent
+; business rules. A day has 86,400 seconds, with no leap seconds or local DST.
+(fn floor-div [x base]
+  (let [r (% x base) q (/ (- x r) base)] (if (< r 0) (- q 1) q)))
+(fn seconds [hours minutes secs] (+ (* hours 3600) (* minutes 60) secs))
+(fn minutes [count] (* count 60))
+(fn hours [count] (* count 3600))
+(fn days [count] (* count 86400))
+(fn split-utc [epoch]
+  (let [d (floor-div epoch 86400) within (- epoch (days d))]
+    {:day d :hour (floor-div within 3600) :minute (floor-div (% within 3600) 60)
+     :second (% within 60)}))
+(fn pad [n] (if (< n 10) (str "0" n) (str n)))
+(fn clock [epoch]
+  (let [p (split-utc epoch)]
+    (str (pad (get p :hour)) ":" (pad (get p :minute)) ":" (pad (get p :second)))))
+(fn expired? [now start duration] (>= (- now start) duration))
+(fn remaining [now start duration] (let [left (- (+ start duration) now)] (if (> left 0) left 0)))
+(export floor-div seconds minutes hours days split-utc pad clock expired? remaining)

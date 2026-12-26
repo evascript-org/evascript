@@ -1,0 +1,8 @@
+(def title "免费取消 · 本机预览")
+(def late "提前 719 分钟")
+(def early "提前 720 分钟")
+(def free "免费取消")
+(def fee "收取费用")
+(def member "会员提前 ")
+(def minutes " 分钟 · ")
+(export title late early free fee member minutes)

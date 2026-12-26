@@ -1,0 +1,32 @@
+{
+  "schema": "evascript.package/v1",
+  "name": "appointments",
+  "version": "1.0.0",
+  "modules": [
+    "main.eva",
+    "preview.eva",
+    "quote.eva",
+    "zh-CN.eva"
+  ],
+  "exports": [],
+  "requires": [
+    [
+      "booking",
+      "^1.0.0"
+    ]
+  ],
+  "targets": [
+    "windows",
+    "linux",
+    "wasm",
+    "web",
+    "tools"
+  ],
+  "capabilities": [
+    "network.listen",
+    "ui"
+  ],
+  "packages": [
+    "booking"
+  ]
+}

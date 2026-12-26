@@ -27,12 +27,18 @@
       (ix-add IX-USES) (mem-fill u 0 40)
       (s32 u d) (ip u 8 (ix-store spelling)) (ip u 12 (ig n 8)) (ip u 16 (ig n 12))
       (ip u 20 tag) (ip u 24 role) (ip u 28 tag) (ip u 32 (ig n 4)))))
+(fn ix-effect [d n s cap]
+  (if (>= (ix IX-ACCESS) 4096) (ix-bad)
+    (let [a (ix-access (ix IX-ACCESS))]
+      (ix-add IX-ACCESS) (s32 a d) (ip a 4 (ix-store s)) (ip a 8 cap)
+      (ip a 12 (ig n 8)) (ip a 16 (ig n 12)) (ip a 20 (ig n 4)))))
 (fn ix-mark-use [d n scope tag role]
   (let [s (ix-word n) m (m32 d)]
     (cond
       (not (ix-name n)) 0
       (ix-bound scope s) (if (not (= tag IX-REFERENCE)) (ix-write-use d n IX-INDIRECT s role) 0)
-      (and (or (ix-reserved-op s) (ix-builtin s 0)) (not (ix-lookup m s))) 0
+      (and (or (ix-reserved-op s) (ix-builtin s 0)) (not (ix-lookup m s)))
+        (if (ix-builtin s (ix IX-FILE-APIS)) (ix-effect d n s (z "tools")) 0)
       :else (ix-write-use d n tag s role))))
 (fn ix-sequence [d parent n scope]
   (if (or (not n) (ix IX-LIMIT)) 0
@@ -139,8 +145,11 @@
         (same h (z "fn")) (if d (ix-body d n (ix-third n) 0 false) 0)
         (same h (z "def")) (if d (ix-expression d (ix-third n) 0) 0)
         (same h (z "intent")) (if d (ix-clauses d n (ix-third n) 0) 0)
-        (or d (same h (z "include")) (same h (z "import")) (same h (z "expose"))
-            (same h (z "app-icon"))) 0
-        (ix-ui-form n) (ix-object (ig m 40) n (ix-child n) 0 true)
+        (or (same h (z "extern")) (same h (z "include")) (same h (z "expose"))
+            (same h (z "embed")) (same h (z "callback")) (same h (z "app-icon")))
+          (ix-effect (ig m 40) n h (z "native-host"))
+        (or d (same h (z "import"))) 0
+        (ix-ui-form n) (do (ix-effect (ig m 40) n (z "window") (z "ui"))
+                           (ix-object (ig m 40) n (ix-child n) 0 true))
         :else (ix-expression (ig m 40) n 0))
       (ix-walk m root (ix-after root n)))))

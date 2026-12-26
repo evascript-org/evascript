@@ -56,9 +56,7 @@
 (fn dbg-source [n]
   (and (m32 DBG-ON) n
     (let [u (node-module n)]
-      (not (or (= u (m32 JSON-NS)) (= u (m32 INTENT-NS)) (= u (m32 REVIEW-NS))
-               (= u (m32 ROUTER-NS)) (= u (m32 HTTP-NS)) (= u (m32 HTTP-CLIENT-NS))
-               (= u (m32 PARALLEL-NS)))))))
+      (and u (not (at u 24)) (not (= u (m32 INTENT-NS)))))))
 (fn dbg-text [s] (c-int (ty-text s)))
 (fn dbg-point [n] (c-int (ty-loc-data n)))
 (fn dbg-probe [s] (call-name s) (discard))

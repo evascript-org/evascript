@@ -20,3 +20,17 @@ The [rounding regression](acceptance/rounding.eva) rounds notice up to a full ho
 ```powershell
 node tests/aot/audit.cjs .\eva.exe .\EvaView.exe
 ```
+
+## Shared local package
+
+The desktop preview, HTTP quote endpoint and portable calculation all import the same policy. Build them offline from the [reviewed package lock](eva.lock). The compiler writes only to new paths.
+
+```powershell
+.\eva.exe package check "$dir/eva.lock" --root $dir
+.\eva.exe package build "$dir/eva.lock" --root $dir --entry preview.eva --target windows -o Preview.exe
+.\eva.exe package build "$dir/eva.lock" --root $dir --entry main.eva --target windows -o Cancellation.exe
+.\eva.exe package build "$dir/eva.lock" --root $dir --entry quote.eva --target wasm -o Quote.wasm
+.\EvaView.exe --folder $dir --graph packages --case 1
+```
+
+Run `Cancellation.exe` on loopback port 8793 and POST `{"minutes":720,"member":true}` to `/cancellation`. The quote endpoint is read-only. Use [the local package guide](../../docs/packages.md) for diagnostics, version rules and upgrade reports.

@@ -20,9 +20,11 @@
 (def WB-EXTRA 292)
 (fn wb-init [] (pg! WB-ARENA (rt-alloc WB-CACHE)))
 (fn wb-active [] (and (graphing) (= (pg PG-MODE) PG-WORK)))
-(fn wb-kind [] (z "changes"))
-(fn wb-choose [name] (if (same name (z "changes")) PG-WORK 0))
-(fn wb-filename [] (z "audit.json"))
+(fn wb-kind [] (cond (= (pg WB-TAB) 1) (z "packages") :else (z "changes")))
+(fn wb-choose [name]
+  (let [tab (cond (same name (z "changes")) 0 (same name (z "packages")) 1 :else -1)]
+    (if (< tab 0) 0 (do (s32 CLI-WORK tab) PG-WORK))))
+(fn wb-filename [] (if (pg WB-TAB) (join2 (wb-kind) (z ".json")) (z "audit.json")))
 (fn wb-count-rows [blocks i n]
   (if (= i (rt-size blocks)) n
     (let [rows (rt-lookup (rt-require (rt-nth blocks i) RT-MAP (z "Invalid block")) (rt-str (z "rows")) 0)]

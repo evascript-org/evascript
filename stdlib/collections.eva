@@ -1,0 +1,24 @@
+; Eager vectors. The user callback runs once per element, in source order.
+(fn indices [length] (__sequence-ids length))
+(fn reverse [xs] (__sequence-back xs))
+(fn concat [items] (__sequence-join items))
+(fn append [xs x] (concat [xs [x]]))
+(fn map-indexed [f xs] (map (lambda [i] (f i (get xs i))) (indices (count xs))))
+(fn flat-map [f xs] (concat (map f xs)))
+(fn zip [a b]
+  (let [n (count a) m (count b)]
+    (map (lambda [i] [(get a i) (get b i)]) (indices (if (< n m) n m)))))
+(fn seek [predicate xs i]
+  (cond (= i (count xs)) (None)
+        (predicate (get xs i)) (Some (get xs i))
+        :else (seek predicate xs (+ 1 i))))
+(fn find [predicate xs] (seek predicate xs 0))
+(fn every? [f xs] (reduce (lambda [ok x] (and ok (f x))) true xs))
+(fn any? [f xs] (reduce (lambda [ok x] (or ok (f x))) false xs))
+(fn contains? [xs v] (any? (lambda [x] (= x v)) xs))
+(fn unique [xs]
+  (reverse (reduce (lambda [out v] (if (contains? out v) out (cons v out))) () xs)))
+(fn group-by [key xs]
+  (reduce (lambda [out v] (let [k (key v)] (assoc out k (append (get out k []) v)))) {} xs))
+(fn index-by [key xs] (reduce (lambda [out v] (assoc out (key v) v)) {} xs))
+(export indices reverse concat append map-indexed flat-map zip find every? any? contains? unique group-by index-by)

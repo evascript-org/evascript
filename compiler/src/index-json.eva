@@ -98,6 +98,15 @@
       (ij (z ",\"code\":")) (ij-string (ig e 4))
       (ij-location (ig e 8) (ig e 12) (ig e 16))
       (ij-byte 125) (ij-errors (+ i 1))) 0))
+(fn ij-access [i]
+  (if (< i (ix IX-ACCESS))
+    (let [a (ix-access i) d (m32 a)]
+      (ij-comma i) (ij (z "{\"file\":")) (ij-string (m32 (m32 d)))
+      (ij (z ",\"from\":")) (ij-n (ix-def-id d))
+      (ij (z ",\"name\":")) (ij-string (ig a 4))
+      (ij (z ",\"capability\":")) (ij-string (ig a 8))
+      (ij-location (ig a 12) (ig a 16) (ig a 20))
+      (ij-byte 125) (ij-access (+ i 1))) 0))
 (fn ix-complete [] (not (or (ix IX-ERRORS) (ix IX-STALE) (ix IX-LIMIT))))
 (fn ix-json []
   (ix! IX-CURSOR 0)
@@ -117,5 +126,6 @@
   (ij (z "],\"fields\":[")) (ij-fields 0)
   (ij (z "],\"calls\":[")) (ij-uses 0 true 0)
   (ij (z "],\"references\":[")) (ij-uses 0 false 0)
+  (ij (z "],\"access\":[")) (ij-access 0)
   (ij (z "],\"diagnostics\":[")) (ij-errors 0)
   (ij (z "]}\n")) (ix-flush))

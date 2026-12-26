@@ -2,6 +2,7 @@
 ; two isolated probes never see each other's modules or unapproved files.
 (import "std/json" :as wire)
 (import "std/review" :as review)
+(import "std/collections" :as seq)
 (import "./guard.eva" :as guard)
 (import "./evidence.eva" :as evidence)
 
@@ -94,7 +95,6 @@
         rest-id (% id width) index (/ (- id rest-id) width)
         value (+ (get axis "from") (* index (get axis "step")))]
     (apply vector (cons value (get variants rest-id)))))
-(fn range [n out] (if (= n 0) out (range (- n 1) (cons (- n 1) out))))
 (fn oracle [files inputs]
   (let [n (count inputs) entry (guard/role-path files "oracle")
         result (guard/invoke "oracle" entry "" {:role "oracle" :count n :inputs inputs}
@@ -106,7 +106,7 @@
              (every (lambda [i]
                       (let [r (get rows i)]
                         (and (array? r) (= (count r) 4) (= (first r) i) (= (get r 1) (get inputs i))
-                             (object? (get r 3))))) (range n ())))
+                             (object? (get r 3))))) (seq/indices n)))
       result (failed (if (get result :error)
                         (str "oracle_" (get (get result :error) :code (get (get result :error) "code")))
                         "oracle_failed")))))
@@ -126,7 +126,7 @@
       [id kind nil nil nil nil nil nil])))
 (fn slice-size [m start] (let [left (- (get m "count") start) n (get m "batch")] (if (< left n) left n)))
 (fn batch [m files edits start trusted select]
-  (let [n (slice-size m start) ids (range n ()) inputs (map (lambda [i] (input m (+ start i))) ids)
+  (let [n (slice-size m start) ids (seq/indices n) inputs (map (lambda [i] (input m (+ start i))) ids)
         plan (oracle files inputs)]
     (if (get plan :error) plan
       (let [oracle-rows (get plan :rows) version (get m "version")

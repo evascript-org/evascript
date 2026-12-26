@@ -1,0 +1,80 @@
+(import "./insight.eva" :as sheet)
+(import "../review/design.eva" :as d)
+(import "./zh-CN.eva" :as zh)
+(fn t [key] (zh/t key))
+(fn word [s] (zh/word s))
+(fn name [i] (get sheet/kinds i))
+(fn path [i] (str (if (= i 0) "audit" (name i)) ".json"))
+(fn menu [page i]
+  (if (< i (count sheet/kinds))
+    (do (d/control ":wb-tab" i (word (name i)) (+ 208 (* 116 i)) 84 108 34
+                   (if (= page i) "selected" "neutral"))
+        (menu page (+ i 1))) nil))
+(fn tabs [page] (menu page 0))
+(fn tone [s]
+  (match s "ok" [d/mint d/teal] "warn" [d/sand d/amber] "bad" [d/rose d/red]
+           "info" [d/ice d/blue] _ [d/fog d/sub]))
+(fn value [v]
+  (cond (= (type v) :string) (word v) (= v true) (t :yes) (= v false) (t :no)
+        (= v nil) (t :none) (= (type v) :vector)
+          (if (empty? v) (t :none)
+            (reduce (lambda [out part] (str out (if (= out "") "" "  ·  ") (value part))) "" v))
+        :else (json v)))
+(fn counters [stats i span]
+  (if (< i (count stats))
+    (let [m (get stats i) x (+ 359 (* span i))]
+      (d/box (- x 17) 164 1 56 0 d/line)
+      (d/text (word (first m)) x 161 (- span 16) 25 14 d/sub)
+      (d/strong (value (get m 1)) x 185 (- span 16) 40 25 (get (tone (get m 2)) 1))
+      (counters stats (+ i 1) span)) nil))
+(fn list-rows [s i width]
+  (let [items (get s :visible)]
+    (if (< i (count items))
+      (let [r (get items i) rank (+ i (get s :start)) current (= rank (get s :pos))
+            color (tone (get r "tone")) y (+ 316 (* i 58))
+            hot (review-hit ":wb-row" rank 30 y (- width 24) 54)]
+        (d/box 30 y (- width 24) 54 9 (cond current "#E2F3ED" hot d/fog :else d/paper))
+        (if current (d/box 30 (+ y 8) 4 38 2 d/teal) nil)
+        (d/strong (word (get r "title")) 44 (+ y 2) (- width 142) 27 16 d/ink)
+        (d/text (word (get r "summary")) 44 (+ y 27) (- width 63) 22 13 d/sub)
+        (d/badge (word (get r "badge")) (- width 89) (+ y 4) 87 24 (first color) (get color 1))
+        (list-rows s (+ i 1) width)) nil)))
+(fn facts [items i x w]
+  (if (< i (count items))
+    (let [r (get items i) y (+ 342 (* i 39))]
+      (if (even? i) (d/box x y w 38 7 d/canvas) nil)
+      (d/text (word (first r)) (+ x 12) y 130 38 14 d/sub)
+      (d/strong (value (get r 1)) (+ x 144) y (- w 269) 38 15 d/ink)
+      (d/right (word (get r 2)) (+ x (- w 127)) y 113 38 13 d/muted)
+      (facts items (+ i 1) x w)) nil))
+(fn details [s x w bottom]
+  (let [r (get s :selected) left (+ x 20) width (- w 40) count (get s :factCount)
+        start (get s :extra) size (get s :chunk) end (d/min (+ start size) count) y (- bottom 46)]
+    (d/panel x 254 w (- bottom 254))
+    (if r
+      (do
+        (d/strong (word (get r "title")) left 267 (- width 131) 35 21 d/ink)
+        (d/text (word (get r "summary")) left 302 (- width 15) 25 14 d/sub)
+        (if (get s :loc) (d/control ":wb-source" (get s :link) (t :source) (- (+ x w) 122) 271 102 33 "neutral") nil)
+        (facts (get s :facts) 0 left width)
+        (d/divider left (- y 9) width)
+        (d/text (str (if (= count 0) 0 (+ start 1)) "–" end " / " count) left y 156 30 14 d/sub)
+        (d/control ":wb-extra" (d/max 0 (- start size)) (t :prev) (- (+ x w) 174) y 71 30
+                   (if (> start 0) "neutral" "off"))
+        (d/control ":wb-extra" end (t :next) (- (+ x w) 94) y 71 30 (if (< end count) "neutral" "off")))
+      (d/center (t :noRows) x 337 w 80 17 d/sub))))
+(fn draw [s w bottom pager]
+  (let [doc (get s :doc) stats (get doc "metrics") width (d/min 490 (d/divide (* w 34) 100))
+        left (+ width 34)]
+    (d/panel 18 148 (- w 36) 91)
+    (d/strong (word (get doc "title")) 40 160 288 34 22 d/ink)
+    (d/text (word (get doc "note")) 40 195 284 27 14 d/sub)
+    (counters stats 0 (d/divide (- w 363) (count stats)))
+    (d/panel 18 254 width (- bottom 254))
+    (d/control ":wb-filter" 0 (t :all) 36 270 84 33 (if (= (get s :filter) 0) "selected" "neutral"))
+    (d/control ":wb-filter" 2 (t :failed) 128 270 94 33 (if (> (get s :filter) 0) "selected" "neutral"))
+    (d/right (str (get s :total) (t :items)) 235 270 (- width 238) 33 14 d/muted)
+    (list-rows s 0 width)
+    (pager s width (- bottom 46))
+    (details s left (- w (+ left 18)) bottom)))
+(export draw tabs path)

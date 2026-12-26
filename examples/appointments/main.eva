@@ -1,0 +1,13 @@
+(import "std/http" :as http)
+(import "std/router" :as web)
+(import "std/json" :as wire)
+(import "./packages/booking/policy.eva" :as policy)
+(fn handle [req]
+  (let [body (get (wire/parse (get req :body "")) :value)
+        order (if (= (type body) :map) body {})
+        minutes (get order "minutes") member (get order "member")]
+    (if (and (= (type minutes) :number) (<= 0 minutes 1000000)
+             (= (% minutes 1) 0) (= (type member) :bool))
+      (web/reply 200 {:free (policy/free? minutes member)})
+      (web/reply 400 {:error "invalid_notice"}))))
+(http/serve (http/options 8793) (web/routes [["POST" "/cancellation" handle]]))

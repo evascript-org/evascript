@@ -18,3 +18,15 @@
             "unexpected" "意外影响" "needs_decision" "待确认"})
 (fn t [k] (get labels k))
 (export labels kinds t)
+(def words
+  {"changes" "行为变更" "packages" "本地包" "modules" "源码模块" "sites" "访问位置" "sdk" "标准库"
+   "users" "使用方" "exports" "公开接口" "declared" "声明需要" "static" "静态发现"
+   "observed" "运行时发生" "unobserved" "暂无记录" "newAccess" "新增访问" "declaredAccess" "声明"
+   "added" "新增接口" "removed" "移除接口" "requires" "依赖" "targets" "构建目标"
+   "provided" "提供" "site" "调用位置" "constraints" "版本约束" "supported" "目标范围"
+   "embedded" "随编译器离线提供" "session" "会话记录" "network.listen" "监听网络"
+   "network.client" "访问网络" "native-host" "原生宿主" "ui" "桌面或浏览器界面"
+   "workers" "并发任务" "tools" "文件与构建" "public" "公开" "imports" "导入"
+   "manifest" "包清单" "index" "项目索引"})
+(fn word [s] (get words s s))
+(export word)

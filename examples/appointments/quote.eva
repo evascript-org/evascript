@@ -1,0 +1,4 @@
+(import "./packages/booking/policy.eva" :as policy)
+(fn quote-row [minutes]
+  [minutes (policy/free? minutes false) (policy/free? minutes true)])
+(print (json (map quote-row [0 661 719 720 721 1439 1440])))

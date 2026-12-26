@@ -8,6 +8,15 @@ runtime/json-number.eva
 runtime/json.eva
 runtime/json.def
 stdlib/json.eva
+stdlib/date.eva
+stdlib/time.eva
+stdlib/path.eva
+stdlib/collections.eva
+stdlib/test.eva
+evaui/ui.eva
+stdlib/insight.eva
+runtime/sequence.eva
+runtime/sequence.def
 runtime/url.eva
 runtime/url.def
 stdlib/router.eva
@@ -56,6 +65,9 @@ runtime/measure.def
 stdlib/measure.eva
 stdlib/guard.eva
 stdlib/audit.eva
+stdlib/manifest.eva
+stdlib/dependencies.eva
+stdlib/package.eva
 stdlib/guard-cli.eva
 stdlib/patch.eva
 stdlib/repair.eva

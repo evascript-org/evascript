@@ -1,0 +1,30 @@
+; Proleptic Gregorian calendar, years 0001..9999, day 0 = 1970-01-01.
+(import "std/time" :as time)
+(fn leap? [year] (and (= (% year 4) 0) (or (not (= (% year 100) 0)) (= (% year 400) 0))))
+(fn month-days [y m]
+  (if (and (= m 2) (leap? y)) 29 (get [0 31 28 31 30 31 30 31 31 30 31 30 31] m 0)))
+(fn integer [n a b] (and (= (type n) :number) (= (% n 1) 0) (<= a n b)))
+(fn valid? [y m d]
+  (and (integer y 1 9999) (integer m 1 12) (integer d 1 (month-days y m))))
+(fn start [y]
+  (let [n (- y 1)]
+    (- (+ (* n 365) (time/floor-div n 4) (time/floor-div n 400)) (time/floor-div n 100) 719162)))
+(fn offset [y m]
+  (+ (get [0 0 31 59 90 120 151 181 212 243 273 304 334] m) (if (and (> m 2) (leap? y)) 1 0)))
+(fn to-days [y m d]
+  (if (valid? y m d) (Ok (+ (start y) (offset y m) (- d 1))) (Err :invalid-date)))
+(fn year-of [days a b]
+  (if (= a b) a
+    (let [mid (time/floor-div (+ a b 1) 2)]
+      (if (> (start mid) days) (year-of days a (- mid 1)) (year-of days mid b)))))
+(fn month-of [days y m] (if (>= days (offset y m)) m (month-of days y (- m 1))))
+(fn from-days [days]
+  (if (not (integer days -719162 2932896)) (Err :out-of-range)
+    (let [y (year-of days 1 9999) part (- days (start y)) m (month-of part y 12)]
+      (Ok {:year y :month m :day (+ 1 (- part (offset y m)))}))))
+(fn weekday [days] (+ 1 (- (+ days 3) (* 7 (time/floor-div (+ 3 days) 7)))))
+(fn iso [days]
+  (let-ok [v (from-days days)]
+    (let [year (str (+ 10000 (get v :year)))]
+      (Ok (str (slice year 1) "-" (time/pad (get v :month)) "-" (time/pad (get v :day)))))))
+(export leap? month-days valid? to-days from-days weekday iso)

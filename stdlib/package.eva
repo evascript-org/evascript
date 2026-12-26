@@ -1,0 +1,125 @@
+; Self-hosted package command. The lock commits to resolved source files,
+; local metadata, imports, SDK names and static effect sites, not a machine.
+(import "std/collections" :as seq)
+(import "std/json" :as wire)
+(import "std/insight" :as card)
+(import "./manifest.eva" :as m)
+(import "./dependencies.eva" :as dep)
+(def schema "evascript.package/v1")
+(def flags {"windows" "--windows" "linux" "--linux" "wasm" "--wasm" "web" "--web" "tools" "--tools"})
+(def suffixes {"windows" ".exe" "linux" ".elf" "wasm" ".wasm" "web" ".html" "tools" ".exe"})
+(fn collect [xs i allowed out]
+  (if (= i (count xs)) out
+    (let [key (get xs i) value (get xs (+ i 1))]
+      (if (and value (not (empty? value)) (seq/contains? allowed key) (not (get out key)))
+        (collect xs (+ i 2) allowed (assoc out key value)) nil))))
+(fn options [argv]
+  (let [op (get argv 1) seal (= op "lock")
+        allowed (match op "lock" ["--root" "-o"] "check" ["--root" "--target" "--entry"]
+                   "build" ["--root" "--target" "--entry" "-o"]
+                   "report" ["--root" "--previous" "--observed" "-o"] _ nil)
+        i (if seal 2 3) a (if (and allowed (>= (count argv) i)) (collect argv i allowed {}) nil)]
+    (if (and a (or (= op "check") (get a "-o"))
+             (if (or (= op "build") (get a "--target") (get a "--entry"))
+               (and (m/module? (get a "--entry")) (get flags (get a "--target"))) true))
+      (assoc a :op op :path (if seal nil (get argv 2)) :root (absolute (get a "--root" ".")))
+      (m/issue "invalid_arguments" []))))
+(fn load-file [path] (if path (read-limited path 1048576) nil))
+(fn decode [path] (let [v (load-file path)] (if v (get (wire/parse v) :value) nil)))
+(fn old? [doc]
+  (and (m/object doc) (= (get doc "schema") "evascript.lock/v1")
+       (m/array (get doc "units")) (<= (count (get doc "units")) 49)
+       (seq/every? (lambda [u] (and (m/object u) (= (type (get u "name")) :string)
+                                    (m/array (get u "exports")) (m/tags (get u "capabilities"))))
+                   (get doc "units"))))
+(fn events? [o observed]
+  (and (m/object observed) (= (get observed "schema") "evascript.observed/v1")
+       (= (get observed "lock") (sha256 (get o :text)))
+       (m/array (get observed "events")) (<= (count (get observed "events")) 256)
+       (seq/every? (lambda [item] (seq/contains? (get o :effects) item)) (get observed "events"))))
+(fn subtract [left right] (filter (lambda [x] (not (seq/contains? right x))) left))
+(fn client-list [o modules]
+  (seq/unique (map first (filter (lambda [l] (and (seq/contains? modules (get l 1))
+                    (not (seq/contains? modules (first l))))) (get o :links)))))
+(fn sites [mods rows] (filter (lambda [x] (seq/contains? mods (first x))) rows))
+(fn aspects [items] (seq/unique (map (lambda [x] (get x 3)) items)))
+(fn package-item [o u old log]
+  (let [name (get u :name) mods (get u :modules) clients (client-list o mods)
+        api (get u :exports) declared (get u :capabilities) uses (sites mods (get o :effects))
+        prev (get old name) before (if prev (get prev "exports") [])
+        added (if prev (subtract api before) []) removed (if prev (subtract before api) [])
+        new-access (if prev (subtract declared (get prev "capabilities")) [])
+        changed (and prev (not (= (get prev "digest") (get u :digest))))
+        rows [(card/fact "users" clients "imports")
+              (card/fact "exports" api "public")
+              (card/fact "declared" declared "manifest")
+              (card/fact "static" (aspects uses) "index")
+              (card/fact "observed" (if log (aspects (sites mods (get log "events"))) "unobserved") "session")
+              (card/fact "requires" (get u :requires) "constraints")
+              (card/fact "targets" (get u :targets) "supported")
+              (card/fact "added" added "public")
+              (card/fact "removed" removed "public")
+              (card/fact "newAccess" new-access "declared")]
+        detail (map (lambda [x] (card/fact "site" (str (first x) ":" (get x 1) "  " (get x 2)) (get x 3))) uses)]
+    (card/item name name (get u :version) (if changed "warn" "ok")
+               (get u :manifest) (seq/concat [rows detail]) [(first mods) 1])))
+(fn sdk-item [o name]
+  (let [edges (filter (lambda [link] (= name (get link 1))) (get o :links))
+        first-edge (first edges)]
+    (card/item name name "sdk" "info" "embedded"
+      [(card/fact "users" (seq/unique (map first edges)) "imports")
+       (card/fact "provided" name "sdk")] [(first first-edge) (get first-edge 2)])))
+(fn board [o history log]
+  (let [ctx (get o :context) units (get ctx :units) app (get ctx :app)
+        prior (if history (dep/by (get history "units") "name") {})
+        sdk (seq/unique (map (lambda [l] (get l 1))
+              (filter (lambda [l] (not (ends? (get l 1) ".eva"))) (get o :links))))
+        list (map (lambda [u] (package-item o u prior log)) units)
+        libs (map (lambda [name] (sdk-item o name)) sdk)
+        records (seq/concat [list libs]) lock (get o :lock)]
+    (card/board "packages" (get app :name) (str "v" (get app :version))
+      [(card/metric "packages" (count list) "ok") (card/metric "sdk" (count libs) "info")
+       (card/metric "modules" (count (get lock :sources)) "plain")
+       (card/metric "sites" (count (get o :effects)) "warn")]
+      records (get lock :sources))))
+(fn write-report [a o]
+  (let [history (decode (get a "--previous")) log (decode (get a "--observed"))]
+    (cond (and (get a "--previous") (not (old? history))) (m/issue "invalid_previous" [])
+          (and (get a "--observed") (not (events? o log))) (m/issue "invalid_observation" [])
+          :else (let [report (card/document (board o history log) sha256)]
+                  (cond (not (get (wire/parse report) :ok)) (m/issue "report_limit" [])
+                        (not (create-text (get a "-o") report)) (m/issue "new_file_required" [])
+                        :else {:status "reported" :digest (sha256 report)})))))
+(fn build [a o]
+  (let [entry (get a "--entry") dir (get a :root) target (get a "--target")
+        image (__guard-image (path-join dir entry) (get flags target))]
+    (cond (not image) (m/issue "build_failed" [entry target])
+          (not (= (get o :text) (get (dep/make dir) :text))) (m/issue "inputs_changed" [entry])
+          (not (= (load-file (get a :path)) (get o :text))) (m/issue "lock_changed" [entry])
+          (not (__guard-output (get a "-o") image)) (m/issue "new_file_required" [])
+          :else {:status "built" :target target :entry entry :size (count image)
+                 :sha256 (sha256 image) :compiler (compiler-digest)})))
+(fn execute [a o]
+  (let [op (get a :op) text (get o :text) path (get a :path)
+        raw (load-file path) entry (get a "--entry")
+        err (if entry (dep/ready o entry (get a "--target")) nil)]
+    (cond (= op "lock")
+            (cond (not (get (wire/parse text) :ok)) (m/issue "lock_limit" ["eva.json"])
+                  (not (create-text (get a "-o") text)) (m/issue "new_file_required" [])
+                  :else {:status "locked"})
+          (not (= text raw)) (dep/mismatch o raw)
+          err err
+          (and (= op "build") (not (ends? (get a "-o") (get suffixes (get a "--target")))))
+            (m/issue "output_extension" [entry (get a "--target")])
+          (= op "report") (write-report a o)
+          (= op "build") (build a o)
+          :else {:status "verified"})))
+(fn run [a]
+  (if (m/invalid a) a
+    (let [o (dep/make (get a :root))]
+      (if (m/invalid o) o
+        (let [r (execute a o)]
+          (assoc r :lock (sha256 (get o :text)) :modules (count (get (get o :lock) :sources))
+                 :packages (count (get (get o :context) :units))))))))
+(let [result (run (options (args)))]
+  [(if (m/invalid result) 4 0) (json (assoc result :schema schema))])

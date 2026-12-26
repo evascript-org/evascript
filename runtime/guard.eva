@@ -53,6 +53,33 @@
       (do (s32 RT-HEAP mark)
           (let [copy (rt-alloc (+ n 9))]
             (mem-copy copy text (+ n 9)) copy)))))
+; The child compiler is selected by the parent session. Indexing cannot
+; launch the application. Build only into the private child directory.
+(fn p-guard-index [args]
+  (let [dir (rt-path-dir (rt-str (exe-path))) output (guard-path dir (z "/result.json"))
+        argv (rt-alloc 16) cmd (rt-alloc 131072) path (win-compiler-path) root (fs-path (rt-a args))]
+    (if (not path) 0
+      (let [h (fs-capture output)]
+        (if (= h -1) 0
+          (do (s32 argv (z "inspect")) (s32 (+ argv 4) root) (s32 (+ argv 8) (z "--json"))
+              (let [status (win-launch-to path argv 3 cmd 30000 h)]
+                (WClose h)
+                (let [result (if (or (= status 0) (= status 1)) (rt-b (guard-result output)) 0)]
+                  (WRemoveTemp (win-path output)) result))))))))
+(fn p-guard-image [args]
+  (let [dir (rt-path-dir (rt-str (exe-path))) opt (rt-b args)
+        out (guard-path dir (cond (rt-text-eq opt (z "--wasm")) (z "/probe.wasm")
+                                 (rt-text-eq opt (z "--web")) (z "/probe.html")
+                                 (rt-text-eq opt (z "--linux")) (z "/probe.elf")
+                                 :else (z "/probe.exe")))
+        argv (rt-alloc 24) cmd (rt-alloc 131072) path (win-compiler-path)
+        source (fs-path (rt-a args)) option (fs-path (rt-b args))]
+    (s32 argv (z "build")) (s32 (+ argv 4) option) (s32 (+ argv 8) source)
+    (s32 (+ argv 12) (z "-o")) (s32 (+ argv 16) out)
+    (let [ok (and path (= (win-launch-to path argv 5 cmd 60000 0) 0))
+          image (if ok (rt-b (guard-result out)) 0)]
+      (WRemoveTemp (win-path out)) image)))
+(fn p-guard-output [args] (fs-exclusive (fs-path (rt-a args)) (rt-octets (rt-b args))))
 (fn guard-entry [unused]
   (let [result (rt-init) message (rt-text (rt-b result))]
     (if (not (= (stdout (rt-data message) (rt-size message)) (rt-size message))) (stop 3) 0)
@@ -64,6 +91,8 @@
             (z "{\"schema\":\"evascript.repair/v1\",\"operation\":\"")
             (and (= (rt-zlen (arg-at 0)) 5) (rt-eq-bytes (arg-at 0) (z "audit") 5))
             (z "{\"schema\":\"evascript.audit/v1\",\"operation\":\"")
+            (and (= (rt-zlen (arg-at 0)) 7) (rt-eq-bytes (arg-at 0) (z "package") 7))
+            (z "{\"schema\":\"evascript.package/v1\",\"operation\":\"")
             :else (z "{\"schema\":\"evascript.guard/v1\",\"operation\":\"")))
   (rt-say (arg-at 0))
   (rt-say (z "\",\"status\":\"incomplete\",\"accepted\":false,\"error\":{\"stage\":\"controller\",\"code\":\"invalid_data_or_io\"}}\n"))

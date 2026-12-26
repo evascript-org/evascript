@@ -46,7 +46,6 @@
    "examples/systems/kernel.eva" "examples/ui/counter.eva" "examples/ui/zh-CN.eva"
    "examples/server/main.eva" "examples/server/check.eva" "examples/server/policy.eva"
    "examples/server/client.eva" "examples/server/routes.eva" "examples/server/README.md"
-   "evaui/ui.eva"
    "examples/fluxdrop/main.eva" "examples/fluxdrop/layout.eva" "examples/fluxdrop/zh-CN.eva"
    "examples/fluxdrop/game.eva" "examples/fluxdrop/README.md" "examples/fluxdrop/web_test.cjs"
    "examples/calculator/README.md" "examples/calculator/eva06.eva" "examples/calculator/arithmetic.eva"

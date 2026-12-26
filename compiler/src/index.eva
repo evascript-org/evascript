@@ -33,6 +33,8 @@
 (def IX-ROOTS 104)
 (def IX-CHARS 108)
 (def IX-BUDGET 112)
+(def IX-FILE-APIS 140)
+(def IX-ACCESS 144)
 (def IX-MAX-FILES 1024)
 (def IX-MAX-LINKS 8192)
 (def IX-MAX-DEFS 24576)
@@ -67,6 +69,8 @@
 (fn ix-out [] (ix-base 17563648))
 (fn ix-prims [] (ix-base 17694720))
 (fn ix-stack [depth] (+ (ix-base 17825792) (* depth 18432)))
+; Depth 48 ends at byte 18728960. Leave space before the field table.
+(fn ix-access [i] (+ (ix-base 18728960) (* i 24)))
 (fn ix-bad [] (if (ix IX-CHECKING) (ix! IX-STALE 1) (ix! IX-LIMIT 1)) 0)
 (fn ix-spend [n]
   (if (< (ix IX-BUDGET) n) (ix-bad)

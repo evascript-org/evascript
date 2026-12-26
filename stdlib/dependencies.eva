@@ -1,0 +1,103 @@
+; Read declarations through the same lexical index as EvaView. Static
+; capability edges are conservative. They never imply an observed effect.
+(import "std/collections" :as seq)
+(import "std/json" :as wire)
+(import "./manifest.eva" :as m)
+(def system {"std/http" "network.listen" "std/http/client" "network.client" "std/parallel" "workers"})
+(def grants {"windows" ["network.listen" "network.client" "workers" "ui"]
+             "tools" ["network.listen" "network.client" "workers" "tools" "ui"]
+             "linux" ["network.listen"] "wasm" ["ui"] "web" ["ui"]})
+(fn index [root]
+  (let [raw (__guard-index root) v (if raw (get (wire/parse raw) :value) nil)]
+    (if (and (m/object v) (= (get v "schema") "evascript.project/v1") (not (get v "truncated"))) v
+      (m/issue "index_failed" ["eva.json"]))))
+(fn ids [xs key] (map (lambda [x] (get x key)) xs))
+(fn by [xs key] (seq/index-by (lambda [x] (get x key)) xs))
+(fn where [xs key value] (filter (lambda [x] (= (get x key) value)) xs))
+(fn owners [units]
+  (reduce (lambda [a u] (reduce (lambda [z file] (assoc z file u)) a (get u :modules))) {} units))
+(fn exported [u path]
+  (first (filter (lambda [p] (= (str (get u :prefix) (first p)) path)) (get u :exports))))
+(fn export-check [symbols u pair]
+  (let [path (str (get u :prefix) (first pair))
+        names (ids (filter (lambda [x] (get x "exported")) (where symbols "file" path)) "name")]
+    (if (and (= (count names) (count (get pair 1))) (seq/every? (lambda [s] (seq/contains? names s)) (get pair 1)))
+      nil (m/issue "interface_mismatch" [(get u :name) path]))))
+(fn edge-check [owners link]
+  (let [src (get link "from") path (get link "path") from (get owners src) to (get owners path)
+        trace [(get from :name) src path]]
+    (cond (get link "cycle") (m/issue "import_cycle" trace)
+          (= (get link "kind") "standard") nil
+          (not (= (get link "kind") "local")) (m/issue "unresolved_module" trace)
+          (not to) (m/issue "unlocked_module" trace)
+          (= (get from :name) (get to :name)) nil
+          (not (seq/contains? (map first (get from :requires)) (get to :name))) (m/issue "undeclared_dependency" trace)
+          (not (exported to path)) (m/issue "private_module" trace)
+          :else nil)))
+(fn first-error [xs f]
+  (reduce (lambda [out x] (if out out (f x))) nil xs))
+(fn observations [ix links owned]
+  (let [calls (filter (lambda [a] (get owned (get a "file"))) (get ix "access"))
+        libs (filter (lambda [l] (and (= (get l "kind") "standard") (get system (get l "path")))) links)]
+    (seq/concat [(map (lambda [a] [(get a "file") (get a "line") (get a "name") (get a "capability")]) calls)
+                 (map (lambda [l] [(get l "from") (get l "line") (get l "path")
+                                   (get system (get l "path"))]) libs)])))
+(fn capability-check [owned a]
+  (let [u (get owned (first a)) cap (get a 3)]
+    (if (seq/contains? (get u :capabilities) cap) nil
+      (m/issue "undeclared_capability" [(get u :name) (first a) (get a 2) cap]))))
+(fn validate [ix units files names owned links effects]
+  (let [diag (first (filter (lambda [x] (get owned (get x "file"))) (get ix "diagnostics")))]
+    (or-issue
+      [(first-error names (lambda [p]
+          (if (get files p) nil (m/issue "module_missing" [(get (get owned p) :name) p]))))
+       (first-error links (lambda [l] (edge-check owned l)))
+       (if diag (m/issue (get diag "code") [(get diag "file") (get diag "line")]) nil)
+       (first-error units (lambda [u]
+         (first-error (get u :exports) (lambda [pair] (export-check (get ix "symbols") u pair)))))
+       (first-error effects (lambda [a] (capability-check owned a)))])))
+(fn or-issue [xs] (first (filter m/invalid xs)))
+(fn inventory [ix ctx]
+  (let [units (get ctx :units) names (seq/flat-map (lambda [u] (get u :modules)) units)
+        files (by (get ix "files") "path") owned (owners units)
+        links (filter (lambda [l] (get owned (get l "from"))) (get ix "imports"))
+        effects (observations ix links owned) err (validate ix units files names owned links effects)]
+    (if err err
+      (let [entries (map (lambda [path] [path (get (get files path) "sha256")]) names)
+            graph (map (lambda [l] [(get l "from") (get l "path") (get l "line")]) links)
+            lock {:schema "evascript.lock/v1" :units units :sources entries :imports graph :access effects}]
+        {:context ctx :owned owned :links graph :effects effects :lock lock :text (json lock)}))))
+(fn make [dir]
+  (let [ctx (m/resolve dir)]
+    (if (m/invalid ctx) ctx
+      (let [ix (index dir)] (if (m/invalid ix) ix (inventory ix ctx))))))
+(fn mismatch [obj raw]
+  (let [doc (if raw (get (wire/parse raw) :value) nil)]
+    (cond (not (and (m/object doc) (= (get doc "schema") "evascript.lock/v1")
+                    (m/array (get doc "sources")) (seq/every? m/array (get doc "sources"))))
+            (m/issue "invalid_lock" ["eva.json"])
+          :else
+            (let [prior (seq/index-by first (get doc "sources"))
+                  bad (first (filter (lambda [x] (not (= x (get prior (first x))))) (get (get obj :lock) :sources)))]
+              (if bad (m/issue "content_changed" [(get (get (get obj :owned) (first bad)) :name) (first bad)])
+                (m/issue "lock_changed" ["eva.json"]))))))
+(fn buildable [o path target trail visited]
+  (let [chain (seq/append trail path) u (get (get o :owned) path)
+        access (filter (lambda [a] (and (= path (first a))
+                         (not (seq/contains? (get grants target []) (get a 3))))) (get o :effects))]
+    (cond (get visited path) visited
+          (not u) (m/issue "entry_not_locked" chain)
+          (not (seq/contains? (get u :targets) target))
+            (m/issue "unsupported_target" (seq/concat [chain [(get u :name) target]]))
+          (not (empty? access))
+            (m/issue "unsupported_capability" (seq/concat [chain [(get (first access) 2) (get (first access) 3) target]]))
+          :else
+            (reduce (lambda [done link]
+                      (let [next (get link 1)]
+                        (if (or (m/invalid done) (not (= path (first link))) (not (ends? next ".eva"))) done
+                          (buildable o next target chain done))))
+                    (assoc visited path true) (get o :links)))))
+(fn ready [obj path target]
+  (let [result (buildable obj path target [] {})]
+    (if (m/invalid result) result nil)))
+(export index make mismatch ready ids by where grants)

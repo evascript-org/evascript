@@ -47,7 +47,7 @@ try {
     }
     foreach ($script in 'examples/hello.eva', 'examples/intent.eva', 'examples/modules/main.eva',
              'examples/server/check.eva', 'tests/aot/binary.eva', 'tests/aot/serialization.eva',
-             'tests/aot/sequence.eva', 'tests/aot/json.eva', 'tests/aot/router.eva',
+             'tests/aot/sequence.eva', 'tests/aot/json.eva', 'tests/aot/router.eva', 'tests/aot/library.eva',
              'tests/aot/intents.eva', 'tests/aot/optimizer.eva', 'tests/aot/parallel.eva',
              'tests/aot/review.eva', 'tests/aot/review-api.eva', 'tests/aot/guard-protocol.eva',
              'tests/aot/repair-core.eva', 'tests/aot/viewer-session.eva', 'tests/aot/trace.eva') {
@@ -92,6 +92,7 @@ try {
         Invoke-EvaCheck $node @('tests/aot/viewer.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/booking.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/audit.cjs', $eva, 'bin/check/EvaView.exe')
+        Invoke-EvaCheck $node @('tests/aot/packages.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/trace.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/project.cjs', $eva, 'bin/check/EvaView.exe')
         & .\tests\aot\project-files.ps1 -Program 'bin/check/EvaView.exe'

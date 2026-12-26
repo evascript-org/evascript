@@ -1,0 +1,58 @@
+; A single checked envelope for the package, application and build views.
+(import "std/collections" :as seq)
+(import "../review/design.eva" :as d)
+(def kinds ["changes" "packages"])
+(def tones ["ok" "warn" "bad" "plain" "info"])
+(fn label [x] (and (= (type x) :string) (<= (count x) 384)))
+(fn array [v lo hi] (and (= (type v) :vector) (<= lo (count v) hi)))
+(fn object [v] (= (type v) :map))
+(fn cell [v] (and (array v 3 3) (label (first v)) (label (get v 2))
+                  (<= (count (json (get v 1))) 8192)))
+(fn metric [v] (and (cell v) (seq/contains? tones (get v 2))))
+(fn parse [doc tab]
+  (if (and (object doc) (= (get doc "schema") "evascript.insight/v1")
+           (= (get doc "authority") false) (object (get doc "body")))
+    {:doc (get doc "body") :digest (get doc "digest") :tab tab} nil))
+(fn valid [r]
+  (and (object r) (label (get r "title")) (label (get r "key")) (label (get r "summary"))
+       (label (get r "badge")) (seq/contains? tones (get r "tone"))
+       (array (get r "facts") 0 256) (seq/every? cell (get r "facts"))))
+(fn check [cache files sources point]
+  (let [doc (get cache :doc) stats (get doc "metrics") rows (get doc "records") tab (get cache :tab)]
+    (cond
+      (not (and (= (get doc "kind") (get kinds tab)) (label (get doc "title")) (label (get doc "note"))
+                (array stats 1 5) (seq/every? metric stats)
+                (array rows 0 1024) (seq/every? valid rows)
+                (= (get cache :digest) (work-digest (json doc))))) 2
+      (not (sources (get doc "sources") files)) 3
+      (not (seq/every?
+              (lambda [row]
+                (let [loc (get row "source")]
+                  (or (= loc nil)
+                      (and (point loc files)
+                           (seq/any? (lambda [p] (= (first p) (first loc))) (get doc "sources")))))) rows)) 3
+      :else 1)))
+(fn alert [r] (let [tone (get r "tone")] (or (= tone "warn") (= tone "bad"))))
+(fn model [cache state tab which pos detail height files extra link]
+  (let [doc (if cache (get cache :doc) {}) rows (get doc "records" [])
+        all (seq/indices (count rows))
+        ids (if (= which 0) all (filter (lambda [i] (alert (get rows i))) all))
+        n (count ids) rank (d/min (- n 1) (d/max 0 pos))
+        id (if (< rank 0) -1 (get ids rank)) row (if (>= id 0) (get rows id) nil)
+        loc (if row (get row "source") nil)
+        size (d/min 21 (d/max 3 (d/divide (- height 422) 58)))
+        start (* (d/divide (d/max 0 rank) size) size)
+        width (d/min 28 (d/max 3 (d/divide (- height 458) 39)))
+        facts (if row (get row "facts") []) size2 (count facts)
+        index (if (> size2 0) (d/min extra (* (d/divide (- size2 1) width) width)) 0)]
+    {:state state :tab tab :filter which :detail detail :pos rank :ids ids :total n :id id
+     :selected row :visible (map (lambda [i] (get rows i)) (slice ids start (+ start size)))
+     :facts (slice facts index (+ index width)) :factCount size2 :chunk width
+     :size size :start start :loc loc :link (link loc files) :doc doc :extra index}))
+(fn inspect [s]
+  (json {:schema "evascript.workbench/v1" :state (get s :state) :tab (get s :tab)
+         :kind (get kinds (get s :tab)) :authority false :verified false :selected (get s :selected)
+         :source (get s :loc) :metrics (get (get s :doc) "metrics")
+         :page (get s :visible) :filtered (get s :total) :id (get s :id)
+         :first (get s :start) :size (get s :size) :facts (get s :facts)}))
+(export parse check model inspect kinds)

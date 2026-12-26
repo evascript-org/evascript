@@ -1,0 +1,15 @@
+; Table tests return ordinary data and can run inside a WASM host.
+(fn expect [label got wanted]
+  {:label label :passed (= got wanted) :actual got :expected wanted})
+(fn check [ok label] (if ok true (fail label)))
+(fn equal [actual expected label] (check (= actual expected) label))
+(fn cases [function rows]
+  (map (lambda [row] (expect (first row) (apply function (get row 1)) (get row 2))) rows))
+(fn results [checks]
+  (let [bad (filter (lambda [item] (not (get item :passed))) checks)]
+    {:count (count checks) :failed (count bad) :failures bad
+     :passed (and (> (count checks) 0) (empty? bad))}))
+(fn run [checks]
+  (let [r (results checks)]
+    (if (get r :passed) r (fail (json r)))))
+(export expect check equal cases results run)
