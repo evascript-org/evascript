@@ -6,6 +6,7 @@ const root=file("practice Ω"), entry="tools/study/session.eva";
 const invoke=(op,argv=[],status=0)=>run(compiler,["run","--tools",entry,"--",op,root,...argv],status);
 try {
   const {pin,mode}=JSON.parse(invoke("prepare",["practice"]));
+  assert.equal(read(file("practice Ω",".gitignore")),"*\n");
   const keyfile=file("practice Ω","key.json"), key=JSON.parse(read(keyfile));
   assert.equal(mode,"practice");assert.equal(hash(read(keyfile)),pin);
   const cmd=(op,...args)=>JSON.parse(invoke(op,[pin,...args]));

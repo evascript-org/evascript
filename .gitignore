@@ -67,5 +67,6 @@ auth.json
 credentials.json
 *.sqlite*
 *.db
+*.db-*
 *.har
 *.pcap*

@@ -14,6 +14,8 @@ const approved = new Map([
 ]);
 const forbiddenPath = /(?:^|\/)(?:\.env(?:\..*)?|\.ssh|\.aws|\.npmrc|\.netrc|_netrc|\.codex|\.idea|\.vscode|\.vs|\.DS_Store|Thumbs\.db|desktop\.ini|node_modules|__pycache__|id_(?:rsa|ecdsa|ed25519)|secrets?|credentials?(?:\..*)?|auth\.json|bin|out|archive|dist|build|target)(?:\/|$)|\.(?:tar|7z|zip|gz|exe|wasm|dll|elf|pdb|obj|dmp|bmp|png|har|log|db|sqlite3?|pcap|local|key|pem|p12|pfx|jks|kdbx|ovpn)$/i;
 const checks = [
+  ["study response", /"ticket"\s*:\s*"[a-f0-9]{64}-[1-5]-[1-4]"/i],
+  ["private study output", /"schema"\s*:\s*"evascript\.study(?:-key)?\/v1"/i],
   ["private key", /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/i],
   ["service token", /\b(?:gh[pousr]_[0-9a-zA-Z]{30,}|github_pat_[0-9a-zA-Z_]{30,}|(?:AKIA|ASIA)[A-Z0-9]{16}|sk-(?:proj-)?[0-9A-Za-z_-]{24,}|xox[baprs]-[0-9A-Za-z-]{20,})/],
   ["embedded URL credentials", /https?:\/\/[^/\s:@]+:[^/\s@]+@/i],
@@ -52,6 +54,10 @@ for (const {name, hash} of entries) {
     continue;
   }
   if (forbiddenPath.test(name)) { report("local path or build output",true); continue; }
+  if (/\.(?:db|sqlite3?)-(?:journal|wal|shm|mj[^/]*)$/i.test(name) ||
+      /(?:^|\/)observer\/P[1-5]-T[1-4]-(?:start|decision)\.json$/i.test(name)) {
+    report("database sidecar or study record",true); continue;
+  }
   if (data.length>1024*1024 || data.includes(0)) { report("unexpected large or binary file"); continue; }
   let text;
   try { text=decoder.decode(data); } catch { report("expected UTF-8 text"); continue; }

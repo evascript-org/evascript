@@ -38,7 +38,7 @@ The [field guide](records.md#following-a-field-in-evaview) documents local evide
 
 For the 2.0 release workflow, see [rehearsing a release](release.md). Run `.\eva.exe run --tools tools/release.eva -- demo returns auto recorded` to open a supervised review. `EvaView.exe --release plan.json` and `--release result.json` open read-only views. The earlier shipping study and report viewer below remain independent of the release gate.
 
-EvaView 2.3 is a native Windows x64 application with Chinese labels. The shipping review can hide source and runs offline. The example covers integer CNY amounts from 0 through 100, two membership states and GET and POST requests, for 404 requests across 202 distinct orders. These counts do not measure traffic or money lost.
+EvaView 3.0 runs natively on Windows x64 with Chinese labels. The shipping review can hide source and runs offline. The example covers integer CNY amounts from 0 through 100, two membership states and GET and POST requests, for 404 requests across 202 distinct orders. These counts do not measure traffic or money lost.
 
 From the repository root with a [built compiler](../README.md#build-on-windows-x64), run the following commands.
 

@@ -16,9 +16,14 @@
   (if (create-text path text) (sha256 text) (fail "An earlier record exists or the folder is unavailable")))
 (fn path [p n] (path-join root (str "P" p) (str "T" n)))
 (fn record [p n ext] (path-join root "observer" (str "P" p "-T" n "-" ext ".json")))
+; Sample a hexadecimal digit for one to four remaining choices. In a
+; three-way draw discard the last digit so each choice has five slots.
+(fn draw [seed size]
+  (let [ch (get (utf8 (sha256 seed)) 0) digit (- ch (if (< ch 58) 48 87))]
+    (if (< digit (- 16 (% 16 size))) (% digit size) (draw (str seed "+") size))))
 (fn shuffle [remaining seed]
   (if (empty? remaining) []
-    (let [hash (utf8 (sha256 seed)) k (% (read-u32le hash 0) (count remaining))
+    (let [k (draw seed (count remaining))
           selected (get remaining k) others (filter (lambda [i] (not (= i selected))) remaining)]
       (seq/concat [[selected] (shuffle others (str seed "." selected))]))))
 (fn assign [materials p order i]
@@ -31,7 +36,9 @@
   (let [kind (get options 2) cards (cards/build) seed (str (clock/clock-ms) "-" (clock/micros))]
     (test/check (and (= (count options) 3) (or (= kind "practice") (= kind "observed")))
                 "Specify practice or observed")
-    (test/check (and (create-directory root) (create-directory (path-join root "observer"))) "Use a new study root")
+    (test/check (create-directory root) "Use a new study root")
+    (save (path-join root ".gitignore") "*\n")
+    (test/check (create-directory (path-join root "observer")) "Use a new observer folder")
     (let [plan (map (lambda [p]
                       (let [order (shuffle [0 1 2 3] (str seed "-" p))]
                         (map (lambda [i] (assign cards p order i)) (seq/indices 4)))) people)

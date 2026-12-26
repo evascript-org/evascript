@@ -12,7 +12,14 @@ before recording any response. Assign only the anonymous numbers 1 to 5. Each
 person sees four independently shuffled folders in EvaView. Do not show them
 the key, the generator, the earlier walkthrough or another participant's
 answers. A facilitator should prepare a private study directory and present
-only the current window.
+only the current window. The runner writes a local `.gitignore` before creating
+cards or collecting answers. Keep the entire directory private. Git exclusions
+can be overridden and do not control who can read the files.
+
+The runner uses a separate shuffle for each anonymous number. It seeds the
+draws from local timers, converts a hash digit to a number and rejects the
+extra value when three choices remain. Two people can receive the same order.
+Blinding depends on the facilitator keeping the answer key private.
 
 The request is to raise the limit from two devices to three for trained borrowers
 with no overdue equipment. Keep the limit at one for untrained borrowers.
