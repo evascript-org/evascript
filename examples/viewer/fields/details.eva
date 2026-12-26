@@ -22,7 +22,7 @@
         cy (+ y 14) right (- (+ x w) 162)]
     (if (< index 4) (d/box (+ x 31) cy 2 pitch 0 d/line) nil)
     (dot (+ x 24) (- cy 8) color)
-    (d/strong title (+ x 55) y (- w (if loc 222 73)) 27 16 color)
+    (d/strong title (+ x 55) y (- w (if loc 222 73)) 27 (if (< w 480) 15 16) color)
     (d/text desc (+ x 55) (+ y 27) (- w 76) 25 14 (if (= kind "bad") d/red d/sub))
     (link s loc right y)))
 (fn validate [s r x w y pitch]
@@ -34,14 +34,15 @@
            (spot point) (if point "info" "next"))
     (stage s x (+ y pitch) w pitch 2
       (cond reject (t :reject) decode (t :accept) :else (t :skip))
-      (cond reject (str (t :expected) (get reject 4) (t :got) actual)
+      (cond (and reject (starts? (get reject 4) "Enum(")) (str (t :expected) (get reject 4))
+            reject (str (t :expected) (get reject 4) (t :got) actual)
             decode (str (get decode 4) "   →   " (display (get decode 3)))
             :else (t :not-run))
       (spot (if reject reject decode))
       (cond reject "bad" decode "ok" :else "next"))))
 (fn read-label [event]
   (let [kind (get event 4)]
-    (str (t :read) "   ·   " (t :inferred) " " (if (starts? kind "Enum(") "Enum" kind))))
+    (str (t :read) " · " (t :inferred) " " (if (starts? kind "Enum(") "Enum" kind))))
 (fn effects [s r]
   (filter (lambda [e] (and (= (first e) "derive") (= (get e 1) (first r)) (= (get e 2) (get r 1))))
           (get s :steps)))

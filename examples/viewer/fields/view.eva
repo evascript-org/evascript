@@ -45,7 +45,7 @@
       (samples s (+ index 1) stop (+ y pitch) pitch)) nil))
 (fn choices [s bottom]
   (let [visible (get s :visible) n (count visible) pos (get s :pos) only (get s :only)
-        available (- bottom 250) size (d/max 1 (d/divide available 32))
+        available (- bottom 250) size (d/max 1 (d/divide available 31))
         start (* (d/divide pos size) size) stop (d/min n (+ start size))
         pitch (d/min 53 (d/divide available (d/max 1 (- stop start))))]
     (d/strong (t :cases) 39 155 160 45 18 d/ink)
@@ -65,36 +65,44 @@
   (d/text (t :stepD) 40 444 251 26 14 d/sub)
   (d/divider 40 492 247)
   (d/text (t :guide2) 40 510 251 32 14 d/teal))
-(fn field-list [s id last y pitch x w]
+(fn columns [x w]
+  ; Keep an eight-pixel gap between clipped cells, even at minimum width.
+  (let [extra (- w 351) name-width (+ 105 (d/divide (* extra 2) 5))
+        type-width (+ 94 (d/divide extra 4)) type-x (+ x 30 name-width)
+        value-x (+ type-x type-width 8)]
+    [(+ x 22) name-width type-x type-width value-x (- (+ x w) value-x 22)]))
+(fn field-list [s id last y pitch x w cols]
   (if (<= id last)
     (let [row (get (get s :rows) (- id 1)) item (m/value s row)
           active (= id (get s :selected)) bad (and (get s :failed) (= id (get s :focus)))
           hot (review-hit ":fd-row" id (+ x 9) y (- w 18) (- pitch 2))
           color (cond bad d/red active d/teal :else d/ink)
-          mid (+ y (d/half pitch)) title-w (- w 208)]
+          mid (+ y (d/half pitch)) small (if (< w 386) 12 13)
+          shown (if (live s) (details/display item) (str "L" (get row 4)))]
       (if (or active hot bad)
         (d/box (+ x 9) y (- w 18) (- pitch 2) 9
           (cond active (if bad "#FDE7E1" "#DDF5EC") hot d/fog :else "#FFF3EF"))
         (d/divider (+ x 20) (- (+ y pitch) 2) (- w 40)))
       (if active (d/box (+ x 9) (+ y 6) 4 (- pitch 14) 2 color) nil)
-      (d/strong (m/title s row) (+ x 22) (- mid 23) title-w 23 15 color)
-      (d/text (str (first row) "." (get row 1)) (+ x 22) (- mid 1) title-w 19 13 (if active color d/sub))
-      (d/text (get row 2) (+ x (+ 22 title-w)) y 102 (- pitch 2) 13 (if active color d/sub))
-      (d/right (if (live s) (details/display item) (str "L" (get row 4)))
-               (- (+ x w) 134) y 113 (- pitch 2) (if (> (count (details/display item)) 10) 13 15) (if (and (= item :unseen) (live s)) d/muted color))
-      (field-list s (+ id 1) last (+ y pitch) pitch x w)) nil))
+      (d/strong (m/title s row) (get cols 0) (- mid 23) (get cols 1) 23 15 color)
+      (d/text (str (first row) "." (get row 1)) (get cols 0) (- mid 1)
+              (get cols 1) 19 small (if active color d/sub))
+      (d/text (get row 2) (get cols 2) y (get cols 3) (- pitch 2) small (if active color d/sub))
+      (d/right shown (get cols 4) y (get cols 5) (- pitch 2)
+               (if (> (count shown) 10) small 15) (if (and (= item :unseen) (live s)) d/muted color))
+      (field-list s (+ id 1) last (+ y pitch) pitch x w cols)) nil))
 (fn table [s x w bottom]
-  (let [n (count (get s :rows)) pos (- (get s :selected) 1)
+  (let [cols (columns x w) n (count (get s :rows)) pos (- (get s :selected) 1)
         available (- bottom 242) size (d/max 1 (d/divide available 45))
         start (* (d/divide (d/max 0 pos) size) size) stop (d/min n (+ start size))
         pitch (d/min 72 (d/divide available (d/max 1 (- stop start))))]
     (d/strong (str (t :fields) "   " n) (+ x 22) 155 (- w 90) 45 18 d/ink)
     (pager ":fd-row" pos size n nil (- (+ x w) 75) 166)
     (d/box (+ x 10) 201 (- w 20) 30 7 "#F0F5F4")
-    (d/text (t :fieldName) (+ x 22) 201 122 30 13 d/sub)
-    (d/text (t :type) (- (+ x w) 186) 201 73 30 13 d/sub)
-    (d/right (if (live s) (t :actual) (t :definition)) (- (+ x w) 109) 201 87 30 13 d/sub)
-    (if (> n 0) (field-list s (+ start 1) stop 234 pitch x w)
+    (d/text (t :fieldName) (get cols 0) 201 (get cols 1) 30 13 d/sub)
+    (d/text (t :type) (get cols 2) 201 (get cols 3) 30 13 d/sub)
+    (d/right (if (live s) (t :actual) (t :definition)) (get cols 4) 201 (get cols 5) 30 13 d/sub)
+    (if (> n 0) (field-list s (+ start 1) stop 234 pitch x w cols)
       (d/center (t :noRows) x 295 w 36 16 d/sub))))
 (fn draw [s w h root]
   (let [bottom (- h 56) height (- bottom 151)
