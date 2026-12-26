@@ -1,7 +1,7 @@
 ; A single checked envelope for the package, application and build views.
 (import "std/collections" :as seq)
 (import "../review/design.eva" :as d)
-(def kinds ["changes" "packages" "data"])
+(def kinds ["changes" "packages" "data" "tasks"])
 (def tones ["ok" "warn" "bad" "plain" "info"])
 (fn label [x] (and (= (type x) :string) (<= (count x) 384)))
 (fn array [v lo hi] (and (= (type v) :vector) (<= lo (count v) hi)))
@@ -17,6 +17,10 @@
   (and (object r) (label (get r "title")) (label (get r "key")) (label (get r "summary"))
        (label (get r "badge")) (seq/contains? tones (get r "tone"))
        (array (get r "facts") 0 256) (seq/every? cell (get r "facts"))))
+(fn location [loc files point doc]
+  (or (= loc nil)
+      (and (point loc files)
+           (seq/any? (lambda [p] (= (first p) (first loc))) (get doc "sources")))))
 (fn check [cache files sources point]
   (let [doc (get cache :doc) stats (get doc "metrics") rows (get doc "records") tab (get cache :tab)]
     (cond
@@ -27,10 +31,8 @@
       (not (sources (get doc "sources") files)) 3
       (not (seq/every?
               (lambda [row]
-                (let [loc (get row "source")]
-                  (or (= loc nil)
-                      (and (point loc files)
-                           (seq/any? (lambda [p] (= (first p) (first loc))) (get doc "sources")))))) rows)) 3
+                (and (location (get row "source") files point doc)
+                     (location (get row "caller") files point doc))) rows)) 3
       :else 1)))
 (fn alert [r] (let [tone (get r "tone")] (or (= tone "warn") (= tone "bad"))))
 (fn model [cache state tab which pos detail height files extra link]
@@ -46,7 +48,8 @@
         facts (if row (get row "facts") []) size2 (count facts)
         index (if (> size2 0) (d/min extra (* (d/divide (- size2 1) width) width)) 0)]
     {:state state :tab tab :filter which :detail detail :pos rank :ids ids :total n :id id
-     :selected row :visible (map (lambda [i] (get rows i)) (slice ids start (+ start size)))
+     :selected row :call (if row (link (get row "caller") files) 0)
+     :visible (map (lambda [i] (get rows i)) (slice ids start (+ start size)))
      :facts (slice facts index (+ index width)) :factCount size2 :chunk width
      :size size :start start :loc loc :link (link loc files) :doc doc :extra index}))
 (fn inspect [s]

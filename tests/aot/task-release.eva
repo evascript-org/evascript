@@ -1,0 +1,17 @@
+(import "std/parallel" :as par)
+(fn stop [n] (if (= n 1) (par/cancel) (fail "worker error")))
+(fn busy [i n] (if (= i n) n (busy (+ i 1) n)))
+(fn slow [n] (busy 0 n))
+(fn once []
+  (let [group (par/run 4 stop [1 2 3 4 5 6 7 8] {})]
+    (if (> (get group :cancelled) 0) true (fail "expected a cancellation"))))
+(fn laps [n]
+  (if (= n 0) true (do (once) (laps (- n 1)))))
+(once)
+(print "baseline")
+(par/sleep-ms 2200)
+(laps 64)
+(def expired (par/run 3 slow [400000000 400000000 400000000] {:timeoutMs 20}))
+(if (= (get expired :timedOut) 3) true (fail "timeout"))
+(print "released")
+(par/sleep-ms 2200)

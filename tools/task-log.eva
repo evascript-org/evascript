@@ -1,0 +1,80 @@
+(import "std/insight" :as card)
+(import "std/collections" :as seq)
+(import "std/test" :as test)
+(import "std/json" :as wire)
+(import "./studio.eva" :as util)
+(import "../examples/appointments/work.eva" :as work)
+(import "../examples/appointments/zh-CN.eva" :as text)
+(def project "examples/appointments")
+(fn t [key] (get text/timing key))
+(fn field [key value suffix] (card/fact (t key) value (t suffix)))
+(fn item [i row]
+  (let [status (get row :status) ok (= status :ok)
+        badge (match status :timeout :expired _ status)
+        tone (match status :ok "ok" :error "bad" _ "warn")
+        detail (match status :ok :complete :error :invalid :cancelled :cancel _ :limit)
+        caller (cond (< i 3) "regular" (= i 3) "batch" (< i 6) "cancel" :else "limit")
+        target (if (and (get row :started) (or ok (= status :timeout))) "repeat" "check")
+        at (util/location project "work.eva" (str "(fn " target " "))
+        site (util/location project "work.eva" (str "(fn " caller " "))
+        facts [(field :wait (get row :waitUs) :us)
+               (field :duration (if (get row :started) (get row :runUs) (t :deferred)) :us)
+               (field :heap (get row :allocatedBytes) :bytes)
+               (field :reclaim (get row :reclaimedBytes) :bytes)
+               (field :live (get row :retainedBytes) :bytes)
+               (field :collections (get row :collections) :period)
+               (field :thread (+ (get row :worker) 1) :unit)
+               (field :order (+ (get row :index) 1) :unit)
+               (field :hotspot (if (get row :started)
+                  (str caller "  →  check" (if (= target "repeat") "  →  repeat" "")) (t :deferred)) :called)
+               (field :measure (t :scope) :scopeNote)
+               (field :mode (t :trace) :sampling)]]
+    (assoc (card/item (str "job-" i) (get text/jobs i) (t badge) tone (t detail) facts at)
+           :task row :caller site)))
+(fn u [key] (get text/units key))
+(fn metric [data name] (get (get data "results") name))
+(fn sample-facts [name data]
+  (let [row (metric data name) version (get data "version")]
+    (seq/concat
+      [[[ (str "v" version " · P50") (get row "p50") (u :unit)]
+        [ (str "v" version " · P95") (get row "p95") (u :unit)]
+        [ (u :n) (get row "n") (u :rounds)]]
+       (if (= name "trace")
+         (let [base (get (metric data "plain") "p50")]
+           [[(u :baseline) base (u :unit)] [(u :delta) (- (get row "p50") base) (u :unit)]]) [])])))
+(fn sample [reports name]
+  (let [description (get text/sample name)
+        facts (seq/flat-map (lambda [data] (sample-facts name data)) reports)
+        link (match name
+               "lookup" (util/location project "repository.eva" "(fn lookup ")
+               "trace" (util/location project "quote.eva" "(fn quote-row ")
+               _ nil)]
+    (assoc (card/item name (first description) (u :tag) "info" (get description 1) facts link)
+      :sample (map (lambda [data]
+        (let [item (metric data name)]
+          [(get data "version") (get item "n") (get item "p50") (get item "p95")])) reports))))
+(fn samples [path]
+  (if path
+    (let [data (wire/decode (read-text path))]
+      (test/equal (get data "schema") "evascript.samples/v1" "measurement format")
+      (test/equal (get data "unit") "us" "time unit")
+      (map (lambda [key] (sample (get data "reports") key))
+           ["calculator" "shipping" "lookup" "frame" "trace"])) []))
+(fn report []
+  (let [groups [(work/regular) (work/batch) (work/cancel) (work/limit)]
+        rows (seq/flat-map (lambda [g] (get g :results)) groups)
+        released (sum (map (lambda [r] (get r :reclaimedBytes)) rows))
+        metrics [(card/metric (t :tasks) (count rows) "info")
+                 (card/metric (t :errors) (count (get (first groups) :errors)) "bad")
+                 (card/metric (t :stopped) (get (get groups 2) :cancelled) "warn")
+                 (card/metric (t :timeout) (get (get groups 3) :timedOut) "warn")
+                 (card/metric (t :freed) (/ (- released (% released 1024)) 1024) "ok")]]
+    (test/equal (map (lambda [r] (get r :status)) rows)
+      [:ok :ok :error :ok :cancelled :cancelled :timeout :timeout] "scopes")
+    (test/equal (get (get (first rows) :value) :free) true "720")
+    (test/equal (get (get (get rows 1) :value) :free) false "719")
+    (card/board "tasks" (t :title) (t :note) metrics
+      (seq/concat [(seq/map-indexed item rows) (samples (get (args) 1))])
+      (util/sources project ["work.eva" "packages/booking/window.eva" "packages/booking/policy.eva"
+                             "quote.eva" "repository.eva" "zh-CN.eva"]))))
+(util/write (first (args)) (report))

@@ -1,0 +1,31 @@
+; The independently calculated index, key and checksum are checked on
+; every iteration, including the first iteration after every compaction.
+(import "std/memory" :as mem)
+(import "std/parallel" :as par)
+(fn item [i]
+  (let [key (str "reservation-" i)
+        row {:key key :value (+ i 0.5) :bytes (utf8 key) :id [i (% i 29)]}]
+    {:rows [row row] :check (lambda [] (+ i 7))}))
+(fn valid [state i]
+  (let [rows (get state :rows) row (first rows) key (str "reservation-" i)]
+    (and (= (get rows 1) row) (= (get row :id) [i (% i 29)])
+         (= (get row :value) (+ i 0.5)) (= (decode-utf8 (get row :bytes)) key)
+         (= (get row :key) key) (= ((get state :check)) (+ i 7)))))
+(fn batch [i end state]
+  (if (not (valid state i)) (fail (str "Wrong value at " i))
+    (if (= i end) state (batch (+ i 1) end (item (+ i 1))))))
+(fn sample [elapsed i status]
+  (print (json {:elapsedMs elapsed :verified i :status status :memory (mem/stats)})))
+(fn run [start duration minimum pause next i state]
+  (let [elapsed (par/elapsed-ms start)]
+    (if (and (>= elapsed duration) (>= i minimum))
+      (if (and (valid state i) (>= (mem/reclaimed-kib) 1048576) (> (mem/collections) 0))
+        (sample elapsed i "passed") (fail "Insufficient reclamation or invalid state"))
+      (let [log (>= elapsed next) end (+ i 2048)]
+        (if log (sample elapsed i "running") nil)
+        (if (> pause 0) (par/sleep-ms pause) nil)
+        (run start duration minimum pause (if log (+ elapsed 10000) next)
+             end (batch i end state))))))
+(fn exercise [ms minimum pause]
+  (run (par/clock-ms) ms minimum pause 0 0 (item 0)))
+(export exercise)

@@ -1,0 +1,7 @@
+(import "../../examples/calculator/model.eva" :as calc)
+(fn repeat [n correct]
+  (if (= n 0) correct
+    (let [r (reduce calc/press calc/initial ["2" "+" "3" "="])]
+      (if (= (get r :display) "5") (repeat (- n 1) (+ correct 1))
+        (fail (str "Unexpected display " (get r :display)))))))
+(print (repeat 2000 0))

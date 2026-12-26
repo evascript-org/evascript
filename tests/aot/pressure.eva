@@ -1,0 +1,2 @@
+(import "../../tools/pressure.eva" :as test)
+(test/exercise 0 4194304 0)

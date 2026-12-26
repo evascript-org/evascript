@@ -1,0 +1,11 @@
+; Counters are local to the current arena. The collector does not charge
+; relocation as application allocation. Reclamation is exact up to 512 GiB.
+(fn used [] (__memory-stat 0))
+(fn collections [] (__memory-stat 1))
+(fn reclaimed-kib [] (__memory-stat 2))
+(fn stats []
+  (let [current (used) kib (reclaimed-kib) rem (__memory-stat 3)]
+    {:used current :collections (collections) :reclaimedKiB kib :remainder rem
+     :peakAtCollection (__memory-stat 4) :lastLive (__memory-stat 5)
+     :deferred (__memory-stat 6)}))
+(export used collections reclaimed-kib stats)

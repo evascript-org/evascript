@@ -1,0 +1,12 @@
+; Keep just one key, a closure and a shared pair across a tail edge.
+(fn step [i state]
+  (let [pair (get state :pair) left (first pair) f (get state :read)]
+    (if (or (not (= left (get pair 1))) (not (= (f) i))
+            (not (= (get left :raw) (utf8 (str "item-" i)))))
+      (fail (str "lost live value at " i))
+      (if (= i 1200000) (get left :key)
+        (let [n (+ 1 i) key (str "item-" n)
+              item {:key key :raw (utf8 key) :number (+ n 0.5) :nested (list n [key n])}]
+          (step n {:pair [item item] :read (lambda [] n)}))))))
+(def initial {:key "item-0" :raw (utf8 "item-0")})
+(print (step 0 {:pair [initial initial] :read (lambda [] 0)}))

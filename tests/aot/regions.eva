@@ -1,0 +1,30 @@
+(import "std/memory" :as mem)
+(import "std/test" :as test)
+(record Ticket {:number Int :label (Option String)})
+(def prefix (str "iteration-" (count [1 2 3]) "/"))
+(fn entry [n]
+  (let [key (str prefix n) record (Ticket {:number n :label (Some key)})]
+    (Ok (Some [record record (list key (utf8 key) false nil (bytes 4 0 8))]))))
+(fn read [v] (match v (Ok x) (match x (Some r) r (None) []) (Err e) (fail e)))
+(fn lap [i end current]
+  (let [r (read current)]
+    (if (not (and (= (first r) (get r 1)) (= (get (first r) :number) i)
+                  (= (get (first r) :label) (Some (str prefix i)))
+                  (= (get (get r 2) 4) (bytes 4 0 8)))) (fail "lost record") nil)
+    (if (= i end) (first r) (lap (+ i 1) end (entry (+ i 1))))))
+(fn chain [n value]
+  (if (= n 0) value (chain (- n 1) [n value])))
+(fn count-chain [value n]
+  (if (= value nil) n
+    (if (= (+ n 1) (first value)) (count-chain (get value 1) (+ n 1)) (fail "order"))))
+(fn hold [n acc]
+  (if (= n 0) acc
+    (let [e (entry n) result (lap 0 12000 (entry 0))]
+      (hold (- n 1) (+ acc (get result :number) (get (first (read e)) :number))))))
+(test/equal (count-chain (chain 180000 nil) 0) 180000 "deep vector chain")
+(test/equal (hold 20 0) 240210 "parent values survive nested collection")
+(test/equal (get (lap 0 200000 (entry 0)) :number) 200000 "sum types")
+(test/equal prefix "iteration-3/" "prior root")
+(test/equal (> (mem/collections) 100) true "actual collections")
+(test/equal (get (mem/stats) :deferred) 0 "no deferred collections")
+(print "Region checks passed")

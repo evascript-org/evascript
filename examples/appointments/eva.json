@@ -11,7 +11,8 @@
     "repository.eva",
     "service.eva",
     "previous.eva",
-    "inspect.eva"
+    "inspect.eva",
+    "work.eva"
   ],
   "exports": [],
   "requires": [
@@ -29,6 +30,7 @@
     "storage"
   ],
   "capabilities": [
+    "workers",
     "network.listen",
     "ui",
     "storage"

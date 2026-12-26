@@ -53,7 +53,9 @@
     (d/panel x 254 w (- bottom 254))
     (if r
       (do
-        (d/strong (word (get r "title")) left 267 (- width 131) 35 21 d/ink)
+        (d/strong (word (get r "title")) left 267 (- width (if (> (get s :call 0) 0) 228 115)) 35 21 d/ink)
+        (if (> (get s :call 0) 0)
+          (d/control ":wb-source" (get s :call) zh/caller (- (+ x w) 233) 271 102 33 "neutral") nil)
         (d/text (word (get r "summary")) left 302 (- width 15) 25 14 d/sub)
         (if (get s :loc) (d/control ":wb-source" (get s :link) (t :source) (- (+ x w) 122) 271 102 33 "neutral") nil)
         (facts (get s :facts) 0 left width)

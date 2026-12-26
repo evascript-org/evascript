@@ -1,0 +1,17 @@
+; Each job keeps just the latest quote alive across loop iterations.
+(import "std/parallel" :as par)
+(import "./packages/booking/policy.eva" :as policy)
+(fn repeat [n minutes result]
+  (if (= n 0) result
+    (let [free (policy/free? minutes true)]
+      (repeat (- n 1) minutes {:free free :row n :key (str "M-" n)}))))
+(fn check [job]
+  (let [minutes (first job) rounds (get job 1)]
+    (cond (< minutes 0) (fail "negative notice")
+          (= rounds 0) (par/cancel)
+          :else (repeat rounds minutes {}))))
+(fn regular [] (par/run 2 check [[720 75000] [719 50000] [-1 1]] {}))
+(fn batch [] (par/run 1 check [[1440 200000]] {}))
+(fn cancel [] (par/run 1 check [[720 0] [720 1]] {}))
+(fn limit [] (par/run 1 check [[719 100000000] [719 1]] {:timeoutMs 25}))
+(export regular batch cancel limit)

@@ -3,6 +3,9 @@ runtime/linux.eva
 runtime/http-linux.eva
 runtime/wasm.eva
 runtime/values.eva
+runtime/regions.eva
+runtime/regions.def
+stdlib/memory.eva
 runtime/number.eva
 runtime/json-number.eva
 runtime/json.eva
@@ -26,6 +29,7 @@ runtime/url.def
 stdlib/router.eva
 runtime/workers-windows.eva
 runtime/parallel.eva
+runtime/tasks.eva
 runtime/parallel.def
 stdlib/parallel.eva
 runtime/http-shared.eva

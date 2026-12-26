@@ -7,6 +7,15 @@
 (def PAR-SCRATCH 2360)
 (def PAR-DEFAULT-ERROR 2364)
 (def PAR-BUDGET 16777216)
+(extern ParClock "kernel32.dll" "GetTickCount64" 0)
+(extern ParPause "kernel32.dll" "Sleep" 1)
+(fn par-ms [] (band (ParClock) 536870911))
+(fn p-parallel-clock [a] (rt-observe) (rt-small (par-ms)))
+(fn p-parallel-sleep [a]
+  (rt-effect)
+  (let [ms (rt-integer (rt-a a))]
+    (if (or (< ms 0) (> ms 60000)) (rt-fail (z "Expected 0..60000 ms")) 0)
+    (ParPause ms) 0))
 (fn par-copy-items [base dst start i]
   (if (>= i (rt-size dst)) dst
     (do (rt-set dst i (par-copy base (rt-nth dst i) start))
@@ -25,6 +34,7 @@
                 :else dst))))))
 (fn par-one [index]
   (let [v (rt-call (m32 PAR-FN) (rt-one (rt-nth (m32 PAR-INPUT) index)))]
+    (if (m32 TASK-ACTIVE) (do (s32 TASK-FINAL (m32 RT-HEAP)) (task-check)) 0)
     (s32 RT-HEAP (m32 PAR-KEEP)) (s32 RT-LIMIT (m32 PAR-SCRATCH))
     (let [result (par-copy 0 v (m32 PAR-SCRATCH))
           i (* 2 (quot index (m32 W-WIDTH)))]
@@ -53,7 +63,10 @@
       (s32 PAR-SCRATCH (+ (m32 W-CUTOFF) (quot PAR-BUDGET 2)))
       (s32 PAR-OUTPUT (rt-new-seq RT-VEC (* 2 per)))
       (s32 PAR-DEFAULT-ERROR (rt-str (z "Worker result storage exhausted")))
-      (par-items (m32 W-ID) n (m32 RT-LIMIT))) 0))
+      (if (m32 TASK-ACTIVE)
+        (do (s32 TASK-ROWS (rt-alloc (* per TASK-SIZE)))
+            (task-items (m32 W-ID) n (m32 RT-LIMIT)))
+        (par-items (m32 W-ID) n (m32 RT-LIMIT)))) 0))
 (thread-entry ParEntry par-work)
 (fn par-outcome [ok value]
   (let [m (rt-new-seq RT-MAP 4)]
@@ -78,11 +91,7 @@
       (do
         (rt-call-id f 1)
         (s32 PAR-FN f) (s32 PAR-INPUT xs)
-        (let [pool (w-pool width PAR-BUDGET) gate (w-launch pool width (fn-address ParEntry))]
-          (w-join pool width gate)
-          (let [out (rt-new-seq RT-VEC n) failure (par-gather pool width out safe 0)]
-            (w-release pool width)
-            (if failure (rt-fail (rt-data failure)) out)))))))
+        (par-group width n safe)))))
 (fn p-parallel-cpus [args] (rt-observe) (rt-small (w-cpus)))
 (fn p-parallel-index [args] (rt-observe) (rt-small (m32 W-ID)))
 (fn p-parallel-width [args] (rt-observe) (rt-small (if (m32 W-WIDTH) (m32 W-WIDTH) 1)))

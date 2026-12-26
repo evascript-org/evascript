@@ -38,6 +38,7 @@ try {
     Invoke-EvaCheck $eva @('--version')
     Invoke-EvaCheck $eva @('run', 'tests/aot/store.eva')
     Invoke-EvaCheck $eva @('run', '--storage', 'tests/aot/sqlite.eva')
+    Invoke-EvaCheck $eva @('run', 'tests/aot/tasks.eva')
     $readme = Get-Content -Raw -Encoding UTF8 -LiteralPath README.md
     $sample = Get-Content -Raw -Encoding UTF8 -LiteralPath examples/shipping-rule.eva
     if (-not $readme.Replace([string][char]13, '').Contains($sample.Trim().Replace([string][char]13, ''))) {
@@ -96,6 +97,9 @@ try {
         Invoke-EvaCheck $node @('tests/aot/audit.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/packages.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/appointments.cjs', $eva, 'bin/check/EvaView.exe')
+        Invoke-EvaCheck $node @('tests/aot/regions.cjs', $eva, 'bin/check/EvaView.exe')
+        Invoke-EvaCheck $eva @('build', 'tests/aot/task-release.eva', '-o', 'bin/check/task-release.exe')
+        & .\tests\aot\task-release.ps1 -Program 'bin/check/task-release.exe'
         Invoke-EvaCheck $node @('tests/aot/trace.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/project.cjs', $eva, 'bin/check/EvaView.exe')
         & .\tests\aot\project-files.ps1 -Program 'bin/check/EvaView.exe'

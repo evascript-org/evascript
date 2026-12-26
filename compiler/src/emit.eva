@@ -218,5 +218,6 @@
   (if (= n 0) 0 (do (save-local (- n 1)) (restart-args (- n 1)))))
 (fn restart-fn [arity]
   (restart-args arity)
+  (if (m32 LOOP-MARK) (loop-safepoint arity) 0)
   (if (wasm) (do (byte 12) (uleb (m32 RAW-DEPTH)))
     (do (byte 233) (relative (reserve 4) (m32 FN-START)))))

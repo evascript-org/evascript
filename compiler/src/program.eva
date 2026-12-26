@@ -233,6 +233,8 @@
   (if (> (m32 INTENT-NS) 0) (do (call-name (z "rt-query-step")) (discard)) 0)
   (let [n (at f 8) params (if (form-is n (z "fn")) (third n) (second n))]
     (high-env (at f 40) 0) (high-params (child params) 0 (table 16) (at (at f 36) 24))
+    (if (and (m32 LOOP-MARK) (m32 PARALLEL-NS))
+      (do (call-name (z "task-checkpoint")) (discard)) 0)
     (optimized-loop (at f 12))
     (if (dbg-source n) (dbg-enter n params f) 0)
     (let [kind (high-seq (next params) true)]
@@ -298,6 +300,7 @@
   (s32 DISPATCH (array 8192)) (s32 ROOT-TOP 40960) (s32 TEXT-POOL (table 1024))
   (if (wasm) (sdk-include (z "runtime/wasm.eva")) 0)
   (sdk-include (z "runtime/values.eva"))
+  (sdk-include (z "runtime/regions.eva"))
   (sdk-include (z "runtime/number.eva"))
   (sdk-include (z "runtime/json-number.eva"))
   (sdk-include (z "runtime/collections.eva"))

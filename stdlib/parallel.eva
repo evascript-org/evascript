@@ -1,4 +1,5 @@
 ; A width of zero chooses the runtime default. Results retain input order.
+(import "std/collections" :as seq)
 (fn map [workers f items] (__parallel-map workers f items false))
 (fn try-map [workers f items] (__parallel-map workers f items true))
 (fn invoke [task] (task))
@@ -8,4 +9,34 @@
 (fn worker-id [] (__parallel-index))
 (fn worker-count [] (__parallel-width))
 (fn thread-id [] (__parallel-thread))
+(fn clock-ms [] (__parallel-clock))
+(fn elapsed-ms [start]
+  (let [n (- (clock-ms) start)] (if (< n 0) (+ n 536870912) n)))
+(fn sleep-ms [ms] (__parallel-sleep ms))
+(export clock-ms elapsed-ms sleep-ms)
 (export map try-map all try-all cpu-count worker-id worker-count thread-id)
+
+(fn micros [] (__parallel-micros))
+(fn elapsed-us [start]
+  (let [n (- (micros) start)] (if (< n 0) (+ n 536870912) n)))
+(fn checkpoint [] (__parallel-checkpoint))
+(fn cancel [] (__parallel-cancel))
+(fn detail [row]
+  (let [state (get row 3) ok (= state 0)
+        scratch (+ (* 1024 (get row 6)) (get row 7)) kept (get row 8)]
+    {:index (first row) :worker (get row 1) :ok ok
+     :status (get [:ok :error :cancelled :timeout] state)
+     :value (if ok (get row 2) nil) :error (if ok nil (get row 2))
+     :waitUs (get row 4) :runUs (get row 5) :started (= (get row 10) 0)
+     :allocatedBytes (+ scratch kept) :reclaimedBytes scratch :retainedBytes kept
+     :collections (get row 9)}))
+(fn run [workers f items options]
+  (let [rows (__parallel-run workers f items (get options :timeoutMs 0)
+                             (get options :failFast false) (get options :cancelled false))
+        results (seq/map-indexed (lambda [i row] (detail row)) rows)
+        errors (filter (lambda [r] (= :error (get r :status))) results)
+        stops (filter (lambda [r] (= :cancelled (get r :status))) results)
+        timeouts (filter (lambda [r] (= :timeout (get r :status))) results)]
+    {:ok (= (+ (count errors) (count stops) (count timeouts)) 0)
+     :results results :errors errors :cancelled (count stops) :timedOut (count timeouts)}))
+(export run checkpoint cancel micros elapsed-us)

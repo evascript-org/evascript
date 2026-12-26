@@ -62,6 +62,8 @@
   (mark-name (z "rt-alloc")) (mark-name (z "rt-nth")) (mark-name (z "rt-set"))
   (mark-name (z "rt-eq")) (mark-name (z "rt-call"))
   (mark-name (z "rt-match-text"))
+  (mark-name (z "rt-compact-loop"))
+  (if (m32 PARALLEL-NS) (mark-name (z "task-checkpoint")) 0)
   (mark-name (z "rt-capture")) (mark-name (z "rt-captured"))
   (if (= (m32 GUI) 1)
     (do (mark-name (z "eva-key")) (mark-name (z "eva-click"))

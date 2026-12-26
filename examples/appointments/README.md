@@ -37,6 +37,9 @@ Run `Cancellation.exe` on loopback port 8793 and POST `{"minutes":720,"member":t
 
 ## Durable appointments
 
+For allocation, cancellation and timing, see the [runtime guide](../../docs/runtime.md)
+and open `EvaView --folder examples/appointments --graph tasks`.
+
 The stateful service uses the optional [SQLite adapter](../../docs/storage.md). Run each exercise in a new directory. The service creates `appointments.db` in its working directory. It is an unauthenticated loopback demonstration for synthetic records only.
 
 ```powershell

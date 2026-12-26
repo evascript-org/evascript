@@ -1,0 +1,61 @@
+; A self tail jump discards all locals except its evaluated arguments.
+; Older immutable objects cannot point into the new region. Evacuate just
+; the reachable suffix into unused space above the old end. Encode the
+; final addresses immediately, then slide the contiguous block down.
+; Breadth-first scanning also handles deep structures without recursion.
+(def GC-COUNT 2976)
+(def GC-KIB 2980)
+(def GC-REM 2984)
+(def GC-PEAK 2988)
+(def GC-LAST 2992)
+(def GC-DEFER 2996)
+(def GC-TARGET 1048576)
+(fn gc-span [kind n]
+  (let [size (cond (rt-stored-items kind) (* n 4) (= kind RT-DOUBLE) 8 :else (+ n 1))]
+    (band (+ size 15) -8)))
+(fn gc-move [mark delta v]
+  (cond (or (< v mark) (band v 3)) v
+        (= (m32 v) -1) (rt-size v)
+        :else
+          (let [size (gc-span (m32 v) (rt-size v)) dst (rt-alloc size) final (- dst delta)]
+            (mem-copy dst v size)
+            (s32 v -1) (s32 (+ v 4) final) final)))
+(fn gc-fields [mark delta obj i]
+  (if (>= i (rt-size obj)) 0
+    (do (rt-set obj i (gc-move mark delta (rt-nth obj i)))
+        (gc-fields mark delta obj (+ i 1)))))
+(fn gc-walk [mark delta cursor]
+  (if (>= cursor (m32 RT-HEAP)) 0
+    (let [kind (m32 cursor) span (gc-span kind (rt-size cursor))]
+      (cond (= kind RT-FN) (rt-set cursor 3 (gc-move mark delta (rt-nth cursor 3)))
+            (rt-stored-items kind) (gc-fields mark delta cursor 0)
+            :else 0)
+      (gc-walk mark delta (+ cursor span)))))
+(fn gc-reclaimed [n]
+  (let [sum (+ n (m32 GC-REM)) kib (+ (m32 GC-KIB) (quot sum 1024))]
+    (s32 GC-REM (band sum 1023))
+    (s32 GC-KIB (if (> kib 536870911) 536870911 kib))))
+(fn rt-compact-loop [mark roots]
+  (let [old (m32 RT-HEAP) delta (- old mark)]
+    ; explain retains events in a separate log. Avoid touching it.
+    ; Check space before writing forwarding pointers, including for an
+    ; all-live region. Preserve the usual allocation limit on fallback.
+    (if (or (m32 2660) (< delta 0) (> delta (- (m32 RT-LIMIT) old)))
+      (do (s32 GC-DEFER (+ 1 (m32 GC-DEFER))) (+ old GC-TARGET))
+      (do
+        (gc-fields mark delta roots 0)
+        (gc-walk mark delta old)
+        (let [live (- (m32 RT-HEAP) old) start (+ mark live) used (- old (m32 RT-BASE))]
+          (mem-copy mark old live) (s32 RT-HEAP start)
+          (gc-reclaimed (- delta live))
+          (s32 GC-COUNT (+ 1 (m32 GC-COUNT))) (s32 GC-LAST live)
+          (if (> used (m32 GC-PEAK)) (s32 GC-PEAK used) 0)
+          (+ start (if (> live 2097152) (quot live 2) GC-TARGET)))))))
+(fn p-mem-stat [args]
+  (rt-observe)
+  (let [field (rt-unpack (rt-a args))]
+    (rt-small
+      (cond (= field 0) (- (m32 RT-HEAP) (m32 RT-BASE)) (= field 1) (m32 GC-COUNT)
+            (= field 2) (m32 GC-KIB) (= field 3) (m32 GC-REM)
+            (= field 4) (m32 GC-PEAK) (= field 5) (m32 GC-LAST)
+            :else (m32 GC-DEFER)))))

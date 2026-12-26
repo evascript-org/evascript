@@ -130,7 +130,7 @@
   (if (wasm)
     (do (if (> (m32 WIDE-LOCALS) 0)
           (do (byte 2) (uleb (m32 WIDE-LOCALS)) (byte 126)) (byte 1))
-        (let [slot (begin-size)] (triple 127 3 127) slot))
+        (let [slot (begin-size)] (byte 127) slot))
     (do (hex (z "55 4889e5 4881ec")) (reserve 4))))
 (fn raw-function [f]
   (let [decl (at f 8) params (third decl) arity (at f 12)]
@@ -141,6 +141,8 @@
     (put f 20 (pos))
     (if (and (native-guards) (same (at f 4) (z "rt-fail"))) (pe-raise) 0)
     (let [start (if (wasm) (begin-size) 0) patch (prologue)]
+      (loop-scope f)
+      (if (wasm) (pair 3 127) 0)
       (s32 FN-START (pos))
       (if (= (at f 32) 0) (raw-seq (next params) true) (program-body f))
       (let [locals (- (m32 LOCAL-COUNT) (+ arity (m32 WIDE-LOCALS)))]

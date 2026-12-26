@@ -1,0 +1,116 @@
+; A scoped group shares just its stop word. Report rows live in each
+; worker's retained region until the coordinator has joined every thread.
+; The compiler tests TASK-ACTIVE before entering a non-polling numeric loop.
+(def TASK-ACTIVE 3000)
+(def TASK-STOP 3004)
+(def TASK-FREQ 3008)
+(def TASK-START 3016)
+(def TASK-NOW 3024)
+(def TASK-TIMEOUT 3032)
+(def TASK-FAST 3036)
+(def TASK-REASON 3040)
+(def TASK-FINAL 3044)
+(def TASK-ROWS 3048)
+(def TASK-POLL 3052)
+(def TASK-SIZE 32)
+(extern TaskCounter "kernel32.dll" "QueryPerformanceCounter" 1)
+(extern TaskFrequency "kernel32.dll" "QueryPerformanceFrequency" 1)
+(fn task-rate []
+  (if (not (m64 TASK-FREQ)) (TaskFrequency (ptr TASK-FREQ)) 0)
+  (m64 TASK-FREQ))
+(fn task-time []
+  (TaskCounter (ptr TASK-NOW))
+  (let [ticks (m64 TASK-NOW) rate (task-rate)]
+    (+ (* 1000000 (quot ticks rate)) (quot (* 1000000 (% ticks rate)) rate))))
+(fn p-task-micros [a] (rt-observe) (rt-small (band (task-time) 536870911)))
+(fn task-elapsed [] (- (task-time) (m64 TASK-START)))
+(fn task-signal [] (atomic-cas32 (+ (w-root) TASK-STOP) 0 1))
+(fn task-status []
+  (cond (and (m32 TASK-TIMEOUT) (>= (task-elapsed) (m32 TASK-TIMEOUT))) 3
+        (m32 (+ (w-root) TASK-STOP)) 2
+        :else 0))
+(fn task-check []
+  (let [reason (task-status)]
+    (if reason
+      (do (s32 TASK-REASON reason)
+          (rt-fail (if (= reason 3) (z "Task deadline exceeded") (z "Task cancelled")))) 0)))
+(fn task-checkpoint []
+  (if (m32 TASK-ACTIVE)
+    (let [n (s32 TASK-POLL (band (+ (m32 TASK-POLL) 1) 255))]
+      (if (not n) (task-check) 0)) 0))
+(fn p-task-check [a] (rt-observe) (if (m32 TASK-ACTIVE) (task-check) 0))
+(fn p-task-cancel [a]
+  (rt-observe)
+  (if (m32 TASK-ACTIVE) (do (task-signal) (task-check))
+    (rt-fail (z "Cancellation requires a managed task"))))
+(fn task-bound [us] (if (> us 536870911) 536870911 us))
+(fn task-record [i start err skipped]
+  (let [now (task-elapsed) reason (m32 TASK-REASON)
+        state (cond reason reason err 1 :else 0)
+        pos (quot i (m32 W-WIDTH)) row (+ (m32 TASK-ROWS) (* pos TASK-SIZE))
+        end (if (m32 TASK-FINAL) (m32 TASK-FINAL) (m32 RT-HEAP))
+        used (+ (- end (m32 PAR-SCRATCH)) (m32 GC-REM))]
+    (if (and (= state 1) (m32 TASK-FAST)) (task-signal) 0)
+    (if err (par-error err i) 0)
+    (s32 row state) (s32 (+ row 4) (task-bound start))
+    (s32 (+ row 8) (if skipped 0 (task-bound (- now start))))
+    (s32 (+ row 12) (+ (m32 GC-KIB) (quot used 1024)))
+    (s32 (+ row 16) (band used 1023))
+    (s32 (+ row 20) (- (m32 RT-HEAP) (m32 PAR-KEEP)))
+    (s32 (+ row 24) (m32 GC-COUNT)) (s32 (+ row 28) skipped)))
+(fn task-items [i n limit]
+  (if (>= i n) 0
+    (do (s32 PAR-KEEP (m32 RT-HEAP))
+        (s32 RT-LIMIT limit) (s32 RT-HEAP (m32 PAR-SCRATCH))
+        (s32 GC-KIB 0) (s32 GC-REM 0) (s32 GC-COUNT 0) (s32 GC-PEAK 0)
+        (s32 GC-LAST 0) (s32 GC-DEFER 0) (s32 TASK-FINAL 0) (s32 TASK-POLL 0)
+        (let [start (task-elapsed) skipped (s32 TASK-REASON (task-status))
+              err (cond (= skipped 2) (z "Task cancelled before start")
+                        (= skipped 3) (z "Task deadline exceeded before start")
+                        :else (guard-call par-one i))]
+          (s32 RT-PROBE 0) (s32 RT-BUDGET 0)
+          (task-record i start err skipped))
+        (task-items (+ i (m32 W-WIDTH)) n limit))))
+(fn task-work [] (s32 TASK-ACTIVE 1) (par-work))
+(thread-entry TaskEntry task-work)
+(fn task-copy-fields [dst src i]
+  (if (>= i 8) dst
+    (do (rt-set dst (+ 3 i) (rt-small (m32 (+ src (* i 4)))))
+        (task-copy-fields dst src (+ 1 i)))))
+(fn task-gather [pool width out i]
+  (if (>= i (rt-size out)) 0
+    (let [worker (% i width) base (w-base pool worker) pos (quot i width)
+          result (+ base (m32 (+ base PAR-OUTPUT)))
+          row (+ (+ base (m32 (+ base TASK-ROWS))) (* pos TASK-SIZE))
+          value (par-copy base (rt-nth result (+ 1 (* pos 2))) (m32 (+ base W-CUTOFF)))
+          dst (rt-new-seq RT-VEC 11)]
+      (rt-set dst 0 (rt-small i)) (rt-set dst 1 (rt-small worker)) (rt-set dst 2 value)
+      (rt-set out i (task-copy-fields dst row 0))
+      (task-gather pool width out (+ i 1)))))
+; A guard also covers allocation failure during gather. Never leave a
+; detached worker image behind if the parent cannot retain the results.
+(fn task-collect [p]
+  (let [pool (m32 p) width (m32 (+ p 4)) out (m32 (+ p 8)) mode (m32 (+ p 12))]
+    (if (= mode 2) (task-gather pool width out 0)
+      (s32 (+ p 16) (par-gather pool width out mode 0)))))
+(fn par-group [width n mode]
+  (let [p (rt-alloc 24) out (rt-new-seq RT-VEC n) pool (w-pool width PAR-BUDGET)
+        entry (if (= mode 2) (fn-address TaskEntry) (fn-address ParEntry))
+        gate (w-launch pool width entry)]
+    (w-join pool width gate)
+    (s32 p pool) (s32 (+ p 4) width) (s32 (+ p 8) out) (s32 (+ p 12) mode) (s32 (+ p 16) 0)
+    (let [err (guard-call task-collect p) failure (m32 (+ p 16))]
+      (w-release pool width)
+      (cond err (rt-fail err) failure (rt-fail (rt-data failure)) :else out))))
+(fn p-task-run [args]
+  (w-check-main)
+  (let [workers (w-width (rt-integer (rt-a args))) f (rt-b args)
+        xs (rt-seq (rt-c args)) n (rt-size xs) ms (rt-integer (rt-nth args 3))
+        width (if (< workers n) workers n)]
+    (if (> n 16384) (rt-fail (z "Managed group exceeds 16384 elements")) 0)
+    (if (or (< ms 0) (> ms 300000)) (rt-fail (z "Expected a timeout of 0..300000 ms")) 0)
+    (rt-call-id f 1)
+    (s32 PAR-FN f) (s32 PAR-INPUT xs)
+    (s32 TASK-FAST (rt-truth (rt-nth args 4))) (s32 TASK-STOP (rt-truth (rt-nth args 5)))
+    (s32 TASK-TIMEOUT (* ms 1000)) (s64 TASK-START (task-time))
+    (if n (par-group width n 2) (rt-new-seq RT-VEC 0))))

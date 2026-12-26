@@ -4,6 +4,41 @@
 (def ACTIVE-LOOP 544)
 (def WIDE-LOCALS 548)
 (def LOOP-MATH 552)
+
+; Only named user functions have lexical self edges. Reserve two locals
+; outside the loop, so a restart does not overwrite the original watermark.
+; No native stack address is passed to the runtime, even on WASM.
+(def LOOP-MARK 1000)
+(fn loop-mentions [nodes name]
+  (cond (not nodes) false
+        (word-is nodes name) true
+        (and (child nodes) (loop-mentions (child nodes) name)) true
+        :else (loop-mentions (next nodes) name)))
+(fn loop-head [] (c-int 256) (memory-load 40))
+(fn loop-scope [f]
+  (s32 LOOP-MARK 0)
+  (if (and (= (at f 32) BODY-USER) (not (m32 DBG-OUT)) (not (m32 DESKTOP-HOST))
+           (form-is (at f 8) (z "fn"))
+           (loop-mentions (next (third (at f 8))) (token (second (at f 8)))))
+    (let [mark (take-local) limit (take-local)]
+      (s32 LOOP-MARK mark)
+      (loop-head) (save-local mark)
+      (load-local mark) (c-int 1048576) (emit-binary 106) (save-local limit)) 0))
+(fn loop-roots [v n i save]
+  (if (>= i n) 0
+    (do (c-int (+ (+ v 8) (* i 4)))
+        (if save (do (load-local i) (memory-store 54) (discard))
+                 (do (memory-load 40) (save-local i)))
+        (loop-roots v n (+ i 1) save))))
+(fn loop-safepoint [arity]
+  (let [mark (m32 LOOP-MARK) limit (+ mark 1) roots (inbound-vector arity)]
+    (loop-head) (load-local limit) (emit-binary 78)
+    (let [branch (begin-if)]
+      (loop-roots roots arity 0 true)
+      (load-local mark) (c-int roots) (call-name (z "rt-compact-loop")) (save-local limit)
+      (loop-roots roots arity 0 false)
+      (c-int 0)
+      (let [skip (otherwise branch)] (c-int 0) (end-if skip) (discard)))))
 (fn loop-atom [n]
   (and (= (tag n) SYMBOL)
        (or (> (get-local (token n)) 0)
@@ -196,4 +231,10 @@
   (let [info (m32 ACTIVE-LOOP)]
     (if (> info 0)
       (do (inc NUMERIC-BODIES)
-          (if (wasm) (w-loop info arity) (x-loop info arity))) 0)))
+          ; A managed task needs a pollable back edge. Plain map and
+          ; ordinary numeric loops still take the unboxed path.
+          (cond (wasm) (w-loop info arity)
+                (m32 PARALLEL-NS)
+                  (do (hex (z "4183bf")) (dword 3000) (byte 0)
+                      (let [skip (x-branch 133)] (x-loop info arity) (x-here skip)))
+                :else (x-loop info arity))) 0)))

@@ -20,6 +20,7 @@
 (export labels kinds t)
 (def words
   {"changes" "行为变更" "packages" "本地包" "modules" "源码模块" "sites" "访问位置" "sdk" "标准库"
+   "tasks" "任务性能"
    "data" "数据事务"
    "storage" "本地存储"
    "users" "使用方" "exports" "公开接口" "declared" "声明需要" "static" "静态发现"
@@ -32,3 +33,5 @@
    "manifest" "包清单" "index" "项目索引"})
 (fn word [s] (get words s s))
 (export word)
+(def caller "调用位置")
+(export caller)

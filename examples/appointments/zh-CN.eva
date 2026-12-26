@@ -26,3 +26,27 @@
    :kept "保留原值" :test "故障演练" :sim "模拟结果" :commit "真实写入" :a "A 余位" :b "B 余位"
    :reject "拒绝请求" :retry "读取原结果" :again "重启后读取" :old "旧版兼容读取"})
 (export operations ledger)
+(def timing
+  {:title "批量核对取消规则" :note "4 组本机实测 · 微秒"
+   :tasks "总任务" :errors "错误" :stopped "取消" :timeout "超时" :freed "回收量 KiB"
+   :ok "已完成" :error "输入错误" :cancelled "已取消" :expired "已超时" :wait "等待时间" :duration "执行时间"
+   :deferred "没有启动" :thread "工作线程" :order "输入顺序" :us "微秒" :heap "累计分配" :live "保留结果"
+   :reclaim "回收临时值" :bytes "字节" :collections "循环内回收" :period "次" :called "被调用函数"
+   :hotspot "执行位置" :measure "测量范围" :scope "从提交到线程汇合" :trace "未开逐步追踪"
+   :mode "记录方式" :sampling "逐任务" :unit "组内编号" :scopeNote "含调度开销"
+   :complete "返回结果按提交顺序排列。临时值随任务释放，结果交给主线程。"
+   :invalid "时间不能是负数。本项记录错误，其他任务继续执行。"
+   :cancel "批次收到主动取消请求，后续项目没有继续执行。"
+   :limit "批次超过共同的 25 毫秒预算，在安全点停止并回收线程。"})
+(def jobs ["会员提前 720 分钟" "会员提前 719 分钟" "异常输入 · 负数" "整批复核" "主动取消" "取消后排队" "超时中断" "超时后排队"])
+(export timing jobs)
+(def sample
+  {"calculator" ["计算器 · 四次按键" "原生计算器逻辑，每轮 2000 次 2 + 3 =，含进程启动均摊。"]
+   "shipping" ["运费接口" "每个样本新建本机 TCP 连接。包含客户端、网络和服务端。"]
+   "lookup" ["预约查询" "逐次连接本机 HTTP 服务，打开只读数据库并查询同一笔预约。"]
+   "frame" ["连续移动一帧" "FluxDrop 的 WASM 按键与绘制指令，每轮 100 帧，不含屏幕合成。"]
+   "trace" ["追踪开销" "同一组 7 条取消规则。含启动、编译和执行，追踪还包括写入文件。"]})
+(def units
+  {:p50 "中位耗时" :p95 "第 95 百分位" :unit "微秒" :baseline "普通运行" :delta "追踪增加"
+   :n "样本数" :rounds "每版" :build "编译器" :tag "同机实测" :inputs "相同输入" :plain "关闭逐步追踪"})
+(export sample units)

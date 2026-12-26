@@ -18,11 +18,12 @@
 (def WB-CHOICE 284)
 (def WB-LINK 288)
 (def WB-EXTRA 292)
+(def WB-CALL 296)
 (fn wb-init [] (pg! WB-ARENA (rt-alloc WB-CACHE)))
 (fn wb-active [] (and (graphing) (= (pg PG-MODE) PG-WORK)))
-(fn wb-kind [] (cond (= (pg WB-TAB) 1) (z "packages") (= (pg WB-TAB) 2) (z "data") :else (z "changes")))
+(fn wb-kind [] (cond (= (pg WB-TAB) 1) (z "packages") (= (pg WB-TAB) 2) (z "data") (= (pg WB-TAB) 3) (z "tasks") :else (z "changes")))
 (fn wb-choose [name]
-  (let [tab (cond (same name (z "changes")) 0 (same name (z "packages")) 1 (same name (z "data")) 2 :else -1)]
+  (let [tab (cond (same name (z "changes")) 0 (same name (z "packages")) 1 (same name (z "data")) 2 (same name (z "tasks")) 3 :else -1)]
     (if (< tab 0) 0 (do (s32 CLI-WORK tab) PG-WORK))))
 (fn wb-filename [] (if (pg WB-TAB) (join2 (wb-kind) (z ".json")) (z "audit.json")))
 (fn wb-count-rows [blocks i n]
@@ -94,7 +95,7 @@
     (let [v (rt-call (cfg (z ":work-draw")) args)]
       (pg! WB-POS (+ 1 (small-at v 0))) (pg! WB-COUNT (small-at v 1))
       (pg! WB-SPAN (small-at v 2)) (pg! WB-CHOICE (small-at v 3))
-      (pg! WB-LINK (small-at v 4)))))
+      (pg! WB-LINK (small-at v 4)) (pg! WB-CALL (small-at v 5)))))
 (fn wb-options [id page]
   (if page
     (pg! WB-FILTER (cond (same page (z "all")) 0 (same page (z "changed")) 1
@@ -121,7 +122,8 @@
         (same cmd (z ":wb-detail")) (pg! WB-DETAIL arg)
         (same cmd (z ":wb-extra")) (pg! WB-EXTRA arg)
         (same cmd (z ":wb-source"))
-          (do (fd-verify) (if (and (= (wb-state) 1) (= arg (pg WB-LINK))) (fd-source arg) 0))
+          (do (fd-verify) (if (and (= (wb-state) 1) (> arg 0)
+                                   (or (= arg (pg WB-LINK)) (= arg (pg WB-CALL)))) (fd-source arg) 0))
         (same cmd (z ":wb-first")) (wb-step -32768)
         (same cmd (z ":wb-last")) (wb-step 32768)
         (or (same cmd (z ":wb-next")) (same cmd (z ":page-down"))) (wb-step (pg WB-SPAN))
@@ -147,6 +149,10 @@
           (test-press (z ":wb-filter") 2)
           (test-press (z ":wb-filter") 0)
           (check-view (= count (pg WB-COUNT)) (z "clear filter"))) 0)
+    (if (pg WB-CALL)
+      (do (test-press (z ":wb-source") (pg WB-CALL))
+          (check-view (not (graphing)) (z "workbench caller"))
+          (test-press (z ":project") 0)) 0)
     (if (pg WB-LINK)
       (do (test-press (z ":wb-source") (pg WB-LINK))
           (check-view (not (graphing)) (z "workbench source"))

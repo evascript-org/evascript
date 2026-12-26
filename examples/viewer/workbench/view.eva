@@ -125,5 +125,6 @@
     (d/text (t :tip) 24 (+ bottom 3) 410 43 13 d/sub)
     (d/right (t :info) 437 (+ bottom 3) (- w 464) 43 13 d/sub)
     [(get s :pos) (get s :total) (get s :size)
-     (if r (if (> (get s :tab) 0) (get s :id) (first r)) -1) (if r (get s :link) 0)]))
+     (if r (if (> (get s :tab) 0) (get s :id) (first r)) -1) (if r (get s :link) 0)
+     (if r (get s :call 0) 0)]))
 (export draw)

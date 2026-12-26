@@ -1,0 +1,3 @@
+; Real wall clock, one foreground process, no disk or network capability.
+(import "./pressure.eva" :as test)
+(test/exercise 3600000 24576000 240)
