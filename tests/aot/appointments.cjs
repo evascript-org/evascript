@@ -41,6 +41,16 @@ async function upgrade(service,older,reader){
   await fallback("A",1);
   assert.equal(digest(),before);
   const legacy=order("legacy","R-01");
+  // Both current processes start from the same v1 file. Each must see the
+  // same upgraded reservation, even if the other migrator ran first.
+  const starts=await Promise.allSettled([1,2].map(()=>serve(service,cwd,1,async req=>{
+    assert.deepEqual(await req(page),[200,{schema:"appointments.workspace/v1",id:"R-01",service:2,
+      readOnly:false,seats:{A:0,B:1},record:{slot:"A",status:"confirmed"},events:1}]);
+  })));
+  for(const result of starts)if(result.status==="rejected")throw result.reason;
+  assert.deepEqual(command("inspect"),[2,{A:0,B:1},{slot:"A",status:"confirmed"},1,[["events"]]]);
+  assert.deepEqual(JSON.parse(run(reader,[],0,{cwd})),{seats:{A:0,B:1},
+    bookings:[["R-01","A","confirmed",1]],events:0,receipts:1,version:2});
   await serve(service,cwd,4,async req=>{
     const [status,old]=await req(path,legacy);
     assert.equal(status,200);
@@ -64,7 +74,7 @@ async function upgrade(service,older,reader){
     assert.deepEqual(await req("/appointments/R-01"),[200,{slot:"B",status:"confirmed"}]);
   });
   assert.equal(digest(),after);
-  console.log("Three disk rollbacks, automatic v2 upgrade, v1 receipt replay and read-only fallback passed.");
+  console.log("Three disk rollbacks, two concurrent v2 starts, v1 receipt replay and read-only fallback passed.");
 }
 async function multipleWriters(exe,reader){
   // Run both servers against the same database. Each request is a new
@@ -101,28 +111,52 @@ async function multipleWriters(exe,reader){
   const writer=file("interrupted.exe");
   run(compiler,["build","--storage","--tools","tests/aot/interrupted.eva","-o",writer]);
   fs.writeFileSync(file("two writers","interrupt.test"),"isolated fixture",{flag:"wx"});
-  const child=require("node:child_process").spawn(writer,[],{cwd:folder,windowsHide:true});
-  const done=require("node:events").once(child,"close");
-  const timer=setTimeout(()=>child.kill(),10000);
-  let output="",interrupted=false;
-  try{
-    child.stdout.setEncoding("utf8").on("data",chunk=>{
-      output+=chunk;
-      if(!interrupted&&output.includes("pending test write"))interrupted=child.kill();
-    });
-    await done;
-    assert(interrupted,output);
-  }finally{
-    clearTimeout(timer);
-    if(child.exitCode===null&&child.signalCode===null)child.kill();
-  }
-  // Reopen with the regular read-write service before inspecting durable state.
+  const retry=order("during-lock","pending");
+  await serve(exe,folder,3,async req=>{
+    const child=require("node:child_process").spawn(writer,[],{cwd:folder,windowsHide:true});
+    const done=require("node:events").once(child,"close");
+    const timer=setTimeout(()=>child.kill(),12000);
+    try{
+      const pending=new Promise(resolve=>{
+        let output="";
+        child.stdout.setEncoding("utf8").on("data",chunk=>{
+          output+=chunk;
+          if(output.includes("pending test write"))resolve(true);
+        });
+      });
+      assert(await Promise.race([pending,done.then(()=>false)]),"Writer exited before the test write");
+      // While A is tentatively reserved, readers see only committed state.
+      assert.deepEqual(await req("/slots"),[200,expected.seats]);
+      assert.deepEqual(await req("/appointments/pending"),[404,{error:"not-found"}]);
+      assert.deepEqual(await req(path,retry),[503,{error:"busy"}]);
+      assert(child.kill(),"Writer did not survive the busy timeout");
+    }finally{
+      clearTimeout(timer);
+      if(!child.killed&&child.exitCode===null&&child.signalCode===null)child.kill();
+      await done;
+    }
+  });
+  // Let a read-write connection recover the database before inspecting it.
   await serve(exe,folder,2,async req=>{
     assert.deepEqual(await req("/slots"),[200,expected.seats]);
-    assert.equal((await req("/appointments/pending"))[0],404);
+    assert.deepEqual(await req("/appointments/pending"),[404,{error:"not-found"}]);
   });
   assert.deepEqual(snapshot(),expected);
-  console.log("Two services, 16 races, 160 concurrent requests in pairs, 48 committed events, interrupted writer recovered.");
+  // A timeout cannot consume a key. Commit once, then replay after restart.
+  const reserved=await serve(exe,folder,1,async req=>{
+    const [status,reply]=await req(path,retry);
+    assert.equal(status,200);
+    assert.equal(reply.replayed,false);
+    assert.equal(reply.record.id,retry.id);
+    return reply;
+  });
+  await serve(exe,folder,1,async req=>{
+    assert.deepEqual(await req(path,retry),[200,{...reserved.result,replayed:true}]);
+  });
+  assert.deepEqual(snapshot(),{...expected,seats:{A:0,B:1},events:expected.events+1,
+    receipts:expected.receipts+1,bookings:[...expected.bookings,[retry.id,"A","confirmed",1]]});
+  console.log("Two services, 16 races, 160 paired requests and 48 committed events.");
+  console.log("Uncommitted data stayed hidden, busy returned 503, interrupted writer recovered and retry committed once.");
 }
 async function concurrentSnapshots(exe,reader){
   // Race two different payloads under one key. Refresh the same desktop

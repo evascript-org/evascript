@@ -70,8 +70,10 @@ injects three failed upgrades on disk. Each attempt changes the schema and
 booking inside the transaction before a statement fails. A fresh process
 checks the original version, seats, booking and database bytes every time.
 
-Starting the current service then applies the actual migration. Retrying
-the old request returns its original result without taking a second seat.
+Two current services start concurrently on the same schema 1 file. Both must
+read the original reservation after the upgrade. A separate reader checks
+for one receipt, no new journal events and a single schema transition.
+Retrying the old request returns its original result without taking a second seat.
 The service compares decoded values. A changed slot with the same key still
 returns 409. Once the reservation moves, replaying its original receipt must
 leave the new slot intact. The older service can still read it.
@@ -81,6 +83,19 @@ The separate event journal begins at schema 2. An upgraded database can
 therefore have two receipts and one journal entry. No old event is invented.
 
 ### Concurrent request ordering
+
+Two processes compete for the last seat over 16 rounds. Each round has one
+successful booking, one refusal, and two copies each of the retry, move and
+cancellation. Both processes then read the free seats. After these 160
+requests the database must contain 48 events and 48 receipts.
+
+In a separate lock check, a [test writer](../tests/aot/interrupted.eva) reserves
+A and pauses inside its transaction. A running HTTP service must still show
+A as free and the pending booking as absent. A competing write must return
+HTTP 503 with `busy`. The test terminates the paused writer, restarts the
+service, checks the complete state and retries the failed request. After one
+more restart the same key must replay the receipt. Exactly one additional
+event and one additional receipt may exist.
 
 An [independent client model](../tests/aot/appointment-order.cjs) calculates
 availability from the bookings that hold each slot. For each pair of
