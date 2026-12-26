@@ -1,7 +1,7 @@
 ; Direct code generation for the systems subset shared with the bootstrap.
 (fn arity-check [n expected]
   (if (= (length (second n)) expected) 0
-    (problem n (z "Wrong number of arguments to") (head n))))
+    (diag-problem n (z "E_ARITY") (z "Wrong number of arguments to") (head n))))
 (fn raw-seq [n tail]
   (cond (= n 0) (c-int 0)
         (= (next n) 0) (raw-expr n tail)
@@ -15,7 +15,7 @@
           (same s (z "true")) (c-int 1)
           (or (same s (z "false")) (same s (z "nil"))) (c-int 0)
           (and (> f 0) (= (m32 f) CONST)) (c-int (at f 16))
-          :else (problem n (z "Unknown value") s))))
+          :else (diag-problem n (z "E_NAME") (z "Unknown value") s))))
 (fn raw-bindings [n]
   (if (= n 0) 0
     (do
@@ -64,12 +64,12 @@
   (arity-check n (op-arity op))
   (let [args (second n)]
     (if (and (wasm) (or (and (>= op 203) (<= op 209)) (= op 220)))
-      (problem n (z "Native-only operation") (head n)) 0)
+      (diag-problem n (z "E_TARGET") (z "Native-only operation") (head n)) 0)
     (cond
       (= op 207)
         (let [f (find-symbol (token args))]
           (if (or (= f 0) (not (= (m32 f) FUNC)))
-            (problem args (z "Unknown function") (token args)) 0)
+            (diag-problem args (z "E_NAME") (z "Unknown function") (token args)) 0)
           (hex (z "488d05")) (link-call f) (byte 80))
       (= op 220) (pe-guard n args)
       (>= op 210) (double-op op args)
@@ -90,7 +90,7 @@
 (fn raw-call [n tail]
   (let [f (find-symbol (head n))]
     (if (or (= f 0) (= (m32 f) CONST))
-      (problem n (z "Unknown function") (head n)) 0)
+      (diag-problem n (z "E_NAME") (z "Unknown function") (head n)) 0)
     (arity-check n (at f 12))
     (raw-args (second n))
     (cond (and tail (= f (m32 CURRENT))) (restart-fn (at f 12))
@@ -112,7 +112,7 @@
               (same name (z "win-call"))
                 (let [argc (- (length args) 1)]
                   (if (or (wasm) (< argc 0) (> argc 32))
-                    (problem n (z "win-call requires a Windows function address and up to 32 arguments") 0) 0)
+                    (diag-problem n (z "E_TARGET") (z "win-call requires a Windows function address and up to 32 arguments") 0) 0)
                   (raw-args args) (windows-call 0 argc))
               (same name (z "if")) (do (arity-check n 3) (raw-if args tail))
               (same name (z "let")) (raw-let args tail)

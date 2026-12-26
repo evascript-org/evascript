@@ -8,6 +8,7 @@
 (import "./debug/view.eva" :as replay)
 (import "./workbench/model.eva" :as work)
 (import "./workbench/view.eva" :as work-ui)
+(import "./workbench/zh-CN.eva" :as work-text)
 (import "./model.eva" :as model)
 (import "./syntax.eva" :as syntax)
 (import "./zh-CN.eva" :as text)
@@ -34,6 +35,7 @@
    :work-model work/model
    :work-inspect work/inspect
    :work-draw work-ui/draw
+   :journey-labels work-text/journey
    :project-errors project/errors
    :tabs layout/tabs
    :actions layout/actions

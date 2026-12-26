@@ -1,0 +1,11 @@
+; Read argv without enabling file or process creation. The Linux kernel
+; supplies 64-bit pointers outside the linear arena. Copy before storing.
+(fn cli-copy [out i n]
+  (if (>= i n) out
+    (let [raw (arg-at i) size (rt-zlen raw)]
+      (if (not (rt-valid-utf8 raw (+ raw size))) (rt-fail (z "Expected UTF-8 argument")) 0)
+      (rt-set out i (rt-copy RT-STRING raw size))
+      (cli-copy out (+ i 1) n))))
+(fn p-cli-arguments [args]
+  (rt-effect)
+  (let [n (arg-count)] (cli-copy (rt-new-seq RT-VEC n) 0 n)))

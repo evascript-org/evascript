@@ -108,7 +108,7 @@
 (fn dbg-choice [n tmp]
   (if (< tmp 0)
     (let [kind (high-expr n false)] (dbg-test n (z "cond")) (truth-test kind))
-    (do (if (not (scalar-pattern n)) (problem n (z "Expected literal pattern") 0) 0)
+    (do (if (not (scalar-pattern n)) (diag-problem n (z "E_MATCH") (z "Expected literal pattern") 0) 0)
         (load-local tmp) (high-atom n false) (call-name (z "rt-eq"))
         (dbg-text (if (= (tag n) STRING) (cat3 (z "\"") (token n) (z "\"")) (token n)))
         (dbg-point n) (call-name (z "tt-case"))))
@@ -203,7 +203,7 @@
             (dbg-indirect n args argc)
             (do
               (if (or (< argc (at b 12)) (and (>= (at b 16) 0) (> argc (at b 16))))
-                (problem n (z "Wrong argument count for") (token op)) 0)
+                (diag-problem n (z "E_ARITY") (z "Wrong argument count for") (token op)) 0)
               (cond
                 (word-is op (z "shape new")) (dbg-new n b)
                 (= (m32 b) PRIM) (dbg-primitive n b)

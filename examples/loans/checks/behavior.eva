@@ -1,0 +1,16 @@
+(import "std/test" :as test)
+(import "../ledger.eva" :as loan)
+(def first-order (loan/request false))
+(def account (get first-order :state))
+(fn verify [state revision action id expected]
+  (let [result (loan/operate state revision action id)]
+    (test/equal (get result :status) expected "Unexpected loan decision")
+    (if (not (get result :committed)) (test/equal (get result :state) state "Leaked change") nil)))
+(test/equal (get first-order :status) :lent "Trained account")
+(test/equal (get (loan/request true) :status) :overdue "Overdue account")
+(verify account 0 loan/give-back "CAM-02" :stale-revision)
+(verify account 1 loan/checkout "CAM-03" :duplicate)
+(verify account 1 loan/checkout "CAM-04" :limit)
+(verify account 1 loan/give-back "CAM-04" :missing)
+(verify account 1 loan/give-back "CAM-03" :returned)
+(print "Loan transaction checks passed")

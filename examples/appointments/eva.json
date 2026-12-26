@@ -1,10 +1,13 @@
 {
   "schema": "evascript.package/v1",
   "name": "appointments",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "modules": [
     "main.eva",
     "preview.eva",
+    "desktop.eva",
+    "workspace.eva",
+    "timeline.eva",
     "page.eva",
     "quote.eva",
     "zh-CN.eva",
@@ -33,6 +36,8 @@
   "capabilities": [
     "workers",
     "network.listen",
+    "network.client",
+    "arguments",
     "ui",
     "storage"
   ],

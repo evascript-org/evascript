@@ -35,4 +35,4 @@
         end (bytes (u32le 101010256) (u16le 0) (u16le 0) (u16le n) (u16le n)
                    (u32le (count index)) (u32le (get entries :offset)) (u16le 0))]
     (bytes (reverse (get entries :body)) index end)))
-(export archive)
+(export archive valid-name?)

@@ -1,0 +1,3 @@
+(import "../limits.eva" :as policy)
+(fn adapt [f] (lambda [row] (apply f row)))
+{:implementation policy/eligible? :adapt adapt}

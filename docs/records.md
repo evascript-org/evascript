@@ -2,7 +2,7 @@
 
 [预约取消演示与中文操作指南](../examples/booking/README.md) · [Language tour](tour.md) · [Project index](project-index.md)
 
-In EvaScript 2.2 you can put a contract around one input boundary and keep the rest of a program dynamic. The [booking example](../examples/booking/policy.eva) computes cancellation fees from an appointment. At 719 minutes a member pays. At 720 the same member can cancel for free. A request carrying the string `"720"` reaches neither decision.
+Since 2.2 you can put a contract around one input boundary and keep the rest of a program dynamic. The [booking example](../examples/booking/policy.eva) computes cancellation fees from an appointment. At 719 minutes a member pays. At 720 the same member can cancel for free. A request carrying the string `"720"` reaches neither decision.
 
 ## Try a complete program
 

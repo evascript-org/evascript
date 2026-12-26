@@ -2,6 +2,11 @@
 (import "std/http" :as http)
 (import "std/router" :as web)
 (import "std/sqlite" :as sql)
+(import "./workspace.eva" :as workspace)
+(fn view [request]
+  (match (workspace/read "appointments.db" (get (get request :params) "id") 1)
+    (Ok data) (web/reply 200 data)
+    (Err _) (web/reply 503 {:error :unavailable})))
 (fn find [request]
   (let [id (get (get request :params) "id")
         result (sql/read-only "appointments.db"
@@ -11,4 +16,5 @@
                               (None) (web/reply 404 {:error :not-found}))
       (Err _) (web/reply 503 {:error :unavailable}))))
 (fn health [request] (web/reply 200 {:status "ok" :service 1 :readOnly true}))
-(http/serve (http/options 8794) (web/routes [["GET" "/health" health] ["GET" "/appointments/:id" find]]))
+(http/serve (http/options 8794) (web/routes [["GET" "/health" health] ["GET" "/appointments/:id" find]
+                                           ["GET" "/workspace/:id" view]]))

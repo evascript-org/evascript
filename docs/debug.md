@@ -1,4 +1,6 @@
-# Visual debugging in EvaScript 2.3
+# Visual debugging in EvaScript
+
+To inspect an existing capture, run `.\EvaView.exe --folder examples/appointments --graph journey --case 0 --step debug`. The linked view opens step 980 of the saved recording. Use the bottom row to move to the matching UI action, transaction or independent rule. See [linked reports](contracts.md).
 
 [Booking walkthrough in Chinese](../examples/booking/README.md) · [Language tour](tour.md) · [Record fields](records.md) · [EvaView](evaview.md)
 

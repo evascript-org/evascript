@@ -4,15 +4,45 @@
 
 [English](README.md) · [编译与运行](docs/native.md) · [并行任务](docs/parallel.md) · [HTTP 与 JSON](docs/http.md) · [MIT 许可](LICENSE)
 
-EvaScript 是一门采用 Lisp 风格语法的自举语言，支持用示例和约束验证业务规则。它可以编译到 Windows x64 和 WebAssembly，并提供实验性的 Linux x86-64 目标。
+EvaScript 是一门采用 Lisp 风格语法的自举语言，能把 `.eva` 文件编译为 Windows x64、Linux x86-64 原生程序或 WebAssembly 模块。用 EvaView 点开一次操作，就能沿着界面、判断、数据和验收记录，查清它为什么成功或失败。
 
 ## 我们的愿景
 
 我们希望把 EvaScript 做成一门适合 AI 编写、方便人理解的高性能通用语言。你或你正在使用的编程助手直接编写 `.eva` 程序。EvaScript 负责原生编译和独立验收，EvaView 帮你核对程序行为。需求有歧义时如何取舍、哪些改动可以上线，最终由人决定。
 
-[v2.1 到 v3.0 的开发计划](docs/roadmap-v3.zh-CN.md)以语言能力和可视化为主线。日常编程和审查无需另外接入模型。
+[v3.0.0 候选版](docs/migration.md)包含离线 SDK、可持久化的预约应用和独立的[设备借还示例](examples/loans/README.md)。日常开发与审查不需要另接模型。查看[开发计划与实测](docs/roadmap-v3.zh-CN.md)。独立团队的项目接入和 [5 人盲测](docs/study.md)仍待开展。
 
-## v2.3 · 单步看懂预约为什么差一分钟就要付费
+## v3.0 · 先看提前一分钟会发生什么
+
+按[源码构建步骤](#从源码开始)生成编译器和 EvaView。在仓库根目录打开预约文件夹。
+
+```powershell
+.\EvaView.exe --folder examples/appointments
+```
+
+会员想取消预约 **R-01**。新要求是提前满 12 小时可以免费取消。右上角切换 **719 分钟**和 **720 分钟**，再点下方的四张卡片核对证据。
+
+| 想知道什么 | 提前 719 分钟 | 提前 720 分钟 |
+| --- | --- | --- |
+| 点「取消预约」会怎样 | 保留预约 | 免费取消 |
+| 「执行判断」走了哪一支 | 第 980 步，条件不成立 | 第 1,318 步，条件成立 |
+| B 时段余位有变化吗 | 仍为 0，流水保持 2 条 | 恢复为 1，流水增加到 3 条 |
+| 与验收要求一致吗 | 样本 1,439，仍需付费 | 样本 1,441，按新规免收 |
+
+把分钟向上取整是一种很容易漏掉的错误。只测整点时，50 项全部通过。逐分钟检查后发现 **59 处误放行**，包括提前 719 分钟的会员。修正后，2,882 项中有 720 项按需求改变，2,162 项保持原样。场景总览关联同一输入下分别采集的合成记录。打开文件夹只读取证据，不会启动服务或写入预约。
+
+要从头复验，在仓库根目录执行 `.\eva.exe run --tools tools/recheck-appointments.eva -- bin/review`。它会在新目录里复现错误副本和当前版本，重新采集并逐字节核对 7 份文件。再次执行时换一个新目录。
+
+要亲手操作[桌面端和 SQLite 服务](examples/appointments/README.md)，首次运行以下两条命令。启动器自动选择本机回环端口，关窗后停止服务，数据库保存在应用旁的 `session-demo` 目录。只使用合成数据。
+
+```powershell
+.\eva.exe run --tools tools/build-appointments.eva
+.\bin\v3.0.0\appointments\OpenAppointments.exe
+```
+
+[语言规范](docs/language.md) · [标准库](docs/library.md) · [诊断和追踪格式](docs/contracts.md) · [查看器指南](examples/viewer/README.md) · [离线 SDK 与迁移](docs/migration.md)
+
+## 从判断条件单步调试预约
 
 先按[源码构建步骤](#从源码开始)生成编译器和查看器。在仓库根目录执行以下命令，第一条打开两份合成预约的对照回放，第二条让原生程序停在[取消策略的第 15 行](examples/booking/policy.eva#L15)。业务代码无需手动标注。
 
@@ -32,7 +62,7 @@ EvaScript 是一门采用 Lisp 风格语法的自举语言，支持用示例和�
 
 [预约演示](examples/booking/README.md)解释如何追到失败的分支。[调试指南](docs/debug.md)介绍通用脚本录制、容量和隐私限制。[记录与结果类型](docs/records.md)解释字段声明与输入校验。
 
-## 用 EvaView 2.3 打开项目
+## 用 EvaView 打开项目
 
 在 Windows 上构建后，打开任意 EvaScript 项目目录，即可查看**项目结构图、模块依赖图、函数调用图**。分析在本机完成，浏览时不执行项目代码。
 
@@ -46,7 +76,7 @@ EvaScript 是一门采用 Lisp 风格语法的自举语言，支持用示例和�
 
 ## 审查业务变更
 
-**EvaScript v2.0 可以在运费和售后两个项目中，按业务结果决定是否部署。** 一笔订单已退 25 元，客服又申请退 49.99 元。DeepSeek 首个可运行版本只看本次金额，错误放行了。客服每单累计退款超过 50 元需要主管处理。EvaScript 找到 7 个这样的漏改，模型修复后 680 项验收全部通过。
+运费和售后两个早期项目还支持本机部署演练。 一笔订单已退 25 元，客服又申请退 49.99 元。DeepSeek 首个可运行版本只看本次金额，错误放行了。客服每单累计退款超过 50 元需要主管处理。EvaScript 找到 7 个这样的漏改，模型修复后 680 项验收全部通过。
 
 编译 `eva.exe` 后，在仓库根目录运行下面的命令。它重放公开的模型记录，不需要账号，也不下载模型。
 
@@ -85,6 +115,8 @@ Set-Location evascript
 
 编译器、运行时和打包工具都用 EvaScript 实现。构建应用不需要 Go、Python 或 Node.js。编译器修改后，用 `self --sdk .` 从当前源码重新构建。单独运行 `self` 会使用已有编译器内嵌的 SDK。
 
+要制作完整离线开发包，执行 `.\eva.exe run --tools tools/make-sdk.eva -- bin/portable`，输出目录需要是新目录。解压 `bin/portable/EvaScript-3.0.0-x64.zip`，在解压根目录执行 `.\eva.exe run --tools tools/verify-sdk.eva` 检查文件。只对可信代码使用 `--tools` 和 `--host`。
+
 ## 只看订单，能判断 AI 改对了吗？
 
 ```powershell
@@ -110,7 +142,7 @@ Set-Location evascript
 
 ```powershell
 .\eva.exe run --tools examples/shipping-repair/build.eva
-.\bin\v2.3.0\EvaRepair.exe
+.\bin\v3.0.0\EvaRepair.exe
 .\eva.exe run --tools examples/shipping-repair/experiment.eva -- bin/recheck retry
 ```
 
@@ -122,10 +154,10 @@ Set-Location evascript
 
 ```powershell
 .\eva.exe run --tools examples/shipping-guard/build.eva
-.\bin\v2.3.0\EvaGuard.exe
+.\bin\v3.0.0\EvaGuard.exe
 ```
 
-点击上方五个场景比较两种验收结果，点击下方的普通用户、会员和修正版查看反例。桌面程序和 `bin/v2.3.0/EvaGuard.html` 都展示本次构建实际采集的记录。[按命令行逐步复现](examples/shipping-guard/README.md)时，单条重放正确仍需完成 404 条全量验收。实际使用时，审核人要把验证器和预期的批准摘要保存在提交者无权修改的地方。
+点击上方五个场景比较两种验收结果，点击下方的普通用户、会员和修正版查看反例。桌面程序和 `bin/v3.0.0/EvaGuard.html` 都展示本次构建实际采集的记录。[按命令行逐步复现](examples/shipping-guard/README.md)时，单条重放正确仍需完成 404 条全量验收。实际使用时，审核人要把验证器和预期的批准摘要保存在提交者无权修改的地方。
 
 ## 看 AI 改错和漏改的地方
 
@@ -154,9 +186,9 @@ Set-Location evascript
 
 ## 当前边界
 
-- 编译器运行在 Windows x64。Windows 目标包括控制台、桌面 UI、并行任务、HTTP 服务和客户端。
+- Windows x64 提供完整命令行、EvaView、桌面 UI、并行任务、文件工具、HTTP 客户端和服务端。SQLite 驱动需要显式启用。
 - WebAssembly 可以输出带宿主导入的模块或单文件离线网页。
-- Linux x86-64 目标处于实验阶段。当前支持交叉编译控制台程序和多进程 HTTP 服务，桌面 UI、文件工具、HTTP 客户端和 `std/parallel` 尚未移植。
+- [Linux x86-64](docs/targets.md) 可原生自举、检查、编译和运行控制台应用及多进程 HTTP 服务。仓库首次引导使用 Windows 种子。项目审查、桌面 UI、SQLite、HTTP 客户端和 `std/parallel` 仍需 Windows。
 - HTTP 示例用于本机测试，未提供 TLS 或身份认证。Windows 示例和容器示例默认使用同一个 8787 端口，请选择一种启动。
 
 ## 验证和参与

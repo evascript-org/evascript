@@ -11,7 +11,7 @@ Reports and pull requests in English or Chinese are welcome. Use English for cod
 
 ## Check a change
 
-The compiler host is Windows x64. Review [the bootstrap process](bootstrap/README.md), then run these commands at the root.
+The full suite starts on Windows x64. Review [the bootstrap process](bootstrap/README.md), then run these commands at the root. The [Linux host test](docs/targets.md#reproduce-the-evidence) rebuilds the compiler and compares the resulting programs on Linux x86-64.
 
 ```powershell
 .\tools\check.ps1
@@ -29,7 +29,7 @@ The first command verifies the seed and compiles a fresh compiler under `bin/che
 | EvaGuard and captured evidence | `node tests/aot/guard-ui.cjs bin/check` |
 | Repair, live protocol test double and recorded replies | `node tests/aot/repair.cjs bin/check/eva.exe` |
 | EvaRepair and the recorded model run | `node tests/aot/repair-ui.cjs bin/check` |
-| Approved shipping policy | From a trusted checkout, run `.\tools\check-approval.ps1 -Project <proposed-directory>` |
+| Four protected projects | From a trusted checkout, run `.\tools\check-approval.ps1 -Project <proposed-directory>` |
 | JSON | `node tests/aot/json.cjs bin/check/eva.exe` |
 | Parallel workers | `node tests/aot/workers.cjs bin/check/eva.exe` |
 | Server | `node tests/aot/server.cjs bin/check/EvaLocal.exe` |
@@ -37,10 +37,18 @@ The first command verifies the seed and compiles a fresh compiler under `bin/che
 | Native review, case replay and decisions | `node tests/aot/viewer-review.cjs bin/check/eva.exe bin/check/EvaView.exe` |
 | Game on Windows | `node tests/aot/game.cjs bin/check` |
 | Linux target | [Build the local image](examples/server/docker/README.md) and run `.\tests\aot\linux.ps1` |
+| Language and installed library | `node tests/aot/language.cjs bin/check/eva.exe` and `node tests/aot/catalog.cjs bin/check/eva.exe` |
+| Linked application review | `node tests/aot/journey.cjs bin/check/eva.exe bin/check/EvaView.exe` |
+| Multi-process storage and recovery | `node tests/aot/appointments.cjs bin/check/eva.exe bin/check/EvaView.exe` |
+| Native desktop and service | `node tests/aot/desktop.cjs bin/check/eva.exe` |
+| Target comparison | `node tests/aot/targets.cjs bin/check/eva.exe bin/check/EvaView.exe bin/proof` using a new proof directory |
+| Offline SDK and inventory | `.\tests\aot\portable.ps1 -Compiler .\bin\check\eva.exe` |
+
+The [public release inventory](tools/sdk-files.eva) and [application list](tools/studio-files.eva) are explicit. Include new shipped files there and test a clean extraction. Keep local data, raw logs, participant responses and credentials outside of every list.
 
 For a runtime or compiler change, add a regression test. Include both native and WebAssembly coverage when both support the feature. If you add an SDK input, update [compiler/sdk.txt](compiler/sdk.txt) or [compiler/sources.txt](compiler/sources.txt). Keep the seed source frozen unless intentionally replacing the bootstrap compiler.
 
-The [protected shipping check](docs/guard.md) uses the base revision's approval on pull requests. Keep policy implementation changes separate from changes to the specification, scope and examples. If the requirements change, document the new expectation for independent review before updating the approved snapshot and pin. Do not regenerate the lock in order to make a failing implementation pass.
+The [original protected checks](docs/guard.md) and [matrix checks](docs/audit.md) use the base revision's approval on pull requests. Keep policy implementation changes separate from changes to the specification, scope and examples. If the requirements change, document the new expectation for independent review before updating the approved snapshot and pin. Do not regenerate the lock in order to make a failing implementation pass.
 
 ## Before opening a pull request
 

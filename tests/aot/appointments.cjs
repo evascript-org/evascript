@@ -12,9 +12,108 @@ const build=(entry,target="storage")=>{
 const order=(key,id,action="book",slot="A")=>({key,id,action,slot});
 const cancel=(id,key,minutes)=>({key,id,action:"cancel",member:true,minutes});
 const path="/appointments";
+async function multipleWriters(exe,reader){
+  // Run both servers against the same database. Each request is a new
+  // loopback connection, with no lock or retry supplied by this client.
+  const folder=file("two writers"), rounds=16;
+  fs.mkdirSync(folder);
+  const snapshot=()=>JSON.parse(run(reader,[],0,{cwd:folder}));
+  const winners=[];
+  await serve(exe,folder,5*rounds,async first=>{
+    await serve(exe,folder,5*rounds,async second=>{
+      const both=(x,y=x)=>Promise.all([first(path,x),second(path,y)]);
+      for(let i=0;i<rounds;i++){
+        const left=order("alpha-"+i,"a-"+i),right=order("beta-"+i,"b-"+i);
+        const pair=await both(left,right);
+        assert.deepEqual(pair.map(x=>x[0]).sort(),[200,409]);
+        const chosen=pair[0][0]===200?left:right;
+        assert.equal(pair.find(x=>x[0]===409)[1].error,"full");
+        winners.push(chosen.id);
+        const retries=await both(chosen);
+        assert(retries.every(([code,r])=>code===200&&r.replayed&&r.record.id===chosen.id));
+        for(const cmd of [order("move-"+i,chosen.id,"reschedule","B"),cancel(chosen.id,"end-"+i,720)]){
+          const rows=await both(cmd);
+          assert(rows.every(([code,r])=>code===200&&r.record.id===chosen.id));
+          assert.deepEqual(rows.map(r=>r[1].replayed).sort(),[false,true]);
+        }
+        const state=[200,{A:1,B:1}];
+        assert.deepEqual(await Promise.all([first("/slots"),second("/slots")]),[state,state]);
+      }
+    });
+  });
+  const expected={seats:{A:1,B:1},bookings:winners.sort().map(id=>[id,"B","cancelled",3]),
+                  events:rounds*3,receipts:rounds*3,version:2};
+  assert.deepEqual(snapshot(),expected);
+  const writer=file("interrupted.exe");
+  run(compiler,["build","--storage","--tools","tests/aot/interrupted.eva","-o",writer]);
+  fs.writeFileSync(file("two writers","interrupt.test"),"isolated fixture",{flag:"wx"});
+  const child=require("node:child_process").spawn(writer,[],{cwd:folder,windowsHide:true});
+  const done=require("node:events").once(child,"close");
+  const timer=setTimeout(()=>child.kill(),10000);
+  let output="",interrupted=false;
+  try{
+    child.stdout.setEncoding("utf8").on("data",chunk=>{
+      output+=chunk;
+      if(!interrupted&&output.includes("pending test write"))interrupted=child.kill();
+    });
+    await done;
+    assert(interrupted,output);
+  }finally{
+    clearTimeout(timer);
+    if(child.exitCode===null&&child.signalCode===null)child.kill();
+  }
+  // Reopen with the regular read-write service before inspecting durable state.
+  await serve(exe,folder,2,async req=>{
+    assert.deepEqual(await req("/slots"),[200,expected.seats]);
+    assert.equal((await req("/appointments/pending"))[0],404);
+  });
+  assert.deepEqual(snapshot(),expected);
+  console.log("Two services, 16 races, 160 concurrent requests in pairs, 48 committed events, interrupted writer recovered.");
+}
+async function concurrentSnapshots(exe,reader){
+  // Race two different payloads under one key. Refresh the same desktop
+  // workspace on both services while alternating writes between them.
+  const folder=file("desktop refresh"),moves=32,count=2+3*moves/2;
+  fs.mkdirSync(folder);
+  let id;
+  function expected(events){
+    const slot=events%2?"A":"B";
+    return [200,{schema:"appointments.workspace/v1",id,service:2,readOnly:false,
+      seats:slot==="A"?{A:0,B:1}:{A:1,B:0},events,record:{slot,status:"confirmed"}}];
+  }
+  await serve(exe,folder,count,async first=>{
+    await serve(exe,folder,count,async second=>{
+      const pair=await Promise.all([first(path,order("once","left")),second(path,order("once","right"))]);
+      assert.deepEqual(pair.map(x=>x[0]).sort(),[200,409]);
+      assert.deepEqual(pair.find(x=>x[0]===409)[1],{error:"key-conflict"});
+      id=pair.find(x=>x[0]===200)[1].record.id;
+      assert(["left","right"].includes(id));
+      const page="/workspace/"+id;
+      for(let i=1;i<=moves;i++){
+        const writer=i%2?first:second;
+        const command=order("change-"+i,id,"reschedule",i%2?"B":"A");
+        const [a,ack,b]=await Promise.all([first(page),writer(path,command),second(page)]);
+        assert.equal(ack[0],200);
+        assert.equal(ack[1].replayed,false);
+        for(const response of [a,b]){
+          const events=response[1].events;
+          assert(events===i||events===i+1,JSON.stringify(response));
+          assert.deepEqual(response,expected(events),"Mixed old and new values in a workspace snapshot");
+        }
+      }
+      const final=expected(moves+1);
+      assert.deepEqual(await Promise.all([first(page),second(page)]),[final,final]);
+    });
+  });
+  assert.deepEqual(JSON.parse(run(reader,[],0,{cwd:folder})),{
+    seats:{A:0,B:1},bookings:[[id,"A","confirmed",moves+1]],events:moves+1,receipts:moves+1,version:2});
+  console.log("One key with competing payloads, 32 moves and 64 consistent concurrent workspace reads.");
+}
 async function main(){
   reset();
   const svc=build("service"),older=build("previous"),reader=build("inspect"),quote=build("main","windows");
+  await multipleWriters(svc,reader);
+  await concurrentSnapshots(svc,reader);
   const database=file("appointments.db");
   assert(!fs.readFileSync(quote).toString("latin1").toLowerCase().includes("winsqlite3.dll"));
   assert(fs.readFileSync(svc).toString("latin1").toLowerCase().includes("winsqlite3.dll"));

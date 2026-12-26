@@ -1,0 +1,21 @@
+; Compare the complete, ordered inventory before using a path from it.
+; Check the original ZIP digest independently before executing the tools.
+(import "std/json" :as wire)
+(import "../stdlib/zip.eva" :as zip)
+(import "./sdk-files.eva" :as sdk)
+(def record-set (wire/decode (read-text "MANIFEST.json")))
+(fn path-of [row]
+  (if (and (= (type row) :vector) (= (count row) 3) (= (type (first row)) :string))
+    (first row) (fail "Invalid SDK inventory row")))
+(fn validate [seen row]
+  (let [path (path-of row)]
+    (if (not (and (zip/valid-name? path) (not (get seen path)) (file? path)
+                  (= (file-size path) (get row 1)) (= (sha256 (read-bytes path)) (get row 2))))
+      (fail (str "SDK mismatch " path)) (assoc seen path true))))
+(let [rows (get record-set "files")]
+  (if (not (and (= (get record-set "schema") "evascript.sdk/v1") (= (get record-set "release") "3.0.0")
+                (= (type rows) :vector) (= (count rows) (count sdk/catalog))
+                (= (map path-of rows) sdk/catalog)))
+    (fail "Incomplete or mismatched SDK inventory") nil)
+  (let [seen (reduce validate {} rows)]
+    (print "Verified" (count seen) "SDK files")))

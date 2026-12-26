@@ -1,0 +1,102 @@
+# Test harness only. The SDK itself is built and verified by EvaScript.
+[CmdletBinding()]
+param([Parameter(Mandatory)][string]$Compiler)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
+$eva = (Resolve-Path -LiteralPath $Compiler).Path
+$node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+$parent = (Resolve-Path -LiteralPath (Join-Path $project 'bin')).Path
+$token = [Guid]::NewGuid().ToString('N')
+$leaf = "sdk-$token"
+$build = Join-Path $parent $leaf
+$trial = "portable " + [char]0x03A9 + " $token"
+$folder = Join-Path $parent $trial
+$oldPath = $env:Path
+$oldCompiler = $env:EVASCRIPT_COMPILER
+function Invoke-PortableStep {
+    param([string]$Program, [string[]]$Options, [int]$Expected=0)
+    $lines = & $Program @Options
+    if ($LASTEXITCODE -ne $Expected) {
+        $lines | Select-Object -Last 5 | Write-Output
+        throw "Unexpected exit $LASTEXITCODE for $($Options -join ' ')"
+    }
+    $lines | Select-Object -Last 1 | Write-Output
+}
+function Remove-PortableFixture {
+    param([string]$Name)
+    $path = Join-Path $parent $Name
+    if (Test-Path -LiteralPath $path) {
+        $location = (Resolve-Path -LiteralPath $path).Path
+        if ([IO.Path]::GetDirectoryName($location) -ne $parent -or [IO.Path]::GetFileName($location) -ne $Name -or
+            ($Name -ne $leaf -and $Name -ne $trial) -or
+            ((Get-Item -LiteralPath $location).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Unexpected cleanup path'
+        }
+        Remove-Item -LiteralPath $location -Recurse -Force
+    }
+}
+if ((Test-Path -LiteralPath $build) -or (Test-Path -LiteralPath $folder)) { throw 'Expected two fresh test locations' }
+Push-Location -LiteralPath $project
+try {
+    $env:Path = ''
+    $env:EVASCRIPT_COMPILER = $null
+    Invoke-PortableStep $eva @('run','--tools','tools/make-sdk.eva','--',"bin/$leaf")
+    $name = 'EvaScript-3.0.0-x64.zip'
+    $zip = Join-Path $build $name
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $folder)
+    Set-Location -LiteralPath $folder
+    $hostExe = Join-Path $folder 'eva.exe'
+    Invoke-PortableStep $hostExe @('run','--tools','tools/verify-sdk.eva')
+    Invoke-PortableStep $hostExe @('run','--tools','tools/make-sdk.eva','--','bin/rebuilt')
+    $hash = (Get-FileHash -LiteralPath $zip).Hash
+    if ($hash -ne (Get-FileHash -LiteralPath "bin/rebuilt/$name").Hash) { throw 'SDK bytes differ' }
+    Write-Output "Rebuilt identical offline SDK $hash"
+    Invoke-PortableStep $hostExe @('run','tests/aot/language.eva')
+    Invoke-PortableStep $node @('tests/aot/docs.cjs',$hostExe)
+    Invoke-PortableStep $node @('tests/aot/measurements.cjs',$hostExe,(Join-Path $folder 'EvaView.exe'))
+    Invoke-PortableStep '.\EvaView.exe' @('--folder','examples/appointments','--graph','journey','--window-test')
+    Invoke-PortableStep $node @('tests/aot/desktop.cjs',$hostExe,'--portable','bin/v3.0.0/appointments')
+    $review = @('run','--tools','tools/recheck-appointments.eva','--','bin/review')
+    Invoke-PortableStep $hostExe $review
+    $verified = Get-Content -Raw -LiteralPath bin/review/verified.json | ConvertFrom-Json
+    if ($verified.schema -cne 'evascript.lesson/v1' -or $verified.verified -ne $true -or
+        $verified.authority -ne $false -or $verified.evidence.Count -ne 7 -or
+        $verified.compiler -ne (Get-FileHash -LiteralPath $hostExe).Hash) { throw 'Unexpected lesson output' }
+    foreach ($row in $verified.evidence) {
+        $item = 'examples/appointments/' + $row[0]
+        if ($row[1] -ne (Get-FileHash -LiteralPath $item).Hash) { throw 'Reproduction hash mismatch' }
+    }
+    Invoke-PortableStep $hostExe $review 1
+    $report = Join-Path $folder 'examples/appointments/packages.json'
+    $saved = [IO.File]::ReadAllBytes($report)
+    try {
+        [IO.File]::AppendAllText($report, ' ')
+        Invoke-PortableStep $hostExe @('run','--tools','tools/recheck-appointments.eva','--','bin/stale') 1
+        if (Test-Path -LiteralPath 'bin/stale/verified.json') { throw 'Unexpected success for a changed report' }
+    } finally { [IO.File]::WriteAllBytes($report,$saved) }
+    $manifestPath = Join-Path $folder 'MANIFEST.json'
+    $original = [IO.File]::ReadAllBytes($manifestPath)
+    $changed = [Text.Encoding]::UTF8.GetString($original) | ConvertFrom-Json
+    try {
+        $changed.files[1][0] = $changed.files[0][0]
+        [IO.File]::WriteAllText($manifestPath, ($changed | ConvertTo-Json -Depth 8 -Compress))
+        Invoke-PortableStep $hostExe @('run','--tools','tools/verify-sdk.eva') 1
+        $changed.files = $changed.files[2..($changed.files.Count-1)]
+        [IO.File]::WriteAllText($manifestPath, ($changed | ConvertTo-Json -Depth 8 -Compress))
+        Invoke-PortableStep $hostExe @('run','--tools','tools/verify-sdk.eva') 1
+    } finally { [IO.File]::WriteAllBytes($manifestPath,$original) }
+    Invoke-PortableStep $hostExe @('run','--tools','tools/verify-sdk.eva')
+    Invoke-PortableStep $hostExe @('run','--tools','tools/build-appointments.eva','--','bin/rebuilt/appointments') 1
+    [IO.File]::AppendAllText((Join-Path $folder 'examples/appointments/packages/booking/policy.eva'), " ")
+    Invoke-PortableStep $hostExe @('run','--tools','tools/verify-sdk.eva') 1
+    Invoke-PortableStep $hostExe @('run','--tools','tools/build-appointments.eva','--','bin/changed') 1
+    if (Test-Path -LiteralPath 'bin/changed/AppointmentDesk.exe') { throw 'Built despite changed dependency' }
+    Write-Output 'Portable SDK, desktop, locked dependencies and tamper checks passed'
+} finally {
+    $env:Path = $oldPath
+    $env:EVASCRIPT_COMPILER = $oldCompiler
+    Pop-Location
+    Remove-PortableFixture $trial
+    Remove-PortableFixture $leaf
+}

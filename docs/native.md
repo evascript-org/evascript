@@ -1,8 +1,21 @@
-# EvaScript 2.3.0 · 编译、运行和自举
+# EvaScript 3.0.0 · 编译、运行和自举
 
-开源源码树中的 `2.3.0` 还提供实验性 Linux x86-64 目标。使用 `.\eva.exe build --linux examples/server/main.eva -o bin/shipping.elf` 从 Windows 交叉编译，在 Linux x86-64 环境运行。详见[容器示例](../examples/server/docker/README.md)。以下 Windows 和 WASM 命令仍然适用。
+Windows x64 和 Linux x86-64 都能原生编译和自举。[平台手册](targets.md)给出从 Windows 种子生成首个 ELF、在 Linux 上继续自举及反向生成 Windows 编译器的步骤。WebAssembly 由浏览器或嵌入宿主加载。各平台支持的能力不同。
 
 在 Windows x64 上，开发只需 `eva.exe` 和要编译的源码。它能运行脚本、生成独立 EXE、输出 WASM、打包离线网页，也能重新生成编译器自身。以下命令都在开发包或仓库根目录执行。二进制包已包含编译器。只有源码时，可以使用仓库的 `.\bootstrap\eva-1.0-windows-x64.exe self --sdk . -o eva.exe`。
+
+## v3.0 应用、规范与离线包
+
+```powershell
+.\eva.exe check --json examples/appointments/desktop.eva
+.\eva.exe run --tools tools/make-sdk.eva -- bin/portable
+.\bin\portable\EvaView.exe --folder examples/appointments
+.\bin\portable\appointments\OpenAppointments.exe
+```
+
+选择新的输出目录。`tools/make-sdk.eva` 先核对当前编译器和源码自举产物，再按清单构建 Windows 与 Linux 编译器、查看器、服务和示例。`bin/portable/EvaScript-3.0.0-x64.zip` 可以离线展开和复建。`eva sdk -o extracted` 只提取编译器内置的源码和运行时。
+
+[迁移说明](migration.md) · [语言规范](language.md) · [标准库](library.md) · [诊断和追踪](contracts.md) · [预约演示](../examples/appointments/README.md) · [存储与事务](storage.md) · [组件回放](evaui.md)
 
 ## 记录与字段来源
 
@@ -67,9 +80,9 @@ EvaView 使用 `evaui/native/folder.eva` 调用 Windows 文件夹选择器。可
 
 ```powershell
 .\eva.exe run examples/server/check.eva
-.\eva.exe build examples/server/main.eva -o bin/v2.3.0/EvaLocal.exe
+.\eva.exe build examples/server/main.eva -o bin/v3.0.0/EvaLocal.exe
 .\eva.exe run --tools tools/build-server.eva
-.\eva.exe run --tools tools/verify.eva -- bin/v2.3.0 EvaLocal
+.\eva.exe run --tools tools/verify.eva -- bin/v3.0.0 EvaLocal
 ```
 
 [标准库手册](http.md)介绍 `std/http`、`std/http/client`、`std/router` 和 `std/json`。[运费项目](../examples/server/README.md)展示如何把同一张路由表用于 Windows 上的实际服务和 WASM 中的离线业务校验。普通控制台应用显式导入网络模块即可使用相应的网络功能。运行未知脚本前需检查其来源。
@@ -87,19 +100,19 @@ EvaView 使用 `evaui/native/folder.eva` 调用 Windows 文件夹选择器。可
 ```powershell
 .\eva.exe run --tools tools/build.eva
 .\eva.exe run --tools tools/verify.eva
-.\eva.exe run --tools tools/build.eva -- examples/calculator/eva06.eva bin/v2.3.0/EvaCalc
-.\eva.exe run --tools tools/verify.eva -- bin/v2.3.0 EvaCalc
+.\eva.exe run --tools tools/build.eva -- examples/calculator/eva06.eva bin/v3.0.0/EvaCalc
+.\eva.exe run --tools tools/verify.eva -- bin/v3.0.0 EvaCalc
 ```
 
 `tools/build.eva` 是普通 EvaScript 程序。它用 `compile-file` 调用当前编译器，分别生成 Windows 程序、WASM 和单文件 HTML。`stdlib/zip.eva` 用字节序列、CRC-32 和小端写入生成确定性的 ZIP。`tools/verify.eva` 读取成品，检查 PE 头、系统 DLL、WASM 导入、网页中嵌入的字节以及 ZIP 内容。
 
 | 目标 | 直接生成单项的命令 |
 | --- | --- |
-| Windows x64 | `.\eva.exe build --windows examples/fluxdrop/main.eva -o bin/v2.3.0/FluxDrop.exe` |
-| WebAssembly | `.\eva.exe build --wasm examples/fluxdrop/main.eva -o bin/v2.3.0/FluxDrop.wasm` |
-| 离线网页 | `.\eva.exe build --web examples/fluxdrop/main.eva -o bin/v2.3.0/FluxDrop.html` |
-| 命令行程序 | `.\eva.exe build examples/orders.eva -o bin/v2.3.0/orders.exe` |
-| 文件工具 | `.\eva.exe build --tools tests/aot/files.eva -o bin/v2.3.0/files.exe` |
+| Windows x64 | `.\eva.exe build --windows examples/fluxdrop/main.eva -o bin/v3.0.0/FluxDrop.exe` |
+| WebAssembly | `.\eva.exe build --wasm examples/fluxdrop/main.eva -o bin/v3.0.0/FluxDrop.wasm` |
+| 离线网页 | `.\eva.exe build --web examples/fluxdrop/main.eva -o bin/v3.0.0/FluxDrop.html` |
+| 命令行程序 | `.\eva.exe build examples/orders.eva -o bin/v3.0.0/orders.exe` |
+| 文件工具 | `.\eva.exe build --tools tests/aot/files.eva -o bin/v3.0.0/files.exe` |
 
 `run` 先把程序编译到新建的临时目录，直接启动原生进程，等它退出后清理本次创建的文件。`--` 后的参数原样传给程序。`check` 只检查、链接并在内存中生成目标代码，不执行入口函数。文件输出会先写入同目录临时文件，完整写入并关闭后再替换原文件。
 
@@ -132,14 +145,23 @@ Get-FileHash .\eva.exe, .\stage2.exe, .\stage3.exe, .\rebuilt.exe
 | 1.8.0 | `eva repair` 接入本机模型，逐轮重放反例、独立全量验收，保留原项目与每轮证据 |
 | 1.9.0 | EvaView 按订单展示差异、反例、AI 修复记录和可撤回的人工判断 |
 | 2.0.0 | 跨项目验收、DeepSeek 可选接口、构建核对、本机切换与回滚 |
-| 2.3.0 | 只读项目索引、结构图、模块依赖、调用与引用、源码定位 |
+| 2.1.0 | 只读项目索引、结构图、模块依赖、调用与引用、源码定位 |
+| 2.2.0 | 记录、可选值、结果类型、模式匹配和字段来源 |
+| 2.3.0 | 自动追踪、原生暂停与执行对照 |
+| 2.4.0 | 多模块变更与分批验收，按样本重放反例 |
+| 2.5.0 | 本地包、接口与能力检查，离线锁定依赖 |
+| 2.6.0 | 可选 SQLite 驱动、事务、迁移、幂等重试和版本回退 |
+| 2.7.0 | 自尾调用回收、任务取消、超时和运行统计 |
+| 2.8.0 | EvaUI 组件、焦点、交互预览与局部重绘 |
+| 2.9.0 | Linux 原生自举、目标预检和产物复现 |
+| 3.0.0 | 结构化诊断、语言与库规范、场景联动、持久化桌面应用、离线 SDK |
 
 ## 普通脚本的优化
 
 ```powershell
 .\eva.exe check --stats examples/tail_sum.eva
-.\eva.exe build --stats examples/tail_sum.eva -o bin/v2.3.0/sum.exe
-.\bin\v2.3.0\sum.exe
+.\eva.exe build --stats examples/tail_sum.eva -o bin/v3.0.0/sum.exe
+.\bin\v3.0.0\sum.exe
 ```
 
 `sum-to` 和应用里的函数走同一条编译路径，无需添加类型标注。输出 `5000050000`。`--stats` 只在编译时打印统计，不会把计时器或计数器装进程序。数值统计的是生成代码时遇到的调用点、绑定或循环，同一段代码在运行时可能执行多次，也可能从未执行。
@@ -200,7 +222,7 @@ GUI 入口的末值通常是含 `:state`、`:view`、`:update` 和 `:bind` 的�
 ## 文件和二进制
 
 ```powershell
-.\eva.exe run --tools tests/aot/files.eva -- bin/v2.3.0/file-test
+.\eva.exe run --tools tests/aot/files.eva -- bin/v3.0.0/file-test
 .\eva.exe run tests/aot/binary.eva
 .\eva.exe run tests/aot/intents.eva
 .\eva.exe run examples/intent.eva
@@ -224,6 +246,6 @@ GUI 入口的末值通常是含 `:state`、`:view`、`:update` 和 `:bind` 的�
 - 离线页面测试使用 `node examples/fluxdrop/web_test.cjs`，需要能解析 `playwright-core` 以及与它匹配的独立 Chrome Headless Shell。设置 `$env:EVA_TEST_CALCULATOR='1'` 可在同一个无头进程里额外检查计算器。Node 和 Playwright 仅用于可选的独立测试。
 - 标准 EvaUI 的 Windows GUI 程序支持 `--snapshot output.bmp Space Left` 及 `--inspect Space Left`。`--window-test 32 37` 创建隐藏的真实窗口，投递两个虚拟键，等待系统定时器后自动关闭。
 - EvaView 使用独立文档控件，支持 PNG 截图和 `--window-test`。可运行 `node tests/aot/viewer.cjs` 验证文件边界、搜索、投影、试算和宿主权限。
-- 当前编译器运行于 Windows x64，可生成 Windows x64、wasm32 和实验性的 Linux x86-64 控制台程序。EvaView 只提供 Windows 版。
-- 运行时采用 128 MiB 线性地址空间。UI 在事件边界根据用量切换两个 63 MiB 半区，回收不再引用的值。普通 CLI 脚本使用进程生命周期内的连续分配，长时间分配可能耗尽空间。并行任务和 HTTP 服务另有每个线程的私有内存。HTTP 服务在每次请求完成后回收该请求的临时分配。编译器当前限制单份源码为 8 MiB，单个输出缓冲区为 16 MiB。自尾调用会复用栈帧，互递归和极深的普通调用仍受平台栈限制。
+- 当前编译器运行于 Windows x64 和 Linux x86-64。EvaView、本地包和验收控制器、原生 UI、Windows HTTP 客户端及 SQLite 适配器目前在 Windows 上运行。
+- 运行时采用 128 MiB 线性地址空间。UI 在事件边界根据用量切换两个 63 MiB 半区，回收不再引用的值。普通 CLI 脚本可在直接自尾调用处[回收临时对象](runtime.md)。持续增长的存活数据、缺少回收机会的循环和过大分配仍可能耗尽空间。并行任务和 HTTP 服务另有每个线程的私有内存。HTTP 服务在每次请求完成后回收该请求的临时分配。编译器当前限制单份源码为 8 MiB，单个输出缓冲区为 16 MiB。自尾调用会复用栈帧，互递归和极深的普通调用仍受平台栈限制。
 - 通常的浮点显示采用 15 位有效数字。JSON 编码按回读结果最多使用 17 位有效数字。旧版解释器以最短回读文本输出浮点值。旧版的调试、诊断和所有边缘语义尚未逐项等价验证。

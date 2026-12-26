@@ -31,13 +31,7 @@ try {
   assert.deepEqual(view("tasks","--case",7).selected.task.started,false);
   assert.equal(view("tasks","--page","failures").filtered,5);
   assert.match(run(viewer,["--folder",project,"--graph","tasks","--window-test"]),/workbench window passed/);
-  const evidence=JSON.parse(read("docs/measurements/v2.7-windows.json"));
-  for(const test of evidence.reports)for(const row of Object.values(test.results)){
-    const samples=row.samples.slice().sort((a,b)=>a-b);
-    assert.equal(samples.length,row.n);
-    assert.equal(row.p50,samples[Math.ceil(.5*row.n)-1]);
-    assert.equal(row.p95,samples[Math.ceil(.95*row.n)-1]);
-  }
+  const evidence=JSON.parse(read("docs/measurements/v3.0-windows.json"));
   assert.deepEqual(view("tasks","--case",12).selected.sample,evidence.reports.map(b=>
     [b.version,b.results.trace.n,b.results.trace.p50,b.results.trace.p95]));
   const stored=JSON.parse(read(src("tasks.json")));

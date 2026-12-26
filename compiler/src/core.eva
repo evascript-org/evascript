@@ -50,6 +50,7 @@
 (fn fail-at [path ln message item]
   (if (m32 GUARD-CLI) (stop (guard-aborted)) 0)
   (if (and (m32 REVIEW-MODE) (m32 REVIEW-JSON)) (review-compile-error ln) 0)
+  (if (m32 CHECK-JSON) (do (diag-report path ln message item) (stop 1)) 0)
   (if (> path 0) (do (say path) (say (z ":")) (say (itoa ln)) (say (z ": "))) 0)
   (say message)
   (if (> item 0) (do (say (z " ")) (say item)) 0)
@@ -116,12 +117,12 @@
     value))
 (fn load-text [name]
   (let [n (file-length name)]
-    (if (or (< n 0) (> n 8388608)) (die (z "Cannot read source") name) 0)
+    (if (or (< n 0) (> n 8388608)) (diag-source (z "Cannot read source") name) 0)
     (let [p (alloc (+ n 1))]
-      (if (not (= n (load-file name p n))) (die (z "Incomplete read") name) 0)
+      (if (not (= n (load-file name p n))) (diag-source (z "Incomplete read") name) 0)
       (s8 (+ p n) 0)
       (if (or (not (= (z-len p) n)) (not (rt-valid-utf8 p (+ p n))))
-        (die (z "Expected UTF-8 source without NUL bytes:") name) p))))
+        (diag-source (z "Expected UTF-8 source without NUL bytes:") name) p))))
 (fn save [path p n]
   (if (and (> (m32 BUNDLE) 0) (not (host-parents path)))
     (die (z "Cannot create output directory for") path) 0)

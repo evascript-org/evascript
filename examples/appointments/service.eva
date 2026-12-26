@@ -5,6 +5,7 @@
 (import "std/sqlite" :as sql)
 (import "./domain.eva" :as domain)
 (import "./repository.eva" :as repo)
+(import "./workspace.eva" :as workspace)
 (def path "appointments.db")
 (fn respond [result]
   (match result
@@ -25,8 +26,10 @@
         (let-ok [record (repo/lookup db id)] (if record (Ok record) (Err :not-found))))))
       (web/reply 400 {:error :invalid}))))
 (fn slots [request] (respond (sql/read-only path repo/seats)))
+(fn view [request] (respond (workspace/read path (get (get request :params) "id") 2)))
 (fn health [request] (web/reply 200 {:status "ok" :service 2}))
 (def routes (web/routes [["GET" "/health" health] ["GET" "/slots" slots]
+                         ["GET" "/workspace/:id" view]
                          ["GET" "/appointments/:id" find] ["POST" "/appointments" post]]))
 (match (sql/with-db path repo/initialize)
   (Err error) (fail (str "Storage startup failed " error))

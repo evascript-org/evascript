@@ -186,7 +186,7 @@
             (do (folder-home)
                 (if (m32 ERROR-TEXT)
                   (do (s32 STATUS (m32 ERROR-TEXT)) (s32 ERROR-TEXT 0)) 0)) 0))
-        (pg-analyze)))))
+        (pg-analyze true)))))
 (fn open-path [path]
   (if (path-dir path) (open-folder path) (disk-open path)))
 (fn refresh-tree []

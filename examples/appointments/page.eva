@@ -109,19 +109,26 @@
   (let [row (record-of state) data (get state :data) info (summary state)
         mins (get state :minutes) free (policy/free? mins true) active (active? state)
         ready (not (get row "status")) reply (get state :reply)
-        bad (or (= reply :fee-required) (= reply :offline) (= reply :invalid))
+        live (get state :live) synced (or (not live) (get state :synced))
+        read-only (get state :readOnly false) allow (and synced (not read-only))
+        bad (or (= reply :fee-required) (= reply :offline) (= reply :invalid) (= reply :stale)
+                (= reply :remoteError) (= reply :key-conflict) (= reply :busy) (= reply :full))
         message (get text/booking reply (t :invalid))]
-    {:nodes {"heading" {:text (heading row)}
-             "slot.A.remaining" (seats (get info :A)) "slot.B.remaining" (seats (get info :B))
+    {:nodes {"heading" {:text (if synced (heading row) (t :unavailable))}
+             "channel" {:text (t (cond read-only :readOnly live :service :else :preview))}
+             "identity" {:text (if live (str (t :id) "   ·   " (t :serviceHint)) (t :id))}
+             "slot.A.remaining" (if synced (seats (get info :A)) {:text (t :sync) :fg muted})
+             "slot.B.remaining" (if synced (seats (get info :B)) {:text (t :sync) :fg muted})
              "notice.late" (choice (= mins 719)) "notice.early" (choice (= mins 720))
              "notice.rule" {:text (t (if free :free :fee)) :fg (if free green rose)}
-             "actions.book" (button ready green)
-             "actions.move" (button (and active (= (get row "slot") "A")) green)
-             "actions.cancel" (button active rose)
+             "actions.book" (button (and allow ready) green)
+             "actions.move" (button (and allow active (= (get row "slot") "A")) green)
+             "actions.cancel" (button (and allow active) rose)
              "feedback" {:text message :fg (if bad rose green) :bg (if bad "#FCE4DD" "#D6EDE6")}
-             "tools.events" {:text (str (t :events) (get data :events) (t :times))}
-             "tools.retry" {:disabled (not (get state :last))}
+             "tools.events" {:text (if synced (str (t :events) (get data :events) (t :times)) (t :unknown))}
+             "tools.retry" {:disabled (or read-only (not (get state :last)))}
              "tools.reset" {:text (t (if (get state :live) :refresh :reset))}}
-     :copy (json info)}))
+     :copy (json (if live (assoc (if synced info {:status "unknown" :reply reply})
+                                  :synced synced :readOnly read-only :service (get state :service)) info))}))
 (def app (ui/application schema initial view update bind))
 (export schema order-id initial summary request accept active? update view bind app)

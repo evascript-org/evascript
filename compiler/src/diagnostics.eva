@@ -1,0 +1,84 @@
+; Optional source spans for check --json. Keep the node ABI and the allocation
+; order of ordinary builds intact. Generated nodes can have a line but no span.
+(def CHECK-JSON 2744)
+(def DIAG-TABLE 2748)
+(def DIAG-BOL 2752)
+(def DIAG-COLUMN 2756)
+(def DIAG-LENGTH 2760)
+(def DIAG-CLASS 2764)
+(fn diag-start []
+  (if (m32 DIAG-TABLE) 0
+    (do (s32 DIAG-TABLE (array 16384)) (mem-fill (m32 DIAG-TABLE) 0 65536))))
+(fn diag-bucket [n] (slot (m32 DIAG-TABLE) (band (shr n 3) 16383)))
+(fn diag-note [n column size]
+  (let [head (diag-bucket n) row (alloc 16)]
+    (s32 row n) (put row 4 column) (put row 8 size) (put row 12 (m32 head))
+    (s32 head row) n))
+(fn diag-find [row n]
+  (cond (not row) 0
+        (= n (m32 row)) (do (s32 DIAG-COLUMN (at row 4)) (s32 DIAG-LENGTH (at row 8)))
+        :else (diag-find (at row 12) n)))
+(fn diag-problem [n kind msg info]
+  (if (m32 CHECK-JSON)
+    (do (s32 DIAG-CLASS kind)
+        (if (and n (m32 DIAG-TABLE)) (diag-find (m32 (diag-bucket n)) n) 0)) 0)
+  (if (= n 0) (fail-at (m32 SOURCE) (m32 LINE) msg info)
+    (fail-at (node-src n) (node-line n) msg info)))
+(fn diag-read [p msg info]
+  (if (and (m32 CHECK-JSON) (>= p (m32 DIAG-BOL)))
+    (do (s32 DIAG-COLUMN (+ 1 (- p (m32 DIAG-BOL))))
+        (s32 DIAG-LENGTH (if (m8 p) 1 0))) 0)
+  (diag-problem 0 (z "E_PARSE") msg info))
+(fn diag-fail [kind msg item]
+  (s32 DIAG-CLASS kind) (die msg item))
+; Check escapes on the first pass while the line and its byte offset are
+; still current. The ordinary decoder runs after finding the closing quote.
+(fn diag-hex [start p left]
+  (if left
+    (let [c (m8 p)]
+      (cond (or (not c) (= c 34)) (diag-read start (z "Truncated Unicode escape") 0)
+            (or (digit c) (and (>= c 65) (<= c 70)) (and (>= c 97) (<= c 102)))
+              (diag-hex start (+ p 1) (- left 1))
+            :else (diag-read p (z "Invalid hex digit") 0))) 0))
+(fn diag-escape [p]
+  (let [c (m8 (+ p 1))]
+    (if (= c 117)
+      (do (diag-hex p (+ p 2) 4)
+          (let [v (parse-hex (+ p 2) 4 0)]
+            (if (and (>= v 55296) (<= v 57343)) (diag-read p (z "Invalid Unicode escape") 0) 0)))
+      (escaped p c))))
+(fn diag-target [msg item] (diag-fail (z "E_TARGET") msg item))
+(fn diag-source [msg path]
+  (if (m32 CHECK-JSON)
+    (do (s32 DIAG-CLASS (z "E_SOURCE")) (fail-at path 0 msg 0))
+    (die msg path)))
+(fn diag-path [path]
+  (if (not path) 0
+    (let [name (canonical path)
+          root (if (m32 INPUT) (dirname (canonical (m32 INPUT))) (z ""))
+          rel (if (has-prefix name root) (+ name (z-len root)) 0)]
+      (if (and rel (not (separator (m8 rel))) (not (= (m8 (+ rel 1)) 58))
+               (not (has-prefix rel (z "../")))) rel
+        (dir-end name name)))))
+(fn diag-simple [p left]
+  (cond (not (m8 p)) true
+        (or (not left) (separator (m8 p)) (= (m8 p) 58) (< (m8 p) 32)) false
+        :else (diag-simple (+ p 1) (- left 1))))
+(fn diag-item [kind item]
+  (if (and item (or (same kind (z "E_NAME")) (same kind (z "E_TYPE"))
+                    (same kind (z "E_ARITY")) (same kind (z "E_MATCH")))
+           (diag-simple item 128)) item 0))
+(fn diag-report [path ln msg item]
+  ; This is a terminal action. No image is saved, so the serializer may reuse
+  ; the output buffers. Never send source text, absolute paths or arguments.
+  (s32 IX DATA) (ix! IX-CURSOR 0)
+  (ij (z "{\"schema\":\"evascript.check/v1\",\"target\":"))
+  (ij-string (cond (linux) (z "linux") (m32 WEB) (z "web") (wasm) (z "wasm") :else (z "windows")))
+  (ij (z ",\"ok\":")) (ij-bool (not msg)) (ij (z ",\"diagnostics\":["))
+  (if msg
+    (let [kind (if (m32 DIAG-CLASS) (m32 DIAG-CLASS) (z "E_CHECK"))]
+      (ij (z "{\"code\":")) (ij-string kind) (ij (z ",\"severity\":\"error\",\"path\":"))
+      (ij-string (diag-path path)) (ij-location ln (m32 DIAG-COLUMN) (m32 DIAG-LENGTH))
+      (ij (z ",\"message\":")) (ij-string msg) (ij (z ",\"item\":"))
+      (ij-string (diag-item kind item)) (ij-byte 125)) 0)
+  (ij (z "]}\n")) (ix-flush) 0)

@@ -1,7 +1,7 @@
 ; Diagnostics are issued against source nodes before either backend emits code.
 (fn after-digits [p] (if (digit (m8 p)) (after-digits (+ p 1)) p))
 (fn digit-section [n p]
-  (if (digit (m8 p)) (after-digits p) (problem n (z "Expected decimal digits in") (token n))))
+  (if (digit (m8 p)) (after-digits p) (diag-problem n (z "E_PARSE") (z "Expected decimal digits in") (token n))))
 (fn decimal-end [n p]
   (let [end (digit-section n p)]
     (if (= (m8 end) 46) (digit-section n (+ end 1)) end)))
@@ -10,7 +10,7 @@
     (digit-section n (after-sign (+ p 1))) p))
 (fn validate-number [n]
   (let [s (token n) p (decimal-end n (after-sign s)) end (numeric-end n p)]
-    (if (not (= (m8 end) 0)) (problem n (z "Invalid number") s) p)))
+    (if (not (= (m8 end) 0)) (diag-problem n (z "E_PARSE") (z "Invalid number") s) p)))
 (fn zero-prefix [start end]
   (if (and (< start end) (= (m8 start) 48)) (zero-prefix (+ start 1) end) start))
 (fn zero-suffix [end min]
@@ -21,7 +21,7 @@
   (let [s (token n) start (after-sign s) dot (after-digits start)
         end (validate-number n) frac (if (= dot end) 0 (- (- end dot) 1))
         exp-part (if (= (m8 end) 0) end (+ end 1))
-        exp (if (> (z-len exp-part) 6) (problem n (z "Exponent too long") s) (atoi exp-part))
+        exp (if (> (z-len exp-part) 6) (diag-problem n (z "E_PARSE") (z "Exponent too long") s) (atoi exp-part))
         before (- dot start) buffer (alloc (+ (+ before frac) 1))]
     (mem-copy buffer start before)
     (if (> frac 0) (mem-copy (+ buffer before) (+ dot 1) frac) 0)
@@ -51,10 +51,10 @@
         (if (not (or (= (tag pairs) STRING) (and (= (tag pairs) SYMBOL) (= (m8 s) 58))))
           (problem pairs (z "Map keys must be literal keywords or strings") s) 0)
         (if (not (or (scalar-pattern pairs) (word-is pairs (z "_")) (ty-pattern pairs)))
-          (problem pairs (z "Expected a literal pattern") s) 0))
+          (diag-problem pairs (z "E_MATCH") (z "Expected a literal pattern") s) 0))
       (let [key (if (ty-pattern pairs) (cat (z "case:") (head pairs)) (literal-key pairs))]
         (if (> (lookup keys key) 0)
-          (problem pairs (if map-mode (z "Duplicate map key") (z "Duplicate match pattern")) s) 0)
+          (diag-problem pairs (if map-mode (z "E_CHECK") (z "E_MATCH")) (if map-mode (z "Duplicate map key") (z "Duplicate match pattern")) s) 0)
         (bind-name keys key pairs))
       (unique-literals (next (next pairs)) keys map-mode))))
 (fn validate-tree [n quoted]
@@ -67,7 +67,7 @@
                 :else 0)
         (= (tag n) MAP) (unique-literals (child n) (table 16) true)
         (and (not quoted) (form-is n (z "match")))
-          (do (if (> (length (third n)) 512) (problem n (z "Too many match branches") 0) 0)
+          (do (if (> (length (third n)) 512) (diag-problem n (z "E_MATCH") (z "Too many match branches") 0) 0)
               (unique-literals (third n) (table 16) false))
         (and (not quoted) (form-is n (z "cond")) (> (length (second n)) 512))
           (problem n (z "Too many cond branches") 0)

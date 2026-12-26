@@ -20,6 +20,9 @@ stdlib/collections.eva
 stdlib/test.eva
 evaui/ui.eva
 stdlib/insight.eva
+runtime/cli.eva
+runtime/cli.def
+stdlib/cli.eva
 stdlib/store.eva
 stdlib/sqlite.eva
 runtime/sqlite.eva
@@ -93,6 +96,9 @@ tools/application.eva
 tools/build.eva
 tools/build-viewer.eva
 tools/build-server.eva
+tools/build-appointments.eva
+tools/appointments/host.eva
+tools/appointments/open.eva
 tools/viewer-files.eva
 tools/verify.eva
 runtime/console.eva

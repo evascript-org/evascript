@@ -1,0 +1,151 @@
+; A link contains only integer positions and a static symbol name.
+; A new tab releases the entire old document arena. Copy no object pointers.
+(def WB-JOURNEY 6)
+(def JR-CASE 304)
+(def JR-MODE 308)
+(def JR-UI 312)
+(def JR-HASH 11600)
+(def JR-DEST 11680)
+(def JR-TITLE 11760)
+(def JR-ANCHOR 12640)
+(fn jr-text [key] (text-of (cfg (z ":journey-labels")) key))
+(fn jr-home [] (and (wb-active) (= (pg WB-TAB) WB-JOURNEY)))
+(fn jr-bound [h name key buf optional]
+  (let [expected (wb-field h key)]
+    (if (and optional (not expected)) true
+      (let [n (ix-read-into name (rt-data buf) WB-MAX)]
+        (and (> n 0) (= (rt-kind expected) RT-STRING)
+             (do (s32 (+ buf 4) n) (rt-eq expected (sha-value buf))))))))
+(fn jr-symbol [row]
+  (let [name (wb-field (wb-field row (z "links")) (z "calls"))
+        p (rt-data name) sym (pg-find-id p p) loc (wb-field row (z "source"))]
+    (if (and loc (= (rt-size name) (rt-zlen p)) (pg-candidate sym)
+             (rt-text-eq (rt-a loc) (m32 (m32 sym))) (= (small-at loc 1) (ig sym 12))) sym 0)))
+(fn jr-symbols [rows i]
+  (or (>= i (rt-size rows))
+      (and (jr-symbol (rt-nth rows i)) (jr-symbols rows (+ 1 i)))))
+(fn jr-valid [buf]
+  (let [h (wb-field (wb-doc) (z "hashes"))]
+    (and (jr-symbols (wb-scenes) 0)
+         (jr-bound h (z "eva.lock") (z "lock") buf false)
+         (jr-bound h (z "trace.json") (z "debug") buf false)
+         (jr-bound h (z "data.json") (z "data") buf false)
+         (jr-bound h (z "audit.json") (z "changes") buf false)
+         (jr-bound h (z "components.json") (z "components") buf true)
+         (jr-bound h (z "counterexample.json") (z "counter") buf true))))
+(fn jr-reset []
+  (pg! JR-CASE 0) (pg! JR-MODE 0) (pg! JR-UI 0))
+(fn jr-overview [n]
+  (dv-pause) (pg! PG-DEPTH 0) (pg! WB-REBUILD 0)
+  (wb-reset) (pg! WB-TAB WB-JOURNEY) (pg! WB-LOADED 0)
+  (pg-select PG-WORK (ix IX-PRIMARY) 0)
+  (if (and (= (wb-state) 1) (> n 0) (<= n (rt-size (wb-scenes)))) (pg! WB-POS n) 0))
+(fn jr-failed []
+  (let [n (pg JR-CASE)]
+    (jr-reset) (jr-overview n)
+    (if (= (wb-state) 1) (pg! WB-STATE 3) 0) false))
+(fn jr-name [mode]
+  (cond (= mode 1) (z "components") (= mode 2) (z "debug") (= mode 3) (z "data")
+        (= mode 4) (z "changes") :else (z "calls")))
+(fn jr-code [name]
+  (cond (same name (z "components")) 1 (same name (z "debug")) 2 (same name (z "data")) 3
+        (same name (z "changes")) 4 (same name (z "calls")) 5 :else -1))
+(fn jr-matches [] (and (= (wb-state) 1) (rt-text-eq (pg WB-HASH) (pg-addr JR-DEST))))
+(fn jr-same-row [value] (rt-text-eq (sha-value (rt-json value)) (pg-addr JR-ANCHOR)))
+(fn jr-same-action [before control after]
+  (let [entries (wb-scenes) frame (rt-nth entries before) v (rt-new-seq RT-VEC 3)]
+    (rt-set v 0 frame) (rt-set v 1 (wb-edge (wb-field frame (z "edges")) 0 control))
+    (rt-set v 2 (rt-nth entries after)) (jr-same-row v)))
+(fn jr-action [before control after]
+  (wb-switch WB-SCENE)
+  (and (jr-matches) (< before (rt-size (wb-scenes))) (< after (rt-size (wb-scenes)))
+       (jr-same-action before control after)
+       (do (pg! WB-POS (+ before 1))
+           (and (wb-fire control) (= (pg WB-POS) (+ after 1))))))
+(fn jr-record [tab index]
+  (wb-switch tab) (pg! WB-POS (+ index 1))
+  (and (jr-matches)
+       (let [s (wb-model) size (rt-integer (rt-lookup s (rt-key (z ":total")) 0))]
+         (and (< index size) (jr-same-row (rt-lookup s (rt-key (z ":selected")) 0))))))
+(fn jr-debug [step]
+  (dv-reset) (pg! DV-PIN 0) (pg! DV-STEP step)
+  (pg! FD-ONLY 0) (pg! FD-CASE 1) (pg! FD-INIT 0)
+  (pg-select PG-DEBUG (ix IX-PRIMARY) 0)
+  (and (= (fd-state) 1) (pg DV-SINGLE)
+       (rt-text-eq (sha-value (m32 FD-BYTES)) (pg-addr JR-DEST))
+       (let [s (fd-model)]
+         (and (<= step (rt-integer (rt-lookup s (rt-key (z ":total")) 0)))
+              (jr-same-row (rt-lookup s (rt-key (z ":step")) 0))))))
+(fn jr-dispatch [row mode]
+  (let [links (wb-field row (z "links")) key (jr-name mode) value (wb-field links key)
+        hash (wb-field (wb-field (wb-doc) (z "hashes")) key) title (wb-field row (z "title"))
+        anchor (wb-field (wb-field row (z "anchors")) key)]
+    (pg! JR-UI (not (= (wb-field links (z "components")) 0)))
+    (pg! JR-MODE mode)
+    (mem-copy (pg-addr JR-HASH) (rt-data (pg WB-HASH)) 65)
+    (text-copy (pg-addr JR-TITLE) (rt-data title) (rt-size title))
+    (if (and hash anchor (not (= mode 5)))
+      (do (mem-copy (pg-addr JR-DEST) (rt-data hash) 65)
+          (mem-copy (pg-addr JR-ANCHOR) (rt-data anchor) 65)) 0)
+    (cond (not value) false
+          (= mode 1) (jr-action (small-at value 0) (small-at value 1) (small-at value 2))
+          (= mode 2) (jr-debug (rt-integer value))
+          (= mode 3) (jr-record 2 (rt-integer value))
+          (= mode 4) (jr-record 0 (rt-integer value))
+          (= mode 5) (let [d (jr-symbol row)] (and d (do (pg-select PG-CALLS (m32 d) d) true)))
+          :else false)))
+(fn jr-open [mode]
+  (let [n (pg JR-CASE)]
+    (if n (jr-overview n) (if (jr-home) (fd-verify) 0))
+    (cond
+      (or (m32 CLI-LIVE) (not (jr-home)) (not (= (wb-state) 1))) (do (jr-reset) false)
+      (and n (not (rt-text-eq (pg WB-HASH) (pg-addr JR-HASH)))) (jr-failed)
+      (= mode 0) (do (jr-reset) true)
+      :else
+        (let [id (if n (- n 1) (rt-integer (rt-lookup (wb-model) (rt-key (z ":id")) 0)))]
+          (pg! JR-CASE (+ id 1)) (pg! PG-DEPTH 0)
+          (if (and (>= id 0) (< id (rt-size (wb-scenes))) (jr-dispatch (rt-nth (wb-scenes) id) mode))
+            true (jr-failed))))))
+(fn jr-dump-calls []
+  (let [d (pg PG-DEF)]
+    (write-z (z "{\"schema\":\"evascript.journey-view/v1\",\"authority\":false,\"kind\":\"calls\",\"id\":"))
+    (write-z (digits (- (pg JR-CASE) 1))) (write-z (z ",\"source\":"))
+    (write-z (rt-data (rt-json (rt-two (rt-str (m32 (m32 d))) (rt-small (ig d 12))))))
+    (write-z (z ",\"symbol\":")) (write-z (rt-data (rt-json (rt-str (ig d 4))))) (write-z (z "}\n"))))
+(fn jr-destination [mode key x]
+  (if (or (not (= mode 1)) (pg JR-UI))
+    (pg-nav (z ":jr-open") mode (jr-text key) x (- (screen-h) 36) 105 31 (= (pg JR-MODE) mode)) 0))
+(fn jr-footer []
+  (if (pg JR-CASE)
+    (let [x (- (screen-w) 685) y (- (screen-h) 40)]
+      (box 0 y (screen-w) 40 0 (z "#DDEDE8"))
+      (pg-left (pg-addr JR-TITLE) 23 y (- x 40) 40 15 true (z "#103B38"))
+      (jr-destination 0 (z ":home") x)
+      (jr-destination 1 (z ":ui") (+ x 112))
+      (jr-destination 2 (z ":debug") (+ x 224))
+      (jr-destination 3 (z ":data") (+ x 336))
+      (jr-destination 4 (z ":changes") (+ x 448))
+      (jr-destination 5 (z ":graph") (+ x 560))) 0))
+(fn jr-test [i]
+  (if (> i 6)
+    (do (s32 CLI-GRAPH PG-CALLS)
+        (check-view (and (open-folder (m32 TREE-ROOT)) (jr-home) (not (pg JR-CASE)) (= (wb-state) 1))
+                    (z "folder starts at its own overview"))
+        (s32 WINDOW-TESTED 1) (write-z (z "EvaView linked review window passed\n")))
+    (let [n (pg WB-CHOICE)]
+      (if (and (= i 1) (not (test-control (z ":jr-open") 1 0))) 0
+        (do (test-press (z ":jr-open") (if (= i 6) 2 i))
+            (check-view (= (pg JR-CASE) (+ n 1)) (z "case context"))
+            (check-view (cond (= i 1) (and (wb-scene-ok) (pg WB-DETAIL))
+                              (= i 3) (and (wb-active) (= (pg WB-TAB) 2))
+                              (= i 4) (and (wb-active) (= (pg WB-TAB) 0))
+                              (= i 5) (and (= (pg PG-MODE) PG-CALLS) (pg PG-DEF))
+                              :else (and (dv-active) (pg DV-STEP))) (z "linked report"))
+            (if (= i 6) (do (route-key 116 false false false)
+                            (check-view (and (= (pg JR-CASE) (+ n 1)) (dv-active) (= (pg JR-MODE) 2))
+                                        (z "keep a validated case after refresh"))
+                            (test-press (z ":jr-open") 3) (test-press (z ":jr-open") 4)
+                            (check-view (= (pg WB-TAB) 0) (z "cross-view navigation"))) 0)
+            (test-press (z ":jr-open") 0)
+            (check-view (and (jr-home) (= n (pg WB-CHOICE))) (z "case return"))))
+      (jr-test (+ i 1)))))

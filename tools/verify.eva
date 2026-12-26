@@ -18,6 +18,9 @@
                          (and (= app "eva.exe") (= name "bcrypt.dll"))
                          (and (= app "EvaLocal.exe") (= name "ws2_32.dll"))
                          (and (= app "EvaClient.exe") (= name "winhttp.dll"))
+                         (and (= app "AppointmentDesk.exe") (= name "winhttp.dll"))
+                         (and (or (= app "BookingService.exe") (= app "ReadOnlyService.exe"))
+                              (or (= name "ws2_32.dll") (= name "winsqlite3.dll")))
                          (and (= app "EvaView.exe") (or (= name "gdiplus.dll") (= name "comdlg32.dll")
                                                        (= name "ole32.dll") (= name "bcrypt.dll"))))
                      (str "Unexpected library " name))
@@ -85,10 +88,14 @@
                    [".exe" ".wasm" ".html"])]
     (require (= original (zip/archive files)) "ZIP differs from current artifacts")
     (print (str (path-name base) ".zip") (count original) "bytes, three matching entries")))
-(let [folder (get (args) 0 "bin/v2.3.0") name (get (args) 1 "FluxDrop")
+(let [folder (get (args) 0 "bin/v3.0.0") name (get (args) 1 "FluxDrop")
       base (path-join folder name)
       compiler (path-join folder "eva.exe")]
-  (inspect-pe (if (file? compiler) compiler "eva.exe") 3)
-  (inspect-pe (str base ".exe") (if (or (= name "EvaLocal") (= name "EvaClient")) 3 2))
-  (if (or (= name "EvaView") (= name "EvaLocal") (= name "EvaClient")) true
-    (do (inspect-wasm base) (inspect-zip base))))
+  (let [parent (path-join (path-dir folder) "eva.exe")]
+    (inspect-pe (cond (file? compiler) compiler (file? parent) parent :else "eva.exe") 3))
+  (let [console (or (= name "EvaLocal") (= name "EvaClient")
+                    (= name "BookingService") (= name "ReadOnlyService"))]
+    (inspect-pe (str base ".exe") (if console 3 2))
+    (cond (or console (= name "EvaView") (= name "AppointmentDesk") (= name "OpenAppointments")) true
+          (= name "Preview") (inspect-wasm base)
+          :else (do (inspect-wasm base) (inspect-zip base)))))

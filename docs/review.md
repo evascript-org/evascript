@@ -1,4 +1,6 @@
-# Behavior review and acceptance in EvaScript 1.6
+# Behavior review and acceptance in EvaScript
+
+The `review` command below covers the original shipping change. For independent verification across arbitrary project modules, see [batched acceptance](audit.md).
 
 `eva review` runs a candidate and a baseline on the same ordered inputs. An independent specification says what each result should be. This catches a missed change even when the two implementations agree.
 

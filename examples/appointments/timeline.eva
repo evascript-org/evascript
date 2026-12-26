@@ -1,0 +1,9 @@
+; Ordinary calls only. The compiler records the two cancellation paths.
+(import "./page.eva" :as page)
+(def booked (page/update page/initial "book"))
+(def moved (page/update booked "move"))
+(fn cancel [action]
+  (let [selected (page/update moved action)
+        result (page/update selected "cancel")]
+    (page/summary result)))
+(print (json [(cancel "late") (cancel "early")]))

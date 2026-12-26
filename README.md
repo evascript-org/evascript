@@ -4,15 +4,45 @@
 
 [简体中文](README.zh-CN.md) · [Getting started](#build-on-windows-x64) · [Language tour](docs/tour.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
 
-EvaScript is a self-hosted, Lisp-style language for writing small native programs and checking business rules against examples. It compiles to Windows x64 and WebAssembly, with an experimental Linux x86-64 target.
+EvaScript is a self-hosted language with Lisp-style syntax. Write ordinary `.eva` files, compile them to Windows x64, Linux x86-64 or WebAssembly, then use the native EvaView workbench to follow an action from the UI to the decision and the data it changed.
 
 ## Our vision
 
 Our goal is a high-performance, general-purpose language that coding assistants can write efficiently and people can understand by inspecting program behavior. You or your existing assistant edit `.eva` files directly. EvaScript compiles the program and checks it against independently defined rules. People use EvaView to review the results, resolve ambiguity and decide what may ship.
 
-The [v2.1 to v3.0 roadmap](docs/roadmap-v3.md) prioritizes language capabilities and visualization. Ordinary development and review require no additional model integration.
+The [3.0.0 candidate](docs/migration.md) includes an offline SDK, a persistent appointment application and a second exercise for [equipment loans](examples/loans/README.md). Work on ordinary scripts and review their results without connecting a model. The [roadmap](docs/roadmap-v3.md) keeps independent onboarding and a [five-person usability study](docs/study.md) open.
 
-## Debug a booking in EvaView 2.3
+## Review one minute of difference
+
+[Build EvaScript and EvaView on Windows](#build-on-windows-x64). Then open the appointment project from the checkout root.
+
+```powershell
+.\EvaView.exe --folder examples/appointments
+```
+
+A member wants to cancel booking **R-01**. The new rule allows free cancellation with 12 hours of notice. Select **719** and **720** at the upper right, then follow the four cards along the bottom. EvaView currently uses a Chinese interface.
+
+| Evidence | 719 minutes | 720 minutes |
+| --- | --- | --- |
+| Click **取消预约** in the preview | Booking stays active | Cancellation succeeds |
+| Open **执行判断** | Step 980 returns false | Step 1,318 returns true |
+| Inspect slot B | 0 seats available, still 2 events | 1 seat available, 3 events |
+| Compare with the independent rule | Case 1,439 retains the fee | Case 1,441 changes to free |
+
+A mistaken implementation rounds up to the next hour. It passes all 50 whole-hour checks. Testing every minute exposes **59 incorrect decisions**, including 719. The corrected policy passes all 2,882 checks, with 720 intended changes and 2,162 preserved results. The overview joins separate synthetic runs. Opening a folder reads evidence locally and never starts the service.
+
+Recheck the complete example with `.\eva.exe run --tools tools/recheck-appointments.eva -- bin/review`. It creates a fresh, isolated folder, reruns both policies, records new evidence and compares seven files byte for byte. Use a new directory for each run.
+
+To try the real [desktop application and SQLite service](examples/appointments/README.md), build once into a fresh output directory. The launcher picks a private loopback port and keeps the database beside the application in `session-demo`. Only use synthetic data.
+
+```powershell
+.\eva.exe run --tools tools/build-appointments.eva
+.\bin\v3.0.0\appointments\OpenAppointments.exe
+```
+
+[Language reference](docs/language.md) · [Standard library](docs/library.md) · [Diagnostics and trace formats](docs/contracts.md) · [Visual review guide](docs/evaview.md) · [Offline SDK and migration](docs/migration.md)
+
+## Debug a booking step by step
 
 Why does one minute change the fee? [Build the compiler](#build-on-windows-x64), then run the following commands from the checkout root. `eva debug` compiles a trusted script and pauses its native process at the comparison in the [booking policy](examples/booking/policy.eva#L15). The compiler records these steps automatically.
 
@@ -33,7 +63,7 @@ In the live window, **→** binds `free` to `false`. Select **继续执行** to 
 
 The [debugging guide](docs/debug.md) covers recording arbitrary console scripts, limits and data privacy. See [records and results](docs/records.md) for the input contract and field relationships.
 
-## Explore a project in EvaView 2.3
+## Explore a project in EvaView
 
 After [building on Windows](#build-on-windows-x64), open a folder to see the **project structure**, **module dependencies** and **function calls**. EvaView builds these graphs from the selected sources without running the project. It works offline.
 
@@ -47,7 +77,7 @@ Select `evaluate` in the calculator and follow `calculate` to the arithmetic mod
 
 ## Review a business change
 
-**EvaScript 2.0 takes two projects from an AI change to a local release decision.** In [checkout and returns](examples/returns/README.md), a support agent had already refunded 25 CNY and asked to refund another 49.99. DeepSeek's first runnable draft allowed it. The limit is 50 CNY per order, so a supervisor must decide. EvaScript found seven such failures. The repaired policy passed all 680 checks.
+Two earlier examples also support a local release decision. In [checkout and returns](examples/returns/README.md), a support agent had already refunded 25 CNY and asked to refund another 49.99. DeepSeek's first runnable draft allowed it. The limit is 50 CNY per order, so a supervisor must decide. EvaScript found seven such failures. The repaired policy passed all 680 checks.
 
 After [building on Windows](#build-on-windows-x64), try the recorded run. The desktop review opens with the source hidden. No API key, model download or external deployment is involved.
 
@@ -107,6 +137,8 @@ Set-Location evascript
 
 The compiler, runtime and application build tools are written in EvaScript. The compiler embeds the SDK. You can build and run these examples offline without Go, Python or Node.js.
 
+Use `.\eva.exe run --tools tools/make-sdk.eva -- bin/portable` to build the full developer kit in a **new** directory. Extract `bin/portable/EvaScript-3.0.0-x64.zip` and run `.\eva.exe run --tools tools/verify-sdk.eva` from the extracted root. Use `--tools` or `--host` only with trusted code.
+
 ## Review an AI change without reading code
 
 ```powershell
@@ -132,7 +164,7 @@ EvaRepair opens with a [real two-attempt run](examples/shipping-repair/record/re
 
 ```powershell
 .\eva.exe run --tools examples/shipping-repair/build.eva
-.\bin\v2.3.0\EvaRepair.exe
+.\bin\v3.0.0\EvaRepair.exe
 .\eva.exe run --tools examples/shipping-repair/experiment.eva -- bin/recheck retry
 ```
 
@@ -144,10 +176,10 @@ In the [shipping demo](examples/shipping-guard/README.md), deleting the two fail
 
 ```powershell
 .\eva.exe run --tools examples/shipping-guard/build.eva
-.\bin\v2.3.0\EvaGuard.exe
+.\bin\v3.0.0\EvaGuard.exe
 ```
 
-The build records five comparisons and four single-case replays. EvaGuard displays the captured evidence on the desktop or in `bin/v2.3.0/EvaGuard.html`. [Run the verifier directly](docs/guard.md#try-the-shipping-check) to check another implementation. Keep the verifier and the expected approval digest outside the proposing agent's control. A single matching replay cannot pass the full check.
+The build records five comparisons and four single-case replays. EvaGuard displays the captured evidence on the desktop or in `bin/v3.0.0/EvaGuard.html`. [Run the verifier directly](docs/guard.md#try-the-shipping-check) to check another implementation. Keep the verifier and the expected approval digest outside the proposing agent's control. A single matching replay cannot pass the full check.
 
 ## Catch an incorrect change and a missing change
 
@@ -195,11 +227,11 @@ For the same 42 CNY order, the client receives totals of 42 for a member and 50 
 
 | Target | Supported in this checkout |
 | --- | --- |
-| Windows x64 | Compiler host, console, file tools, GUI, parallel tasks, HTTP client and server |
+| Windows x64 | Full CLI, native EvaView and EvaUI, worker tasks, file tools, HTTP client and server, opt-in SQLite |
+| Linux x86-64 | Native compiler, self-build, checks, console programs, multi-process HTTP server and cross-compilation |
 | WebAssembly | Console modules with host imports and offline browser applications |
-| Linux x86-64, experimental | Cross-compiled console applications and a multi-process HTTP server |
 
-Linux builds use direct system calls. The Windows compiler is still required to build them. The HTTP server is designed for local development. It has no built-in TLS or authentication.
+The [Linux CLI](docs/targets.md) can rebuild itself from source. This checkout uses a pinned Windows seed to produce the first compiler. The [target matrix](docs/targets.md#targets-and-dependencies) lists platform-specific capabilities. HTTP examples use loopback and supply no TLS or authentication.
 
 ## Build confidence
 

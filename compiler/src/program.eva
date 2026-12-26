@@ -98,7 +98,7 @@
               b (high-branches (next (next n)) tmp tail)]
           (end-if skip) (type-join a b)))))
 (fn high-match [n tail]
-  (if (= (next n) 0) (problem n (z "Expected match branches") 0) 0)
+  (if (= (next n) 0) (diag-problem n (z "E_MATCH") (z "Expected match branches") 0) 0)
   (let [tmp (take-local)]
     (high-expr n false) (save-local tmp)
     (let [kind (high-branches (next n) tmp tail)]
@@ -156,7 +156,7 @@
               :else (do (high-expr op false) (high-arguments args piped) (call-name (z "rt-call")) T-ANY)))
       (let [argc (+ (length args) (if (< piped 0) 0 1)) op-id (intrinsic b)]
         (if (or (< argc (at b 12)) (and (>= (at b 16) 0) (> argc (at b 16))))
-          (problem n (z "Wrong argument count for") (token op)) 0)
+          (diag-problem n (z "E_ARITY") (z "Wrong argument count for") (token op)) 0)
         (cond
           (and (= (m32 b) USER) (or (= argc 1) (= argc 2)) (> (callback-op b argc) 0))
             (inline-scalar (callback-op b argc) args piped argc)
@@ -311,7 +311,7 @@
   (sdk-include (z "runtime/binary.eva"))
   (primitive-file (z "runtime/binary.def"))
   (if (= (m32 FILE-TOOLS) 1)
-    (do (if (wasm) (die (z "Disk tools require --windows") 0) 0)
+    (do (if (wasm) (diag-target (z "Disk tools require --windows") 0) 0)
         (sdk-include (z "runtime/process.eva"))
         (sdk-include (z "runtime/integrity.eva"))
         (sdk-include (z "runtime/files.eva"))
@@ -332,17 +332,17 @@
   (s32 APP-ENTRY (load-unit (canonical src) 0))
   (if (program-ui (last-node (at (m32 APP-ENTRY) 12))) (s32 GUI 1) 0)
   (if (and (m32 PREVIEW-NS)
-           (or (m32 GUI) (m32 WORKER-RT) (m32 HTTP-CLIENT-NS) (m32 DBG-OUT)
+           (or (m32 GUI) (m32 WORKER-RT) (m32 HTTP-CLIENT-NS) (m32 CLI-NS) (m32 DBG-OUT)
                (m32 REVIEW-MODE) (m32 STORE-FLAG) (m32 DESKTOP-HOST)))
-    (die (z "A UI preview must be an isolated --tools console process") 0) 0)
+    (diag-target (z "A UI preview must be an isolated --tools console process") 0) 0)
   (if (and (m32 DBG-OUT) (or (m32 GUI) (m32 WORKER-RT) (m32 HTTP-CLIENT-NS)))
     (die (z "trace requires a single-threaded console program") 0) 0)
   (if (and (m32 REVIEW-MODE) (m32 GUI)) (die (z "review requires a console suite") 0) 0)
-  (if (and (linux) (m32 GUI)) (die (z "Linux target supports console programs only") 0) 0)
-  (if (and (m32 PARALLEL-NS) (m32 GUI)) (die (z "std/parallel requires a Windows console application") 0) 0)
-  (if (and (or (m32 HTTP-NS) (m32 HTTP-CLIENT-NS)) (m32 GUI)) (die (z "std/http requires a Windows console application") 0) 0)
+  (if (and (linux) (m32 GUI)) (diag-target (z "Linux target supports console programs only") 0) 0)
+  (if (and (m32 PARALLEL-NS) (m32 GUI)) (diag-target (z "std/parallel requires a Windows console application") 0) 0)
+  (if (and (m32 HTTP-NS) (m32 GUI)) (diag-target (z "std/http requires a console application") 0) 0)
   (if (and (> (m32 GUI) 0) (> (m32 DESKTOP-HOST) 0))
-    (die (z "Choose either a desktop host or the standard UI entry") 0) 0)
+    (diag-target (z "Choose either a desktop host or the standard UI entry") 0) 0)
   (if (= (m32 GUI) 1)
     (do (sdk-include (z "runtime/layout.eva"))
         (sdk-include (z "runtime/focus.eva"))

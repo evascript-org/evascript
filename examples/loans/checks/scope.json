@@ -1,0 +1,22 @@
+{
+  "schema": "evascript.matrix/v1",
+  "name": "Equipment",
+  "version": "loans-1",
+  "display": {
+    "title": "完成培训且无逾期者可借第三台设备",
+    "columns": ["已借台数", "通过培训", "存在逾期"],
+    "yes": "允许借出",
+    "no": "拒绝借出"
+  },
+  "disclosure": "synthetic",
+  "count": 24,
+  "batch": 7,
+  "axis": {"from": 0, "through": 5, "step": 1, "unit": "devices", "boundaries": [1, 2, 3]},
+  "columns": ["held", "trained", "overdue"],
+  "variants": [[false, false], [true, false], [false, true], [true, true]],
+  "editable": ["limits.eva"],
+  "files": [
+    ["baseline", "checks/baseline.eva"], ["spec", "checks/spec.eva"],
+    ["oracle", "checks/oracle.eva"], ["adapter", "checks/adapter.eva"]
+  ]
+}

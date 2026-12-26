@@ -5,10 +5,12 @@
 (fn word [s] (zh/word s))
 (fn name [i] (get sheet/kinds i))
 (fn path [i] (str (if (= i 0) "audit" (name i)) ".json"))
+(def order [6 4 2 0 1 3 5])
 (fn menu [page i]
   (if (< i (count sheet/kinds))
-    (do (d/control ":wb-tab" i (word (name i)) (+ 208 (* 116 i)) 84 108 34
-                   (if (= page i) "selected" "neutral"))
+    (let [id (get order i)]
+        (d/control ":wb-tab" id (word (name id)) (+ 208 (* 108 i)) 84 100 34
+                   (if (= page id) "selected" "neutral"))
         (menu page (+ i 1))) nil))
 (fn tabs [page] (menu page 0))
 (fn tone [s]
@@ -79,4 +81,4 @@
     (list-rows s 0 width)
     (pager s width (- bottom 46))
     (details s left (- w (+ left 18)) bottom)))
-(export draw tabs path)
+(export draw tabs path counters)

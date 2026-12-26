@@ -1,0 +1,20 @@
+(def text
+  {:project "器材借还" :sub "教学相机    /    CAM-03"
+   :inputs "检查组合" :changed "符合预期的变化" :stable "行为保持不变" :errors "不符合规则"
+   :clear "无逾期" :late "有逾期" :can "允许借出" :cannot "拒绝借出"
+   :clearTitle "已培训且无逾期，可以借第三台相机" :lateTitle "有未归还的逾期设备，拒绝新增借用"
+   :clearText "两台在借，再借一台后达到新上限。归还后回到两台。"
+   :lateText "培训提高了借用上限，逾期限制仍然生效。原来的两台设备不变。"
+   :before "原有限额" :beforeNote "已培训可借两台" :input "当前借用" :held "两台相机"
+   :trained "已完成器材培训" :new "实际结果" :afterNote "已培训可借三台" :spec "独立验收" :specNote "逾期时禁止新增"
+   :facts "申请资料" :reference "仅有借还记录，无界面录像" :trace "执行判断" :allowed "资格通过" :rejected "逾期优先"
+   :at "自动记录 · 第 " :step " 步" :change "借用数量" :unit " 台" :keep "账册没有写入" :sent "内存账册已更新"
+   :check "验收对照" :result "符合规则" :case "样本编号  " :return "归还成功"
+   :caption "新规则只提高通过培训者的借用上限。未培训者仍限一台。"
+   :hint "这是内存账册的执行记录。关闭程序后不会保留借用数据。"
+   :data "借还流水" :ledger "本次运行的内存账册" :changedCount "成功变更" :rejectedCount "被拒申请"
+   :history "在借设备" :asset "设备编号" :issued "借出" :returned "归还"
+   :previous "操作前" :after "操作后" :revision "账册版本" :serial "提交后递增" :noChange "没有变化"
+   :committed "已提交" :refused "无写入" :request "借用第三台" :reject "逾期申请" :finish "归还第三台"})
+(fn label [name] (get text name))
+(export label)

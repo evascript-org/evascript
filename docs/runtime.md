@@ -41,9 +41,33 @@ Allow at least an hour. It writes JSON lines and fails on a wrong key, number,
 byte sequence, closure result or less than 1 GiB reclaimed. A short test
 cannot establish the duration of the long test.
 
+## Hour-long runs with a bounded live set
+
+Each Windows x64 process ran the same [script](../tools/endurance.eva) and
+[workload](../tools/pressure.eva). Every iteration checks the current key,
+shared record, number, byte sequence and closure. The log samples the arena
+about every ten seconds. Each row links to the full sequence and build digests.
+
+| Build | Samples | Elapsed ms | Iterations | Collections | Reclaimed KiB | Peak bytes at collection | Last live bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [v2.7](measurements/endurance-v2.7.json) | 355 | 3,600,219 | 29,579,264 | 7,221 | 9,014,562 | 1,282,760 | 216 |
+| [v3.0](measurements/endurance-v3.0.json) | 355 | 3,600,125 | 29,599,744 | 7,226 | 9,020,807 | 1,282,760 | 216 |
+
+Neither run reported a deferred collection or an incorrect value. Both
+reclaimed more than 8 GiB cumulatively. Peak and last live values describe
+the Eva arena. They exclude the host process and its working set. The pause
+between batches makes this a lifetime test. See the separate
+[service exercise](storage.md#sustained-service-check) for HTTP and SQLite.
+
+The 3.0 run began with an earlier compiler build. The final candidate emitted
+a byte-identical test executable. Use
+`node tests/aot/measurements.cjs eva.exe EvaView.exe --reproduce`
+to compare the current Windows images and check the saved observations.
+The normal suite validates the series and runs a shorter allocation test.
+
 ## Managed tasks on Windows x64
 
-```lisp
+```eva
 (import "std/parallel" :as par)
 (fn fee [n] (if (< n 0) (fail "negative input") (* n 8)))
 (def batch (par/run 2 fee [3 -1 5] {:timeoutMs 500 :failFast false}))
@@ -107,3 +131,18 @@ node tests/aot/trends.cjs .\eva.exe bin/new-samples.json .\previous-eva.exe
 Omit the previous compiler for a single-build run. Each output path must be new.
 EvaView loads the project's saved tasks.json. Replace that file explicitly to
 inspect a new run. It does not start a benchmark when opening a folder.
+
+## 3.0 candidate measurements
+
+We repeated the same workload with the 2.7.0 and 3.0.0 compilers, both using the current sample sources. The [raw timings](measurements/v3.0-windows.json) include every measured sample, in microseconds. This is a new run on one Windows x64 machine. Compare columns within this table. A separate paced endurance process was live during the run.
+
+| Work per sample | 2.7 median | 2.7 P95 | 3.0 median | 3.0 P95 |
+| --- | ---: | ---: | ---: | ---: |
+| Calculator, amortized expression | 12.80 | 13.86 | 12.79 | 14.52 |
+| Shipping request | 902.4 | 1,321.7 | 770.0 | 1,192.4 |
+| Appointment database lookup | 1,312.4 | 1,750.8 | 1,253.1 | 1,716.1 |
+| FluxDrop WASM event | 45.75 | 76.28 | 46.26 | 71.66 |
+| Compile and run seven quotes | 105,815.9 | 121,718.0 | 103,893.4 | 119,901.9 |
+| Compile, run and capture those quotes | 310,424.1 | 367,023.0 | 341,035.4 | 375,895.1 |
+
+In this run the shipping median fell by 14.7% and the appointment lookup median fell by 4.5%. The calculator median barely changed. The end-to-end tracing command took about 9.9% longer at the median and added about 237 ms over a plain run in 3.0. Both loopback measurements include the client and connection. Scheduling and caching can affect the numbers. See [build and launch timings](project-index.md#30-build-and-launch-measurements) for separately measured process startup.

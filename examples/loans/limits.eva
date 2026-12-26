@@ -1,0 +1,4 @@
+(fn eligible? [held trained overdue]
+  (let [limit (if trained 3 1)]
+    (and (not overdue) (< held limit))))
+(export eligible?)

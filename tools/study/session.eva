@@ -1,0 +1,109 @@
+; An observer keeps the key pin and the individual receipt digests outside
+; the participant folders. Numeric labels only, no names or free text.
+(import "std/collections" :as seq)
+(import "std/json" :as wire)
+(import "std/parallel" :as clock)
+(import "std/test" :as test)
+(import "./cards.eva" :as cards)
+(def options (args))
+(def root (get options 1))
+(def mode (first options))
+(def key-path (path-join root "key.json"))
+(def choices ["approve" "missed" "unexpected" "incomplete"])
+(def people [1 2 3 4 5])
+(def tasks [1 2 3 4])
+(fn save [path text]
+  (if (create-text path text) (sha256 text) (fail "An earlier record exists or the folder is unavailable")))
+(fn path [p n] (path-join root (str "P" p) (str "T" n)))
+(fn record [p n ext] (path-join root "observer" (str "P" p "-T" n "-" ext ".json")))
+(fn shuffle [remaining seed]
+  (if (empty? remaining) []
+    (let [hash (utf8 (sha256 seed)) k (% (read-u32le hash 0) (count remaining))
+          selected (get remaining k) others (filter (lambda [i] (not (= i selected))) remaining)]
+      (seq/concat [[selected] (shuffle others (str seed "." selected))]))))
+(fn assign [materials p order i]
+  (let [n (+ 1 i) dir (path p n) material (get materials (get order i))]
+    (test/check (create-directory dir) "Use fresh participant folders")
+    {:choice (get material :answer)
+     :source (save (path-join dir "limits.eva") (get material :source))
+     :report (save (path-join dir "data.json") (get material :report))}))
+(fn setup []
+  (let [kind (get options 2) cards (cards/build) seed (str (clock/clock-ms) "-" (clock/micros))]
+    (test/check (and (= (count options) 3) (or (= kind "practice") (= kind "observed")))
+                "Specify practice or observed")
+    (test/check (and (create-directory root) (create-directory (path-join root "observer"))) "Use a new study root")
+    (let [plan (map (lambda [p]
+                      (let [order (shuffle [0 1 2 3] (str seed "-" p))]
+                        (map (lambda [i] (assign cards p order i)) (seq/indices 4)))) people)
+          key {:schema "evascript.study-key/v1" :mode kind :plan plan}
+          pin (save key-path (json key))]
+      {:pin pin :mode kind :participants 5 :tasks 4})))
+(fn read-plan []
+  (let [raw (read-text key-path)]
+    (test/equal (sha256 raw) (get options 2) "Unexpected answer key")
+    (let [doc (wire/decode raw)]
+      (test/equal (get doc "schema") "evascript.study-key/v1" "Invalid study")
+      doc)))
+(fn value [arg allowed]
+  (let [n (get (wire/parse arg) :value)]
+    (test/check (and (seq/contains? allowed n) (= (str n) arg)) "Invalid anonymous slot")
+    n))
+(fn valid [plan p n]
+  (let [item (get (get (get plan "plan") (- p 1)) (- n 1)) dir (path p n)]
+    (test/equal (sha256 (read-text (path-join dir "data.json"))) (get item "report") "Study card changed")
+    (test/equal (sha256 (read-text (path-join dir "limits.eva"))) (get item "source") "Study source changed")
+    item))
+(fn ticket [p n] (str (get options 2) "-" p "-" n))
+(fn begin [plan p n]
+  (valid plan p n)
+  (test/check (= (count options) 5) "Expected begin ROOT PIN PERSON ROUND")
+  (if (> n 1) (observed plan p (- n 1)) nil)
+  (test/check (not (file? (record p n "decision"))) "Round already answered")
+  (save (record p n "start") (json {:ticket (ticket p n) :tick (clock/clock-ms)}))
+  {:folder (path p n) :graph "data" :person p :round n})
+(fn start [p n]
+  (let [raw (read-text (record p n "start")) doc (wire/decode raw)]
+    (test/equal (get doc "ticket") (ticket p n) "Start record belongs to another round")
+    [raw (get doc "tick")]))
+(fn finish [plan p n]
+  (let [when (start p n) ms (clock/elapsed-ms (get when 1)) choice (get options 5) source (get options 6)]
+    (valid plan p n)
+    (test/check (and (= (count options) 7) (seq/contains? choices choice)
+                     (or (= source "source") (= source "visual")) (<= ms 86400000)) "Invalid answer or elapsed time")
+    (let [row {:ticket (ticket p n) :start (sha256 (first when)) :answer choice :source (= source "source") :ms ms}
+          text (json row) receipt (save (record p n "decision") (json {:record row :digest (sha256 text)}))]
+      {:person p :round n :receipt receipt :elapsedMs ms})))
+(fn observed [plan p n]
+  (let [expect (get (valid plan p n) "choice") when (start p n)
+        raw (read-text (record p n "decision")) doc (wire/decode raw)
+        row (get doc "record") choice (get row "answer") ms (get row "ms") source (get row "source")]
+    (test/check (and (= (get doc "digest") (sha256 (json row)))
+                     (= (get row "start") (sha256 (first when))) (= (get row "ticket") (ticket p n))
+                     (seq/contains? choices choice) (= (type source) :bool)
+                     (= (type ms) :number) (<= 0 ms 86400000) (= 0 (% ms 1))) "Damaged decision")
+    {:ms ms :correct (= choice expect) :source source :receipt (sha256 raw)
+     :unsafe (and (= choice "approve") (not (= choice expect)))}))
+(fn insert [xs v]
+  (cond (empty? xs) (list v) (<= v (first xs)) (cons v xs)
+        :else (cons (first xs) (insert (rest xs) v))))
+(fn tally [plan]
+  (let [rows (seq/flat-map (lambda [p] (map (lambda [n] (observed plan p n)) tasks)) people)
+        durations (reduce insert () (map (lambda [v] (get v :ms)) rows))
+        median (/ (+ (get durations 9) (get durations 10)) 2)
+        unsafe (count (filter (lambda [v] (get v :unsafe)) rows))
+        source (count (filter (lambda [v] (get v :source)) rows))
+        right (count (filter (lambda [v] (and (get v :correct) (not (get v :source)))) rows))
+        kind (get plan "mode") observed (= kind "observed")]
+    (test/equal (count rows) 20 "Incomplete study")
+    {:schema "evascript.study/v1" :mode kind :authority false :decisions (count rows)
+     :withoutSourceCorrect right :openedSource source :unsafeApprovals unsafe :medianMs median
+     :metTargets (if observed (and (>= right 18) (= unsafe 0) (<= median 120000)) nil)
+     :receipts (map (lambda [v] (get v :receipt)) rows)}))
+(fn run []
+  (cond (= mode "prepare") (setup)
+        (and (= mode "score") (= (count options) 3)) (tally (read-plan))
+        (or (= mode "begin") (= mode "answer"))
+          (let [plan (read-plan) p (value (get options 3) people) n (value (get options 4) tasks)]
+            (if (= mode "begin") (begin plan p n) (finish plan p n)))
+        :else (fail "Expected prepare, begin, answer or score")))
+(print (json (run)))

@@ -4,6 +4,12 @@ param([Parameter(Mandatory)][string]$Project)
 $ErrorActionPreference = 'Stop'
 $approved = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $candidate = (Resolve-Path -LiteralPath $Project).Path
+$matrices = @(
+    @{Name='Appointments'; Root='examples/appointments'; Path='examples/appointments/acceptance/approved.lock'; Count=2882
+      Pin='4d3801100f2eaa54d3e01d68d2c3a4e8ce9e09c3f41b481bb89ff774e50a3df6'}
+    @{Name='Equipment'; Root='examples/loans'; Path='examples/loans/checks/criteria.lock'; Count=24
+      Pin='085e1da3731b85c291cd36e1286abc7abfdaac769649f2b7584374cadfb496d2'}
+)
 $projects = @(
     @{Name='Shipping'; Path='examples/shipping-guard/shipping.lock'; Count=404
       Pin='88cb13c8676845da53b886c72c5aeaf8d4ed50b67ddba60d2c8dfd5d51244f29'}
@@ -32,7 +38,7 @@ try {
         '0E6E985761E63465FEAFDF31B05064E825ED2D836447D83AF8C6746A788E19B2') {
         throw 'Unexpected bootstrap compiler.'
     }
-    foreach ($plan in $projects) {
+    foreach ($plan in ($projects + $matrices)) {
         Assert-EvaPolicy $approved $plan
         Assert-EvaPolicy $candidate $plan
     }
@@ -59,6 +65,30 @@ try {
         }
         Write-Host "Protected $($plan.Name) acceptance passed. All $n responses matched."
         $summary += "| $($plan.Name) | $n | $($result.counts.intended) | $($result.counts.unchanged) | 0 |"
+    }
+    foreach ($plan in $matrices) {
+        $folder = Join-Path $candidate $plan.Root
+        $path = Join-Path $folder 'audit.json'
+        $node = Get-Item -LiteralPath $path
+        if ($node.Length -gt 1048576 -or $node.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Invalid $($plan.Name) report"
+        }
+        $check = & $compiler audit verify $plan.Path --pin $plan.Pin --root $folder --report $path
+        if ($LASTEXITCODE -ne 0) { throw "Protected $($plan.Name) verification failed" }
+        $result = $check | ConvertFrom-Json
+        $saved = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+        $n = $plan.Count
+        if ($result.status -cne 'pass' -or $result.checked -ne $n -or
+            $result.accepted -isnot [bool] -or !$result.accepted -or
+            $result.verified -isnot [bool] -or !$result.verified -or
+            $result.authority -isnot [bool] -or $result.authority -or
+            $saved.schema -cne 'evascript.audit/v1' -or $saved.pin -cne $plan.Pin -or
+            $saved.violations -ne 0 -or $saved.checked -ne $n -or $saved.scope -ne $n -or
+            $saved.counts.intended + $saved.counts.unchanged -ne $n) {
+            throw "Protected $($plan.Name) report disagrees with the approved scope"
+        }
+        Write-Host "Protected $($plan.Name) matrix passed. All $n results reproduced."
+        $summary += "| $($plan.Name) | $n | $($saved.counts.intended) | $($saved.counts.unchanged) | 0 |"
     }
     if ($env:GITHUB_STEP_SUMMARY -and $env:GITHUB_ACTIONS -eq 'true') {
         $summary += @('', 'These finite checks grant no deployment authority.')

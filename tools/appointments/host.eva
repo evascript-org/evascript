@@ -1,0 +1,114 @@
+; Trusted Windows adapter for two fixed sibling images. The service alone
+; selects its listening port. Its stdout is a private, one-way handshake.
+(extern DemoJob "kernel32.dll" "CreateJobObjectW" 2)
+(extern DemoLimits "kernel32.dll" "SetInformationJobObject" 4)
+(extern DemoAttach "kernel32.dll" "AssignProcessToJobObject" 2)
+(extern DemoResume "kernel32.dll" "ResumeThread" 1)
+(extern DemoEnd "kernel32.dll" "TerminateProcess" 2)
+(extern DemoPipe "kernel32.dll" "CreatePipe" 4)
+(extern DemoPeek "kernel32.dll" "PeekNamedPipe" 6)
+(extern DemoInherit "kernel32.dll" "SetHandleInformation" 3)
+(extern DemoError "user32.dll" "MessageBoxW" 4)
+
+(fn demo-buffer [n]
+  (let [p (rt-alloc n)] (mem-fill p 0 n) p))
+(fn demo-wide [name] (win-wide name (rt-alloc 65536) 32768))
+(fn demo-dir [path x]
+  (cond (<= x path) 0 (win-separator (m8 (- x 1))) x :else (demo-dir path (- x 1))))
+(fn demo-root []
+  (let [path (exe-path) n (if path (demo-dir path (+ path (rt-zlen path))) 0)]
+    (if (<= n path) (rt-fail (z "Cannot locate demo")) (rt-copy RT-STRING path (- n path)))))
+(fn demo-name [p n]
+  (if (= n 0) true
+    (let [c (m8 p)]
+      (and (or (and (>= c 65) (<= c 90)) (and (>= c 97) (<= c 122))
+               (and (>= c 48) (<= c 57)) (= c 45) (= c 95))
+           (demo-name (+ p 1) (- n 1))))))
+(fn demo-path [base suffix] (rt-data (rt-cat base (rt-str suffix))))
+(fn demo-file [path]
+  (let [flags (win-attributes path)] (and (not (= flags -1)) (= (band flags 1040) 0))))
+(fn demo-storage [dir probe readonly fresh]
+  (let [folder (rt-data dir) db (demo-path dir (z "\\appointments.db"))]
+    (if (= (win-attributes folder) -1)
+      (and (or fresh (not probe)) (not readonly) (WDir (win-path folder) 0))
+      (and (not fresh) (= (band (win-attributes folder) 1040) 16)
+           (or (demo-file db) (and (not probe) (not readonly) (= (win-attributes db) -1)))))))
+; JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE also handles an interrupted launcher.
+; Start both children suspended so neither can outlive a failed assignment.
+(fn demo-job []
+  (let [job (DemoJob 0 0) limits (demo-buffer 144)]
+    (s32 (+ limits 16) 8192)
+    (cond (= job 0) 0
+          (DemoLimits job 9 (ptr limits) 144) job
+          :else (do (WClose job) 0))))
+(fn demo-spawn [job image args cwd out hidden]
+  (let [si (demo-buffer 104) pi (demo-buffer 24)
+        exe (demo-wide image) cmd (demo-wide args)]
+    (s32 si 104)
+    (if out
+      (do (s32 (+ si 60) 256) (s64 (+ si 88) out) (s64 (+ si 96) out)) 0)
+    (if (and exe cmd cwd (WLaunch exe cmd 0 0 (not (= out 0))
+                                (if hidden 134217732 4) 0 cwd (ptr si) (ptr pi)))
+      (let [child (m64 pi) thread (m64 (+ pi 8))
+            ok (and (DemoAttach job child) (= (DemoResume thread) 1))]
+        (WClose thread)
+        (if ok child (do (DemoEnd child 1) (WClose child) 0))) 0)))
+(fn demo-port [text n acc]
+  (let [c (m8 text)]
+    (cond (= c 10) (if (and (>= acc 1) (<= acc 65535)) acc 0)
+          (or (>= n 5) (< c 48) (> c 57)) 0
+          :else (demo-port (+ text 1) (+ n 1) (+ (* acc 10) (- c 48))))))
+(fn demo-read [pipe child buffer available count tries]
+  (if (or (= tries 0) (not (DemoPeek pipe 0 0 0 (ptr available) 0))) 0
+    (let [n (m32 available)]
+      (cond (> (+ n count) 96) 0
+            (> n 0)
+              (if (not (WRead pipe (ptr (+ buffer count)) n (ptr available) 0)) 0
+                (let [size (+ count (m32 available))]
+                  (if (and (> size 0) (= (m8 (+ buffer (- size 1))) 10))
+                    (if (and (> size 18) (rt-eq-bytes buffer (z "LISTEN 127.0.0.1:") 17))
+                      (demo-port (+ buffer 17) 0 0) 0)
+                    (demo-read pipe child buffer available size (- tries 1)))))
+            (= (WWait child 10) 258) (demo-read pipe child buffer available count (- tries 1))
+            :else 0))))
+(fn demo-desk [job image cwd port probe fresh]
+  (let [prefix (cond fresh (z "AppointmentDesk.exe --inspect 1 r 2 Left 3 Right 3 -- --port ")
+                     probe (z "AppointmentDesk.exe --inspect -- --port ")
+                     :else (z "AppointmentDesk.exe --port "))
+        cmd (rt-data (rt-cat (rt-str prefix) (rt-int-text port)))
+        child (demo-spawn job image cmd cwd (if probe (WGetStd -11) 0) false)]
+    (if (= child 0) false
+      (let [code (rt-alloc 4)
+            ok (and (= (WWait child (if probe 20000 -1)) 0)
+                    (WStatus child (ptr code)) (= (m32 code) 0))]
+        (WClose child) ok))))
+(fn demo-run [job server desk cwd probe fresh process]
+  (let [sa (demo-buffer 24) pipe (demo-buffer 16)]
+    (s32 sa 24) (s32 (+ sa 16) 1)
+    (if (not (DemoPipe (ptr pipe) (ptr (+ pipe 8)) (ptr sa) 0)) false
+      (let [reader (m64 pipe) writer (m64 (+ pipe 8))
+            child (if (DemoInherit reader 1 0)
+                    (demo-spawn job server (z "Service.exe 0 0 0 4") cwd writer true) 0)]
+        (WClose writer)
+        (let [port (if child (demo-read reader child (demo-buffer 100) (rt-alloc 4) 0 1000) 0)]
+          (WClose reader)
+          (s64 process child)
+          (if port (demo-desk job desk cwd port probe fresh) false))))))
+(fn demo-launch [args]
+  (let [name (rt-text (rt-a args)) readonly (rt-truth (rt-b args))
+        probe (rt-truth (rt-nth args 2)) fresh (rt-truth (rt-nth args 3))
+        base (demo-root)
+        server (demo-path base (if readonly (z "ReadOnlyService.exe") (z "BookingService.exe")))
+        desk (demo-path base (z "AppointmentDesk.exe"))
+        folder (rt-cat (rt-cat base (rt-str (z "session-"))) name)
+        ready (and (> (rt-size name) 0) (<= (rt-size name) 32) (demo-name (rt-data name) (rt-size name))
+                   (demo-file server) (demo-file desk) (demo-storage folder probe readonly fresh))
+        job (if ready (demo-job) 0) process (demo-buffer 8)
+        ok (and job (demo-run job server desk (demo-wide (rt-data folder)) probe fresh process))]
+    (if job (WClose job) 0)
+    (if (m64 process) (do (WWait (m64 process) 2500) (WClose (m64 process))) 0)
+    (if ok 6
+      (let [msg (z "Cannot open appointment session. Check the application files, session name and database.")]
+        (if probe 0 (DemoError 0 (demo-wide msg) (demo-wide (z "EvaScript")) 16))
+        (rt-fail msg)))))
+(expose appointment-session demo-launch 4)

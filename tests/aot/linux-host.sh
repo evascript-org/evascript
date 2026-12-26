@@ -50,6 +50,15 @@ cat > 'args Ω.eva' <<'EVA'
   (print (json [(get o :port) (get o :max-requests) (get o :idle-seconds) (get o :workers)])))
 EVA
 [ "$(./eva run 'args Ω.eva' -- 8111 27 12 3)" = '[8111,27,12,3]' ] || fail "invalid argv"
+printf '(import "std/cli" :as cli)\n(print (json [(cli/arguments) (cli/options)]))\n' > cli.eva
+[ "$(./eva run cli.eva -- 'Ω app' -- --port 8202)" = '[["Ω app","--","--port","8202"],["--port","8202"]]' ] || fail "cli options"
+./eva run "$base/tests/aot/language.eva" > language.log
+[ "$(cat language.log)" = "$(cat "$base/tests/aot/language.expected")" ] || fail "Linux language contract"
+[ "$(./eva run "$base/examples/loans/checks/behavior.eva")" = "Loan transaction checks passed" ] || fail "Linux loans"
+[ "$(./eva check --json "$base/tests/aot/language.eva")" = '{"schema":"evascript.check/v1","target":"linux","ok":true,"diagnostics":[]}' ] || fail "Linux check schema"
+printf '(print "Ω" missing)\r\n' > 'bad Ω.eva'
+if ./eva check --json 'bad Ω.eva' > error.log; then fail "accepted an unbound variable"; fi
+grep -Fq '"code":"E_NAME","severity":"error","path":"bad Ω.eva","line":1,"column":13,"byteLength":7' error.log || fail "wrong Linux source span"
 ln -s 'args Ω.eva' alias.elf
 old=$(digest 'args Ω.eva')
 if ./eva build 'args Ω.eva' -o alias.elf; then fail "wrote through a symlink"; fi

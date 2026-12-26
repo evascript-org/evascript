@@ -13,10 +13,10 @@
 
 ; The package controller and the viewer derive the visible values from
 ; the same artifact and test observations. No executable callbacks in JSON.
-(def grants {"windows" ["network.listen" "network.client" "workers" "ui"]
-             "storage" ["network.listen" "network.client" "workers" "ui" "storage"]
-             "tools" ["network.listen" "network.client" "workers" "tools" "ui"]
-             "linux" ["network.listen"] "wasm" ["ui"] "web" ["ui"]})
+(def grants {"windows" ["network.listen" "network.client" "workers" "ui" "arguments"]
+             "storage" ["network.listen" "network.client" "workers" "ui" "storage" "arguments"]
+             "tools" ["network.listen" "network.client" "workers" "tools" "ui" "arguments"]
+             "linux" ["network.listen" "arguments"] "wasm" ["ui"] "web" ["ui"]})
 (fn array? [x] (= (type x) :vector))
 (fn samples [runs path] (filter (lambda [x] (= path (first x))) runs))
 (fn valid-series [r runs artifacts]

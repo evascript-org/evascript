@@ -1,0 +1,27 @@
+(import "std/collections" :as seq)
+(import "std/store" :as store)
+(import "./limits.eva" :as limits)
+(record Account {:items Vector :trained Bool :overdue Bool})
+(fn make [trained overdue]
+  (store/memory (Account {:items ["CAM-01" "CAM-02"] :trained trained :overdue overdue})))
+(fn checkout [[user Account] asset]
+  (let [{:items items :trained trained :overdue late} user]
+    (cond
+      (seq/contains? items asset) (Err :duplicate)
+      (limits/eligible? (count items) trained late)
+        (Ok [(Account {:items (seq/append items asset) :trained trained :overdue late}) :lent])
+      :else (Err (if late :overdue :limit)))))
+(fn give-back [[user Account] asset]
+  (let [{:items items :trained trained :overdue late} user]
+    (if (seq/contains? items asset)
+      (Ok [(Account {:items (filter (lambda [v] (not (= v asset))) items)
+                     :trained trained :overdue late}) :returned])
+      (Err :missing))))
+(fn operate [state revision action asset]
+  (let [pair (store/compare-and-set state revision (lambda [user] (action user asset)))
+        next (first pair) result (get pair 1)]
+    {:state next :before (get (store/value state) :items) :after (get (store/value next) :items)
+     :revision (get next :revision) :committed (match result (Ok _) true (Err _) false)
+     :status (match result (Ok receipt) receipt (Err err) err)}))
+(fn request [late] (operate (make true late) 0 checkout "CAM-03"))
+(export make checkout give-back operate request)

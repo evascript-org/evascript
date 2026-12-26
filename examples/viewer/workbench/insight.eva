@@ -3,7 +3,8 @@
 (import "../review/design.eva" :as d)
 (import "./scenes.eva" :as scene)
 (import "./targets.eva" :as targets)
-(def kinds ["changes" "packages" "data" "tasks" "components" "targets"])
+(import "./journey.eva" :as journey)
+(def kinds ["changes" "packages" "data" "tasks" "components" "targets" "journey"])
 (def tones ["ok" "warn" "bad" "plain" "info"])
 (fn label [x] (and (= (type x) :string) (<= (count x) 384)))
 (fn array [v lo hi] (and (= (type v) :vector) (<= lo (count v) hi)))
@@ -32,6 +33,7 @@
                 (= (get cache :digest) (work-digest (json doc))))) 2
       (and (= (get doc "kind") "components") (not (scene/valid? doc))) 2
       (and (= (get doc "kind") "targets") (not (targets/valid? doc))) 2
+      (and (= (get doc "kind") "journey") (not (journey/valid? doc))) 2
       (not (sources (get doc "sources") files)) 3
       (not (seq/every?
               (lambda [row]

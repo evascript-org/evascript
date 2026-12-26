@@ -1,6 +1,17 @@
-# EvaScript 1.8 · 并行任务与并发服务
+# EvaScript 3.0 · 并行任务与并发服务
 
-如果已经有一批互不依赖、计算量足够大的输入，用 `std/parallel`。如果要同时处理许多 HTTP 连接，给 `std/http` 设置 `:workers` 即可。两者都编译成 Windows x64 控制台程序，不需要另起解释器或常驻守护进程。现阶段不支持 WASM、浏览器、GUI 或 `--host` 桌面程序。
+独立计算可使用 Windows x64 的 `std/parallel`。同时处理多个 HTTP 连接则通过 `std/http` 设置 `:workers`。Windows 服务使用工作线程，[Linux 服务](targets.md)采用多进程。两类监听器都要求控制台入口。WASM 和桌面 UI 不能使用原生工作线程。
+
+## 取消、超时与任务测量
+
+```eva
+(import "std/parallel" :as par)
+(fn price [n] (if (< n 0) (fail "negative input") (* n 8)))
+(def group (par/run 2 price [3 -1 5] {:timeoutMs 500 :failFast false}))
+(print (json group))
+```
+
+`:results` 与输入顺序一致，`:errors` 单独列出错误，`:cancelled`、`:timedOut` 分别统计取消和超时。检查 `:ok` 再使用整组结果。`par/cancel` 请求取消当前任务组，`par/checkpoint` 提供显式检查点。取消是协作式的，耗时原语需要先返回。[运行时指南](runtime.md)列出回收边界、等待时间与同机复测结果。用 `EvaView --folder examples/appointments --graph tasks` 可查看一份已采集的记录。
 
 ## 按输入顺序取回结果
 
@@ -23,8 +34,8 @@
 
 ```powershell
 .\eva.exe run examples/parallel.eva
-.\eva.exe build examples/parallel.eva -o bin/v2.3.0/Parallel.exe
-.\bin\v2.3.0\Parallel.exe
+.\eva.exe build examples/parallel.eva -o bin/v3.0.0/Parallel.exe
+.\bin\v3.0.0\Parallel.exe
 ```
 
 ### 标准库接口
@@ -50,7 +61,7 @@
 - 单组最多 262,144 项。每个计算线程在主线程当前堆的基础上另有 16 MiB，其中 8 MiB 用于该线程累计结果和索引，另外 8 MiB 供每项计算复用。错误消息也占结果空间。主线程负责容纳最终合并结果。线性内存单份上限 128 MiB。复制和线程创建有固定开销，短小运算通常适合直接使用普通 `map`。
 - 本版没有抢占式取消、跨组复用的通用线程池或共享可变对象。运行时错误保护覆盖 `fail`、除零、值分配越界等语言错误，不能处理系统异常、栈溢出、无限循环或操作系统终止进程。
 
-## HTTP 服务采用常驻工作线程
+## Windows HTTP 服务采用常驻工作线程
 
 ```eva
 (import "std/http" :as http)
@@ -71,7 +82,7 @@
 [运费服务](../examples/server/main.eva) 的第四个命令行参数可调节线程数。下面的命令启动 8 个线程，空闲 60 秒自动退出。总连接上限是 128。
 
 ```powershell
-.\bin\v2.3.0\EvaLocal.exe 8787 0 60 8
+.\bin\v3.0.0\EvaLocal.exe 8787 0 60 8
 ```
 
 配置、超时、错误响应和停止统计见 [HTTP 手册](http.md)。

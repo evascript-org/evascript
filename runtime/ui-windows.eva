@@ -103,11 +103,11 @@
     (if (or (= result 0) (= (band result -1) -1)) 0
       (do (TranslateMessage (ptr WIN-MSG)) (DispatchMessage (ptr WIN-MSG)) (win-loop)))))
 (fn win-replay [i]
-  (if (>= i (arg-count)) 0
+  (if (or (>= i (arg-count)) (win-argument i (z "--"))) 0
     (do (if (win-argument i (z "@tick")) (eva-tick) (ui-key (rt-str (arg-at i)) false))
         (win-replay (+ i 1)))))
 (fn win-test-keys [i]
-  (if (>= i (arg-count)) 0
+  (if (or (>= i (arg-count)) (win-argument i (z "--"))) 0
     (let [vk (rt-integer (rt-parse-number (arg-at i)))]
       (PostMessage (m64 WIN-HWND) 256 (ui-limit vk 1 255) 1)
       (win-test-keys (+ i 1)))))

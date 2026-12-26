@@ -1,5 +1,6 @@
 ; All coordinates are logical pixels on the native EvaUI canvas.
 (import "../review/design.eva" :as d)
+(import "./journey.eva" :as journey)
 (import "./zh-CN.eva" :as zh)
 (import "./board.eva" :as board)
 (import "./components.eva" :as ui)
@@ -124,6 +125,7 @@
     (toolbar s w root)
     (if (= (get s :state) 1)
       (cond (get s :interaction) (ui/draw s w bottom)
+            (= (get (get s :doc) "kind") "journey") (journey/draw s w bottom board/counters)
             (> (get s :tab) 0) (board/draw s w bottom pager)
             :else (do (summary s w) (cases s span bottom) (details s x (- w (+ x 18)) bottom)))
       (note s w h))

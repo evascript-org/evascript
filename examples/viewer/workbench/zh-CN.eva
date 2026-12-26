@@ -20,6 +20,7 @@
 (export labels kinds t)
 (def words
   {"changes" "行为变更" "packages" "本地包" "modules" "源码模块" "sites" "访问位置" "sdk" "标准库"
+   "journey" "场景总览"
    "components" "界面联动"
    "profiles" "入口与目标" "identical" "逐字节一致" "blocked" "预先拦截" "problems" "异常"
    "pairedBuilds" "同一锁文件 · 两个目录独立构建" "preflightOnly" "仅检查目标要求，未执行构建"
@@ -37,6 +38,7 @@
    "tasks" "任务性能"
    "data" "数据事务"
    "storage" "本地存储"
+   "arguments" "命令行参数"
    "users" "使用方" "exports" "公开接口" "declared" "声明需要" "static" "静态发现"
    "observed" "运行时发生" "unobserved" "暂无记录" "newAccess" "新增访问" "declaredAccess" "声明"
    "added" "新增接口" "removed" "移除接口" "requires" "依赖" "targets" "构建目标"
@@ -49,6 +51,11 @@
 (export word)
 (def caller "调用位置")
 (export caller)
+(def journey
+  {:calls "函数调用图   ›" :walk "沿这笔操作查看" :context "点击卡片查看对应证据，底栏可切换视图"
+   :home "返回总览" :ui "界面操作" :debug "执行过程" :data "数据事务" :changes "验收对照" :graph "函数调用"
+   :unavailable "关联记录不完整，请检查项目并重新读取。"})
+(export journey)
 (def preview
   {:title "交互预览" :safety "仅回放本地记录" :touch "点击左侧按钮查看控件、事件与重绘范围。"
    :entry "操作前" :after "操作后" :control "控件" :action "事件" :root "页面"

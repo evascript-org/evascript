@@ -1,5 +1,7 @@
 # A short tour of EvaScript
 
+[Language contract](language.md) · [Standard library](library.md) · [Program diagnostics](contracts.md) · [Upgrade guide](migration.md)
+
 Build `eva.exe` using the [quick start](../README.md#build-on-windows-x64). Every linked example is a plain UTF-8 file. Run it with `.\eva.exe run <file.eva>` from the checkout.
 
 The [record and result guide](records.md) adds an optional typed boundary to these forms. Run the [booking example](../examples/booking/README.md) to follow a failed request into EvaView.

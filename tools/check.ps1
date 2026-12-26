@@ -88,7 +88,7 @@ try {
     if ($Full) {
         # Node runs independent test hosts. It is never part of an EvaScript application.
         $node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-        foreach ($test in 'suite', 'json', 'shapes', 'http', 'workers', 'review', 'guard', 'repair') {
+        foreach ($test in 'suite', 'json', 'shapes', 'language', 'catalog', 'docs', 'http', 'workers', 'review', 'guard', 'repair') {
             Invoke-EvaCheck $node @("tests/aot/$test.cjs", $eva)
         }
         Invoke-EvaCheck $node @('tests/aot/review-ui.cjs', 'bin/check')
@@ -99,7 +99,13 @@ try {
         Invoke-EvaCheck $node @('tests/aot/audit.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/packages.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/appointments.cjs', $eva, 'bin/check/EvaView.exe')
+        Invoke-EvaCheck $node @('tests/aot/appointment-stability.cjs', $eva)
+        Invoke-EvaCheck $node @('tests/aot/desktop.cjs', $eva)
+        Invoke-EvaCheck $node @('tests/aot/journey.cjs', $eva, 'bin/check/EvaView.exe')
+        Invoke-EvaCheck $node @('tests/aot/loans.cjs', $eva, 'bin/check/EvaView.exe')
+        Invoke-EvaCheck $node @('tests/aot/study.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/regions.cjs', $eva, 'bin/check/EvaView.exe')
+        Invoke-EvaCheck $node @('tests/aot/measurements.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/components.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/targets.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $eva @('build', 'tests/aot/task-release.eva', '-o', 'bin/check/task-release.exe')
@@ -112,6 +118,7 @@ try {
         Invoke-EvaCheck $node @('tests/aot/returns.cjs', 'bin/check/returns.exe')
         Invoke-EvaCheck $node @('tests/aot/release.cjs', $eva)
         & .\tests\aot\isolated.ps1 -Release bin/check
+        & .\tests\aot\portable.ps1 -Compiler $eva
     }
     Write-Host 'EvaScript verification passed.'
 }

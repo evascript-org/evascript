@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EvaScript source check v1",
+  "type": "object",
+  "required": [
+    "schema",
+    "target",
+    "ok",
+    "diagnostics"
+  ],
+  "properties": {
+    "schema": {
+      "const": "evascript.check/v1"
+    },
+    "target": {
+      "enum": [
+        "windows",
+        "linux",
+        "wasm",
+        "web"
+      ]
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "diagnostics": {
+      "type": "array",
+      "maxItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "code",
+          "severity",
+          "path",
+          "line",
+          "column",
+          "byteLength",
+          "message",
+          "item"
+        ],
+        "properties": {
+          "code": {
+            "enum": [
+              "E_SOURCE",
+              "E_PARSE",
+              "E_NAME",
+              "E_ARITY",
+              "E_IMPORT",
+              "E_MATCH",
+              "E_TYPE",
+              "E_TARGET",
+              "E_CHECK"
+            ]
+          },
+          "severity": {
+            "const": "error"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "column": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "byteLength": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "message": {
+            "type": "string"
+          },
+          "item": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "ok": {
+        "const": true
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "diagnostics": {
+        "maxItems": 0
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "diagnostics": {
+        "minItems": 1
+      }
+    }
+  }
+}

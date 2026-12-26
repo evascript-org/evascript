@@ -1,0 +1,5 @@
+(import "./ledger.eva" :as ledger)
+(def lent (ledger/request false))
+(def refused (ledger/request true))
+(def returned (ledger/operate (get lent :state) 1 ledger/give-back "CAM-03"))
+(print (json [lent refused returned]))

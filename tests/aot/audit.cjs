@@ -42,6 +42,7 @@ try {
   write(policy,wrong);
   assert.equal(view("changes").state,3);
   const bad = check(approved,1);
+  assert.equal(JSON.stringify(bad),read(src("counterexample.json")));
   const failures = rows(bad).filter(r=>r[1]==="unexpected");
   assert.equal(bad.violations,59);
   assert.deepEqual(failures.map(r=>r[2]),Array.from({length:59},(_,i)=>[661+i,true]));

@@ -5,7 +5,7 @@
 (import "./guard.eva" :as guard)
 (def schema "evascript.package/v1")
 (def targets ["windows" "linux" "wasm" "web" "tools" "storage"])
-(def capabilities ["tools" "network.listen" "network.client" "ui" "native-host" "workers" "storage"])
+(def capabilities ["tools" "network.listen" "network.client" "ui" "native-host" "workers" "storage" "arguments"])
 (fn issue [code path] {:status "blocked" :error code :path path})
 (fn invalid [v] (and (= (type v) :map) (get v :error)))
 (fn array [v] (= (type v) :vector))

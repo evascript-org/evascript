@@ -1,6 +1,6 @@
 # Exploring an EvaScript project
 
-EvaView 2.3 and `eva inspect` use the same [read-only index](../compiler/src/index.eva) on Windows x64. Opening a project reads source locally. It never evaluates top-level forms, launches the application or loads its host extensions. There is no registration step or model service. The [debugger](debug.md) checks recorded locations against this index.
+EvaView 3.0 and `eva inspect` use the same [read-only index](../compiler/src/index.eva) on Windows x64. Opening a project reads source locally. It never evaluates top-level forms, launches the application or loads its host extensions. There is no registration step or model service. The [debugger](debug.md) checks recorded locations against this index.
 
 ## Two walks through the examples
 
@@ -80,6 +80,49 @@ For an additional CLI comparison, a synchronous child process compiled each sour
 | `tests/aot/optimizer.eva` | 2.1 | 25.16 | 107,520 | 59.43 | 18.18 |
 | `tests/aot/optimizer.eva` | 2.2 | 26.90 | 108,032 | 86.65 | 17.80 |
 | `booking/main.eva` | 2.2 | 26.48 | 120,320 | 86.55 | 17.56 |
+
+## 3.0 build and launch measurements
+
+The [Windows harness](../tests/aot/startup.ps1) measures one warmup and 15
+recorded rounds per case. It checks the output of every invocation. Each
+compiler builds the same source to a fresh name, then that image runs once.
+A separate measurement launches an unchanged binary from the warmup. New
+processes include startup, output capture and exit. The filesystem cache was
+warm. These measurements do not represent startup after a machine reboot.
+
+| Entry | Compiler | EXE bytes | Build ms | First run ms | Repeat ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `hello.eva` | 2.7 | 86,528 | 29.80 | 91.77 | 18.53 |
+| `hello.eva` | 3.0 | 86,528 | 30.53 | 97.38 | 19.10 |
+| `tail_sum.eva` | 2.7 | 86,016 | 30.04 | 120.60 | 19.01 |
+| `tail_sum.eva` | 3.0 | 86,016 | 28.98 | 117.78 | 18.63 |
+| Seven appointment quotes | 2.7 | 94,208 | 29.26 | 93.26 | 18.36 |
+| Seven appointment quotes | 3.0 | 94,208 | 30.79 | 98.94 | 18.31 |
+
+Times above are medians. Version order alternates. The [recorded samples](measurements/startup-v3.0.json)
+include digests, sizes, nearest-rank P95 and outliers such as the 46.6 ms
+`hello.eva` build. With 15 observations the nearest-rank P95 is the maximum.
+
+The same harness launches the 3.0 viewer with each folder, waits for input
+idle, checks its private hidden window caption and sends a synchronous
+message. The refresh interval covers one F5 with a second synchronization.
+The peak is the median process peak working set at open. This excludes
+desktop composition. Each folder gets one warmup and 15 new processes.
+
+| Folder | Open median / P95 ms | Refresh median / P95 ms | Peak MiB |
+| --- | ---: | ---: | ---: |
+| Calculator | 44.32 / 49.44 | 11.02 / 12.20 | 30.80 |
+| FluxDrop | 44.69 / 48.90 | 9.47 / 11.23 | 30.88 |
+| Appointments | 55.08 / 61.87 | 16.07 / 18.14 | 32.19 |
+| Equipment loans | 45.99 / 48.73 | 11.20 / 12.98 | 32.06 |
+
+```powershell
+.\tests\aot\startup.ps1 -Compiler .\eva.exe -Viewer .\EvaView.exe -Reference .\prior.exe -Rounds 15 -OutputFile bin/startup.json
+```
+
+The reference compiler is optional. Use a fresh output file and the
+matching 3.0 viewer. Results vary by machine and background activity.
+[Runtime workloads](runtime.md) measure request, UI event and recording costs separately.
 
 ## Verification
 

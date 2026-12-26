@@ -23,7 +23,7 @@
   (say (z "  eva repair --approved approval.lock --pin sha256 --root project -o new-directory\n"))
   (say (z "             (--model name --port number | --deepseek name | --fixture replies.json) [--max-rounds 1..5]\n"))
   (say (z "             [--focus output.field] [--context description] [--json]\n"))
-  (say (z "  eva check [--tools|--kernel] [--stats] file.eva\n"))
+  (say (z "  eva check [--tools|--kernel|--storage] [--stats|--json] file.eva\n"))
   (say (z "  eva sdk -o new-directory\n"))
   (say (z "  SDK modules: std/review, std/json, std/router, std/parallel, std/http and std/http/client (Windows)\n"))
   (say (z "  eva --view [file.eva|folder|report.json]\n"))

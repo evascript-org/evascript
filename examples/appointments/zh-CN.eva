@@ -18,8 +18,8 @@
    "reopen" ["重新打开数据库" "只读" "已提交的取消仍在，数据没有撤销"]
    "fallback" ["旧版读取新记录" "只读" "按旧字段读取，不降级表结构或撤销业务"]})
 (def ledger
-  {:title "预约和余位" :note "本机 SQLite · 合成数据" :writes "提交次数" :receipts "去重凭据"
-   :version "数据库版本" :remaining "当前总余位" :channel "运行方式" :before "操作前" :pending "事务内"
+  {:title "预约和余位" :note "本机 SQLite · 全流程汇总" :writes "累计提交" :receipts "去重凭据"
+   :version "数据库版本" :remaining "最终总余位" :channel "运行方式" :before "操作前" :pending "事务内"
    :after "结束后" :status "预约结果" :none "尚未预约" :active "已预约" :cancelled "已取消"
    :versionNote "表结构版本" :log "业务流水" :boundary "事务边界" :key "请求编号" :read "只读查询"
    :count "条" :revert "服务回退" :undo "不撤销数据" :local "隔离数据库" :preview "内存预览"
@@ -63,7 +63,12 @@
    :replay "已返回原结果，没有重复扣减名额。"
    :fee-required "还差 1 分钟才可免费取消。预约和余位保持不变。"
    :previewHint "所有操作只改变内存中的示例数据。"
-   :serviceHint "合成订单 · 写入本机预约服务"
+   :serviceHint "合成订单 · 保存在本机" :readOnly "只读回退"
+   :fallback "旧版服务只读，已保留预约记录。"
+   :unavailable "状态待确认" :stale "未能核实写入结果。刷新状态或用同一编号重试。"
+   :unknown "状态未知" :sync "等待同步" :remoteError "服务回复无法核对，请刷新状态。"
+   :full "该时段已满，请刷新后再试。" :busy "服务忙，请稍后重试。"
+   :key-conflict "请求编号已用于另一笔操作。已停止写入。"
    :invalid "无法完成操作。请检查预约状态。"
    :offline "连接失败。请先启动本机预约服务。"
    :loaded "已从本机服务读取预约。"})

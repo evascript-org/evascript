@@ -26,9 +26,9 @@
 (def WB-TARGETS 5)
 (fn wb-init [] (pg! WB-ARENA (rt-alloc WB-CACHE)))
 (fn wb-active [] (and (graphing) (= (pg PG-MODE) PG-WORK)))
-(fn wb-kind [] (cond (= (pg WB-TAB) 1) (z "packages") (= (pg WB-TAB) 2) (z "data") (= (pg WB-TAB) 3) (z "tasks") (= (pg WB-TAB) 4) (z "components") (= (pg WB-TAB) 5) (z "targets") :else (z "changes")))
+(fn wb-kind [] (cond (= (pg WB-TAB) 1) (z "packages") (= (pg WB-TAB) 2) (z "data") (= (pg WB-TAB) 3) (z "tasks") (= (pg WB-TAB) 4) (z "components") (= (pg WB-TAB) 5) (z "targets") (= (pg WB-TAB) 6) (z "journey") :else (z "changes")))
 (fn wb-choose [name]
-  (let [tab (cond (same name (z "changes")) 0 (same name (z "packages")) 1 (same name (z "data")) 2 (same name (z "tasks")) 3 (same name (z "components")) 4 (same name (z "targets")) 5 :else -1)]
+  (let [tab (cond (same name (z "changes")) 0 (same name (z "packages")) 1 (same name (z "data")) 2 (same name (z "tasks")) 3 (same name (z "components")) 4 (same name (z "targets")) 5 (same name (z "journey")) 6 :else -1)]
     (if (< tab 0) 0 (do (s32 CLI-WORK tab) PG-WORK))))
 (fn wb-filename [] (if (pg WB-TAB) (join2 (wb-kind) (z ".json")) (z "audit.json")))
 (fn wb-count-rows [blocks i n]
@@ -86,6 +86,8 @@
     (if (and (= (pg WB-TAB) WB-TARGETS) (= (pg WB-STATE) 1)
              (not (and (wb-bound-file (z "targets.plan.json") (z "plan") raw)
                        (wb-bound-file (z "eva.lock") (z "lock") raw))))
+      (pg! WB-STATE 3) 0)
+    (if (and (= (pg WB-TAB) WB-JOURNEY) (= (pg WB-STATE) 1) (not (jr-valid raw)))
       (pg! WB-STATE 3) 0)
     (s32 RT-HEAP mark)))
 (fn wb-state []
@@ -152,6 +154,7 @@
       (pg! WB-SPAN (small-at v 2)) (pg! WB-CHOICE (small-at v 3))
       (pg! WB-LINK (small-at v 4)) (pg! WB-CALL (small-at v 5)))))
 (fn wb-options [id page]
+  (if (jr-home) (require-option (and (not page) (not (m32 CLI-LIVE)))) 0)
   (if (and page (not (= (pg WB-TAB) WB-SCENE)))
     (pg! WB-FILTER (cond (same page (z "all")) 0 (same page (z "changed")) 1
                          (same page (z "failures")) 2 :else (do (require-option false) 0))) 0)
@@ -162,14 +165,16 @@
       (let [i (rt-find-id list (rt-small n) 0)]
         (require-option (>= i 0)) (pg! WB-POS (+ 1 i)))) 0)
   (if (m32 CLI-STEP)
-    (do (require-option (wb-scene-ok))
-        (require-option (wb-fire (wb-control (wb-field (wb-current) (z "tree")) (m32 CLI-STEP) 0)))) 0)
+    (if (jr-home) (require-option (jr-open (jr-code (m32 CLI-STEP))))
+      (do (require-option (wb-scene-ok))
+          (require-option (wb-fire (wb-control (wb-field (wb-current) (z "tree")) (m32 CLI-STEP) 0))))) 0)
   (if (and page (= (pg WB-TAB) WB-SCENE))
     (pg! WB-EXTRA (cond (same page (z "all")) 0 (same page (z "tree")) 1 (same page (z "dirty")) 2
                         :else (do (require-option false) 0))) 0))
 (fn rt-find-id [xs value i]
   (cond (>= i (rt-size xs)) -1 (= value (rt-nth xs i)) i :else (rt-find-id xs value (+ i 1))))
 (fn wb-step [by]
+  (jr-reset)
   (pg! WB-DETAIL 0) (pg! WB-EXTRA 0)
   (pg! WB-POS (if (pg WB-COUNT) (clamp (+ (pg WB-POS) by) 1 (pg WB-COUNT)) 0)))
 (fn wb-reset []

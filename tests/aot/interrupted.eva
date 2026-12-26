@@ -1,0 +1,13 @@
+; Only the test runner creates this opt-in fixture. No commit path exists.
+(import "std/sqlite" :as db)
+(import "std/parallel" :as time)
+(fn interrupt [handle]
+  (let-ok [n (db/exec handle "UPDATE slots SET remaining=0 WHERE id=? AND remaining=1" ["A"])
+           m (db/exec handle "INSERT INTO bookings VALUES(?,?,?,?)" ["pending" "A" "confirmed" 1])]
+    (if (and (= n 1) (= m 1))
+      (do (print "pending test write") (time/sleep-ms 15000) (Err :expired))
+      (Err :unexpected-result))))
+(if (and (file? "appointments.db") (file? "interrupt.test")
+         (= (read-text "interrupt.test") "isolated fixture"))
+  (print (db/with-db "appointments.db" (lambda [handle] (db/transaction handle interrupt))))
+  (fail "Expected isolated test fixture"))

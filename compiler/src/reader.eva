@@ -22,8 +22,7 @@
     (put n 16 line) (put n 20 (m32 SOURCE)) (put n 24 (m32 SCOPE-ID))
     (put n 28 (if (= name 0) 0 (z-len name))) n))
 (fn problem [n msg info]
-  (if (= n 0) (fail-at (m32 SOURCE) (m32 LINE) msg info)
-    (fail-at (node-src n) (node-line n) msg info)))
+  (diag-problem n (z "E_CHECK") msg info))
 (fn chain-size [n len] (if (= n 0) len (chain-size (next n) (+ len 1))))
 (fn length [nodes] (chain-size nodes 0))
 (fn last-node [n] (if (= (next n) 0) n (last-node (next n))))
@@ -36,8 +35,8 @@
           (or (space c) (closer c) (opener c) (= c 34) (= c 39) (= c 59)))
         (init-delimiters (+ c 1))) 0))
 (fn bump [p]
-  (if (newline (m8 p)) (inc LINE) 0)
-  (if (and (= (m8 p) 13) (= (m8 (+ p 1)) 10)) (+ p 2) (+ p 1)))
+  (let [end (if (and (= (m8 p) 13) (= (m8 (+ p 1)) 10)) (+ p 2) (+ p 1))]
+    (if (newline (m8 p)) (do (inc LINE) (s32 DIAG-BOL end)) 0) end))
 (fn comment-end [p]
   (if (or (= (m8 p) 0) (newline (m8 p))) p (comment-end (+ p 1))))
 (fn skip [p]
@@ -52,27 +51,27 @@
     (cond
       (>= c 128) (if (> (wide-space p) 0) p (atom-end (+ p 1)))
       (m8 (+ DELIMITERS c)) p
-      (or (= c 96) (= c 126)) (problem 0 (z "Reserved reader character") 0)
+      (or (= c 96) (= c 126)) (diag-read p (z "Reserved reader character") 0)
       :else (atom-end (+ p 1)))))
 (fn string-end [p]
   (let [c (m8 p)]
-    (cond (= c 0) (problem 0 (z "Unterminated string") 0)
+    (cond (= c 0) (diag-read p (z "Unterminated string") 0)
           (= c 34) p
-          (= c 92) (if (= (m8 (+ p 1)) 0) (problem 0 (z "Missing escape") 0)
-                     (string-end (+ p 2)))
+          (= c 92) (if (= (m8 (+ p 1)) 0) (diag-read p (z "Missing escape") 0)
+                     (do (if (m32 CHECK-JSON) (diag-escape p) 0) (string-end (+ p 2))))
           :else (string-end (bump p)))))
-(fn escaped [c]
+(fn escaped [p c]
   (cond (= c 110) 10 (= c 114) 13 (= c 116) 9 (= c 98) 8 (= c 102) 12
         (or (= c 34) (= c 92)) c
-        :else (problem 0 (z "Unknown string escape") (itoa c))))
+        :else (diag-read p (z "Unknown string escape") (itoa c))))
 (fn unescape [p end dst]
   (cond
     (>= p end) (do (s8 dst 0) dst)
     (not (= (m8 p) 92)) (do (s8 dst (m8 p)) (unescape (+ p 1) end (+ dst 1)))
     (= (m8 (+ p 1)) 117)
-      (if (> (+ p 6) end) (problem 0 (z "Truncated Unicode escape") 0)
+      (if (> (+ p 6) end) (diag-read p (z "Truncated Unicode escape") 0)
         (unescape (+ p 6) end (+ dst (emit-utf8 dst (parse-hex (+ p 2) 4 0)))))
-    :else (do (s8 dst (escaped (m8 (+ p 1)))) (unescape (+ p 2) end (+ dst 1)))))
+    :else (do (s8 dst (escaped p (m8 (+ p 1)))) (unescape (+ p 2) end (+ dst 1)))))
 (fn parse-string [p line]
   (let [start (+ p 1) end (string-end start)
         name (alloc (+ (- end start) 1))
@@ -80,8 +79,13 @@
         n (node STRING name 0 line)]
     (s32 TOK (+ end 1)) (put n 28 (- limit name)) n))
 (fn parse-item [p depth]
+  (if (m32 CHECK-JSON)
+    (let [column (+ 1 (- p (m32 DIAG-BOL))) n (parse-value p depth)]
+      (diag-note n column (- (m32 TOK) p)))
+    (parse-value p depth)))
+(fn parse-value [p depth]
   (let [line (m32 LINE) c (m8 p)]
-    (if (> depth 256) (problem 0 (z "Reader depth exceeds 256") 0) 0)
+    (if (> depth 256) (diag-read p (z "Reader depth exceeds 256") 0) 0)
     (cond
       (= c 34) (parse-string p line)
       (opener c)
@@ -89,13 +93,13 @@
               end (if (= c 40) 41 (+ c 2))
               items (scan-list (+ p 1) end (+ depth 1) 0 0)]
           (if (and (= kind MAP) (not (= (% (length items) 2) 0)))
-            (problem 0 (z "Expected key and value pairs") 0) 0)
+            (diag-read (- (m32 TOK) 1) (z "Expected key and value pairs") 0) 0)
           (node kind 0 items line))
       (= c 39)
         (let [q (node SYMBOL (z "quote") 0 line)
               data (parse-item (skip (+ p 1)) (+ depth 1))]
           (put q 12 data) (node LIST 0 q line))
-      (or (= c 0) (closer c)) (problem 0 (z "Missing expression") 0)
+      (or (= c 0) (closer c)) (diag-read p (z "Missing expression") 0)
       :else
         (let [end (atom-end p) name (copy-text p (- end p))]
           (s32 TOK end) (node SYMBOL name 0 line)))))
@@ -103,8 +107,8 @@
   (let [p (skip start) c (m8 p)]
     (cond
       (= c end) (do (s32 TOK (+ p 1)) first)
-      (= c 0) (problem 0 (z "Unclosed expression") 0)
-      (closer c) (problem 0 (z "Mismatched delimiter") 0)
+      (= c 0) (diag-read p (z "Unclosed expression") 0)
+      (closer c) (diag-read p (z "Mismatched delimiter") 0)
       :else (let [item (parse-item p depth)]
               (if (> tail 0) (put tail 12 item) 0)
               (scan-list (m32 TOK) end depth (if (= first 0) item first) item)))))
@@ -112,5 +116,5 @@
   (s32 SOURCE path) (s32 LINE 1) (s32 SCOPE-ID scope)
   (let [start (if (and (= (m8 raw) 239) (= (m8 (+ raw 1)) 187) (= (m8 (+ raw 2)) 191))
                 (+ raw 3) raw)]
-    (scan-list start 0 0 0 0)))
+    (s32 DIAG-BOL start) (scan-list start 0 0 0 0)))
 (fn parse [path scope] (parse-memory path scope (load-text path)))

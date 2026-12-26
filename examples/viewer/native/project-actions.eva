@@ -42,7 +42,12 @@
     (pg-change (cond (> next PG-WORK) PG-STRUCTURE (< next 1) PG-WORK
                      (= next PG-ISSUES) (if (> direction 0) PG-FIELDS PG-CALLS) :else next))))
 (fn pg-command [cmd arg]
+  (if (and (pg JR-CASE) (or (same cmd (z ":pg-mode")) (same cmd (z ":wb-tab"))
+                            (same cmd (z ":wb-row")) (same cmd (z ":wb-fire")) (same cmd (z ":wb-filter"))
+                            (same cmd (z ":pg-back")) (same cmd (z ":pg-pick"))))
+    (jr-reset) 0)
   (cond
+    (same cmd (z ":jr-open")) (jr-open arg)
     (same cmd (z ":pg-mode")) (pg-change arg)
     (same cmd (z ":pg-pick")) (pg-pick arg)
     (same cmd (z ":pg-tree")) (pg-tree-child arg)

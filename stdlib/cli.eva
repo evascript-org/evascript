@@ -1,0 +1,8 @@
+; The executable name is excluded. Inspect and snapshot hosts reserve the
+; prefix up to '--' for replay. Applications may read the following options.
+(fn arguments [] (__cli-arguments))
+(fn tail [xs i]
+  (cond (= i (count xs)) xs (= (get xs i) "--") (slice xs (+ i 1))
+        :else (tail xs (+ i 1))))
+(fn options [] (tail (arguments) 0))
+(export arguments options)

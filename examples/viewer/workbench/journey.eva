@@ -1,0 +1,89 @@
+; A project can supply review questions and short captions. The viewer
+; accepts a closed set of destinations and a bounded, data-only diagram.
+(import "std/collections" :as seq)
+(import "./scenes.eva" :as scene)
+(import "./zh-CN.eva" :as zh)
+(import "../review/design.eva" :as d)
+(fn text? [x] (and (= (type x) :string) (<= 1 (count x) 180)))
+(fn number? [x lo hi] (and (= (type x) :number) (= (% x 1) 0) (<= lo x hi)))
+(fn vector? [x n] (and (= (type x) :vector) (= (count x) n)))
+(fn control? [x]
+  (and (vector? x 3) (number? (first x) 0 1023) (number? (get x 1) 0 255) (number? (get x 2) 0 1023)))
+(fn outcome? [x]
+  (and (vector? x 4) (seq/every? text? (slice x 0 3))
+       (seq/contains? ["ok" "warn" "bad" "info" "plain"] (get x 3))))
+(fn row? [r ui]
+  (let [links (get r "links") anchors (get r "anchors") values (get r "compare") facts (get r "facts")]
+    (and (= (type links) :map) (number? (get links "changes") 0 65535)
+         (= (type anchors) :map)
+         (seq/every? (lambda [key] (scene/digest? (get anchors key))) ["changes" "data" "debug"])
+         (if ui (scene/digest? (get anchors "components")) true)
+         (number? (get links "data") 0 1023) (number? (get links "debug") 1 2048)
+         (text? (get links "calls")) (text? (get r "detail")) (text? (get r "title"))
+         (text? (get r "caption")) (text? (get r "hint"))
+         (if ui (control? (get links "components")) (= (get links "components") nil))
+         (vector? values 4) (seq/every? outcome? values)
+         (vector? facts 4) (seq/every? (lambda [x] (seq/every? text? x)) facts))))
+(fn valid? [doc]
+  (let [h (get doc "hashes") rows (get doc "records")]
+    (and (= (type h) :map) (<= 1 (count rows) 32)
+         (seq/every? (lambda [key] (scene/digest? (get h key))) ["changes" "debug" "data" "lock"])
+         (seq/every? (lambda [key] (or (= (get h key) nil) (scene/digest? (get h key)))) ["components" "counter"])
+         (= (count rows) (count (seq/unique (map (lambda [r] (get r "key")) rows))))
+         (seq/every? (lambda [r] (row? r (get h "components"))) rows))))
+(fn t [k] (get zh/journey k))
+(fn color [tone]
+  (match tone "ok" [d/mint d/teal] "warn" [d/sand d/amber] "bad" [d/rose d/red]
+              "info" [d/ice d/blue] _ [d/fog d/sub]))
+(fn selector [s rows right]
+  (let [pos (get s :pos) n (count rows)]
+    (cond (= n 2)
+      (do (d/box (- right 328) 275 328 46 12 d/fog)
+          (d/control ":wb-row" 0 (get (first rows) "title") (- right 324) 279 158 38 (if (= pos 0) "primary" "neutral"))
+          (d/control ":wb-row" 1 (get (get rows 1) "title") (- right 162) 279 158 38 (if (= pos 1) "primary" "neutral")))
+      :else (do (d/control ":wb-row" (- pos 1) "‹" (- right 322) 277 39 40 (if (> pos 0) "neutral" "off"))
+                (d/center (get (get s :selected) "title") (- right 279) 277 236 40 16 d/ink)
+                (d/control ":wb-row" (+ pos 1) "›" (- right 39) 277 39 40 (if (< (+ pos 1) n) "neutral" "off"))))))
+(fn card [items i x y w h]
+  (if (< i 4)
+    (let [item (get items i) pair (color (get item 3)) fg (get pair 1)]
+      (d/box x y w h 12 (first pair))
+      (d/strong (first item) (+ x 18) (+ y 7) (- w 36) 26 14 fg)
+      (d/strong (get item 1) (+ x 18) (+ y 31) (- w 36) (- h 63) 23 fg)
+      (d/text (get item 2) (+ x 18) (- (+ y h) 31) (- w 36) 24 14 d/sub)
+      (card items (+ i 1) (+ x w 12) y w h)) nil))
+(fn action [items i x y w h hasUI]
+  (if (< i 4)
+    (let [item (get items i) destination (get [1 2 3 4] i) enabled (or (> i 0) hasUI)
+          hot (if enabled (review-hit ":jr-open" destination x y w h) false) fg (if hot d/teal d/ink)]
+      (d/box x y w h 12 (if hot "#79C8B0" d/line))
+      (d/box (+ x 1) (+ y 1) (- w 2) (- h 2) 11 (if hot "#ECFAF5" d/paper))
+      (d/strong (first item) (+ x 16) (+ y 7) (- w 33) 24 14 d/sub)
+      (d/strong (get item 1) (+ x 16) (+ y 32) (- w 34) (- h 63) 19 fg)
+      (d/text (get item 2) (+ x 16) (- (+ y h) 32) (- w 31) 25 13 d/muted)
+      (if enabled (d/center "›" (- (+ x w) 38) (+ y 6) 30 28 20 d/teal) nil)
+      (action items (+ i 1) (+ x w 12) y w h hasUI)) nil))
+(fn draw [s w bottom counters]
+  (let [doc (get s :doc) rows (get doc "records") r (get s :selected)
+        stats (get doc "metrics") right (- w 42) width (d/divide (- w 120) 4)
+        large (> bottom 712) left 42 span (- w 84)
+        h (d/max 93 (d/min 143 (d/half (- bottom 480)))) y 344 z (- bottom h 22)]
+    (d/panel 18 148 (- w 36) 91)
+    (d/strong (get doc "title") 40 159 296 33 23 d/ink)
+    (d/text (get doc "note") 40 194 297 26 14 d/sub)
+    (counters stats 0 (d/divide (- w 363) (count stats)))
+    (d/panel 18 252 (- w 36) (- bottom 252))
+    (let [pair (color (get r "tone"))]
+      (d/badge (get r "badge") left 275 94 30 (first pair) (get pair 1)))
+    (d/strong (get r "summary") 151 265 (- w 570) 45 21 d/ink)
+    (d/text (get r "detail") left 304 (- w 442) 29 15 d/sub)
+    (selector s rows right)
+    (card (get r "compare") 0 left y width h)
+    (d/strong (get r "caption") left (+ y h 5) (- span 190) 30 15 d/ink)
+    (if large (d/text (get r "hint") left (+ y h 34) (- span 190) 26 14 d/sub) nil)
+    (d/control ":jr-open" 5 (t :calls) (- right 145) (+ y h 9) 145 33 "neutral")
+    (d/divider left (- z 49) span)
+    (d/strong (t :walk) left (- z 43) 219 34 16 d/ink)
+    (d/right (t :context) (+ left 221) (- z 43) (- span 221) 34 14 d/sub)
+    (action (get r "facts") 0 left z width h (get (get r "links") "components"))))
+(export valid? draw)

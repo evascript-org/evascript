@@ -1,0 +1,94 @@
+; Join actual records by input. Only use this trusted producer on the bundled
+; synthetic project. Opening a saved overview cannot execute this script.
+(import "std/collections" :as seq)
+(import "std/insight" :as card)
+(import "std/json" :as wire)
+(import "../examples/appointments/review/zh-CN.eva" :as text)
+(import "./studio.eva" :as util)
+(def root "examples/appointments")
+(def policy "packages/booking/policy.eva")
+(def pin "4d3801100f2eaa54d3e01d68d2c3a4e8ce9e09c3f41b481bb89ff774e50a3df6")
+(fn t [name] (text/t name))
+(fn raw [name] (read-text (path-join root name)))
+(fn load [name] (wire/decode (raw name)))
+(fn digest [name] (sha256 (read-bytes (path-join root name))))
+(fn ensure [ok] (if ok true (fail "Inconsistent or incomplete review inputs")))
+(fn many [report] (seq/flat-map (lambda [b] (get b "rows")) (get report "batches")))
+(def lock (load "eva.lock"))
+(def audit (load "audit.json"))
+(def wrong (load "counterexample.json"))
+(def trace (load "trace.json"))
+(def steps (get trace "steps"))
+(def cases (many audit))
+(def errors (many wrong))
+(def states (get (get (load "components.json") "body") "records"))
+(def storage (get (get (load "data.json") "body") "records"))
+(fn matches [pair] (= (get pair 1) (digest (first pair))))
+(fn verify []
+  (let [copy (replace (raw "acceptance/rounding.eva") "../packages/booking/window.eva" "./window.eva")
+        hashes (get lock "sources")]
+    (ensure (and (= pin (get audit "pin")) (= pin (get wrong "pin")) (get audit "accepted")
+                 (= (get wrong "status") "fail") (= (get wrong "violations") 59)
+                 (= (count cases) 2882) (= (count errors) (count cases))
+                 (seq/every? matches (get audit "proposal")) (seq/every? matches hashes)
+                 (seq/every? matches (get audit "sources"))
+                 (= (first (get wrong "proposal")) [policy (sha256 copy)])
+                 (= (get (get wrong "proposal") 1) (get (get audit "proposal") 1))
+                 (not (get trace "truncated"))
+                 (seq/every? (lambda [x] (= (get x "sha256") (digest (get x "path")))) (get trace "sources"))))))
+(fn located [xs f]
+  (let [ids (filter (lambda [i] (f (get xs i))) (seq/indices (count xs)))]
+    (if (= (count ids) 1) (first ids) (fail "Expected a unique observation"))))
+(fn evaluation [minutes result]
+  (let [term (str minutes " >= 720")]
+    (located steps (lambda [s] (and (= (first s) "eval") (= (get s 1) term)
+                                    (= (get s 2) (json result)) (= (first (get s 3)) policy))))))
+(fn price [free] (t (if free :free :pay)))
+(fn transition [a b] (str a "   →   " b))
+(fn flow [minutes before key]
+  (let [idx (+ (* 2 minutes) 1) rule (get cases idx) error (get errors idx)
+        allowed (get rule 4) focus (evaluation minutes allowed)
+        slot (located storage (lambda [item] (= (get item "key") key)))
+        tx (get (get storage slot) "transaction") a (get tx "before") b (get tx "after")
+        frame (get states before) control (located (get frame "tree") (lambda [r] (= (first r) "actions.cancel")))
+        edge (first (filter (lambda [x] (= (first x) control)) (get frame "edges")))
+        after (get edge 1) result (get (get states after) "observation")
+        label (str (t :prefix) minutes (t :suffix))
+        loc (util/location root policy "(fn free? ")
+        intro (if allowed (t :exact) (t :near)) stamp (str (t :trace) (+ 1 focus) (t :at))
+        cards [[(t :previous) (price (get rule 3)) (t :old) "plain"]
+               [(t :rounding) (price (get error 4)) (t (if allowed :roundOk :roundBad))
+                (if (= (get error 4) (get rule 5)) "plain" "bad")]
+               [(t :candidate) (price allowed) (t :rule) "ok"]
+               [(t :requirement) (price (get rule 5)) (t :target) "info"]]
+        facts [[(t :click) (t :pointer) (t :preview)]
+               [(t :step) (get (get steps focus) 1) stamp]
+               [(t :before) (transition (get (get a "seats") "B") (get (get b "seats") "B"))
+                (str (t (if allowed :commit :rollback)) "  ·  " (t :event) " " (transition (get a "events") (get b "events")))]
+               [(t :sample) (t (if (= allowed (get rule 5)) :pass :pending)) (str (t :case) idx)]]]
+    (ensure (and (= (get rule 2) [minutes true]) (= (get rule 2) (get error 2))
+                 (= (get rule 5) (get error 5)) (= (get rule 3) (get error 3))
+                 (= (get rule 5) allowed) (= allowed (get tx "committed"))
+                 (= (get result "minutes") minutes) (= (get result "B") (get (get b "seats") "B"))
+                 (= (get result "events") (get b "events"))
+                 (= (get result "status") (if allowed "cancelled" "confirmed"))))
+    (assoc (card/item key label (t (if allowed :allow :deny)) (if allowed "ok" "warn") intro facts loc)
+      :detail (t (if allowed :allowDetail :denyDetail)) :compare cards
+      :caption (t :counter) :hint (t :warning)
+      :anchors {:changes (sha256 (json rule)) :data (sha256 (json (get storage slot)))
+                :debug (sha256 (json (get steps focus))) :components (sha256 (json [frame edge (get states after)]))}
+      :links {:changes idx :debug (+ 1 focus) :data slot :components [before control after] :calls (str policy "::free?")})))
+(fn generate []
+  (verify)
+  (let [stats [(card/metric (t :total) (get audit "checked") "info")
+               (card/metric (t :intended) (get (get audit "counts") "intended") "ok")
+               (card/metric (t :wrong) (get wrong "violations") "bad")
+               (card/metric (t :failed) (get audit "violations") "ok")]
+        refs {:lock (digest "eva.lock") :changes (digest "audit.json") :data (digest "data.json")
+              :debug (digest "trace.json") :components (digest "components.json")
+              :counter (digest "counterexample.json")}
+        sources (seq/concat [(get lock "sources") (get audit "sources")
+                            (util/sources root ["acceptance/rounding.eva" "review/zh-CN.eva"])])]
+    (assoc (card/board "journey" (t :title) (t :note) stats [(flow 719 1 "denied") (flow 720 0 "cancel")] sources)
+           :hashes refs)))
+(util/write (first (args)) (generate))

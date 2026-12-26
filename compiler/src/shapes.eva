@@ -95,20 +95,20 @@
   (let [name (check-name (second n)) b (alloc 16)]
     (arity-check n 2)
     (if (or (ty-atomic name) (ty-variant name) (lookup (m32 scope) name))
-      (problem n (z "Duplicate or reserved record name") name) 0)
+      (diag-problem n (z "E_TYPE") (z "Duplicate or reserved record name") name) 0)
     (inc TYPE-COUNT)
     (s32 b B-SCHEMA) (put b 4 (ty-new (z "Record") n (m32 TYPE-COUNT)))
     (bind-name (m32 scope) name b)))
 (fn ty-enum-check [n table count]
   (if n
     (do (if (or (not (= (tag n) STRING)) (not (= (at n 28) (z-len (token n)))) (>= count 128))
-          (problem n (z "Enum needs up to 128 string literals") 0) 0)
-        (if (lookup table (token n)) (problem n (z "Duplicate enum case") (token n)) 0)
+          (diag-problem n (z "E_TYPE") (z "Enum needs up to 128 string literals") 0) 0)
+        (if (lookup table (token n)) (diag-problem n (z "E_MATCH") (z "Duplicate enum case") (token n)) 0)
         (bind-name table (token n) n)
         (ty-enum-check (next n) table (+ count 1))) 0))
 (fn ty-parse [n]
   (inc TYPE-DEPTH)
-  (if (> (m32 TYPE-DEPTH) 32) (problem n (z "Type nesting exceeds 32 levels") 0) 0)
+  (if (> (m32 TYPE-DEPTH) 32) (diag-problem n (z "E_TYPE") (z "Type nesting exceeds 32 levels") 0) 0)
   (let [result (ty-parse-one n)] (dec TYPE-DEPTH) result))
 (fn ty-parse-one [n]
   (cond
@@ -116,34 +116,34 @@
       (let [name (token n) b (ty-binding n)]
         (cond (ty-atomic name) (ty-base name)
               (and b (= (m32 b) B-SCHEMA)) (ty-resolve (at b 4))
-              :else (problem n (z "Unknown type") name)))
+              :else (diag-problem n (z "E_TYPE") (z "Unknown type") name)))
     (form-is n (z "Option"))
       (do (arity-check n 1) (ty-new (z "Option") (ty-parse (second n)) 0))
     (form-is n (z "Result"))
       (do (arity-check n 2) (ty-new (z "Result") (ty-parse (second n)) (ty-parse (third n))))
     (form-is n (z "Enum"))
-      (do (if (not (second n)) (problem n (z "Empty enum") 0) 0)
+      (do (if (not (second n)) (diag-problem n (z "E_TYPE") (z "Empty enum") 0) 0)
           (ty-enum-check (second n) (table 16) 0)
           (ty-new (z "Enum") (second n) 0))
-    :else (problem n (z "Expected a type") 0)))
+    :else (diag-problem n (z "E_TYPE") (z "Expected a type") 0)))
 (fn ty-field-types [table n]
   (if (not n) 0
     (do (if (or (not (= (tag n) SYMBOL)) (not (= (m8 (token n)) 58)))
-          (problem n (z "Record fields require keyword names") 0) 0)
+          (diag-problem n (z "E_TYPE") (z "Record fields require keyword names") 0) 0)
         (bind-name table (token n) (ty-parse (next n)))
         (ty-field-types table (next (next n))))))
 (fn ty-resolve [t]
   (let [decl (at t 4) state (at t 20)]
     (cond (= state 2) t
-          (= state 1) (problem decl (z "Recursive record declaration") (ty-label t))
+          (= state 1) (diag-problem decl (z "E_TYPE") (z "Recursive record declaration") (ty-label t))
           :else
             (let [fields (child (third decl))]
-              (if (> (length fields) 256) (problem decl (z "Too many record fields") 0) 0)
+              (if (> (length fields) 256) (diag-problem decl (z "E_TYPE") (z "Too many record fields") 0) 0)
               (put t 20 1) (put t 16 (table 32))
               (ty-field-types (at t 16) fields) (put t 20 2) t))))
 (fn ty-field [t key]
   (let [name (token key) value (if (= (tag key) SYMBOL) (lookup (at t 16) name) 0)]
-    (if value value (problem key (z "Unknown field") name))))
+    (if value value (diag-problem key (z "E_TYPE") (z "Unknown field") name))))
 
 ; Build immutable descriptors once. Nested records share references, so a
 ; diamond of nested fields cannot cause exponential program growth.
@@ -197,7 +197,7 @@
     (do (if (= (tag params) VECTOR)
           (let [arg (child params) annotation (next arg)]
             (if (or (not annotation) (next annotation))
-              (problem params (z "Expected [parameter Type]") 0) 0)
+              (diag-problem params (z "E_TYPE") (z "Expected [parameter Type]") 0) 0)
             (check-name arg)
             (update-slot types i (ty-parse annotation))
             (ty-replace params arg))
@@ -213,7 +213,7 @@
             (put b 36 types)
             (ty-param-types (child params) types 0)
             (if (word-is start (z ":returns"))
-              (do (if (not (next (next start))) (problem start (z "Expected result type and body") 0) 0)
+              (do (if (not (next (next start))) (diag-problem start (z "E_TYPE") (z "Expected result type and body") 0) 0)
                   (put b 32 (ty-parse (next start))) (put params 12 (next (next start)))) 0))
         :else 0)
       (ty-signatures (next n))) 0))

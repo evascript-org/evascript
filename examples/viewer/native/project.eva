@@ -54,12 +54,17 @@
         (same s (z "fields")) PG-FIELDS
         (same s (z "debug")) PG-DEBUG
         (same s (z "calls")) PG-CALLS (same s (z "issues")) PG-ISSUES :else (wb-choose s)))
-(fn pg-analyze []
+(fn pg-analyze [opening]
   (mem-fill (m32 PG) 0 1024) (s8 (pg-q) 0)
   (if (ix-build (m32 IX) (m32 TREE-ROOT) IX-CORE-TABLE IX-BINARY-TABLE IX-FILES-TABLE)
     (do (pg! PG-READY 1) (pg! PG-FILE (ix IX-PRIMARY))
         (pg! PG-MODE PG-STRUCTURE) (pg! PG-LAST PG-STRUCTURE)
-        (pg! WB-TAB (m32 CLI-WORK)) (pg! PG-POS -1) (pg-relist) true)
+        (pg! WB-TAB (if (hwnd) 0 (m32 CLI-WORK))) (pg! PG-POS -1) (pg-relist)
+        ; A command-line focus only applies to the initial folder. Refresh
+        ; restores a checked selection after indexing the new file contents.
+        (if (and opening (or (hwnd) (not (or (m32 CLI-GRAPH) (m32 CLI-FOCUS)))) (not (m32 CLI-LIVE))
+                 (not (= (win-attributes (ix-full (z "journey.json"))) -1)))
+          (jr-overview 1) 0) true)
     (report-error (z ":folder-error"))))
 (fn pg-candidate [d] (and d (= (ig d 8) IX-FUNCTION)))
 (fn pg-first-fn [m i any]
@@ -148,6 +153,7 @@
         (pg-relist))) 0))
 (fn pg-refresh []
   (let [m (pg PG-FILE) d (pg PG-DEF) mode (pg PG-MODE)
+        linked (pg JR-CASE) destination (pg JR-MODE)
         picked (pg FD-CASE) only (pg FD-ONLY) row (pg FD-ROW) cursor (pg DV-STEP)
         point (pg DV-STOP) paired (pg DV-PIN) tab (pg WB-TAB) pos (pg WB-POS) filter (pg WB-FILTER)
         saved (wb-remember)
@@ -157,14 +163,16 @@
         list (if (path-dir root) (scan-folder root 0 MAX-FILES) 0)]
     (if (not list) (do (ix! IX-STALE 1) (report-error (z ":folder-error")))
       (do (install-list list) (folder-home)
-          (if (pg-analyze)
-            (let [next (if path (ix-file-by-name path 0) 0)]
-              (pg! WB-TAB tab) (pg! WB-POS pos) (pg! WB-FILTER filter)
-              (pg-select mode (if next next (ix IX-PRIMARY)) (if (and next name) (ix-lookup next name) 0))
-              (wb-restore saved)
-              (pg! FD-ONLY only) (pg! FD-CASE picked) (pg! DV-STEP cursor)
-              (pg! DV-PIN paired) (if (m32 CLI-LIVE) (pg! DV-STOP point) 0)
-              (pg! FD-ROW (n-min row (ix IX-FIELDS))))
+          (if (pg-analyze false)
+            (if linked
+              (do (pg! JR-CASE linked) (jr-open destination))
+              (let [next (if path (ix-file-by-name path 0) 0)]
+                (pg! WB-TAB tab) (pg! WB-POS pos) (pg! WB-FILTER filter)
+                (pg-select mode (if next next (ix IX-PRIMARY)) (if (and next name) (ix-lookup next name) 0))
+                (wb-restore saved)
+                (pg! FD-ONLY only) (pg! FD-CASE picked) (pg! DV-STEP cursor)
+                (pg! DV-PIN paired) (if (m32 CLI-LIVE) (pg! DV-STOP point) 0)
+                (pg! FD-ROW (n-min row (ix IX-FIELDS)))))
             0)))))
 (fn pg-expand-to [i path]
   (cond

@@ -87,8 +87,12 @@ try{
     reject('(import "std/http" :as web) (__http-options 0)',/Unknown name/);
     reject('(import "std/http/client" :as c) (__client-request {})',/Unknown name/);
     reject('(import "std/invalid" :as web)',/Unknown standard module/);
-    reject('(import "std/http" :as web)',/requires a Windows console application/,["--wasm"]);
-    reject('(import "std/http/client" :as web)',/requires a Windows console application/,["--wasm"]);
+    reject('(import "std/http" :as web)',/requires a Windows(?: or Linux)? console application/,["--wasm"]);
+    reject('(import "std/http/client" :as web)',/requires a Windows (?:console )?application/,["--wasm"]);
+    if(major>=3){
+      reject('(import "std/cli" :as cli) (__cli-arguments)',/Unknown name/);
+      reject('(import "std/cli" :as cli) (cli/options)',/requires a native application/,["--wasm"]);
+    }
     reject('(import "std/json" :as j) (j/decode "[1,]")',/Invalid JSON at byte 3/,[],"run");
     reject('(import "std/router" :as w) (w/routes [["GET" "/x" print] ["GET" "/x" print]])',/Duplicate route/,[],"run");
     reject('(import "std/router" :as w) (w/routes [["GET" "/:id" print] ["GET" "/:name" print]])',/Ambiguous route/,[],"run");

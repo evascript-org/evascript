@@ -1,4 +1,27 @@
-# EvaScript 2.3.0 · Windows x64
+# EvaScript 3.0.0 · 离线开发包
+
+[English](README.md) · [MIT 许可](LICENSE)
+
+Windows x64 在解压根目录运行。建议先核对独立保存的 ZIP 摘要。`MANIFEST.json` 用于检查包内文件的一致性。
+
+```powershell
+.\eva.exe run --tools tools/verify-sdk.eva
+.\EvaView.exe --folder examples/appointments
+```
+
+## 先看懂一笔预约
+
+点「提前 719 分钟」和「提前 720 分钟」切换场景。先看四种结果，再点下方卡片查看界面、实际执行、数据库和独立验收。向上取整的错误副本误放行 59 项。当前规则通过了 2,882 项检查。打开项目不会启动服务。
+
+要检查这些记录，在解压根目录运行 `.\eva.exe run --tools tools/recheck-appointments.eva -- bin/review`。它会重新执行 2,882 项检查两遍，复现 59 处反例并核对 7 份报告。再次运行时选择新目录。
+
+双击 `bin/v3.0.0/appointments/OpenAppointments.exe` 运行桌面应用。按 **1、R、2、←、3**，确认余位没有增加。再按 **→、3**，确认余位恢复。关窗会停止本机服务，重新打开会读取原有记录。要使用新数据库，执行 `.\bin\v3.0.0\appointments\OpenAppointments.exe --session second`。仅用于合成预约。详见[服务重启和只读回退](examples/appointments/README.md)。
+
+要核对另一套业务规则，运行 `.\EvaView.exe --folder examples/loans`。这是设备借还的内部接入示例。[独立团队接入与真人试用](docs/study.md)仍待开展。
+
+[语言规范](docs/language.md) · [标准库](docs/library.md) · [升级与兼容](docs/migration.md) · [诊断和追踪](docs/contracts.md) · [Linux 编译器](docs/targets.md)
+
+## 更多项目
 
 先用 `.\EvaView.exe --folder examples/booking --graph fields --case 2 --field Quote.free` 核对预约的免费门槛。点「失败分支」查看请求校验与业务拒绝，点行号打开源码。参见[预约项目](examples/booking/README.md)和[记录、可选值与错误结果](docs/records.md)。
 
@@ -8,7 +31,7 @@
 
 运行 `.\eva.exe debug --at policy.eva:15 examples/booking/main.eva`，按 → 查看变量，再点「继续执行」比较下一笔预约。只查看合成案例时，执行 `.\EvaView.exe --folder examples/booking --graph debug --case 2 --step 24 --compare 1`。见[调试指南](docs/debug.md)和[预约示例](examples/booking/README.md)。
 
-使用 `EvaView.exe` 查看脚本，或直接启动 `bin/v2.3.0/EvaCalc.exe` 和 `bin/v2.3.0/FluxDrop.exe`。也可打开离线网页 `bin/v2.3.0/FluxDrop.html`。本开发包采用 MIT 许可，详见根目录的 `LICENSE`。
+使用 `EvaView.exe` 查看脚本，或直接启动 `bin/v3.0.0/EvaCalc.exe` 和 `bin/v3.0.0/FluxDrop.exe`。也可打开离线网页 `bin/v3.0.0/FluxDrop.html`。本开发包采用 MIT 许可，详见根目录的 `LICENSE`。
 
 第一条命令打开项目目录。也可在查看器中按 Ctrl+Shift+O 选择文件夹，按 Ctrl+O 打开单个文件。选择「计算器示例」可试算 `200 + 10%` 和 `100 ÷ 0`，按 Ctrl+1、Ctrl+2、Ctrl+3 切换源码、简洁视图和图解。
 
@@ -25,11 +48,11 @@
 
 执行 `.\EvaView.exe --review` 打开运费审查，或在源码窗口按 Ctrl+4。默认隐藏源码。选中会员 40 元的订单，比较两轮修改，再试试「需求追问」或「无源码盲测」。支持打开本机 `eva repair` 的完整运费修复目录中的 `result.json`。详见[操作说明](examples/viewer/README.md)。
 
-打开 `bin/v2.3.0/EvaRepair.exe` 或 `bin/v2.3.0/EvaRepair.html` 查看一次本机 AI 修复运费 API 的记录。切换普通用户和会员，比较同一金额的实际收费与规则，再查看模型修改的每一行。[复现指南](examples/shipping-repair/README.md)分别介绍了离线复核和实时推理。开发包不附带模型或推理服务。
+打开 `bin/v3.0.0/EvaRepair.exe` 或 `bin/v3.0.0/EvaRepair.html` 查看一次本机 AI 修复运费 API 的记录。切换普通用户和会员，比较同一金额的实际收费与规则，再查看模型修改的每一行。[复现指南](examples/shipping-repair/README.md)分别介绍了离线复核和实时推理。开发包不附带模型或推理服务。
 
-打开 `bin/v2.3.0/EvaGuard.exe` 或 `bin/v2.3.0/EvaGuard.html`，对比偷改规则、删除用例和缩小检查范围后的验收结果。点击 #160 和 #162 对照错误版和修正版的报价。[运费演示](examples/shipping-guard/README.md)介绍了如何自己重放一笔订单，并使用独立保存的批准摘要完成全量验收。更多信息见[保护机制与报告格式](docs/guard.md)。
+打开 `bin/v3.0.0/EvaGuard.exe` 或 `bin/v3.0.0/EvaGuard.html`，对比偷改规则、删除用例和缩小检查范围后的验收结果。点击 #160 和 #162 对照错误版和修正版的报价。[运费演示](examples/shipping-guard/README.md)介绍了如何自己重放一笔订单，并使用独立保存的批准摘要完成全量验收。更多信息见[保护机制与报告格式](docs/guard.md)。
 
-启动 `bin/v2.3.0/EvaReview.exe` 或打开 `bin/v2.3.0/EvaReview.html`，对照两种实现给同一笔订单的报价。第一条命令会拒绝故意写错的候选版本，退出码为 1。第二条检查当前的运费接口，退出码为 0。
+启动 `bin/v3.0.0/EvaReview.exe` 或打开 `bin/v3.0.0/EvaReview.html`，对照两种实现给同一笔订单的报价。第一条命令会拒绝故意写错的候选版本，退出码为 1。第二条检查当前的运费接口，退出码为 0。
 
 ```powershell
 .\eva.exe review examples/shipping-review/api-regression.eva
@@ -52,27 +75,29 @@
 在两个终端分别执行下面两行。服务启动后，客户端会先发送 GET 再提交 JSON，分别返回运费 0 元和 8 元。
 
 ```powershell
-.\bin\v2.3.0\EvaLocal.exe 8787 2 60 0
-.\bin\v2.3.0\EvaClient.exe
+.\bin\v3.0.0\EvaLocal.exe 8787 2 60 0
+.\bin\v3.0.0\EvaClient.exe
 ```
 
 第四个参数设置工作线程数，`0` 自动选择，`1` 到 `32` 用于手动调节。服务监听本机回环，运费示例最多保持 128 条已接纳的连接。
 
 [运费示例](examples/server/README.md) · [HTTP 与 JSON 手册](docs/http.md)
 
-## 重新构建
+## 从源码开始
+
+执行 `.\eva.exe run --tools tools/make-sdk.eva -- bin/rebuilt`，从解压目录复建完整 ZIP。输出目录需要是新目录。若只需重建一个项目，使用下面的单项命令。
 
 关闭正在使用的查看器和游戏后执行。`--tools` 可以读写文件，`--host` 允许受信任的桌面模块调用系统接口，只对可信项目开启。
 
 ```powershell
 .\eva.exe run --tools tools/build-server.eva
-.\eva.exe run --tools tools/verify.eva -- bin/v2.3.0 EvaLocal
+.\eva.exe run --tools tools/verify.eva -- bin/v3.0.0 EvaLocal
 .\eva.exe run --tools tools/build-viewer.eva
-.\eva.exe run --tools tools/verify.eva -- bin/v2.3.0 EvaView
+.\eva.exe run --tools tools/verify.eva -- bin/v3.0.0 EvaView
 .\eva.exe run --tools tools/build.eva
 .\eva.exe run --tools tools/verify.eva
-.\eva.exe run --tools tools/build.eva -- examples/calculator/eva06.eva bin/v2.3.0/EvaCalc
-.\eva.exe run --tools tools/build.eva -- examples/shipping-review/demo.eva bin/v2.3.0/EvaReview
+.\eva.exe run --tools tools/build.eva -- examples/calculator/eva06.eva bin/v3.0.0/EvaCalc
+.\eva.exe run --tools tools/build.eva -- examples/shipping-review/demo.eva bin/v3.0.0/EvaReview
 .\eva.exe run --tools examples/shipping-guard/build.eva
 .\eva.exe self --sdk . -o rebuilt.exe
 Get-FileHash .\eva.exe, .\rebuilt.exe
@@ -80,6 +105,6 @@ Get-FileHash .\eva.exe, .\rebuilt.exe
 
 [原生编译手册](docs/native.md) · [查看器源码说明](examples/viewer/README.md) · [计算器说明](examples/calculator/README.md) · [游戏说明](examples/fluxdrop/README.md)
 
-`compiler/src` 存放编译器源码，`runtime` 实现语言运行时和平台调用，`evaui` 是控件库，`stdlib` 提供意图求解、ZIP、并行任务、路由、HTTP 和 JSON 模块。开发、构建和打包无需 Go、Python 或 Node。`tests/aot` 中的 PowerShell 和 JavaScript 只用于独立测试。
+`compiler/src` 存放编译器源码，`runtime` 实现语言运行时和平台调用，`evaui` 是控件库，`stdlib` 提供意图求解、ZIP、并行任务、路由、HTTP 和 JSON 模块。开发、构建和打包无需 Go、Python 或 Node。独立测试和真人试用工具可选用 PowerShell 与 Node.js。
 
 `eva.exe` 和 `EvaView.exe` 可以单独复制。`eva --view` 会启动与编译器同目录的 `EvaView.exe`。运行时读取外部文件的内容不会触发脚本执行。使用 `eva run` 才会有意运行脚本。开发包不含旧版 Go 实现或性能对照程序。

@@ -1,0 +1,14 @@
+; Sessions are named, local and durable. Only a new, explicitly named
+; exercise directory can receive the unattended sequence of test writes.
+(import "std/cli" :as cli)
+(def argv (cli/arguments))
+(def mode (get argv 0 ""))
+(def probe (or (= mode "--probe") (= mode "--probe-read-only") (= mode "--exercise")))
+(def readonly (or (= mode "--read-only") (= mode "--probe-read-only")))
+(def allowed (or (= mode "") (= mode "--session") probe readonly))
+(def name (get argv 1 "demo"))
+(if (and allowed (or (empty? argv)
+                     (and (= (count argv) 1) readonly)
+                     (and (= (count argv) 2) (not (empty? mode)))))
+  (appointment-session name readonly probe (= mode "--exercise"))
+  (fail "Usage: OpenAppointments [--session NAME | --read-only [NAME] | --probe NAME | --probe-read-only NAME | --exercise NEW_NAME]"))

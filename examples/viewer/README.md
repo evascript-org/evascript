@@ -1,8 +1,28 @@
 # EvaView
 
-在完整的 EvaScript 源码树或开发包中执行 `.\eva.exe run --tools tools/release.eva -- demo returns auto recorded`，可进入 v2.0 [结算与售后审查](../returns/README.md)。`--release plan.json` 和 `--release result.json` 支持查看已生成的发布计划和结果。只有发布工具启动的审批窗口可以返回本次决定。
+EvaView 是用 EvaScript 实现的 Windows x64 桌面程序。可以查看单个文件、浏览整个项目，或选中一个业务场景追到运行记录与验收结果。打开陌生文件夹只在本机建索引，不会执行项目。
 
-EvaView 是用 EvaScript 编写的 Windows x64 桌面程序。可按订单审查运费 API 的修改，也能把 `.eva` 文件显示为原文、简洁表达式或图解。查看器不执行打开的文件。
+## 跟着一次预约操作走
+
+```powershell
+.\EvaView.exe --folder examples/appointments
+.\EvaView.exe --folder examples/loans
+```
+
+预约项目默认打开「应用审查 → 场景总览」。点击「提前 719 分钟」与「提前 720 分钟」切换同一笔合成预约。下方四张卡片可以直接进入对应的界面、判断、数据库事务和验收样本。
+
+| 要核对的内容 | 在 `--folder examples/appointments` 后追加 |
+| --- | --- |
+| 点击取消后哪些控件重绘 | `--graph journey --case 0 --step components` |
+| 提前 719 分钟为什么被拒绝 | `--graph journey --case 0 --step debug` |
+| 提前 720 分钟确认后余位如何变化 | `--graph journey --case 1 --step data` |
+| 新规则影响了哪些样本 | `--graph journey --case 1 --step changes` |
+| 取消策略有哪些调用方 | `--graph journey --case 0 --step calls` |
+| 本地包、任务耗时、目标平台 | `--graph packages`、`--graph tasks`、`--graph targets` |
+
+这些卡片把相同条件下的不同实验连接起来。内存预览、编译器自动追踪、隔离 SQLite 和独立验收各自保留来源。刷新按 F5，证据过期后链接失效。没有运行记录时，项目图仍能显示可能的调用。详情见[关联格式](../../docs/contracts.md)和[实际运行预约应用](../appointments/README.md)。
+
+在完整源码树或开发包中执行 `.\eva.exe run --tools tools/release.eva -- demo returns auto recorded`，可进入早期的[结算与售后审查](../returns/README.md)。`--release plan.json` 和 `--release result.json` 支持查看已生成的发布计划和结果。只有发布工具启动的审批窗口可以返回本次决定。
 
 ## 开始
 
@@ -161,7 +181,7 @@ Clean 用缩进和中缀运算表示结构，保留减法、除法等操作的�
 
 ## 构建
 
-在有 `eva.exe` 的目录执行。单独的查看器源码压缩包也可以配合 2.3.0 编译器使用。更新原地 EXE 前先关闭它。
+在有 `eva.exe` 的目录执行。单独的查看器源码压缩包也可以配合 3.0.0 编译器使用。更新原地 EXE 前先关闭它。
 
 ```powershell
 .\eva.exe check --host examples/viewer/desktop.eva examples/viewer/viewer.eva
@@ -169,7 +189,7 @@ Clean 用缩进和中缀运算表示结构，保留减法、除法等操作的�
 .\eva.exe run --tools tools/build-viewer.eva
 ```
 
-第三条命令同时更新根目录的 EXE，生成 `bin/v2.3.0/EvaView.exe` 和带源码的 `EvaView.zip`。指定 `-- out/EvaView` 即可只写自定义路径。`--host` 是有系统调用权限的可信模块，只能用于可信源码。
+第三条命令同时更新根目录的 EXE，生成 `bin/v3.0.0/EvaView.exe` 和带源码的 `EvaView.zip`。指定 `-- out/EvaView` 即可只写自定义路径。`--host` 是有系统调用权限的可信模块，只能用于可信源码。
 
 ## 无界面验证
 

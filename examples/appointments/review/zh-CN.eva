@@ -1,0 +1,18 @@
+(def labels
+  {:title "预约取消" :note "合成预约  R-01    /    会员"
+   :total "检查案例" :intended "符合预期的变化" :wrong "取整版本误判" :failed "当前版本误判"
+   :prefix "提前 " :suffix " 分钟" :deny "保留预约" :allow "免费取消"
+   :near "还差 1 分钟，未达到免费取消门槛" :exact "刚好达到 12 小时，可以免费取消"
+   :denyDetail "取消请求被拒绝。预约仍有效，B 时段的名额没有归还。"
+   :allowDetail "取消已提交。B 时段重新开放，重复请求不会多还一个名额。"
+   :previous "原有规则" :rounding "错误改动" :candidate "当前版本" :requirement "验收要求"
+   :pay "需要付费" :free "允许免费" :min " 分钟" :time "会员须提前 720 分钟" :old "提前 24 小时"
+   :roundBad "误算为 720 分钟" :roundOk "整点未受影响" :rule "按实际分钟数" :target "独立规则"
+   :click "点击取消预约" :step "执行判断" :trace "自动追踪 · 第 " :at " 步"
+   :save "本机事务" :before "B 时段余位" :event "业务流水" :commit "已提交" :rollback "未写入"
+   :sample "验收对照" :case "样本编号  " :pass "符合独立规则" :pending "需复核"
+   :pointer "预约单  R-01" :same "符合规则" :counter "向上取整会误放行 661 至 719 分钟的会员。"
+   :warning "错误改动来自单独的测试副本，未用于当前服务。"
+   :preview "内存预览" :timeline "实际判断" :storage "隔离数据库" :impact "逐项核对"})
+(fn t [key] (get labels key))
+(export t)

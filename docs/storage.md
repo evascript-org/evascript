@@ -14,7 +14,7 @@ The compiler, ordinary executables and the pure preview have no database depende
 Declare storage on the package which imports `std/sqlite`. Use a writable directory for
 the database and its journal. Do not expose a SQL string or a file path from a request.
 
-```lisp
+```eva
 (import "std/sqlite" :as sql)
 
 (fn book [db]
@@ -57,6 +57,28 @@ the database and its journal. Do not expose a SQL string or a file path from a r
 
 See the [booking service](../examples/appointments/README.md). Run
 `node tests/aot/appointments.cjs eva.exe EvaView.exe` with the test compiler selected as in
-[the check script](../tools/check.ps1). The test uses disposable synthetic records.
+[the check script](https://github.com/evascript-org/evascript/blob/main/tools/check.ps1). The test uses disposable synthetic records.
 `tools/appointment-log.eva` writes the before, uncommitted and after snapshots for EvaView
 to a new exercise directory. The UI reads the recorded evidence without opening the database.
+
+### Sustained service check
+
+The [HTTP stability test](../tests/aot/appointment-stability.cjs) starts a real
+four-worker service on a private loopback port. It creates one booking and
+reschedules it. Each batch repeats both requests, tries an early cancellation
+and a conflicting key, then checks the desktop snapshot and seats. The six
+requests run concurrently. The database file must remain byte-identical while
+these batches run. A new service must read the original state and accept a
+720-minute cancellation. A second restart must see the committed cancellation.
+
+The standard suite uses 16 batches. For an independent hour-long observation,
+run the following from the project root on Windows. Node drives the test only.
+The long run paces 14,400 batches over at least 3,600 seconds and checks
+86,403 responses on the first service plus four across two restarts.
+The final line includes the compiler and service digests, expired connections,
+handler errors and changes to the request arena. A short run cannot verify
+an hour of service. This exercise uses synthetic data and no external endpoint.
+
+```powershell
+node tests/aot/appointment-stability.cjs .\eva.exe --hour
+```

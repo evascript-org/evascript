@@ -1,0 +1,91 @@
+; A project-local adapter. Emit only data, including a third transaction
+; without a corresponding policy decision. No viewer registration is needed.
+(import "std/json" :as wire)
+(import "std/collections" :as seq)
+(import "std/insight" :as view)
+(import "std/test" :as test)
+(import "../ledger.eva" :as loan)
+(import "./zh-CN.eva" :as zh)
+(def root (first (args)))
+(def output (get (args) 1))
+(def approval "085e1da3731b85c291cd36e1286abc7abfdaac769649f2b7584374cadfb496d2")
+(fn text [k] (zh/label k))
+(fn read [path] (read-text (path-join root path)))
+(fn load [path] (wire/decode (read path)))
+(fn hash [path] (sha256 (read path)))
+(fn exact [value] (sha256 (json value)))
+(fn write [name value]
+  (test/check (create-text (path-join output name) value) "Choose a fresh output folder"))
+(def audit (load "audit.json"))
+(def lock (load "eva.lock"))
+(def log (load "trace.json"))
+(def steps (get log "steps"))
+(def cases (seq/flat-map (lambda [block] (get block "rows")) (get audit "batches")))
+(def sources (seq/concat [(get lock "sources") (get audit "sources")
+             [["review/zh-CN.eva" (hash "review/zh-CN.eva")] ["review/generate.eva" (hash "review/generate.eva")]]]))
+(fn verify []
+  (test/equal (get audit "pin") approval "Unexpected criteria")
+  (test/equal (get audit "proposal") [["limits.eva" (hash "limits.eva")]] "Stale proposal")
+  (test/check (and (get audit "accepted") (= (count cases) 24) (= (get audit "checked") 24)
+                   (= (get (get audit "counts") "intended") 1) (= (get audit "violations") 0)
+                   (not (get log "truncated"))) "Incomplete review")
+  (test/check (seq/every? (lambda [row] (= (get row 1) (hash (first row)))) sources) "Stale source")
+  (test/check (seq/every? (lambda [s] (= (hash (get s "path")) (get s "sha256"))) (get log "sources"))
+              "Stale recording"))
+(fn locate [xs predicate]
+  (let [matches (filter (lambda [i] (predicate (get xs i))) (seq/indices (count xs)))]
+    (test/equal (count matches) 1 "Ambiguous evidence")
+    (first matches)))
+(fn spot [file prefix]
+  [file (+ 1 (locate (split (read file) "\n") (lambda [line] (starts? line prefix))))])
+(fn receipt [name tx]
+  (let [ok (get tx :committed) returned (= (get tx :status) :returned)
+        target (spot "ledger.eva" (if returned "(fn give-back " "(fn checkout "))
+        rows [[(text :asset) "CAM-03" (text (if returned :returned :issued))]
+              [(text :previous) (get tx :before) (text :history)]
+              [(text :after) (get tx :after) (text :history)]
+              [(text :revision) (get tx :revision) (text (if ok :serial :noChange))]]]
+    (assoc (view/item (str name) (text name) (text (if ok :committed :refused)) (if ok "ok" "warn")
+             (text (if returned :return (if ok :clearTitle :lateTitle))) rows target)
+           :transaction tx :caller (spot "ledger.eva" "(fn operate "))))
+(fn records []
+  (let [accepted (loan/request false) denied (loan/request true)
+        back (loan/operate (get accepted :state) 1 loan/give-back "CAM-03")]
+    (test/equal (map (lambda [r] (get r :status)) [accepted denied back]) [:lent :overdue :returned] "Wrong transactions")
+    (test/equal (get accepted :before) (get back :after) "Return did not restore account")
+    [(receipt :request accepted) (receipt :reject denied) (receipt :finish back)]))
+(fn verdict [value] (text (if value :can :cannot)))
+(fn row [late txs]
+  (let [i (locate cases (lambda [c] (= (get c 2) [2 true late])))
+        c (get cases i) j (if late 1 0) record (get txs j) tx (get record :transaction)
+        label (text (if late :late :clear)) allowed (get c 4)
+        k (locate steps (lambda [s] (and (= (first s) "return") (= (get s 1) "eligible?")
+                                      (= (get s 2) (json allowed)) (= (first (get s 3)) "limits.eva"))))
+        cards [[(text :before) (verdict (get c 3)) (text :beforeNote) "plain"]
+               [(text :input) (text :held) (text :trained) "info"]
+               [(text :new) (verdict allowed) (text :afterNote) (if allowed "ok" "warn")]
+               [(text :spec) (verdict (get c 5)) (text :specNote) "info"]]
+        facts [[(text :facts) label (text :reference)]
+               [(text :trace) (text (if late :rejected :allowed)) (str (text :at) (+ k 1) (text :step))]
+               [(text :change) (str (count (get tx :before)) "   →   " (count (get tx :after)) (text :unit))
+                (text (if late :keep :sent))]
+               [(text :check) (text :result) (str (text :case) i)]]]
+    (test/check (= allowed (get c 5) (get tx :committed) (not late)) "Evidence does not agree")
+    (assoc (view/item (if late "overdue" "eligible") label (verdict allowed) (if late "warn" "ok")
+            (text (if late :lateTitle :clearTitle)) facts (spot "limits.eva" "(fn eligible? "))
+      :detail (text (if late :lateText :clearText)) :caption (text :caption) :hint (text :hint)
+      :compare cards :links {:data j :changes i :debug (+ k 1) :calls "limits.eva::eligible?"}
+      :anchors {:data (exact record) :changes (exact c) :debug (exact (get steps k))})))
+(fn publish []
+  (verify)
+  (let [txs (records) counts (get audit "counts")
+        summary (view/board "data" (text :data) (text :ledger)
+                  [[(text :changedCount) 2 "ok"] [(text :rejectedCount) 1 "warn"]] txs sources)
+        data (view/document summary sha256)
+        facts [[(text :inputs) (get audit "checked") "info"] [(text :changed) (get counts "intended") "ok"]
+               [(text :stable) (get counts "unchanged") "plain"] [(text :errors) (get audit "violations") "ok"]]
+        top (view/board "journey" (text :project) (text :sub) facts [(row false txs) (row true txs)] sources)
+        refs {:lock (hash "eva.lock") :data (sha256 data) :changes (hash "audit.json") :debug (hash "trace.json")}]
+    (write "data.json" data)
+    (write "journey.json" (view/document (assoc top :hashes refs) sha256))))
+(publish)

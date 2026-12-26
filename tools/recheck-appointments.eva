@@ -1,0 +1,69 @@
+; Reproduce this specific synthetic lesson in a new directory. The project
+; itself is never rewritten. Review the trusted sources and the pin separately.
+(import "std/json" :as wire)
+(def root "examples/appointments")
+(def pin "4d3801100f2eaa54d3e01d68d2c3a4e8ce9e09c3f41b481bb89ff774e50a3df6")
+(def dest (get (args) 0 "bin/booking-check"))
+(fn input [name] (path-join root name))
+(fn output [name] (path-join dest name))
+(fn digest [path] (sha256 (read-bytes path)))
+(fn expect [ok label] (if ok true (fail (str "Cannot reproduce " label))))
+(fn step [name command status]
+  (expect (= (compiler-step command) status) name))
+(fn identical [name actual]
+  (let [expected (digest (input name))]
+    (expect (and (file? actual) (= expected (digest actual))) name)
+    (print "Matched" name)
+    [name expected]))
+(def lock (input "acceptance/approved.lock"))
+(def incorrect (output "rounding"))
+(fn wrong-file [name]
+  (let [contents (if (= name "packages/booking/policy.eva")
+                   (replace (read-text (input "acceptance/rounding.eva"))
+                            "../packages/booking/window.eva" "./window.eva")
+                   (read-text (input name)))]
+    (expect (create-text (path-join incorrect name) contents) name)))
+(fn setup []
+  (expect (and (<= (count (args)) 1) (= (count (split dest "/")) 2)
+               (starts? dest "bin/") (= dest (path-join "bin" (path-name dest)))
+               (not (empty? (path-name dest))) (not (= (path-name dest) ".."))
+               (not (exists? dest))) "a fresh bin/name directory")
+  (expect (= (digest lock) pin) "the externally reviewed exercise lock")
+  (if (not (dir? "bin")) (mkdir "bin") nil)
+  (expect (create-directory dest) "the scratch directory")
+  (mkdir (path-join incorrect "acceptance"))
+  (mkdir (path-join incorrect "packages/booking"))
+  (map wrong-file ["acceptance/adapter.eva" "acceptance/baseline.eva" "acceptance/matrix.json"
+                   "acceptance/oracle.eva" "acceptance/spec.eva"
+                   "packages/booking/policy.eva" "packages/booking/window.eva"]))
+(fn audit [folder name errors]
+  (let [report (output name)]
+    (step name ["audit" "check" lock "--root" folder "--pin" pin "-o" report]
+               (if (= errors 0) 0 1))
+    (let [row (identical name report) r (wire/decode (read-text report))]
+      (expect (and (= (get r "pin") pin) (= (get r "checked") 2882)
+                   (= (get r "violations") errors) (= (get r "accepted") (= errors 0)))
+              "the minute grid")
+      (print "Checked" (get r "checked") "violations" errors)
+      row)))
+(fn record [name command]
+  (step name command 0)
+  (identical name (output name)))
+(setup)
+(let [manifest (input "eva.lock")
+      deps (record "packages.json" ["package" "report" manifest "--root" root "-o" (output "packages.json")])
+      good (audit root "audit.json" 0)
+      bad (audit incorrect "counterexample.json" 59)
+      timeline (record "trace.json" ["trace" "--root" root (input "timeline.eva") "-o" (output "trace.json")])
+      screens (record "components.json" ["run" "--tools" "tools/component-log.eva" "--" (output "components.json")])
+      db (output "transactions")
+      session (step "transactions" ["run" "--tools" "--storage" "tools/appointment-log.eva" "--" db] 0)
+      data (identical "data.json" (path-join db "data.json"))
+      overview (record "journey.json" ["run" "--tools" "tools/journey.eva" "--" (output "journey.json")])
+      rows [deps good bad timeline screens data overview]]
+  (map (lambda [row] (expect (= (get row 1) (digest (input (first row)))) (first row))) rows)
+  (expect (= pin (digest lock)) "unchanged exercise lock")
+  (expect (create-text (output "verified.json")
+            (json {:schema "evascript.lesson/v1" :compiler (compiler-digest) :pin pin
+                   :evidence rows :verified true :authority false})) "the exercise receipt")
+  (print "Verified 7 appointment reports, including 59 counterexamples. No deployment authority."))

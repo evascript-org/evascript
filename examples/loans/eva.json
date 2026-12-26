@@ -1,0 +1,11 @@
+{
+  "schema": "evascript.package/v1",
+  "name": "loans",
+  "version": "1.0.0",
+  "modules": ["main.eva", "ledger.eva", "limits.eva"],
+  "requires": [],
+  "exports": [],
+  "targets": ["windows", "linux", "wasm"],
+  "capabilities": [],
+  "packages": []
+}

@@ -31,7 +31,7 @@
     (if (or (not (= (tag n) SYMBOL)) (= (m8 name) 58) (is-integer name)
             (same name (z "true")) (same name (z "false")) (same name (z "nil"))
             (> (slash name) 0) (reserved-name name))
-      (problem n (z "Invalid name") name) name)))
+      (diag-problem n (z "E_NAME") (z "Invalid name") name) name)))
 (fn canonical [path]
   (let [n (z-len path) dst (alloc (+ n 4))
         base (cond
@@ -50,7 +50,7 @@
             (not (word-is (third n) (z ":as")))
             (not (valid-import-path path standard (has-suffix path (z ".eva"))))
             (not (= (z-len path) (at arg 28))))
-      (problem n (z "Expected relative .eva import with :as") path) 0)
+      (diag-problem n (z "E_IMPORT") (z "Expected relative .eva import with :as") path) 0)
     (if standard path (canonical (cat (dirname (node-src n)) path)))))
 (fn data-object [size]
   (static (- (align (m32 DATA-END) 8) (m32 DATA-END)))
@@ -124,30 +124,30 @@
         (or (form-is n (z "fn")) (form-is n (z "def")))
           (let [name (check-name (second n)) table (m32 scope)]
             (if (> (lookup table name) 0)
-              (problem n (z "Duplicate name") name) 0)
+              (diag-problem n (z "E_NAME") (z "Duplicate name") name) 0)
             (if (form-is n (z "fn"))
               (bind-name table name (user-fn n (third n)))
               (do (arity-check n 2) (bind-name table name (global-slot)))))
-        (form-is n (z "import")) (problem n (z "Imports must precede declarations") 0)
+        (form-is n (z "import")) (diag-problem n (z "E_IMPORT") (z "Imports must precede declarations") 0)
         :else 0)
       (unit-defs scope (next n)))))
 (fn unit-public [scope n]
   (if (= n 0) 0
     (let [name (check-name n) b (lookup (m32 scope) name)]
-      (if (= b 0) (problem n (z "Undefined export") name) 0)
-      (if (> (lookup (at scope 8) name) 0) (problem n (z "Duplicate export") name) 0)
+      (if (= b 0) (diag-problem n (z "E_IMPORT") (z "Undefined export") name) 0)
+      (if (> (lookup (at scope 8) name) 0) (diag-problem n (z "E_IMPORT") (z "Duplicate export") name) 0)
       (bind-name (at scope 8) name b)
       (unit-public scope (next n)))))
 (fn unit-exports [scope n]
   (if (= n 0) 0
     (do (if (form-is n (z "export"))
-          (if (= (second n) 0) (problem n (z "Empty export") 0)
+          (if (= (second n) 0) (diag-problem n (z "E_IMPORT") (z "Empty export") 0)
             (unit-public scope (second n))) 0)
         (unit-exports scope (next n)))))
 (fn import-units [scope n]
   (if (not (form-is n (z "import"))) n
     (let [path (import-path n) name (check-name (next (third n)))]
-      (if (> (lookup (at scope 4) name) 0) (problem n (z "Duplicate alias") name) 0)
+      (if (> (lookup (at scope 4) name) 0) (diag-problem n (z "E_IMPORT") (z "Duplicate alias") name) 0)
       (bind-name (at scope 4) name (load-unit path n))
       (import-units scope (next n)))))
 ; Module: local names, aliases, exports, body, next in init order, complete.
@@ -168,17 +168,19 @@
 ; Only the matching SDK module can access its private runtime primitives.
 (fn worker-runtime [owner]
   (if (or (wasm) (m32 GUI) (m32 DESKTOP-HOST))
-    (problem owner (z "std/parallel requires a Windows console application") 0) 0)
+    (diag-problem owner (z "E_TARGET") (z "std/parallel requires a Windows console application") 0) 0)
   (if (m32 WORKER-RT) 0 (do (s32 WORKER-RT 1) (sdk-include (z "runtime/workers-windows.eva")))))
-(fn http-runtime [owner]
-  (if (or (wasm) (m32 GUI) (m32 DESKTOP-HOST))
-    (problem owner (z "std/http requires a Windows console application") 0) 0)
+(fn http-runtime [owner client]
+  (if (or (wasm) (and (m32 GUI) (not client)) (m32 DESKTOP-HOST))
+    (diag-problem owner (z "E_TARGET") (if client (z "std/http/client requires a Windows application")
+                        (z "std/http requires a Windows or Linux console application")) 0) 0)
   (if (or (m32 HTTP-NS) (m32 HTTP-CLIENT-NS)) 0
     (sdk-include (z "runtime/http-shared.eva"))))
 (def SEQUENCE-NS 2724)
 (def STORE-FLAG 2728)
 (def SQL-NS 2732)
 (def PREVIEW-NS 2736)
+(def CLI-NS 2740)
 (fn standard-unit [name owner u]
   (put u 24 1)
   (let [file
@@ -191,19 +193,24 @@
       (same name (z "std/ui/preview"))
         (do
           (if (or (not (m32 FILE-TOOLS)) (m32 GUARD-CLI) (m32 DESKTOP-HOST))
-            (problem owner (z "std/ui/preview requires an explicit --tools harness") 0) 0)
+            (diag-problem owner (z "E_TARGET") (z "std/ui/preview requires an explicit --tools harness") 0) 0)
           (s32 PREVIEW-NS u)
           (sdk-include (z "runtime/layout.eva")) (sdk-include (z "runtime/focus.eva"))
           (sdk-include (z "runtime/ui.eva")) (sdk-include (z "runtime/preview.eva"))
           (primitive-file (z "runtime/preview.def")) (z "stdlib/preview.eva"))
       (same name (z "std/insight")) (z "stdlib/insight.eva")
+      (same name (z "std/cli"))
+        (do (if (or (wasm) (m32 EVIDENCE) (m32 REVIEW-MODE) (m32 GUARD-CLI))
+              (diag-problem owner (z "E_TARGET") (z "std/cli requires a native application") 0) 0)
+            (s32 CLI-NS u) (sdk-include (z "runtime/cli.eva"))
+            (primitive-file (z "runtime/cli.def")) (z "stdlib/cli.eva"))
       (same name (z "std/store")) (z "stdlib/store.eva")
       (same name (z "std/memory"))
         (do (s32 MEMORY-NS u) (primitive-file (z "runtime/regions.def")) (z "stdlib/memory.eva"))
       (same name (z "std/sqlite"))
         (do
           (if (or (wasm) (linux) (not (m32 STORE-FLAG)) (m32 REVIEW-MODE) (m32 GUARD-CLI))
-            (problem owner (z "std/sqlite requires an explicit Windows --storage application") 0) 0)
+            (diag-problem owner (z "E_TARGET") (z "std/sqlite requires an explicit Windows --storage application") 0) 0)
           (s32 SQL-NS u)
           (if (m32 TYPES-ON) 0 (ty-include))
           (sdk-include (z "runtime/sqlite.eva")) (primitive-file (z "runtime/sqlite.def"))
@@ -230,13 +237,13 @@
             (sdk-include (z "runtime/url.eva")) (primitive-file (z "runtime/url.def"))
             (z "stdlib/router.eva"))
       (same name (z "std/parallel"))
-        (do (if (linux) (problem owner (z "std/parallel requires a Windows console application") 0) 0)
+        (do (if (linux) (diag-problem owner (z "E_TARGET") (z "std/parallel requires a Windows console application") 0) 0)
             (worker-runtime owner) (s32 PARALLEL-NS u)
             (sdk-include (z "runtime/parallel.eva")) (sdk-include (z "runtime/tasks.eva"))
             (primitive-file (z "runtime/parallel.def"))
             (z "stdlib/parallel.eva"))
       (same name (z "std/http"))
-        (do (http-runtime owner)
+        (do (http-runtime owner false)
             (s32 HTTP-NS u)
             (if (linux) (s32 WORKER-RT 1) (worker-runtime owner))
             (sdk-include (z "runtime/http.eva"))
@@ -247,13 +254,13 @@
             (primitive-file (z "runtime/http.def"))
             (z "stdlib/http.eva"))
       (same name (z "std/http/client"))
-        (do (if (linux) (problem owner (z "std/http/client requires a Windows console application") 0) 0)
-            (http-runtime owner)
+        (do (if (linux) (diag-problem owner (z "E_TARGET") (z "std/http/client requires a Windows application") 0) 0)
+            (http-runtime owner true)
             (s32 HTTP-CLIENT-NS u)
             (sdk-include (z "runtime/http-client-windows.eva"))
             (primitive-file (z "runtime/http-client.def"))
             (z "stdlib/http/client.eva"))
-      :else (problem owner (z "Unknown standard module") name))]
+      :else (diag-problem owner (z "E_IMPORT") (z "Unknown standard module") name))]
     (parse-memory file u
       (if (and (m32 EVIDENCE) (= u (m32 REVIEW-NS)))
         (cat3 (z "(import \"std/json\" :as wire)\n") (sdk-source file)
@@ -262,8 +269,8 @@
 (fn load-unit [path owner]
   (let [old (lookup (m32 MODULES) path)]
     (cond
-      (> old 0) (if (= (at old 20) 0) (problem owner (z "Circular import") path) old)
-      (> (m32 MODULE-DEPTH) 128) (problem owner (z "Too many imports") path)
+      (> old 0) (if (= (at old 20) 0) (diag-problem owner (z "E_IMPORT") (z "Circular import") path) old)
+      (> (m32 MODULE-DEPTH) 128) (diag-problem owner (z "E_IMPORT") (z "Too many imports") path)
       :else
         (let [u (new-unit path)]
           (inc MODULE-DEPTH)
@@ -277,8 +284,8 @@
 (fn unbound [n name]
   (let [file (z "runtime/files.def")]
     (if (api-member (parse-memory file 0 (sdk-source file)) name)
-      (problem n (z "File access requires a trusted Windows build with --tools:") name)
-      (problem n (z "Unknown name") name))))
+      (diag-problem n (z "E_TARGET") (z "File access requires a trusted Windows build with --tools:") name)
+      (diag-problem n (z "E_NAME") (z "Unknown name") name))))
 (fn resolve-binding [n]
   (let [scope (node-module n) name (token n) sep (member-slash name)
         local (lookup (m32 scope) name)]
@@ -286,9 +293,9 @@
       (> local 0) local
       (> sep 0)
         (let [alias (copy-text name (- sep name)) mod (lookup (at scope 4) alias)]
-          (if (= mod 0) (problem n (z "Unknown namespace") alias) 0)
+          (if (= mod 0) (diag-problem n (z "E_IMPORT") (z "Unknown namespace") alias) 0)
           (let [member (lookup (at mod 8) (+ sep 1))]
-            (if (= member 0) (problem n (z "Member is not exported") name) member)))
+            (if (= member 0) (diag-problem n (z "E_IMPORT") (z "Member is not exported") name) member)))
       :else
         (let [primitive (lookup (m32 PRIMITIVES) name) solver (intent-built-in n name)]
           (cond (> solver 0) solver
@@ -303,6 +310,7 @@
                     (and (has-prefix name (z "__url-")) (not (= scope (m32 ROUTER-NS))))
                     (and (has-prefix name (z "__parallel-")) (not (= scope (m32 PARALLEL-NS))))
                     (and (has-prefix name (z "__client-")) (not (= scope (m32 HTTP-CLIENT-NS))))
+                    (and (has-prefix name (z "__cli-")) (not (= scope (m32 CLI-NS))))
                     (and (has-prefix name (z "__http-")) (not (= scope (m32 HTTP-NS)))))
                   (unbound n name)
                 :else primitive)))))

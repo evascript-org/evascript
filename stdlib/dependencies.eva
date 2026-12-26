@@ -5,7 +5,7 @@
 (import "./manifest.eva" :as m)
 (import "std/insight" :as card)
 (def system {"std/http" "network.listen" "std/http/client" "network.client" "std/parallel" "workers"
-             "std/sqlite" "storage" "std/ui/preview" "tools"})
+             "std/sqlite" "storage" "std/ui/preview" "tools" "std/cli" "arguments"})
 (def grants card/grants)
 (fn index [root]
   (let [raw (__guard-index root) v (if raw (get (wire/parse raw) :value) nil)]

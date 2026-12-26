@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   acceptance:
-    name: Protected shipping and returns acceptance
+    name: Protected acceptance for four projects
     if: github.event.repository.private == false || github.event_name == 'workflow_dispatch'
     runs-on: windows-2025
     timeout-minutes: 5

@@ -1,0 +1,62 @@
+; Produce four blinded reviews using evaluated functions. The short run
+; actually observes fewer inputs. It never obtains the eight missing outputs.
+(import "std/collections" :as seq)
+(import "std/insight" :as view)
+(import "std/json" :as wire)
+(import "std/review" :as check)
+(import "std/test" :as test)
+(import "../../examples/loans/checks/baseline.eva" :as old)
+(import "../../examples/loans/checks/spec.eva" :as goal)
+(import "../../examples/loans/limits.eva" :as current)
+(import "./missed.eva" :as missed)
+(import "./extra.eva" :as extra)
+(import "./zh-CN.eva" :as zh)
+(fn t [key] (zh/t key))
+(fn label [value] (t (if value :approved :denied)))
+(fn inspect [candidate row]
+  (let [input (get row 2) base (old/before input) actual (apply candidate input)
+        expected (get (goal/expected input) :expected)]
+    (test/equal [base expected] [(get row 3) (get row 5)] "Stale expected behavior")
+    {:id (first row) :input input :base base :actual actual :expected expected
+     :kind (check/classify base actual expected)}))
+(fn difference [x] (not (= (get x :actual) (get x :base))))
+(fn error? [x] (not (= (get x :actual) (get x :expected))))
+(fn record [x]
+  (let [input (get x :input) actual (get x :actual) expected (get x :expected)
+        trained (t (if (get input 1) :trained :untrained)) late (t (if (get input 2) :overdue :clear))
+        held (str (t :held) (first input) (t :unit))
+        title (str held "  ·  " trained "  ·  " late)
+        tag (cond (error? x) :error (difference x) :different :else :same)
+        facts [[(t :current) (t :one) (t :source)] [(t :count) held (t :source)]
+               [(t :who) trained (t :source)] [(t :history) late (t :source)]
+               [(t :before) (label (get x :base)) (t :old)] [(t :after) (label actual) (t :new)]
+               [(t :expected) (label expected) (t :goal)] [(t :rule) (t :ruleText) (t :limit)]
+               [(t :scope) (t :scopeText) (t :test)]]]
+    (view/item (str (get x :id)) title (t tag)
+      (cond (error? x) "bad" (difference x) "ok" :else "plain")
+      (str (label actual) "      /      " (t :goal) "  " (label expected))
+      facts ["limits.eva" 1])))
+(fn prepare [cases n source candidate answer]
+  (let [raw (read-text source)
+        rows (map (lambda [row] (inspect candidate row)) (slice cases 0 n))
+        changed (count (filter difference rows)) errors (filter error? rows) bad (count errors)
+        inferred (cond (< n (count cases)) "incomplete" (= bad 0) "approve"
+                       (= (get (first errors) :kind) :missed) "missed" :else "unexpected")
+        metrics [[(t :required) (count cases) "plain"] [(t :observed) n (if (< n (count cases)) "warn" "info")]
+                 [(t :changed) changed "info"] [(t :mismatch) bad (if (> bad 0) "bad" "plain")]]
+        body (view/board "data" (t :title) (t :note) metrics (map record rows) [["limits.eva" (sha256 raw)]])]
+    (test/equal answer inferred "Answer and measured evidence disagree")
+    (test/check (or (<= bad 1) (= answer "incomplete")) "Unexpected study design")
+    {:answer answer :source raw :report (view/document body sha256)}))
+(fn build []
+  (let [raw (read-text "examples/loans/audit.json") data (wire/decode raw)
+        cases (seq/flat-map (lambda [b] (get b "rows")) (get data "batches"))
+        current-file "examples/loans/limits.eva"]
+    (test/equal (sha256 raw) "742d728d9098b713f9ad19689a5a45df38951ee316394430554f9579ee52ec97"
+                "Recheck the study design against the approved evidence")
+    (test/equal (count cases) 24 "Unexpected study domain")
+    [(prepare cases 24 current-file current/eligible? "approve")
+     (prepare cases 24 "tools/study/missed.eva" missed/eligible? "missed")
+     (prepare cases 24 "tools/study/extra.eva" extra/eligible? "unexpected")
+     (prepare cases 16 current-file current/eligible? "incomplete")]))
+(export build)

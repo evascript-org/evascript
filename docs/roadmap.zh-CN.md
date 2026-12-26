@@ -28,7 +28,7 @@ v1.6 可以比较两份实现，v1.7 保护验收标准，v1.8 将反例交给�
 | `diff` 比较同一意图下的两组候选参数 | 对照两份独立实现，并用外部验收规则判断变化是否正确 |
 | `ask` 选择能区分候选方案的输入，`observe` 加入答案 | 保存人的决定、适用范围和版本，需求变更时重新确认 |
 | [运费规则](../examples/server/policy.eva) 与[离线接口检查](../examples/server/check.eva) | 让可信检查器从独立位置加载验收标准，避免待测代码改变标准 |
-| [EvaView](../examples/viewer/README.md) 和 [GitHub 验证流程](../.github/workflows/verify.yml) | 在同一份报告上阅读差异、复核判断和确认待发布版本 |
+| [EvaView](../examples/viewer/README.md) 和 [GitHub 验证流程](https://github.com/evascript-org/evascript/blob/main/.github/workflows/verify.yml) | 在同一份报告上阅读差异、复核判断和确认待发布版本 |
 
 ### 用四个方案校准验收标准
 
@@ -75,7 +75,7 @@ v1.6 可以比较两份实现，v1.7 保护验收标准，v1.8 将反例交给�
 
 ### v1.7 · 解释反例，保护验收标准
 
-[运行 EvaGuard](../examples/shipping-guard/README.md) · [保护与重放接口](guard.md) · [独立回归测试](../tests/aot/guard.cjs) · [批准版本检查](../tools/check-approval.ps1)
+[运行 EvaGuard](../examples/shipping-guard/README.md) · [保护与重放接口](guard.md) · [独立回归测试](../tests/aot/guard.cjs) · [批准版本检查](https://github.com/evascript-org/evascript/blob/main/tools/check-approval.ps1)
 
 把规则改成与错误代码一致，工作副本自检显示 404/404。删除 40 元会员的两条失败用例，自检显示 402/402。缩小范围到 39 元，自检显示 160/160。使用同一份已批准的快照和独立保存的摘要，三次都在启动候选程序前被拦截。保持标准不变时，原始错误版有 22 次违规，服务当前的策略通过全部 404 次检查。
 

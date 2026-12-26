@@ -14,13 +14,17 @@ function run(program,args) {
   assert.equal(r.status,0,r.stdout.slice(0,600)+r.stderr);
   return r.stdout;
 }
+let serial=0;
 function both(source){
-  fs.writeFileSync(file("test.eva"),source);
-  run(compiler,["build","test.eva","-o","app.exe"]);
-  run(compiler,["build","--wasm","test.eva","-o","app.wasm"]);
-  const native=run(file("app.exe"),[]);
+  // Windows can still hold an image open briefly after process exit.
+  // Every case owns its input and outputs, including unsuccessful builds.
+  const base="case-"+(++serial), entry=base+".eva";
+  fs.writeFileSync(file(entry),source,{flag:"wx"});
+  run(compiler,["build",entry,"-o",base+".exe"]);
+  run(compiler,["build","--wasm",entry,"-o",base+".wasm"]);
+  const native=run(file(base+".exe"),[]);
   let text="";
-  const m=new WebAssembly.Module(fs.readFileSync(file("app.wasm")));
+  const m=new WebAssembly.Module(fs.readFileSync(file(base+".wasm")));
   const i=new WebAssembly.Instance(m,{eva:{
     write(p,n){text+=Buffer.from(i.exports.memory.buffer,p,n).toString();return n},
     stop(code){throw Error(code+" "+text.slice(-300))}
@@ -72,8 +76,6 @@ try {
   assert.deepEqual(JSON.parse(bad),damaged.map(()=>false));
   console.log("Windows and WASM matched: "+tokens.length+" numbers, "+rows.length+" nested objects, "+damaged.length+" invalid inputs");
 } finally {
-  if (fs.realpathSync(dir)===dir && path.dirname(dir)===parent) {
-    for(const name of ["test.eva","app.exe","app.wasm"])if(fs.existsSync(file(name)))fs.unlinkSync(file(name));
-    fs.rmdirSync(dir);
-  }
+  if (fs.realpathSync(dir)===dir && path.dirname(dir)===parent && path.basename(dir).startsWith("eva-json-"))
+    fs.rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});
 }

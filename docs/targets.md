@@ -4,7 +4,7 @@ A target is a choice of runtime and entry contract. A lock fixes the local sourc
 
 ## Run the sample
 
-From the checkout after the [quick check](../tools/check.ps1) on Windows x64, use a fresh output name for every report.
+From the checkout after the [quick check](https://github.com/evascript-org/evascript/blob/main/tools/check.ps1) on Windows x64, use a fresh output name for every report.
 
 ```powershell
 $eva = '.\bin\check\eva.exe'
@@ -13,7 +13,7 @@ $app = 'examples/appointments'
 .\bin\check\EvaView.exe --folder $app --graph targets --case 4
 ```
 
-The [plan](../examples/appointments/targets.plan.json) includes both desired builds and desired rejections. In the saved view row 4 shows the Linux HTTP server. Row 5 follows the same entry to the missing listener capability on WASM. A green byte comparison and a test observation answer different questions. An empty observation means that these hosts supplied no comparable behavior sample for this entry.
+The [plan](../examples/appointments/targets.plan.json) includes both desired builds and desired rejections. The 3.0 sample reproduces 12 images in two independent trees and rejects 7 unsupported combinations before building. In the saved view row 4 shows the Linux HTTP server. Row 5 follows the same entry to the missing listener capability on WASM. A green byte comparison and a test observation answer different questions. An empty observation means that these hosts supplied no comparable behavior sample for this entry.
 
 For an independent build, make a second fresh copy of the locked input directory. No change to either source tree is required.
 
@@ -43,7 +43,7 @@ For direct compilation choose `--windows`, `--linux`, `--wasm` or `--web`. The t
 
 ## Bootstrap and Linux CLI
 
-Verify the [pinned Windows seed](../bootstrap/README.md) before using it. A checkout can create the first Linux compiler without installing a Linux language runtime.
+Verify the [pinned Windows seed](https://github.com/evascript-org/evascript/blob/main/bootstrap/README.md) before using it. A checkout can create the first Linux compiler without installing a Linux language runtime.
 
 ```powershell
 .\bin\check\eva.exe self --linux -o bin/eva-linux.elf

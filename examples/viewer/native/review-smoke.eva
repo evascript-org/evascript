@@ -139,6 +139,7 @@
         (m32 REVIEWING) (run-review-check)
         (m32 CLI-LIVE) (lv-test-window)
         (dv-active) (dv-test-window)
+        (and (jr-home) (= (wb-state) 1)) (jr-test 1)
         (wb-active) (wb-test-window)
         (fd-active) (fd-test-window)
         (and (graphing) (m32 CLI-GRAPH)) (pg-test-window)

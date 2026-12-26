@@ -18,13 +18,13 @@ function request(port,path,body,method,headers={}) {
     call.on("error",reject).end(data);
   });
 }
-async function serve(exe,cwd,count,fn,workers=4) {
+async function serve(exe,cwd,count,fn,workers=4,timeoutMs=45000) {
   const args=["0",String(count),"12",String(workers)];
   const proc=spawn(exe,args,{cwd,windowsHide:true,env:{...process.env,Path:"",PATH:""}});
   let log="",error="";
   proc.stderr.setEncoding("utf8").on("data",x=>error+=x);
   const done=once(proc,"close");
-  const timeout=setTimeout(()=>proc.kill(),45000);
+  const timeout=setTimeout(()=>proc.kill(),timeoutMs);
   try {
     const port=await new Promise((resolve,reject)=>{
       proc.on("error",reject);

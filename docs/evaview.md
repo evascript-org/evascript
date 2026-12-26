@@ -1,5 +1,25 @@
 # EvaView
 
+## Review an action without opening source
+
+Use `.\EvaView.exe --folder examples/appointments`. With the **719** preset selected, one version of the cancellation policy waives the fee too early. The current policy refuses to cancel. Choose **720** to see the decision change, the transaction commit and slot B return to inventory.
+
+| View | Command after `--folder examples/appointments` | Evidence |
+| --- | --- | --- |
+| 场景总览 | `--graph journey --case 0` | Compare the baseline, a deliberate regression, the current policy and the independent expectation. |
+| 界面联动 | `--graph journey --case 1 --step components` | Jump to the recorded control, event and redraw. |
+| 调试回放 | `--graph journey --case 0 --step debug` | Inspect the branch and values recorded by the compiler. |
+| 数据事务 | `--graph journey --case 1 --step data` | Compare available seats and events before and after a commit. |
+| 行为变更 | `--graph journey --case 1 --step changes` | Follow the corresponding input to a verified batch. |
+| 函数调用 | `--graph journey --case 0 --step calls` | Find possible callers of the cancellation rule. |
+| 本地包 | `--graph packages` | Inspect the locked dependency path and declared capabilities. |
+| 任务性能 | `--graph tasks` | Inspect worker outcomes, timings and memory counters. |
+| 构建目标 | `--graph targets` | Distinguish preflight eligibility, reproducibility and observed behavior. |
+
+The overview uses zero-based case numbers. Use its tabs and cards to change the selection. Press F5 after updating the underlying files. Stale links cannot be followed. See [the report contract](contracts.md) and [the appointment exercise](../examples/appointments/README.md). Reports represent separate runs and confer no release authority. The [equipment loans exercise](../examples/loans/README.md) has no UI capture. It uses the same viewer.
+
+For an unfamiliar project, static graphs work directly from source. Execution, data, checks and previews need their own recordings. Opening a folder never generates these by running untrusted code.
+
 ## Explore an EvaScript project
 
 Open a folder using **Ctrl+Shift+O**, drag a folder onto the viewer, or run `.\eva.exe --view examples/calculator`. The structure, dependency and call views share one read-only [index](project-index.md). Use the left and right arrow keys to switch views, Ctrl+F to narrow the list, F12 to read a definition, Ctrl+5 to return, and F5 to refresh. The [Chinese guide](../examples/viewer/README.md) covers the native controls and examples.

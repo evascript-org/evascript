@@ -1,0 +1,74 @@
+; Live Windows entry. Rendering and input are shared with preview.eva.
+; The fixed IPv4 loopback endpoint accepts only a validated port override.
+(import "std/http/client" :as client)
+(import "std/cli" :as cli)
+(import "std/json" :as wire)
+(import "./page.eva" :as page)
+(fn endpoint [xs]
+  (let [text (cond (or (empty? xs) (= (first xs) "--inspect") (= (first xs) "--window-test")
+                       (= (first xs) "--snapshot") (= (first xs) "--draw")) "8794"
+                   (and (= (count xs) 2) (= (first xs) "--port")) (get xs 1)
+                   :else (fail "Usage: Appointments [--port 1..65535]"))
+        port (get (wire/parse text) :value)]
+    (if (and (= (type port) :number) (<= 1 port 65535) (= (% port 1) 0) (= text (str port)))
+      (str "http://127.0.0.1:" text) (fail "Expected --port 1..65535"))))
+(def base (endpoint (cli/options)))
+(fn exchange [path options]
+  (let [r (client/request (assoc options :url (str base path) :timeout-ms 1250))]
+    (if (get r :ok)
+      (let [decoded (wire/parse (get r :body)) v (get decoded :value)]
+        (if (and (get decoded :ok) (= (type v) :map)) [(get r :status) v] [0 {}]))
+      [-1 {}])))
+(fn capacity [x] (or (= x 0) (= x 1)))
+(fn valid-row [record seats]
+  (or (= record nil)
+      (and (= (type record) :map) (or (= (get record "slot") "A") (= (get record "slot") "B"))
+           (or (= (get record "status") "cancelled")
+               (and (= (get record "status") "confirmed") (= (get seats (get record "slot")) 0))))))
+(fn valid [v]
+  (let [seats (get v "seats") events (get v "events") service (get v "service")]
+    (and (= (get v "schema") "appointments.workspace/v1") (= (get v "id") page/order-id)
+         (or (= service 1) (= service 2)) (= (get v "readOnly") (= service 1))
+         (= (type seats) :map) (capacity (get seats "A")) (capacity (get seats "B"))
+         (= (type events) :number) (>= events 0) (= (% events 1) 0)
+         (valid-row (get v "record" :missing) seats))))
+(fn refresh [state message]
+  (let [answer (exchange (str "/workspace/" page/order-id) {}) status (first answer) body (get answer 1)]
+    (if (and (= status 200) (valid body))
+      (let [record (get body "record") records (if record (assoc {} page/order-id record) {})
+            data {:seats (get body "seats") :events (get body "events") :records records}
+            fallback (get body "readOnly")]
+        (assoc state :data data :synced true :service (get body "service") :readOnly fallback
+               :reply (if fallback :fallback message)))
+      (assoc state :synced false :service nil :reply
+             (cond (not (= message :loaded)) :stale (= status -1) :offline :else :remoteError)))))
+(fn failure [value]
+  (match (get value "error") "fee-required" :fee-required "full" :full "busy" :busy
+          "key-conflict" :key-conflict _ :invalid))
+(fn verified [input body]
+  (let [change (get body "record")]
+    (and (= (type (get body "replayed")) :bool) (= (type change) :map)
+         (= (get change "id") (get input "id")) (= (get change "key") (get input "key"))
+         (= (get change "action") (get input "action")))))
+(fn send [state input]
+  (let [pending (assoc state :last input :minutes (get input "minutes" (get state :minutes)))
+        answer (exchange "/appointments" {:method "POST" :headers {"Content-Type" "application/json"}
+                                           :body (json input)})
+        status (first answer) body (get answer 1)]
+    (cond (and (= status 200) (verified input body))
+            (let [result (page/accept pending input (Ok [(get state :data) body]))]
+              (refresh result (get result :reply)))
+          (or (= status 400) (= status 404) (= status 409) (= status 503))
+            (refresh pending (failure body))
+          :else (assoc pending :synced false :reply :stale))))
+(fn update [state action]
+  (cond (= action "reset") (refresh state :loaded)
+        (or (= action "early") (= action "late"))
+          (if (and (get state :synced) (not (get state :readOnly))) (page/update state action) state)
+        (get state :readOnly) state
+        :else
+          (let [input (page/request state action)
+                current (if (get state :synced) state (refresh state :loaded))]
+            (if (and input (get current :synced) (not (get current :readOnly))) (send current input) current))))
+(def start (refresh (assoc page/initial :live true :readOnly false) :loaded))
+{:schema "appointments.desktop/1" :state start :view page/view :update update :bind page/bind}

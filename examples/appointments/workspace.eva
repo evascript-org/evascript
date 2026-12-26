@@ -1,0 +1,20 @@
+; The desktop receives one coherent SQLite statement snapshot. Even the
+; fallback uses only columns and receipts from the original schema.
+(import "std/sqlite" :as sql)
+(import "./domain.eva" :as domain)
+(def snapshot (str "SELECT (SELECT remaining FROM slots WHERE id='A'),"
+                   "(SELECT remaining FROM slots WHERE id='B'),b.slot,b.status,"
+                   "(SELECT count(*) FROM receipts) FROM (SELECT ? AS id) AS r "
+                   "LEFT JOIN bookings AS b ON b.id=r.id"))
+(fn view [db id version]
+  (let-ok [item (sql/one db snapshot [id])]
+    (match item
+      (None) (Err :capacity-invariant)
+      (Some row)
+        (let [slot (get row 2) status (get row 3)]
+          (Ok {:schema "appointments.workspace/v1" :id id :service version :readOnly (= version 1)
+               :seats {"A" (get row 0) "B" (get row 1)} :events (get row 4)
+               :record (if slot {"slot" slot "status" status} nil)})))))
+(fn read [path id version]
+  (if (domain/id? id) (sql/read-only path (lambda [db] (view db id version))) (Err :invalid)))
+(export read)

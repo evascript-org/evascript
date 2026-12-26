@@ -1,0 +1,11 @@
+(def labels
+  {:title "器材借用 · 变更评审" :note "完成培训且无逾期者可借第三台"
+   :before "原有行为" :after "本次结果" :expected "独立要求" :approved "允许借出" :denied "拒绝借出"
+   :observed "已测试" :required "计划检查" :changed "行为发生变化" :mismatch "结果与要求不符"
+   :who "培训情况" :trained "已培训" :untrained "未培训" :history "逾期情况" :overdue "有逾期" :clear "无逾期"
+   :held "已借 " :unit " 台" :current "本次申请" :one "再借一台" :rule "规则" :ruleText "未培训限一台，逾期不得新增"
+   :same "保持原样" :different "有变化" :error "结果不符" :test "可观察结果" :goal "要求"
+   :count "在借设备" :source "输入" :limit "上限" :new "更新后" :old "更新前" :scope "应查范围"
+   :scopeText "0 至 5 台 × 两种培训状态 × 两种逾期状态"})
+(fn t [key] (get labels key))
+(export t)

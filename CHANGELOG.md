@@ -1,5 +1,43 @@
 # Changelog
 
+## 3.0.0 · Application review and offline SDK (candidate)
+
+- Open [appointments](examples/appointments/README.md) in EvaView. Follow the same 719- or 720-minute input to a control, evaluated branch, database transaction, audit row and call graph. Stale evidence blocks linked navigation.
+- Run a [desktop session](examples/appointments/README.md#use-the-desktop-and-real-storage) with its own loopback service. Retry a lost acknowledgment, restart or reopen against a read-only earlier service. The launcher and applications are written in EvaScript.
+- Adopt the [language contract](docs/language.md), [standard library catalog](docs/library.md), [structured diagnostics and trace formats](docs/contracts.md). Read command-line arguments with `std/cli`. Check a program with `eva check --json`.
+- [Build a portable SDK](docs/migration.md) from an explicit file inventory. Rebuild the full archive after extraction with an empty search path. The kit supplies Windows and Linux compilers, the Windows viewer and offline examples.
+- Check [equipment loans](examples/loans/README.md) with the same compiler and viewer. Independent onboarding and the [five-person study](docs/study.md) are outstanding.
+
+## 2.9.0 · Native Linux builds and target comparison
+
+- Build the compiler natively on Linux x86-64, extract the embedded SDK and cross-compile back to Windows. Check the [platform matrix](docs/targets.md) before building.
+- Inspect the paths to unsupported capabilities and compare unsigned artifact bytes, loopback responses and UI samples for locked inputs.
+
+## 2.8.0 · EvaUI inspection
+
+- Add [reusable components, focus, bounded layout and mounted previews](docs/evaui.md). Follow a captured interaction to state changes and repaint regions.
+- Exercise the appointment page on Windows and WASM, including isolation from live service writes. Test the calculator and FluxDrop update paths.
+
+## 2.7.0 · Bounded loops and managed tasks
+
+- Reclaim unreachable values at eligible direct self-tail jumps. Inspect collection counters through `std/memory`.
+- Add cooperative cancellation, deadlines, ordered results and task measurements. See [measurements and limits](docs/runtime.md).
+
+## 2.6.0 · Persistent storage
+
+- Introduce [scoped storage, migrations and transactions](docs/storage.md). The in-memory store is portable. The Windows SQLite adapter requires `--storage`.
+- Preserve receipts across restarts and display pending, committed and rolled-back booking changes.
+
+## 2.5.0 · Local packages
+
+- Add [offline package resolution, locks, interface and capability comparisons](docs/packages.md). Reuse the same booking policy across console, service and UI entries.
+- Add collection, path, date, time and test helpers.
+
+## 2.4.0 · Batched acceptance
+
+- [Protect multi-module changes](docs/audit.md) with an independent oracle, baseline, editable scope and pinned inputs. Verify ordered batches and replay individual counterexamples.
+- Page through the 2,882 booking cases in EvaView. The hourly check misses 59 incorrect waivers. The full check identifies all of them.
+
 ## 2.3.0 · Visual debugging
 
 - Step through native Windows console scripts with `eva debug`. Stop at a source line, step over a call, inspect an earlier frame or run to the next decision.

@@ -1,0 +1,8 @@
+(import "std/review" :as review)
+(fn expected [xs]
+  (let [held (first xs) trained (get xs 1) overdue (get xs 2)]
+    (cond
+      overdue (review/expect "overdue" false)
+      trained (review/expect "trained" (<= held 2))
+      :else (review/expect "standard" (= held 0)))))
+(export expected)

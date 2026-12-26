@@ -1,13 +1,15 @@
-# EvaScript 1.8 · HTTP、路由和 JSON
+# EvaScript 3.0 · HTTP、路由和 JSON
 
 `eva.exe` 内嵌下列网络与数据模块。导入使用标准名称，用户模块继续使用带 `.eva` 后缀的相对路径。所有构建命令均可在项目根目录执行。
 
-| 模块 | 原生 Windows x64 | WASM | 用途 |
-| --- | --- | --- | --- |
-| `std/json` | 支持 | 支持 | UTF-8 JSON 解码与编码 |
-| `std/router` | 支持 | 支持 | 纯函数路由、参数解码、构造响应 |
-| `std/http` | 控制台 | 不支持 | Winsock 上的 HTTP/1.1 本机监听器 |
-| `std/http/client` | 控制台 | 不支持 | 基于 WinHTTP 的同步请求 |
+| 模块 | Windows x64 | Linux x86-64 | WASM | 用途 |
+| --- | --- | --- | --- | --- |
+| `std/json` | 支持 | 支持 | 支持 | UTF-8 JSON 解码与编码 |
+| `std/router` | 支持 | 支持 | 支持 | 纯函数路由、参数解码、构造响应 |
+| `std/http` | 控制台 | 控制台 | 不支持 | HTTP/1.1 监听器 |
+| `std/http/client` | 控制台、原生 UI | 不支持 | 不支持 | 基于 WinHTTP 的同步请求 |
+
+[预约桌面端](../examples/appointments/desktop.eva)使用同步客户端查询本机工作区，服务端通过单独进程访问数据库。耗时请求会阻塞调用者。只读[组件预览](evaui.md)使用内存状态。
 
 HTTP 功能由显式导入启用。服务端、客户端及纯路由分别链接所需的运行时。仅导入 JSON 或路由不会带入网络 DLL。编译和运行这些模块都不需要 `--host`，也不需要 `--tools`。运行他人提供的脚本前应检查其导入和行为。
 
@@ -81,6 +83,8 @@ Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8787/echo" -ContentType "a
 处理器也可直接返回 `{:status 200 :body data}`，可选 `:format` 为 `:json`、`:text` 或 `:bytes`，`:headers` 为字符串映射。传输层写入内容类型、长度、连接状态和 `Cache-Control: no-store`。自定义头不允许覆盖这些字段、Host 或传输控制字段。非法响应头、错误的响应外形或超长正文会产生 500 并关闭连接。204 与 304 省略正文。应用仍须保证 JSON 值可序列化。
 
 ## 监听与连接
+
+以下工作线程和 I/O 完成端口细节适用于 Windows。Linux 服务采用多进程模型。参阅[平台支持与跨主机测试](targets.md)。
 
 `http/serve` 阻塞调用者直至工作线程退出，返回本次处理的请求总数。配置既可由命令行生成，也可以直接使用映射。
 

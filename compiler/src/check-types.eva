@@ -31,7 +31,7 @@
         :else true))
 (fn ty-ensure [n actual want]
   (if (not (ty-possible actual want))
-    (problem n (cat3 (z "Expected ") (ty-label want) (z ", found")) (ty-label actual)) 0)
+    (diag-problem n (z "E_TYPE") (cat3 (z "Expected ") (ty-label want) (z ", found")) (ty-label actual)) 0)
   actual)
 (fn ty-join [a b]
   (cond (= a b) a
@@ -61,7 +61,7 @@
         (let [local (chain-lookup env s) b (if local 0 (ty-binding n))]
           (cond local (at local 4)
                 (and b (= (m32 b) SLOT)) (at b 8)
-                (and b (= (m32 b) B-SCHEMA)) (problem n (z "Record name requires a constructor call") s)
+                (and b (= (m32 b) B-SCHEMA)) (diag-problem n (z "E_TYPE") (z "Record name requires a constructor call") s)
                 :else 0)))))
 (fn ty-variant-call [n env]
   (let [op (head n) none (same op (z "None")) error (same op (z "Err"))]
@@ -76,7 +76,7 @@
 (fn ty-required [n t fields keys]
   (if fields
     (do (if (and (not (lookup keys (token fields))) (not (ty-kind (ty-field t fields) (z "Option"))))
-          (problem n (z "Missing record field") (token fields)) 0)
+          (diag-problem n (z "E_TYPE") (z "Missing record field") (token fields)) 0)
         (ty-required n t (next (next fields)) keys)) 0))
 (fn ty-member-values [t key keys env]
   (if key
@@ -87,7 +87,7 @@
 (fn ty-construct [n env t]
   (arity-check n 1)
   (let [input (second n) keys (table 16)]
-    (if (not (= (tag input) MAP)) (problem n (z "Constructor needs a literal field map, use decode-record for input") 0) 0)
+    (if (not (= (tag input) MAP)) (diag-problem n (z "E_TYPE") (z "Constructor needs a literal field map, use decode-record for input") 0) 0)
     (ty-member-values t (child input) keys env)
     (ty-required n t (child (third (ty-left t))) keys)
     (ty-replace n (ty-call n (z "shape new")
@@ -96,7 +96,7 @@
 (fn ty-decode [n env]
   (arity-check n 2)
   (let [t (ty-parse (second n)) raw (third n)]
-    (if (not (ty-kind t (z "Record"))) (problem n (z "decode-record expects a record type") 0) 0)
+    (if (not (ty-kind t (z "Record"))) (diag-problem n (z "E_TYPE") (z "decode-record expects a record type") 0) 0)
     (ty-expr raw env 0)
     (ty-replace n (ty-call n (z "shape decode")
       (followed (ty-constant n t) (followed (only raw) (ty-location n)))))
@@ -104,18 +104,18 @@
 (fn ty-links [t fields seen]
   (if fields
     (do (ty-field t fields)
-        (if (lookup seen (token fields)) (problem fields (z "Duplicate input field") (token fields)) 0)
+        (if (lookup seen (token fields)) (diag-problem fields (z "E_TYPE") (z "Duplicate input field") (token fields)) 0)
         (bind-name seen (token fields) fields)
         (ty-links t (next fields) seen)) 0))
 (fn ty-observe [n env]
   (arity-check n 4)
   (let [record (second n) t (ty-expr record env 0) key (third n) label (next key) v (next label)]
-    (if (not (ty-kind t (z "Record"))) (problem n (z "observe-field expects a known record") 0) 0)
+    (if (not (ty-kind t (z "Record"))) (diag-problem n (z "E_TYPE") (z "observe-field expects a known record") 0) 0)
     (if (= (tag key) VECTOR)
-      (if (child key) (ty-links t (child key) (table 8)) (problem key (z "Expected at least one input field") 0))
+      (if (child key) (ty-links t (child key) (table 8)) (diag-problem key (z "E_TYPE") (z "Expected at least one input field") 0))
       (ty-field t key))
     (if (or (not (= (tag label) SYMBOL)) (not (= (m8 (token label)) 58)))
-      (problem label (z "Expected an observation label keyword") 0) 0)
+      (diag-problem label (z "E_TYPE") (z "Expected an observation label keyword") 0) 0)
     (let [kind (ty-expr v env 0)]
       (put v 12 (ty-location n)) (put n 8 (followed (symbol-at n (z "shape seen")) record)) kind)))
 (fn ty-get [n env]
@@ -123,7 +123,7 @@
     (ty-seq key env 0)
     (cond
       (or (ty-kind t (z "Option")) (ty-kind t (z "Result")))
-        (problem n (z "Use match to inspect") (ty-label t))
+        (diag-problem n (z "E_MATCH") (z "Use match to inspect") (ty-label t))
       (and key (ty-kind t (z "Record")) (or (= (tag key) STRING) (= (m8 (token key)) 58)))
         (let [kind (ty-field t key)]
           (cond
@@ -166,7 +166,7 @@
 (fn ty-pipeline [n value stage]
   (if (not stage) value
     (do (if (not (and (= (tag stage) LIST) (child stage)))
-          (problem stage (z "Expected a pipeline call") 0) 0)
+          (diag-problem stage (z "E_TYPE") (z "Expected a pipeline call") 0) 0)
         (let [temp (ty-temp stage) step (only stage)]
           (put (last-node (child step)) 12 (only temp))
           (ty-let stage (followed temp value) (ty-pipeline n step (next stage)))))))
@@ -176,7 +176,7 @@
       (or (not op) (word-is op (z "quote"))) 0
       (word-is op (z "let"))
         (if (= (tag a) VECTOR) (ty-seq b (ty-bindings (child a) env) want)
-          (problem n (z "Expected bindings and a body") 0))
+          (diag-problem n (z "E_TYPE") (z "Expected bindings and a body") 0))
       (and (or (word-is op (z "let-ok")) (word-is op (z "explain")) (word-is op (z "trace"))
                (word-is op (z "decode-record")) (word-is op (z "observe-field")))
            (or (chain-lookup env (token op)) (ty-binding op))) (ty-general-call n env)
@@ -191,7 +191,7 @@
         (do (ty-seq b (ty-params (child a) 0 0 env 0) 0) 0)
       (word-is op (z "->"))
         (if b (ty-expr (ty-replace n (ty-pipeline n (only a) b)) env want)
-          (problem n (z "Expected a pipeline value and a call") 0))
+          (diag-problem n (z "E_TYPE") (z "Expected a pipeline value and a call") 0))
       (word-is op (z "decode-record")) (ty-decode n env)
       (word-is op (z "observe-field")) (ty-observe n env)
       (word-is op (z "explain")) (ty-explain n env false)

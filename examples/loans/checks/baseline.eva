@@ -1,0 +1,3 @@
+(fn before [xs]
+  (and (not (get xs 2)) (< (first xs) (if (get xs 1) 2 1))))
+(export before)
