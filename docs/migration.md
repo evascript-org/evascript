@@ -1,9 +1,21 @@
-# Moving to the 3.2 SDK
+# Moving to the 3.3 SDK
 
-The 3.2.0 source tree builds an offline SDK. Independent onboarding and the
+The 3.3.0 source tree builds an offline SDK. Independent onboarding and the
 [human review study](study.md) remain open. No participant scores have been collected.
 
-## Changes since 3.1
+## Moving from 3.2
+
+Keep your existing Windows, Linux and Web builds in their original folders.
+The [Android source target](android-native.md) is opt-in. Use a fresh output
+directory for each entry. A standard EvaUI project keeps its view, reducer,
+bindings and module imports. A custom Windows desktop host needs a native
+Android host that supplies the corresponding features. The compiler rejects
+Windows-only capabilities when you choose Android.
+
+Keep the 3.2 compiler with any private timeline you may need to resume.
+Use 3.3 to make fresh records and keep their independent digests separately.
+
+## Changes in 3.2
 
 Use the [timeline](timeline.md) on Windows x64 to compare two pure step functions. OpenReplay reads the bundled record without running either version. Existing projects still open with `EvaView --folder`. Existing service and package workflows are unchanged. Keep the original trusted compiler and sources for recovery. A new compiler can read a compatible record, but restoring it requires the recorded compiler and executable bytes. The bundled EvaBench data still describes the [3.1 measurements](performance-v3.1.md).
 
@@ -17,7 +29,7 @@ Use the [timeline](timeline.md) on Windows x64 to compare two pure step function
 ## Start with separate copies
 
 Keep your previous compiler, executable, source, locks and previously approved
-artifacts together. Use a separate directory for 3.2. The repository starts
+artifacts together. Use a separate directory for 3.3. The repository starts
 with the pinned seed described in the
 [bootstrap notes](https://github.com/evascript-org/evascript/blob/main/bootstrap/README.md).
 Build the compiler, check one script and produce a complete SDK from the
@@ -29,7 +41,7 @@ repository root in Windows x64 PowerShell.
 .\eva.exe check --json examples/appointments/desktop.eva
 .\eva.exe run tests/aot/language.eva
 .\eva.exe run --tools tools/make-sdk.eva -- bin/portable
-Get-FileHash .\bin\portable\EvaScript-3.2.0-x64.zip
+Get-FileHash .\bin\portable\EvaScript-3.3.0-x64.zip
 ```
 
 The last build command requires a new directory one level below `bin`. It
@@ -50,7 +62,7 @@ who can replace the entire ZIP can also replace its manifest.
 ```powershell
 .\eva.exe run --tools tools/verify-sdk.eva
 .\eva.exe run --tools tools/make-sdk.eva -- bin/rebuilt
-Get-FileHash .\bin\rebuilt\EvaScript-3.2.0-x64.zip
+Get-FileHash .\bin\rebuilt\EvaScript-3.3.0-x64.zip
 .\EvaView.exe --folder examples/appointments
 ```
 
@@ -93,7 +105,7 @@ Keep the exact compiler digest for reproducing an artifact.
    For the [appointment project](../examples/appointments/README.md), the
    minute grid covers 2,882 decisions. The database and UI have their own
    tests. A passing grid does not establish the behavior of every request.
-3. Run `.\bin\v3.2.0\appointments\OpenAppointments.exe` in the extracted SDK.
+3. Run `.\bin\v3.3.0\appointments\OpenAppointments.exe` in the extracted SDK.
    Try booking, duplicate submission, moving, cancellation and read-only
    fallback in the [documented sequence](../examples/appointments/README.md#use-the-desktop-and-real-storage).
 4. Try [equipment loans](../examples/loans/README.md) with the same binaries.

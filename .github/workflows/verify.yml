@@ -65,6 +65,7 @@ jobs:
             bin/check/eva-linux.elf
             bin/check/host-linux.sha256
             bin/check/host-windows.sha256
+            bin/check/host-android.sha256
             bin/check/target-builds.txt
             bin/check/target-http.txt
             bin/check/target-quote.txt

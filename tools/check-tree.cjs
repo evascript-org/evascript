@@ -12,7 +12,7 @@ const approved = new Map([
   ["bootstrap/eva-1.0-windows-x64.exe", "0e6e985761e63465feafdf31b05064e825ed2d836447d83af8c6746a788e19b2"],
   ["examples/viewer/assets/EvaView.ico", "cdc6a74c5ddeee9dac56b8427cc8c9b5289a95266de4644a7160875103c8a511"]
 ]);
-const forbiddenPath = /(?:^|\/)(?:\.env(?:\..*)?|\.ssh|\.aws|\.npmrc|\.netrc|_netrc|\.codex|\.idea|\.vscode|\.vs|\.DS_Store|Thumbs\.db|desktop\.ini|node_modules|__pycache__|id_(?:rsa|ecdsa|ed25519)|secrets?|credentials?(?:\..*)?|auth\.json|bin|out|archive|dist|build|target)(?:\/|$)|\.(?:tar|7z|zip|gz|exe|wasm|dll|elf|pdb|obj|dmp|bmp|png|har|log|db|sqlite3?|pcap|local|key|pem|p12|pfx|jks|kdbx|ovpn)$/i;
+const forbiddenPath = /(?:^|\/)(?:\.env(?:\..*)?|\.ssh|\.aws|\.npmrc|\.netrc|_netrc|\.codex|\.idea|\.vscode|\.vs|\.DS_Store|Thumbs\.db|desktop\.ini|local\.properties|\.gradle|\.cxx|node_modules|__pycache__|id_(?:rsa|ecdsa|ed25519)|secrets?|credentials?(?:\..*)?|auth\.json|bin|out|archive|dist|build|target)(?:\/|$)|\.(?:tar|7z|zip|gz|exe|wasm|so|apk|aab|apks|idsig|keystore|dll|elf|pdb|obj|dmp|bmp|png|har|log|db|sqlite3?|pcap|local|key|pem|p12|pfx|jks|kdbx|ovpn)$/i;
 const checks = [
   ["study response", /"ticket"\s*:\s*"[a-f0-9]{64}-[1-5]-[1-4]"/i],
   ["private study output", /"schema"\s*:\s*"evascript\.study(?:-key)?\/v1"/i],

@@ -73,7 +73,8 @@
   ; the output buffers. Never send source text, absolute paths or arguments.
   (s32 IX DATA) (ix! IX-CURSOR 0)
   (ij (z "{\"schema\":\"evascript.check/v1\",\"target\":"))
-  (ij-string (cond (linux) (z "linux") (m32 WEB) (z "web") (wasm) (z "wasm") :else (z "windows")))
+  (ij-string (cond (android) (z "android") (linux) (z "linux") (m32 WEB) (z "web")
+                   (wasm) (z "wasm") :else (z "windows")))
   (ij (z ",\"ok\":")) (ij-bool (not msg)) (ij (z ",\"diagnostics\":["))
   (if msg
     (let [kind (if (m32 DIAG-CLASS) (m32 DIAG-CLASS) (z "E_CHECK"))]

@@ -25,7 +25,7 @@
   (s64 1232 (app-icon (GetMetrics 11))) (s64 1272 (app-icon (GetMetrics 49)))
   (if (or (= (m64 1232) 0) (= (m64 1272) 0)) (rt-fail (z "Cannot load the EvaView icons")) 0)
   (s64 1240 (LoadCursor 0 32512))
-  (s64 1264 (win-wide (z "EvaScript.EvaView.3.2") WIN-CLASSNAME 128))
+  (s64 1264 (win-wide (z "EvaScript.EvaView.3.3") WIN-CLASSNAME 128))
   (if (= (RegisterClass (ptr WIN-CLASS)) 0) (rt-fail (z "Cannot register EvaView")) 0))
 (fn place-search []
   (cond (m32 REVIEWING) 0

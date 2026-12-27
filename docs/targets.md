@@ -13,11 +13,13 @@ $app = 'examples/appointments'
 .\bin\check\EvaView.exe --folder $app --graph targets --case 4
 ```
 
-The [plan](../examples/appointments/targets.plan.json) includes both desired builds and desired rejections. The 3.2.0 sample reproduces 12 images in two independent trees and rejects 7 unsupported combinations before building. In the saved view row 4 shows the Linux HTTP server. Row 5 follows the same entry to the missing listener capability on WASM. A green byte comparison and a test observation answer different questions. An empty observation means that these hosts supplied no comparable behavior sample for this entry.
+The [plan](../examples/appointments/targets.plan.json) includes both desired builds and desired rejections. The 3.3.0 sample reproduces 12 images in two independent trees and rejects 7 unsupported combinations before building. In the saved view row 4 shows the Linux HTTP server. Row 5 follows the same entry to the missing listener capability on WASM. A green byte comparison and a test observation answer different questions. An empty observation means that these hosts supplied no comparable behavior sample for this entry.
 
-The [3.2 observations](../examples/appointments/targets.tests.json) contain 103 samples bound to eight image digests. Windows, Linux and Wasm each checked seven quote boundaries. Windows and Linux each served 29 loopback requests. Windows, a Wasm test host and Playwright Headless Shell each checked eight UI states. The Linux host ran in an isolated x86-64 QEMU guest with Alpine Linux and loopback only. It rebuilt the compiler and all 12 permitted images and reproduced the Windows compiler. These are functional checks. The [performance data](performance-v3.1.md) still describes the separately measured 3.1 builds.
+All 12 images match the 3.2.0 builds byte for byte. The [original 103 observations](../examples/appointments/targets.tests.json) remain bound to eight matching image digests. Windows, Linux and Wasm each checked seven quote boundaries. Windows and Linux each served 29 loopback requests. Windows, a Wasm test host and Playwright Headless Shell each checked eight UI states. The 3.3 Windows check repeated the quote, HTTP and native and Wasm UI cases. An isolated Linux x86-64 guest repeated the quote and 29 loopback cases, verified all 12 images, rebuilt the Windows host and matched both Android source pairs. The browser observations come from the unchanged 3.2 web image. The [performance data](performance-v3.1.md) still describes the separately measured 3.1 builds.
 
-The [paired report](../examples/appointments/targets.json) identifies the 3.2.0 Windows compiler by its full digest `087e7cec65b1da48bc507686a0f73f02bd6e637d073cba79288991900ad484fe`. The Linux compiler for this verification has SHA-256 `729c8cd90e55c95d2ddbde4a30b2774d18c115cf52825b1950c2b1c02dbe37dd`. Keep a matching compiler and sample together. After changing code generation, collect new observations before making a new comparison.
+The [paired report](../examples/appointments/targets.json) identifies the 3.3.0 Windows compiler by its full digest `31f5ed5f81a651ebcbc920ee2bb8c92fd01019353747362ba1203f09cd653daf`. The corresponding Linux compiler has SHA-256 `5eee6d723806d1699d702e7eb91630a73bf9f6f8fc50e1ab75598b65dd27d905`. Keep a matching compiler and sample together. When image bytes change, collect new observations for the changed images.
+
+The Linux host check also compares four Android source files against `host-android.sha256` from Windows. It generates both the counter UI and a kernel with explicit UTF-8 imports, using the incoming compiler and a fresh self-build. The [Android guide](android-native.md) covers native linking and APK verification separately.
 
 For an independent build, make a second fresh copy of the locked input directory. No change to either source tree is required.
 
@@ -43,6 +45,8 @@ The Windows controller checks distinct directories using [directory handle ident
 | wasm | wasm32 | An embedding host for console output or the EvaUI event/render contract. |
 | web | HTML with WASM | A browser supporting WebAssembly, a DOM and an EvaUI entry. |
 
+[Android native emission](android-native.md) has a directory output containing a C source and an ABI header. Use direct `build --android` or `check --android`. The package planner above handles the single-file targets in the table. Its twelve-image comparison does not certify Android layouts or APKs.
+
 For direct compilation choose `--windows`, `--linux`, `--wasm` or `--web`. The tools and storage profiles are Windows switches. A Linux host can produce their Windows executables using `--windows --tools` or `--windows --storage`. A module can require a narrower target list than the application. Static grants describe possible uses, with entry-specific restrictions on combining UI and listener or worker code.
 
 ## Bootstrap and Linux CLI
@@ -66,7 +70,7 @@ bin/eva-next.elf self --windows -o bin/eva-roundtrip.exe
 sha256sum bin/eva-linux.elf bin/eva-next.elf
 ```
 
-The ELF contains the full compiler source SDK, including both command drivers. From that point a trusted Linux compiler can rebuild successive versions on Linux without Windows. The initial trust path in this repository still starts from the pinned Windows binary. `sdk` requires a new directory. `run` needs an executable private directory under `/tmp`. The Linux CLI supports native checks, runs, SDK extraction and all four emitters. Project indexing, package and approval controllers, [dual-version timelines](timeline.md), interactive debugging and EvaView currently run on Windows.
+The ELF contains the full compiler source SDK, including both command drivers. From that point a trusted Linux compiler can rebuild successive versions on Linux without Windows. The initial trust path in this repository still starts from the pinned Windows binary. `sdk` requires a new directory. `run` needs an executable private directory under `/tmp`. The Linux CLI supports native checks, runs, SDK extraction, the four image emitters and [Android source generation](android-native.md). Project indexing, package and approval controllers, [dual-version timelines](timeline.md), interactive debugging and EvaView currently run on Windows.
 
 [Linux host code](../compiler/src/linux-driver.eva) passes arguments directly to [execve](https://man7.org/linux/man-pages/man2/execve.2.html). [File operations](../runtime/linux-files.eva) use the [x86-64 syscall table](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl) and [stat layout](https://github.com/torvalds/linux/blob/master/arch/x86/include/uapi/asm/stat.h). Source reads check file type and size. Output uses a newly created sibling, a complete write, sync and rename. Failure does not truncate the prior image. The Linux process ABI here covers x86-64 only.
 

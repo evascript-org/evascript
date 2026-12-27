@@ -30,7 +30,7 @@ Clients should treat an absent or malformed result as an incomplete check.
 {"schema":"evascript.check/v1","target":"linux","ok":false,"diagnostics":[{"code":"E_TARGET","severity":"error","path":"service.eva","line":5,"column":1,"byteLength":29,"message":"std/sqlite requires an explicit Windows --storage application","item":null}]}
 ```
 
-The target is `windows`, `linux`, `wasm` or `web`. Paths below the entry
+The target is `windows`, `linux`, `wasm`, `web` or `android`. Paths below the entry
 directory use forward slashes. An external file can be represented by its
 basename. A command-level error may have a null path. Treat paths as display
 data and resolve jumps against known index members only. Lines and columns

@@ -85,7 +85,7 @@ function matches(schema,v){
 }
 const check=JSON.parse(text("docs/schemas/check-v1.json"));
 const trace=JSON.parse(text("docs/schemas/trace-v1.json"));
-for(const [target,ok] of [["windows",true],["wasm",false],["web",false],["linux",false]]){
+for(const [target,ok] of [["windows",true],["wasm",false],["web",false],["linux",false],["android",false]]){
   const actual=JSON.parse(run(compiler,["check","--json","--"+target,"examples/appointments/desktop.eva"],ok?0:1));
   assert(matches(check,actual),JSON.stringify(actual));
   assert(!matches(check,{...actual,ok:!ok}));

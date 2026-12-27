@@ -6,6 +6,8 @@ compiler/src/emit.eva
 compiler/src/ops.eva
 compiler/src/raw.eva
 compiler/src/wasm.eva
+compiler/src/android.eva
+compiler/src/android-kernel.eva
 compiler/src/resources.eva
 compiler/src/pe.eva
 compiler/src/elf.eva

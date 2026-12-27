@@ -33,7 +33,7 @@ In the checkout or extracted SDK, run `.\EvaView.exe --folder examples/appointme
 On Windows x64 the extracted SDK already includes the app. From a source checkout, build once with `.\eva.exe run --tools tools/build-appointments.eva`. For a second build, specify a fresh directory with `-- bin/another-demo`.
 
 ```powershell
-$open = '.\bin\v3.2.0\appointments\OpenAppointments.exe'
+$open = '.\bin\v3.3.0\appointments\OpenAppointments.exe'
 & $open
 ```
 

@@ -61,6 +61,13 @@
    "examples/timeline/booking/A/packages/booking/policy.eva" "examples/timeline/booking/A/packages/booking/window.eva"
    "examples/timeline/booking/B/adapter.eva" "examples/timeline/booking/B/domain.eva"
    "examples/timeline/booking/B/packages/booking/policy.eva" "examples/timeline/booking/B/packages/booking/window.eva"])
+(def android-host
+  (map (lambda [path] (str "android/" path))
+    ["AndroidManifest.xml" "Build-Native.ps1" "Build.ps1" "LICENSE" "README.md" "Test-Build.ps1"
+     "host/ControlView.java" "host/Engine.java" "host/EvaActivity.java" "host/EvaSurface.java"
+     "host/EventClock.java" "host/Viewport.java" "native/bridge.c" "native/eva_native.h"
+     "resources/drawable/mark.xml" "resources/mipmap-anydpi-v26/launcher.xml" "resources/values/styles.xml"
+     "tools/Build-Tools.ps1" "tools/Source.ps1"]))
 (def project
   ["LICENSE" "eva.exe" "EvaView.exe" "eva-linux.elf" "docs/native.md" "tools/distribute.eva" "tools/sdk-files.eva" "tools/portable.md"
    "tools/make-sdk.eva" "tools/verify-sdk.eva" "tests/aot/language.eva"
@@ -72,11 +79,14 @@
    "docs/study.md" "tools/study/session.eva" "tools/study/present.ps1"
    "tools/study/cards.eva" "tools/study/zh-CN.eva" "tools/study/extra.eva"
    "tools/study/missed.eva" "tests/aot/study.cjs"
-   "bin/v3.2.0/appointments/BookingService.exe" "bin/v3.2.0/appointments/ReadOnlyService.exe"
-   "bin/v3.2.0/appointments/AppointmentDesk.exe" "bin/v3.2.0/appointments/images.json"
-   "bin/v3.2.0/appointments/OpenAppointments.exe"
-   "bin/v3.2.0/appointments/Preview.exe" "bin/v3.2.0/appointments/Preview.wasm" "bin/v3.2.0/appointments/Preview.html"
+   "bin/v3.3.0/appointments/BookingService.exe" "bin/v3.3.0/appointments/ReadOnlyService.exe"
+   "bin/v3.3.0/appointments/AppointmentDesk.exe" "bin/v3.3.0/appointments/images.json"
+   "bin/v3.3.0/appointments/OpenAppointments.exe"
+   "bin/v3.3.0/appointments/Preview.exe" "bin/v3.3.0/appointments/Preview.wasm" "bin/v3.3.0/appointments/Preview.html"
    "compiler/sources.txt" "compiler/sdk.txt"
+   "docs/android-native.md" "docs/android-native.zh-CN.md"
+   "tests/aot/android.cjs" "tests/aot/native-scene.cjs" "tests/aot/native-ui.eva" "tests/aot/native-ui.c"
+   "tests/aot/native-kernel.eva" "tests/aot/native-kernel.c"
    "tests/aot/binary.eva" "tests/aot/files.eva" "tests/aot/fluxdrop.eva"
    "tests/aot/intents.eva" "tests/aot/sequence.eva" "tests/aot/serialization.eva"
    "tests/aot/game.cjs" "tests/aot/suite.cjs" "tests/aot/isolated.ps1" "tests/aot/timing.ps1"
@@ -96,16 +106,16 @@
    "examples/server/docker/README.md" "examples/server/docker/compose.yaml" "examples/server/docker/Dockerfile"
    "examples/server/docker/start.ps1" "examples/server/docker/verify.eva"
    "tests/aot/project.cjs" "tests/aot/project-files.ps1"
-   "bin/v3.2.0/EvaLocal.exe" "bin/v3.2.0/EvaClient.exe" "bin/v3.2.0/server-check.wasm"
+   "bin/v3.3.0/EvaLocal.exe" "bin/v3.3.0/EvaClient.exe" "bin/v3.3.0/server-check.wasm"
    "tests/aot/viewer-dialog.ps1"])
 (fn outputs [name]
-  (map (lambda [ext] (str "bin/v3.2.0/" name "." ext)) ["exe" "html" "wasm" "zip"]))
+  (map (lambda [ext] (str "bin/v3.3.0/" name "." ext)) ["exe" "html" "wasm" "zip"]))
 (fn prepend [out file] (cons file out))
 (fn files [groups]
   (reduce (lambda [out group] (reduce prepend out group)) () groups))
 (def sources (files [project (manifest "compiler/sources.txt") (manifest "compiler/sdk.txt")
                       samples studio/application review-files guard-files repair-files viewer/sources release-files returns-files
-                      replay-files replay-generated
+                      replay-files replay-generated android-host
                       (outputs "FluxDrop") (outputs "EvaCalc") (outputs "EvaReview")
                       (outputs "EvaGuard") (outputs "EvaRepair") (outputs "EvaBench")]))
 (def catalog (map (lambda [path] path) (cons "README.md" (cons "README.zh-CN.md" sources))))

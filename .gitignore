@@ -16,6 +16,14 @@ __pycache__/
 *.obj
 *.elf
 *.wasm
+*.so
+*.apk
+*.aab
+*.apks
+*.idsig
+local.properties
+.gradle/
+.cxx/
 *.zip
 *.tar
 *.gz

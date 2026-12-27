@@ -1,0 +1,23 @@
+; This fixture runs the ordinary optimizer contract as part of initialization.
+(import "./optimizer.eva" :as checks)
+
+(fn recurse [n] (if (= n 0) 0 (+ 1 (recurse (- n 1)))))
+(fn grow [v] (if (> (count v) 70000000) 0 (grow (bytes v v))))
+(fn view [state]
+  {:title "水 🐬" :width 240 :height 180
+   :keys {"界🐬" "double" "Repeat+界🐬" "add" "fault" "fault"
+          "memory" "memory" "stack" "stack" "bad-node" "bad-node"}
+   :body {:kind :button :id "test" :text "ready" :action "add" :radius 3}})
+(fn update [state event]
+  (match event
+    "stack" (recurse 1000000)
+    "memory" (grow (bytes 1 2))
+    "fault" (fail "fault 🐬")
+    "bad-node" -1
+    "double" (* 2 state)
+    _ (+ state 1)))
+(fn bind [state]
+  {:nodes (if (< state 0) {"missing" {}} {"test" {:text (str "界🐬 " state)}})
+   :copy (str state "/" (decode-utf8 (bytes (utf8 "A🐬B"))) "/" (read-f64le (f64le 1.25) 0))
+   :delay 100 :keep-timer true :next "add"})
+{:state 1 :view view :bind bind :update update}

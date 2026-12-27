@@ -1,0 +1,366 @@
+; Android native UI. The existing portable selector writes individual function
+; bodies into CODE. Lower them here, at compile time, to named C functions and
+; constant-index temporaries in IMAGE. No module, code stream, program counter,
+; external translator or runtime instruction dispatch is emitted.
+(def EA-IP 1104)
+(def EA-END 1108)
+(def EA-SYMS 1112)
+(def EA-TOP 1116)
+(def EA-PEAK 1120)
+(def EA-CONTROL 1124)
+(def EA-LEVEL 1128)
+(def EA-COUNT 1132)
+(def EA-ARGS 1136)
+(def EA-WIDE 1140)
+(def EA-NUM 1144)
+(fn android [] (= (m32 CHOSEN-TARGET) 5))
+(fn ea-bad [s] (die s (itoa (- (m32 EA-IP) CODE))))
+(fn ea-read []
+  (let [p (m32 EA-IP)]
+    (if (>= p (m32 EA-END)) (ea-bad (z "Truncated native UI operation at")) 0)
+    (inc EA-IP) (m8 p)))
+(fn ea-expect [c]
+  (if (not (= (ea-read) c)) (ea-bad (z "Unexpected native UI operand at")) 0))
+(fn ea-leb [v shift signed]
+  (let [b (ea-read) value (bor v (shl (band b 127) shift))]
+    (cond (< b 128)
+            (if (and signed (>= b 64) (< shift 28)) (bor value (shl -1 (+ shift 7))) value)
+          (>= shift 28) (ea-bad (z "Oversized native UI operand at"))
+          :else (ea-leb value (+ shift 7) signed))))
+(fn ea-u [] (ea-leb 0 0 false))
+(fn ea-number [n]
+  (if (< n 0) (byte 45) 0)
+  (emit-text (write-decimal (m32 EA-NUM) (if (< n 0) (- 0 n) n))))
+(fn ea-index [name i end] (emit-text name) (ea-number i) (emit-text end))
+(fn ea-line [] (pair 59 10))
+(fn ea-temp [i field]
+  (if (< i 0) (ea-bad (z "Invalid native UI temporary at")) 0)
+  (ea-index (z "t[") i (z "].")) (byte field))
+(fn ea-i [i] (ea-temp i 105))
+(fn ea-assign [i field] (ea-temp i field) (emit-text (z " = ")))
+(fn ea-push []
+  (let [i (m32 EA-TOP)] (inc EA-TOP)
+    (if (> (m32 EA-TOP) (m32 EA-PEAK)) (s32 EA-PEAK (m32 EA-TOP)) 0) i))
+(fn ea-pop [n]
+  (let [i (- (m32 EA-TOP) n)]
+    (if (< i 0) (ea-bad (z "Native UI operand underflow at")) 0)
+    (s32 EA-TOP i) i))
+(fn ea-registers [f]
+  (if f
+    (do (if (> (at f 12) 32) (diag-target (z "At most 32 native arguments") 0) 0)
+        (update-slot (m32 EA-SYMS) (at f 16) f)
+        (ea-registers (at f 24))) 0))
+(fn ea-host [name]
+  (cond (same name (z "stdout")) (z "ev_write")
+        (same name (z "stop")) (z "ev_stop")
+        (same name (z "platform-open")) (z "ev_open")
+        (same name (z "platform-paint")) (z "ev_paint")
+        (same name (z "platform-frame")) (z "ev_frame")
+        :else (diag-target (z "Unsupported native UI import") name)))
+(fn ea-name [f]
+  (if (and (not (m32 SYSTEMS)) (= (m32 f) FOREIGN)) (emit-text (ea-host (at f 4)))
+    (do (emit-text (z "ev_f")) (ea-number (at f 16)))))
+(fn ea-export [name symbol]
+  (emit-text (z "#define ")) (emit-text name) (byte 32)
+  (ea-name (find-symbol symbol)) (byte 10))
+(fn ea-params [i n]
+  (if (< i n)
+    (do (emit-text (z ", EWord a")) (ea-number i) (ea-params (+ i 1) n)) 0))
+(fn ea-signature [f]
+  (emit-text (z "EV_LOCAL EWord ")) (ea-name f)
+  (emit-text (z "(EvApp *e")) (ea-params 0 (at f 12)) (byte 41))
+(fn ea-prototypes [f]
+  (if f (do (ea-signature f) (ea-line) (ea-prototypes (at f 24))) 0))
+(fn ea-args [i end]
+  (if (< i end) (do (pair 44 32) (ea-i i) (ea-args (+ i 1) end)) 0))
+(fn ea-call [id]
+  (if (>= id (m32 ID-COUNT)) (ea-bad (z "Invalid native UI callee at")) 0)
+  (let [f (nth (m32 EA-SYMS) id) n (at f 12) i (ea-pop n)]
+    (ea-assign (ea-push) 105) (ea-name f)
+    (emit-text (z "(e")) (ea-args i (+ i n)) (byte 41) (ea-line)))
+; Dynamic function values carry Eva's checked, stable IDs. Use one C switch
+; for each exercised signature. No casting between function pointer types.
+(fn ea-indirect [n]
+  (ea-expect 0)
+  (if (or (< n 1) (> n 3)) (ea-bad (z "Unsupported native UI callback at")) 0)
+  (let [id (ea-pop 1) i (ea-pop n)]
+    (ea-assign (ea-push) 105) (ea-index (z "ev_call") n (z "(e, "))
+    (ea-i id) (ea-args i id) (byte 41) (ea-line)))
+(fn ea-callback-args [i n]
+  (if (< i n) (do (emit-text (z ", a")) (ea-number i) (ea-callback-args (+ i 1) n)) 0))
+(fn ea-callback-cases [i n]
+  (if (< i (m32 FUNCTION-IDS))
+    (let [f (at (nth (m32 DISPATCH) i) 4)]
+      (if (= (at f 12) n)
+        (do (ea-index (z "case ") i (z ": return ")) (ea-name f)
+            (emit-text (z "(e")) (ea-callback-args 0 n) (byte 41) (ea-line)) 0)
+      (ea-callback-cases (+ i 1) n)) 0))
+(fn ea-ignore-args [i n]
+  (if (< i n)
+    (do (ea-index (z "(void)a") i (z ";\n")) (ea-ignore-args (+ i 1) n)) 0))
+(fn ea-callbacks [n]
+  (if (<= n 3)
+    (do (ea-index (z "EV_LOCAL EWord ev_call") n (z "(EvApp *e, EWord id"))
+        (ea-params 0 n) (emit-text (z ") {\n"))
+        (ea-ignore-args 0 n)
+        (emit-text (z "switch (id) {\n")) (ea-callback-cases 0 n)
+        (emit-text (z "default: return ev_trap(e, \"Invalid EvaScript callback\");\n}\n}\n"))
+        (ea-callbacks (+ n 1))) 0))
+(fn ea-local [op i]
+  (if (>= i (m32 EA-COUNT)) (ea-bad (z "Invalid native UI local at")) 0)
+  (let [field (if (and (>= i (m32 EA-ARGS)) (< i (m32 EA-WIDE))) 106 105)]
+    (if (= op 32)
+      (do (ea-assign (ea-push) field) (ea-index (z "v[") i (z "].")) (byte field))
+      (do (ea-index (z "v[") i (z "].")) (byte field) (emit-text (z " = "))
+          (ea-temp (if (= op 33) (ea-pop 1) (- (m32 EA-TOP) 1)) field)))
+    (ea-line)))
+(fn ea-const [op]
+  (ea-assign (ea-push) (if (= op 65) 105 106))
+  (ea-number (ea-leb 0 0 true)) (emit-text (if (= op 65) (z "u") (z "ull"))) (ea-line))
+(fn ea-memory [op]
+  (ea-u)
+  (let [offset (ea-u) load (<= op 45) i (ea-pop (if load 1 2)) field (if (or (= op 43) (= op 57)) 100 105)]
+    (if load (ea-assign (ea-push) field) 0)
+    (emit-text (cond (= op 40) (z "ev_load") (= op 43) (z "ev_double")
+                     (= op 54) (z "ev_store") (= op 57) (z "ev_put_double")
+                     :else (z "*ev_ptr")))
+    (emit-text (z "(e, (uint64_t)")) (ea-i i)
+    (if offset (do (emit-text (z " + ")) (ea-number offset)) 0)
+    (cond (= op 45) (emit-text (z ", 1)"))
+          (= op 58) (do (emit-text (z ", 1) = (uint8_t)")) (ea-i (+ i 1)))
+          load (byte 41)
+          :else (do (pair 44 32) (ea-temp (+ i 1) field) (byte 41)))
+    (ea-line)))
+(fn ea-bulk []
+  (let [op (ea-u) i (ea-pop 3) n (+ i 2)]
+    (ea-expect 0)
+    (cond (= op 10) (do (ea-expect 0) (emit-text (z "memmove(ev_ptr(e, ")))
+          (= op 11) (emit-text (z "memset(ev_ptr(e, "))
+          :else (ea-bad (z "Unknown native UI memory operation at")))
+    (ea-i i) (pair 44 32) (ea-i n) (emit-text (z "), "))
+    (if (= op 10)
+      (do (emit-text (z "ev_ptr(e, ")) (ea-i (+ i 1)) (pair 44 32) (ea-i n) (byte 41))
+      (ea-i (+ i 1)))
+    (pair 44 32) (ea-i n) (byte 41) (ea-line)))
+
+; i32 and i64 arithmetic wraps at its declared width. Signed casts are
+; restricted to comparisons, shifts and conversions, never C overflow.
+(fn ea-unary [op]
+  (let [i (- (m32 EA-TOP) 1)]
+    (ea-assign i (cond (= op 172) 106 (or (= op 154) (= op 183) (= op 185)) 100 :else 105))
+    (cond (= op 69) (do (byte 33) (ea-i i))
+          (= op 154) (do (byte 45) (ea-temp i 100))
+          (= op 167) (do (emit-text (z "(EWord)")) (ea-temp i 106))
+          (= op 170) (do (emit-text (z "ev_trunc(e, ")) (ea-temp i 100) (byte 41))
+          (= op 172) (do (emit-text (z "(uint64_t)(int64_t)(int32_t)")) (ea-i i))
+          (= op 183) (do (emit-text (z "(double)(int32_t)")) (ea-i i))
+          (= op 185) (do (emit-text (z "(double)(int64_t)")) (ea-temp i 106))
+          :else (ea-bad (z "Unsupported native conversion at")))
+    (ea-line)))
+(fn ea-operator [op]
+  (cond (or (= op 70) (= op 81) (= op 97)) (z " == ")
+        (or (= op 71) (= op 82)) (z " != ")
+        (or (= op 72) (= op 73) (= op 83) (= op 99)) (z " < ")
+        (or (= op 74) (= op 85)) (z " > ")
+        (or (= op 76) (= op 87) (= op 101)) (z " <= ")
+        (or (= op 78) (= op 79) (= op 89) (= op 90)) (z " >= ")
+        (or (= op 106) (= op 124) (= op 160)) (z " + ")
+        (or (= op 107) (= op 125) (= op 161)) (z " - ")
+        (or (= op 108) (= op 126) (= op 162)) (z " * ")
+        (= op 163) (z " / ")
+        (= op 113) (z " & ") (= op 114) (z " | ") (= op 115) (z " ^ ")
+        (or (= op 116) (= op 134)) (z " << (")
+        (or (= op 117) (= op 118)) (z " >> (")
+        :else (die (z "Unsupported native UI instruction") (itoa op))))
+(fn ea-binary [op]
+  (let [j (ea-pop 1) i (- j 1)
+        field (cond (or (and (>= op 81) (<= op 90)) (and (>= op 124) (<= op 134))) 106
+                    (or (and (>= op 97) (<= op 101)) (and (>= op 160) (<= op 163))) 100
+                    :else 105)
+        cast (cond (or (= op 72) (= op 74) (= op 76) (= op 78)) (z "(int32_t)")
+                   (or (= op 83) (= op 85) (= op 87) (= op 89)) (z "(int64_t)")
+                   :else (z ""))]
+    (ea-assign i (if (< op 106) 105 field))
+    (if (or (= op 109) (= op 111))
+      (do (emit-text (if (= op 109) (z "ev_div(e, ") (z "ev_rem(e, ")))
+          (ea-i i) (pair 44 32) (ea-i j) (byte 41))
+      (do (if (= op 117) (emit-text (z "(int32_t)")) 0)
+          (emit-text cast) (ea-temp i field) (emit-text (ea-operator op))
+          (emit-text cast) (ea-temp j field)
+          (cond (= op 134) (emit-text (z " & 63)"))
+                (and (>= op 116) (<= op 118)) (emit-text (z " & 31)"))
+                :else 0)))
+    (ea-line)))
+
+; Each structured scope remembers its constant entry depth and result count.
+; A tail call jumps to a C label after parameter assignment, without recursion.
+(fn ea-scope [distance]
+  (let [i (- (m32 EA-LEVEL) (+ 1 distance))]
+    (if (< i 0) (ea-bad (z "Invalid native UI branch at")) 0)
+    (+ (m32 EA-CONTROL) (* i 20))))
+(fn ea-open [op]
+  (let [type (ea-read)]
+    (if (or (>= (m32 EA-LEVEL) 2048) (not (or (= type 64) (= type 127))))
+      (ea-bad (z "Invalid native UI block at")) 0)
+    (if (= op 4)
+      (do (emit-text (z "if (")) (ea-i (ea-pop 1)) (emit-text (z ") {\n"))) 0)
+    (inc EA-LEVEL)
+    (let [b (ea-scope 0)]
+      (s32 b op) (put b 4 (m32 EA-TOP)) (put b 8 (+ (m32 EA-TOP) (= type 127)))
+      (put b 12 (- (m32 EA-IP) CODE)) (put b 16 0)
+      (if (= op 3)
+        (do (put b 16 (pos)) (mem-fill (reserve 14) 32 14) (byte 10)) 0))))
+(fn ea-label [b]
+  (byte 76) (ea-number (at b 12)))
+(fn ea-ended []
+  (let [b (ea-scope 0)]
+    (s32 EA-TOP (at b 8))))
+(fn ea-branch [op]
+  (let [b (ea-scope (ea-u))]
+    (cond (= (m32 b) 3)
+            (if (at b 16)
+              (let [p (pos)]
+                (s32 CURSOR (at b 16)) (ea-label b) (pair 58 59)
+                (s32 CURSOR p) (put b 16 0)) 0)
+          (= (m32 b) 2) (put b 16 1)
+          :else (ea-bad (z "Unsupported native UI branch at")))
+    (if (= op 13)
+      (do (emit-text (z "if (")) (ea-i (ea-pop 1)) (emit-text (z ") "))) (ea-ended))
+    (emit-text (z "goto ")) (ea-label b) (ea-line)))
+(fn ea-close [op]
+  (let [b (ea-scope 0)]
+    (if (not (= (m32 EA-TOP) (at b 8))) (ea-bad (z "Unbalanced native UI block at")) 0)
+    (if (= op 5)
+      (do (if (not (= (m32 b) 4)) (ea-bad (z "Malformed native UI else at")) 0)
+          (s32 EA-TOP (at b 4)) (emit-text (z "} else {\n")))
+      (do (cond (= (m32 b) 4) (emit-text (z "}\n"))
+                (and (= (m32 b) 2) (at b 16)) (do (ea-label b) (emit-text (z ":;\n")))
+                :else 0)
+          (dec EA-LEVEL)))))
+(fn ea-return []
+  (emit-text (z "e->budget = saved; return ")) (ea-i (ea-pop 1)) (ea-line)
+  (if (m32 EA-LEVEL) (ea-ended) 0))
+(fn ea-operation [op]
+  (cond (and (>= op 2) (<= op 4)) (ea-open op)
+        (or (= op 5) (= op 11)) (ea-close op)
+        (or (= op 12) (= op 13)) (ea-branch op)
+        (= op 15) (ea-return)
+        (= op 16) (ea-call (ea-u))
+        (= op 17) (ea-indirect (ea-u))
+        (= op 26) (ea-pop 1)
+        (and (>= op 32) (<= op 34)) (ea-local op (ea-u))
+        (or (= op 40) (= op 43) (= op 45) (= op 54) (= op 57) (= op 58)) (ea-memory op)
+        (or (= op 65) (= op 66)) (ea-const op)
+        (or (= op 69) (= op 154) (and (>= op 167) (< op 190))) (ea-unary op)
+        (= op 252) (ea-bulk)
+        :else (ea-binary op)))
+(fn ea-body []
+  (let [op (ea-read)]
+    (if (and (= op 11) (= (m32 EA-LEVEL) 0))
+      (do (if (or (not (= (m32 EA-TOP) 1)) (not (= (m32 EA-IP) (m32 EA-END))))
+            (ea-bad (z "Invalid native UI result at")) 0)
+          (ea-return))
+      (do (ea-operation op) (ea-body)))))
+
+(fn ea-init-args [i n]
+  (if (< i n)
+    (do (ea-index (z "v[") i (z "].i = a")) (ea-number i) (ea-line)
+        (ea-init-args (+ i 1) n)) 0))
+(fn ea-patch-number [p n]
+  (let [end (pos)] (s32 CURSOR p) (ea-number n) (s32 CURSOR end)))
+(fn ea-locals []
+  (let [groups (ea-u)]
+    (if (not (or (= groups 1) (= groups 2))) (ea-bad (z "Invalid native local groups at")) 0)
+    (if (= groups 2) (let [wide (ea-u)] (ea-expect 126) wide) 0)))
+; Names are comments only. Never copy file paths, arbitrary punctuation
+; or user tokens into C syntax, even for generated anonymous functions.
+(fn ea-comment [p left]
+  (let [c (m8 p)]
+    (if (and left c)
+      (do (byte (if (or (digit c) (and (>= c 65) (<= c 90))
+                         (and (>= c 97) (<= c 122)) (= c 45)) c 95))
+          (ea-comment (+ p 1) (- left 1))) 0)))
+(fn ea-fn-title [f]
+  (let [n (at f 8)]
+    (emit-text (z "\n/* "))
+    (if (= (at f 32) BODY-USER)
+      (do (ea-comment (if (form-is n (z "fn")) (token (second n)) (z "lambda")) 80)
+          (ea-index (z " (line ") (node-line n) (z ")")))
+      (ea-comment (at f 4) 80))
+    (emit-text (z " */\n"))))
+(fn ea-function [f]
+  (s32 EA-IP (at f 20))
+  (let [size (ea-u)]
+    (s32 EA-END (+ (m32 EA-IP) size)))
+  (let [n (at f 12) wide (+ n (ea-locals)) count (+ wide (ea-u))]
+    (ea-expect 127)
+    (s32 EA-ARGS n) (s32 EA-WIDE wide) (s32 EA-COUNT count)
+    (s32 EA-LEVEL 0) (s32 EA-TOP 0) (s32 EA-PEAK 1)
+    (ea-fn-title f) (ea-signature f) (emit-text (z " {\nconst EWord saved = e->budget;\nev_enter(e, "))
+    (let [cost (pos)]
+      (mem-fill (reserve 9) 32 9)
+      (ea-index (z ");\nESlot v[") count (z "] = {{0}}, t["))
+      (let [peak (pos)]
+        (mem-fill (reserve 9) 32 9) (emit-text (z "];\n(void)v;\n"))
+        (ea-init-args 0 n)
+        (if (and (not (m32 SYSTEMS)) (same (at f 4) (z "rt-fail")))
+          (emit-text (z "ev_message(e, ev_z(e, a0));\n")) 0)
+        (ea-body)
+        (emit-text (z "}\n"))
+        (let [bytes (+ 256 (* 8 (+ count (m32 EA-PEAK))))]
+          (if (> bytes 32768) (diag-target (z "Native UI function frame exceeds 32 KiB") 0) 0)
+          (ea-patch-number cost bytes))
+        (ea-patch-number peak (m32 EA-PEAK))))))
+(fn ea-functions [f end]
+  (if f
+    (do (s32 EA-END end)
+        (ea-function f)
+        (ea-functions (at f 24) end)) 0))
+(fn ea-data [i end]
+  (if (< i end)
+    (do (if (= (band i 31) 0) (byte 10) 0)
+        (ea-number (m8 (+ DATA i))) (byte 44)
+        (ea-data (+ i 1) end)) 0))
+(fn ea-ui-entries []
+  (ea-export (z "ev_main") (z "main"))
+  (ea-export (z "ev_click") (z "eva-click"))
+  (ea-export (z "ev_tick") (z "eva-tick"))
+  (ea-export (z "ev_key") (z "eva-key"))
+  (ea-export (z "ev_heap") (z "eva-heap"))
+  (ea-export (z "ev_input") (z "eva-input")))
+(fn ea-source []
+  (s32 EA-SYMS (array (m32 ID-COUNT))) (s32 EA-CONTROL (alloc 40960))
+  (s32 EA-NUM (+ (alloc 24) 22))
+  (ea-registers (m32 IMPORTS)) (ea-registers (m32 FIRST-FN))
+  (seek CODE) (emit-functions (m32 FIRST-FN))
+  (let [end (pos)]
+    (seek IMAGE)
+    (if (m32 SYSTEMS) (emit-text (z "#define EV_KERNEL 1\n")) (ea-ui-entries))
+    (emit-text (sdk-source (z "runtime/native-core.c"))) (byte 10)
+    (emit-text (sdk-source (if (m32 SYSTEMS) (z "runtime/native-kernel.c") (z "runtime/native-ui.c"))))
+    (byte 10)
+    (ea-prototypes (m32 FIRST-FN))
+    (if (m32 SYSTEMS) (ak-bindings) (ea-callbacks 1))
+    (ea-functions (m32 FIRST-FN) end)
+    (emit-text (z "\nstatic void ev_init_pool(EvApp *e) {\n"))
+    (if (= (m32 DATA-END) LITERALS) (emit-text (z "(void)e;\n}\n"))
+      (do (emit-text (z "static const uint8_t data[] = {"))
+          (ea-data LITERALS (m32 DATA-END))
+          (ea-index (z "\n};\nmemcpy(ev_ptr(e, ") LITERALS (z ", sizeof data), data, sizeof data);\n}\n"))))
+    (- (pos) IMAGE)))
+(fn ea-validate [node]
+  (if (or (not (m32 GUI))
+          (and (= (tag node) MAP) (not (program-ui node)))
+          (= (tag node) VECTOR) (= (tag node) STRING)
+          (and (= (tag node) SYMBOL) (scalar-pattern node))
+          (form-is node (z "print")))
+    (diag-problem node (z "E_TARGET") (z "Expected an EvaUI map or --ui for a computed UI entry") 0) 0))
+(fn android-build [src dst]
+  (if (not (m32 SYSTEMS)) (ea-validate (last-node (at (m32 APP-ENTRY) 12))) 0)
+  (let [size (ea-source) base (if (m32 SYSTEMS) (z "/eva_kernel") (z "/eva_native"))
+        header (sdk-source (cat3 (z "runtime") base (z ".h")))]
+    (if (m32 CHECK-ONLY)
+      (if (m32 CHECK-JSON) (diag-report 0 0 0 0) (do (say (z "Checked ")) (say src) (nl) 0))
+      (do (if (not (host-new-dir dst)) (die (z "Expected a new Android output directory") dst) 0)
+          (save (cat3 dst base (z ".h")) header (z-len header))
+          (save (cat3 dst base (z ".c")) IMAGE size)))))

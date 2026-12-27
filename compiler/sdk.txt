@@ -115,6 +115,11 @@ runtime/preview.def
 stdlib/preview.eva
 runtime/ui.eva
 runtime/ui-wasm.eva
+runtime/eva_native.h
+runtime/eva_kernel.h
+runtime/native-core.c
+runtime/native-ui.c
+runtime/native-kernel.c
 runtime/win-api.eva
 runtime/gdi.eva
 runtime/ui-windows.eva

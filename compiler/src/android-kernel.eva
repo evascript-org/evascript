@@ -1,0 +1,93 @@
+; Explicit host bindings and named entry points for --kernel --android.
+; All public arguments and results are i32. Private C names stay numeric.
+(fn ak-valid-text [node]
+  (and (= (tag node) STRING) (m8 (token node)) (= (z-len (token node)) (at node 28))))
+(fn ak-check-extern [n seen]
+  (if (not (= (length (child n)) 5))
+    (diag-problem n (z "E_ARITY") (z "Expected extern alias, module, name and arity") 0) 0)
+  (let [lib (third n) item (next lib) count (next item) p (token count)]
+    (if (not (and (ak-valid-text lib) (ak-valid-text item)))
+      (diag-problem n (z "E_TARGET") (z "Expected nonempty module and import strings without NUL") 0) 0)
+    (if (not (and (= (tag count) SYMBOL) (digit (m8 p))
+                  (or (= (m8 (+ p 1)) 0) (and (digit (m8 (+ p 1))) (= (m8 (+ p 2)) 0)))
+                  (<= (atoi p) 32)))
+      (diag-problem count (z "E_ARITY") (z "Expected an import arity in 0..32") 0) 0)
+    (let [key (cat (cat3 (itoa (at lib 28)) (z ":") (token lib)) (token item))]
+      (if (lookup seen key) (diag-problem n (z "E_NAME") (z "Duplicate kernel import") (token item)) 0)
+      (bind-name seen key 1))))
+(fn ak-check [n seen]
+  (if n
+    (do (if (or (not (= (tag n) LIST)) (not (= (tag (second n)) SYMBOL))
+                (not (= (z-len (token (second n))) (at (second n) 28))))
+          (diag-problem n (z "E_NAME") (z "Expected a named kernel declaration") 0) 0)
+        (cond (form-is n (z "extern")) (ak-check-extern n seen)
+              (form-is n (z "fn"))
+                (if (> (length (child (third n))) 32)
+                  (diag-problem n (z "E_ARITY") (z "At most 32 native arguments") 0) 0)
+              (form-is n (z "def")) 0
+              :else (diag-problem n (z "E_TARGET") (z "Expected fn, def or extern in an Android kernel") 0))
+        (ak-check (next n) seen)) 0))
+(fn ak-declare [nodes]
+  (ak-check nodes (table 128))
+  (declarations nodes)
+  (if (not (m32 FIRST-FN)) (diag-target (z "Expected a kernel function to export") 0) 0))
+
+; Three octal digits keep arbitrary UTF-8 bytes out of C syntax and avoid
+; escapes consuming a hexadecimal digit from the following character.
+(fn ak-bytes [p]
+  (let [c (m8 p)]
+    (if c
+      (do (if (or (digit c) (and (>= c 65) (<= c 90)) (and (>= c 97) (<= c 122))
+                  (= c 45) (= c 95) (= c 46))
+            (byte c)
+            (do (byte 92) (byte (+ 48 (shr c 6)))
+                (byte (+ 48 (band (shr c 3) 7))) (byte (+ 48 (band c 7)))))
+          (ak-bytes (+ p 1))) 0)))
+(fn ak-name [p] (byte 34) (ak-bytes p) (byte 34))
+(fn ak-descriptors [f imports]
+  (if f
+    (do (byte 123)
+        (if imports
+          (let [lib (third (at f 8))]
+            (ak-name (token lib)) (pair 44 32) (ak-name (token (next lib))))
+          (do (emit-text (z "\"\", ")) (ak-name (at f 4))))
+        (ea-index (z ", ") (at f 12) (z "},\n"))
+        (ak-descriptors (at f 24) imports)) 0))
+(fn ak-table [name first imports]
+  (emit-text (z "uint32_t eva_kernel_")) (emit-text name)
+  (ea-index (z "_count(void) { return ") (count-functions first 0) (z "; }\n"))
+  (emit-text (z "const EvaKernelSignature *eva_kernel_")) (emit-text name)
+  (emit-text (z "(uint32_t i) {\nstatic const EvaKernelSignature table[] = {\n"))
+  (ak-descriptors first imports)
+  (emit-text (z "{NULL, NULL, 0}\n};\nreturn i < eva_kernel_"))
+  (emit-text name) (emit-text (z "_count() ? &table[i] : NULL;\n}\n")))
+(fn ak-host-args [i count]
+  (if (< i count)
+    (do (if i (pair 44 32) 0)
+        (emit-text (z "(int32_t)a")) (ea-number i)
+        (ak-host-args (+ i 1) count)) 0))
+(fn ak-imports [f]
+  (if f
+    (let [n (at f 12)]
+      (ea-signature f) (emit-text (z " {\n"))
+      (if n
+        (do (emit-text (z "const int32_t args[] = {")) (ak-host-args 0 n)
+            (emit-text (z "};\n"))) 0)
+      (ea-index (z "return ev_host(e, ") (at f 16) (if n (z ", args);\n}\n") (z ", NULL);\n}\n")))
+      (ak-imports (at f 24))) 0))
+(fn ak-call-args [i count]
+  (if (< i count)
+    (do (ea-index (z ", (EWord)argv[") i (z "]"))
+        (ak-call-args (+ i 1) count)) 0))
+(fn ak-cases [f id]
+  (if f
+    (do (ea-index (z "case ") id (z ": return ")) (ea-name f) (emit-text (z "(e"))
+        (ak-call-args 0 (at f 12)) (emit-text (z ");\n"))
+        (ak-cases (at f 24) (+ id 1))) 0))
+(fn ak-bindings []
+  (ak-table (z "import") (m32 IMPORTS) true)
+  (ak-table (z "export") (m32 FIRST-FN) false)
+  (ak-imports (m32 IMPORTS))
+  (emit-text (z "static EWord ev_invoke(EvaKernel *e, uint32_t id, const int32_t *argv) {\n(void)argv;\nswitch (id) {\n"))
+  (ak-cases (m32 FIRST-FN) 0)
+  (emit-text (z "default: return ev_trap(e, \"Unknown native export\");\n}\n}\n")))

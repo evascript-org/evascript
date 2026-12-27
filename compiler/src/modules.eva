@@ -204,7 +204,7 @@
       (same name (z "std/insight")) (z "stdlib/insight.eva")
       (same name (z "std/cli"))
         (do (if (or (wasm) (m32 EVIDENCE) (m32 REVIEW-MODE) (m32 GUARD-CLI))
-              (diag-problem owner (z "E_TARGET") (z "std/cli requires a native application") 0) 0)
+              (diag-problem owner (z "E_TARGET") (z "std/cli requires a Windows or Linux application") 0) 0)
             (s32 CLI-NS u) (sdk-include (z "runtime/cli.eva"))
             (primitive-file (z "runtime/cli.def")) (z "stdlib/cli.eva"))
       (same name (z "std/store")) (z "stdlib/store.eva")

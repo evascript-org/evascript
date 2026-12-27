@@ -1,6 +1,14 @@
 # Changelog
 
-## 3.2.0 · Dual-version timelines (unreleased)
+## 3.3.0 · Native Android compilation
+
+- Build a dual-ABI debug APK from an EvaUI project with [one command](docs/android-native.md). The offline SDK includes the Android View and Canvas host, JNI adapter, local signing and package checks. Minimum Android API level is 26.
+- Generate [native UI sources](docs/android-native.md) from an existing EvaUI entry. Compile those sources with the Android NDK for arm64-v8a and x86_64. Windows, Linux and Web targets remain available.
+- Export named kernel functions with `--kernel --android`. Each instance owns its memory and can call only declared host functions with matching signatures.
+- Check the Android target without running the project. Compare native event results, memory use and all 15 paint fields with the existing portable backend.
+- See the [Chinese guide](docs/android-native.zh-CN.md) for the two C interfaces and reproduction commands.
+
+## 3.2.0 · Dual-version timelines
 
 - Run a shared input sequence against two pure EvaScript entries on Windows x64. [Verify the record and restore a point](docs/timeline.md) with independently held evidence.
 - Open both histories in native EvaView. Compare response and state changes separately, follow verified static definitions and keep reading after sources change.

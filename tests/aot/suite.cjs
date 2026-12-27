@@ -47,7 +47,7 @@ function reject(code,message,opts=[],mode="check"){
 }
 try{
   const version=run(exe,["--version"]);
-  assert.match(version,/EvaScript (?:1\.(?:3\.[012]|[4-9]\.0)|2\.[0-9]\.0|3\.[012]\.0)\b/);
+  assert.match(version,/EvaScript (?:1\.(?:3\.[012]|[4-9]\.0)|2\.[0-9]\.0|3\.[0123]\.0)\b/);
   const [major,minor]=version.split(" ")[1].split(".").map(Number);
   if(major>=2){
     reject('(tool-env "SAMPLE")',/--tools/);
@@ -91,7 +91,9 @@ try{
     reject('(import "std/http/client" :as web)',/requires a Windows (?:console )?application/,["--wasm"]);
     if(major>=3){
       reject('(import "std/cli" :as cli) (__cli-arguments)',/Unknown name/);
-      reject('(import "std/cli" :as cli) (cli/options)',/requires a native application/,["--wasm"]);
+      const cliApp=major>3||minor>=3?/std\/cli requires a Windows or Linux application/:/std\/cli requires a native application/;
+      reject('(import "std/cli" :as cli) (cli/options)',cliApp,["--wasm"]);
+      if(major>3||minor>=3)reject('(import "std/cli" :as cli) (cli/options)',cliApp,["--android"]);
     }
     reject('(import "std/json" :as j) (j/decode "[1,]")',/Invalid JSON at byte 3/,[],"run");
     reject('(import "std/router" :as w) (w/routes [["GET" "/x" print] ["GET" "/x" print]])',/Duplicate route/,[],"run");

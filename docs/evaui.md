@@ -1,7 +1,8 @@
 # EvaUI components, keyboard and preview
 
 The same retained layout, reducer, keyboard handlers and paint commands run on
-Windows and WASM. The optional preview harness uses the same implementation.
+Windows, WebAssembly and the [Android native target](android-native.md).
+The optional preview harness uses the same implementation.
 The [appointment page](../examples/appointments/page.eva) is the full example.
 
 ## Run and inspect

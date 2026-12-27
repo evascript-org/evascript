@@ -91,6 +91,7 @@ try {
         foreach ($test in 'suite', 'json', 'shapes', 'language', 'catalog', 'docs', 'http', 'workers', 'review', 'guard', 'repair', 'timeline') {
             Invoke-EvaCheck $node @("tests/aot/$test.cjs", $eva)
         }
+        Invoke-EvaCheck $node @('tests/aot/android.cjs', $eva)
         Invoke-EvaCheck $node @('tests/aot/review-ui.cjs', 'bin/check')
         Invoke-EvaCheck $node @('tests/aot/guard-ui.cjs', 'bin/check')
         Invoke-EvaCheck $node @('tests/aot/repair-ui.cjs', 'bin/check')
