@@ -25,9 +25,21 @@
 (extern SqAuto "winsqlite3.dll" "sqlite3_get_autocommit" 1)
 (def SQL-CURRENT 2960)
 (def SQL-GENERATION 2964)
+; Optional worker-local cache. No application handles or statement
+; pointers are cached. One reader and one writer per worker and file.
+(def SQL-POOL 2972)
+(extern SqRelease "kernel32.dll" "ReleaseMutex" 1)
+(fn sq-count [off]
+  (let [at (+ (m32 SQL-POOL) off)]
+    (if (< (m32 at) 2147483647) (s32 at (+ 1 (m32 at))) 0)))
+(fn sq-retire []
+  (if (m32 SQL-CURRENT) (s32 (+ (m32 SQL-CURRENT) 20) 1) 0))
 (fn sq-error [name] (rs-err (rt-key name)))
 (fn sq-code [rc]
   (let [n (band rc 255)]
+    (cond (or (= n 5) (= n 6)) (if (m32 SQL-POOL) (sq-count 44) 0)
+          (or (= n 10) (= n 11) (= n 14) (= n 17) (= n 26)) (sq-retire)
+          :else 0)
     (sq-error (cond (or (= n 5) (= n 6)) (z ":busy") (= n 19) (z ":constraint")
                     (= n 8) (z ":read-only") (= n 14) (z ":open")
                     (= n 18) (z ":limit") (= n 20) (z ":parameter-type")
@@ -47,49 +59,93 @@
   (let [slot (rt-two f 0) mark (m32 RT-HEAP) err (guard-call sq-call slot)]
     (sq-final)
     (if err
-      (do (s32 RT-HEAP mark) (sq-error (z ":callback")))
+      (do (sq-retire) (s32 RT-HEAP mark) (sq-error (z ":callback")))
       (rt-b slot))))
 (fn sq-command [p] (SqExec (sq-db) (ptr p) 0 0 0))
 (fn sq-rollback []
   (if (SqAuto (sq-db)) 0 (sq-command (z "ROLLBACK"))))
-(fn sq-session [slot f]
+(fn sq-file? [file]
+  (and (= (rt-kind file) RT-STRING) (> (rt-size file) 0)
+       (= (rt-size file) (rt-zlen (rt-data file)))))
+(fn sq-cell-for [file read]
+  (let [block (m32 SQL-POOL)]
+    (if (and block (rt-eq file (m32 block))) (+ block (if read 8 16)) 0)))
+(fn sq-drop [cell]
+  (let [db (m64 cell)]
+    (if db
+      (do (if (SqClose db) (rt-fail (z "SQLite worker close failed")) 0)
+          (s64 cell 0) (sq-count 40)) 0)))
+; A mutex shared by the HTTP group queues local immediate transactions.
+; Other processes still arbitrate through SQLite's own file locks.
+(fn sq-enter [slot]
+  (if (and (m32 (+ slot 28)) (= (m32 (+ slot 28)) (+ (m32 SQL-POOL) 16)))
+    (let [status (WWait (m64 (+ (m32 SQL-POOL) 24)) 3000)]
+      (cond (= status 0) (do (s32 (+ slot 24) 1) 0)
+            (= status 128) (do (s32 (+ slot 24) 1) (sq-retire) 10)
+            (= status 258) 5
+            :else 10)) 0))
+(fn sq-leave [slot]
+  (if (m32 (+ slot 24))
+    (do (s32 (+ slot 24) 0)
+        (if (not (SqRelease (m64 (+ (m32 SQL-POOL) 24))))
+          (rt-fail (z "SQLite writer mutex release failed")) 0)) 0))
+(fn sq-init [db]
+  (SqLimit db 0 1048576) (SqLimit db 1 65536) (SqLimit db 2 128)
+  (SqLimit db 7 0) (SqLimit db 9 256)
+  (let [rc (SqTimeout db 3000)]
+    (if rc rc (sq-command (z "PRAGMA foreign_keys=ON")))))
+; The scope owns an independent 32-byte frame. Prepare the callback roots
+; before taking a handle so even an arena failure has a cleanup path.
+(fn sq-session [slot roots cell fresh]
   (s32 SQL-CURRENT slot) (s32 SQL-GENERATION (+ 1 (m32 SQL-GENERATION)))
-  (let [db (sq-db)]
-    (SqLimit db 0 1048576) (SqLimit db 1 65536) (SqLimit db 2 128)
-    (SqLimit db 7 0) (SqLimit db 9 256)
-    (let [rc (SqTimeout db 3000) fk (sq-command (z "PRAGMA foreign_keys=ON"))
-          result (cond rc (sq-code rc) fk (sq-code fk) :else (sq-protected f))
-          undo (sq-rollback) close (SqClose db)]
-      (s32 SQL-CURRENT 0)
-      (cond undo (sq-code undo) close (sq-code close) :else result))))
+  (s32 (+ slot 28) cell)
+  (let [db (sq-db) rc (if fresh (sq-init db) 0)
+        mark (m32 RT-HEAP) err (if rc 0 (guard-call sq-call roots))
+        done (sq-final) abandoned (not (SqAuto db)) undo (sq-rollback)
+        keep (and cell (m32 (+ (m32 SQL-POOL) 4)) (not rc) (not err) (not done) (not abandoned)
+                  (not undo) (not (m32 (+ slot 20))) (SqAuto db))
+        close (if keep (do (s64 cell db) 0) (SqClose db))]
+    (sq-leave slot)
+    (s32 SQL-CURRENT 0)
+    (if (and cell (not keep) (not close)) (sq-count 40) 0)
+    (if err (s32 RT-HEAP mark) 0)
+    (cond undo (sq-code undo) close (sq-code close) rc (sq-code rc)
+          err (sq-error (z ":callback")) done (sq-code done) :else (rt-b roots))))
 (fn p-sql-scope [a]
   (rt-effect)
   (let [file (rt-a a) read (= (rt-b a) 6)]
     (cond (m32 SQL-CURRENT) (sq-error (z ":nested-session"))
           (>= (m32 SQL-GENERATION) 536870911) (sq-error (z ":limit"))
-          (or (not (= (rt-kind file) RT-STRING)) (= (rt-size file) 0)
-              (not (= (rt-size file) (rt-zlen (rt-data file))))) (sq-error (z ":invalid-path"))
+          (not (sq-file? file)) (sq-error (z ":invalid-path"))
           :else
-            (let [slot (rt-alloc 24) flags (+ 65536 (if read 1 6))]
-              (mem-fill slot 0 24)
-              (let [rc (SqOpen (ptr (rt-data file)) (ptr slot) flags 0)]
+            (let [slot (rt-alloc 32) roots (rt-two (rt-c a) 0)
+                  cell (sq-cell-for file read) held (if cell (m64 cell) 0)]
+              (mem-fill slot 0 32)
+              (let [rc (if held (do (s64 cell 0) (s64 slot held) 0)
+                          (SqOpen (ptr (rt-data file)) (ptr slot) (+ 65536 (if read 1 6)) 0))]
                 (if rc (do (if (m64 slot) (SqClose (m64 slot)) 0) (sq-code rc))
-                  (sq-session slot (rt-c a))))))))
+                  (do (if cell (sq-count (if held 36 32)) 0)
+                      (sq-session slot roots cell (not held)))))))))
+(fn sq-transaction [body]
+  (let [rc (sq-command (z "BEGIN IMMEDIATE"))]
+    (if rc (sq-code rc)
+      (let [started (s32 (sq-in-tx) 1) result (sq-protected body)
+            lost (SqAuto (sq-db)) success (and (= (rt-a result) 6) (not lost))
+            commit (if success (sq-command (z "COMMIT")) 0)
+            undo (if (or commit (not success)) (sq-rollback) 0)]
+        (s32 (sq-in-tx) 0)
+        (if (or lost commit undo) (sq-retire) 0)
+        (cond undo (sq-code undo) commit (sq-code commit)
+              (and lost (= (rt-a result) 6)) (sq-error (z ":transaction-aborted"))
+              :else result)))))
 (fn p-sql-tx [a]
   (rt-effect)
   (cond (not (sq-active (rt-a a))) (sq-error (z ":closed"))
         (or (m32 (sq-in-tx)) (not (SqAuto (sq-db)))) (sq-error (z ":nested-transaction"))
         :else
-          (let [rc (sq-command (z "BEGIN IMMEDIATE"))]
-            (if rc (sq-code rc)
-              (let [started (s32 (sq-in-tx) 1) result (sq-protected (rt-b a))
-                    lost (SqAuto (sq-db)) success (and (= (rt-a result) 6) (not lost))
-                    commit (if success (sq-command (z "COMMIT")) 0)
-                    undo (if (or commit (not success)) (sq-rollback) 0)]
-                (s32 (sq-in-tx) 0)
-                (cond undo (sq-code undo) commit (sq-code commit)
-                      (and lost (= (rt-a result) 6)) (sq-error (z ":transaction-aborted"))
-                      :else result))))))
+          (let [slot (m32 SQL-CURRENT) status (sq-enter slot)
+                result (if status (sq-code status) (sq-transaction (rt-b a)))]
+            (sq-leave slot) result)))
 (fn sq-param [stmt i v]
   (let [k (rt-kind v)]
     (cond (not v) (SqNull stmt i)
@@ -122,6 +178,12 @@
   (if (= i (rt-size v)) v
     (let [cell (sq-cell stmt i)]
       (if (= cell -1) 0 (do (rt-set v i cell) (sq-row stmt v (+ i 1)))))))
+; Most point lookups return a single row. Grow geometrically up to the
+; original 2,048-row bound without allocating 8 KiB for every SELECT.
+(fn sq-room [out i]
+  (if (< i (rt-size out)) out
+    (let [more (rt-new-seq RT-VEC (* i 2))]
+      (mem-copy (rt-data more) (rt-data out) (* i 4)) more)))
 (fn sq-results [stmt width out i mark]
   (let [rc (SqStep stmt)]
     (cond (= rc 101) (do (s32 (+ out 4) i) (rs-ok out))
@@ -130,7 +192,8 @@
           :else
             (let [row (sq-row stmt (rt-new-seq RT-VEC width) 0)]
               (if row
-                (do (rt-set out i row) (sq-results stmt width out (+ 1 i) mark))
+                (let [dst (sq-room out i)]
+                  (rt-set dst i row) (sq-results stmt width dst (+ 1 i) mark))
                 (sq-error (z ":column-type")))))))
 (fn sq-step [stmt xs query]
   (let [width (SqColumns stmt) db (sq-db)]
@@ -139,7 +202,7 @@
           :else
             (let [rc (sq-bind stmt xs 0)]
               (cond rc (sq-code rc)
-                    query (sq-results stmt width (rt-new-seq RT-VEC 2048) 0 (m32 RT-HEAP))
+                    query (sq-results stmt width (rt-new-seq RT-VEC 4) 0 (m32 RT-HEAP))
                     :else (let [n (SqTotal db) end (SqStep stmt)]
                             (if (= end 101) (rs-ok (rt-small (- (SqTotal db) n))) (sq-code end))))))))
 (fn p-sql-run [a]
@@ -151,6 +214,11 @@
               (not (= (rt-kind xs) RT-VEC))) (sq-error (z ":invalid-statement"))
           :else
             (let [slot (+ (m32 SQL-CURRENT) 8) tail (rt-alloc 8) n (rt-size sql)
+                  first (m8 (rt-data sql))
+                  ; DDL (including TEMP objects) and mutable pragmas must
+                  ; never affect the next scope on this physical connection.
+                  dirty (if (or (= first 67) (= first 65) (= first 68)
+                                 (and (= first 80) (not (= 6 (rt-nth a 3))))) (sq-retire) 0)
                   rc (SqPrepare (sq-db) (ptr (rt-data sql)) n (ptr slot) (ptr tail))
                   stmt (m64 slot)
                   answer (cond rc (sq-code rc)

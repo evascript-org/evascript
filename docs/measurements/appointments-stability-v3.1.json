@@ -1,0 +1,23 @@
+{
+  "schema": "evascript.appointment-stability/v1",
+  "samples": 60,
+  "cycles": 14400,
+  "checked": 86400,
+  "compiler": "f1df5a339b1a976e038b14f7974c9b6987ff27be857607f0dee2d8dd60628d47",
+  "server": "56e8397fd481d9d443d2fb0bcfad3cb4a3f6c9559496ce64cdb2045b08895768",
+  "elapsedMs": 3600021,
+  "requests": 86403,
+  "opened": 8,
+  "reused": 86395,
+  "closed": 8,
+  "busy": 0,
+  "restarts": 2,
+  "events": 3,
+  "status": "passed",
+  "connections": 86403,
+  "peakClients": 6,
+  "expired": 0,
+  "handlerErrors": 0,
+  "arenaGrowth": 0,
+  "workers": 4
+}

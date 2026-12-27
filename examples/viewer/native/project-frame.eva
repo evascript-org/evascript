@@ -47,7 +47,7 @@
     (box x y w h 8 bg)
     (pg-center-text s x y w h 14 true fg)))
 (fn pg-tab [key mode x]
-  (let [w (n-min 114 (- (quot (- (screen-w) 577) 6) 6)) selected (= (pg PG-MODE) mode)
+  (let [w (n-min 114 (- (quot (- (screen-w) 577) 7) 6)) selected (= (pg PG-MODE) mode)
         left (+ 207 (* x (+ w 6)))
         hot (button (z ":pg-mode") mode left 13 w 42)]
     (if (or selected hot) (box left 13 w 42 9 (if selected (z "#8AEBC8") (z "#295751"))) 0)
@@ -57,13 +57,14 @@
   (box 0 0 (screen-w) 68 0 (z "#103B38"))
   (draw-app-mark 15 11 46)
   (pg-left (z "EvaView") 69 0 106 68 22 true (z "#FFFFFF"))
-  (pg-left (z "3.0") 167 3 37 68 13 false (z "#BADBD3"))
+  (pg-left (z "3.1") 167 3 37 68 13 false (z "#BADBD3"))
   (pg-tab (z ":structure") PG-STRUCTURE 0)
   (pg-tab (z ":dependencies") PG-MODULES 1)
   (pg-tab (z ":calls") PG-CALLS 2)
   (pg-tab (z ":fields") PG-FIELDS 3)
   (pg-tab (if (m32 CLI-LIVE) (z ":live") (z ":debug")) PG-DEBUG 4)
   (pg-tab (z ":work") PG-WORK 5)
+  (pg-tab (z ":behavior") PG-BEHAVIOR 6)
   (let [x (- (screen-w) 370)]
     (if (or (pg PG-DEPTH) (pg PG-SITES) (m8 (pg-q)))
       (nav-button (z ":pg-back") (pg-text (z ":back")) x 85) 0)
@@ -98,7 +99,8 @@
       (pg-nav (z ":pg-issues") 0 diagnostics (- right 243) 85 93 36 false))
     (pg-nav (z ":pg-refresh") 0 (pg-text (z ":refresh")) (- right 139) 85 139 36 (ix IX-STALE))))
 (fn pg-tip []
-  (cond (= (pg PG-MODE) PG-ISSUES) (pg-text (z ":tapIssues"))
+  (cond (bh-active) (pg-text (z ":bh-hint"))
+        (= (pg PG-MODE) PG-ISSUES) (pg-text (z ":tapIssues"))
         (= (pg PG-MODE) PG-CALLS) (pg-text (z ":tapCalls"))
         (= (pg PG-MODE) PG-MODULES) (pg-text (z ":tapDeps"))
         :else (pg-text (z ":tap"))))

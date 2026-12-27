@@ -1,0 +1,2 @@
+; The image or the WebAssembly host backs the entire value range.
+(fn rt-grow [end] (rt-fail (z "Value arena exhausted")))

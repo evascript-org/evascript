@@ -1,14 +1,19 @@
-# Moving from 2.x to the 3.0 SDK
+# Moving to the 3.1 SDK
 
-**3.0.0 is a release candidate.** A developer can build it from the published
-source and try every local demonstration offline. Independent onboarding and
-the [human review study](study.md) remain open. No participant scores have
-been collected.
+The 3.1.0 source tree builds an offline SDK. Independent onboarding and the
+[human review study](study.md) remain open. No participant scores have been collected.
+
+## Changes since 3.0
+
+- Rebuild executables and refresh lock-dependent reports with the same compiler. The Windows worker runtime commits storage as it grows. It still enforces the same value limits. A regression test now covers boxed floating-point values crossing a commit boundary.
+- The default Windows HTTP connection limit remains 32. The appointment example now explicitly chooses 128. Its schema stays at 2. Replaying a receipt or rejecting a request can finish with a single read. A prospective change is checked again inside the write transaction.
+- [SQLite file reuse](storage.md#worker-connections) is opt-in. Keep default scopes if SQL depends on a fresh connection. Stop the service before replacing the file. Check that the shutdown counters balance after a graceful drain.
+- `eva inspect --json` adds `behavior` to `evascript.project/v1`. Tolerate additional call kinds such as `external`. Read [the map contract](project-index.md#behavior-sites) before comparing counts. The [viewer](evaview.md#behavior-map) can follow a possible path without a trace.
 
 ## Start with separate copies
 
-Keep your 2.x compiler, executable, source, locks and previously approved
-artifacts together. Use a separate directory for 3.0. The repository starts
+Keep your previous compiler, executable, source, locks and previously approved
+artifacts together. Use a separate directory for 3.1. The repository starts
 with the pinned seed described in the
 [bootstrap notes](https://github.com/evascript-org/evascript/blob/main/bootstrap/README.md).
 Build the compiler, check one script and produce a complete SDK from the
@@ -20,7 +25,7 @@ repository root in Windows x64 PowerShell.
 .\eva.exe check --json examples/appointments/desktop.eva
 .\eva.exe run tests/aot/language.eva
 .\eva.exe run --tools tools/make-sdk.eva -- bin/portable
-Get-FileHash .\bin\portable\EvaScript-3.0.0-x64.zip
+Get-FileHash .\bin\portable\EvaScript-3.1.0-x64.zip
 ```
 
 The last build command requires a new directory one level below `bin`. It
@@ -41,7 +46,7 @@ who can replace the entire ZIP can also replace its manifest.
 ```powershell
 .\eva.exe run --tools tools/verify-sdk.eva
 .\eva.exe run --tools tools/make-sdk.eva -- bin/rebuilt
-Get-FileHash .\bin\rebuilt\EvaScript-3.0.0-x64.zip
+Get-FileHash .\bin\rebuilt\EvaScript-3.1.0-x64.zip
 .\EvaView.exe --folder examples/appointments
 ```
 
@@ -83,7 +88,7 @@ Keep the exact compiler digest for reproducing an artifact.
    For the [appointment project](../examples/appointments/README.md), the
    minute grid covers 2,882 decisions. The database and UI have their own
    tests. A passing grid does not establish the behavior of every request.
-3. Run `.\bin\v3.0.0\appointments\OpenAppointments.exe` in the extracted SDK.
+3. Run `.\bin\v3.1.0\appointments\OpenAppointments.exe` in the extracted SDK.
    Try booking, duplicate submission, moving, cancellation and read-only
    fallback in the [documented sequence](../examples/appointments/README.md#use-the-desktop-and-real-storage).
 4. Try [equipment loans](../examples/loans/README.md) with the same binaries.

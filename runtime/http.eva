@@ -17,7 +17,8 @@
 ; fd, received, sent, reply size, close, clock, count. Then head end,
 ; expected bytes, method end, target end, HEAD flag, field count, chunk
 ; cursor, decoded end, and up to 64 field spans. Reuse RX storage for TX.
-(fn net-data [slot] (+ slot 1120))
+; Transports supply net-data and net-space. Header and field spans are
+; always backed. Extend the payload before handing it to the OS or sender.
 (fn field-at [slot i] (+ (+ slot 96) (* i 16)))
 (fn out-len [slot] (m32 (+ slot 16)))
 (fn close-after [slot] (m32 (+ slot 20)))
@@ -208,6 +209,7 @@
                         (put-http size (z "\r\n"))))
             dst (put-http content (if stop (z "Connection: close\r\n\r\n") (z "Connection: keep-alive\r\n\r\n")))
             sent (if (or (empty-status code) (m32 (+ slot 48))) 0 n)]
+        (net-space slot (+ (- dst buf) sent))
         (mem-copy dst (rt-data body) sent)
         (s32 (+ slot 12) 0) (s32 (+ slot 16) (+ (- dst buf) sent)) (s32 (+ slot 20) stop) true))))
 (fn http-error [slot code]

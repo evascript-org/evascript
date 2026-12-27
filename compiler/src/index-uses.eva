@@ -37,8 +37,11 @@
     (cond
       (not (ix-name n)) 0
       (ix-bound scope s) (if (not (= tag IX-REFERENCE)) (ix-write-use d n IX-INDIRECT s role) 0)
+      (and (ig m 92) (= tag IX-DIRECT) (ix-kernel-op s) (not (ix-lookup m s)))
+        (ix-add IX-INTRINSICS)
       (and (or (ix-reserved-op s) (ix-builtin s 0)) (not (ix-lookup m s)))
-        (if (ix-builtin s (ix IX-FILE-APIS)) (ix-effect d n s (z "tools")) 0)
+        (do (if (ix-builtin s (ix IX-FILE-APIS)) (ix-effect d n s (z "tools")) 0)
+            (if (= tag IX-DIRECT) (ix-primitive-site d n s) 0))
       :else (ix-write-use d n tag s role))))
 (fn ix-sequence [d parent n scope]
   (if (or (not n) (ix IX-LIMIT)) 0
@@ -99,6 +102,7 @@
       (not (= c 40)) (ix-mark-use d n scope IX-REFERENCE 0)
       :else
         (let [h (ix-head n) op (ix-child n) first (ix-second n)]
+          (ix-form-site d op h first)
           (cond
             (or (not op) (same h (z "quote"))) 0
             (or (same h (z "let")) (same h (z "let-ok"))) (ix-body d n first scope true)
@@ -108,7 +112,7 @@
             (reserved-name h) (ix-sequence d n first scope)
             :else
               (do
-                (if (ix-name op) (ix-mark-use d op scope IX-DIRECT 0)
+                (if (ix-name op) (ix-operator d n op scope)
                   (do (ix-write-use d op IX-INDIRECT (z "<expression>") 0)
                       (ix-expression d op scope)))
                 (ix-sequence d n first scope)))))))
@@ -145,7 +149,7 @@
         (same h (z "fn")) (if d (ix-body d n (ix-third n) 0 false) 0)
         (same h (z "def")) (if d (ix-expression d (ix-third n) 0) 0)
         (same h (z "intent")) (if d (ix-clauses d n (ix-third n) 0) 0)
-        (or (same h (z "extern")) (same h (z "include")) (same h (z "expose"))
+        (or (same h (z "extern")) (same h (z "include")) (same h (z "expose")) (same h (z "thread-entry"))
             (same h (z "embed")) (same h (z "callback")) (same h (z "app-icon")))
           (ix-effect (ig m 40) n h (z "native-host"))
         (or d (same h (z "import"))) 0

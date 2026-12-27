@@ -54,6 +54,7 @@
   (if (= p 0) n (count-functions (at p 24) (+ n 1))))
 (fn link-program []
   (mark-name (z "main"))
+  (if (and (m32 WORKER-RT) (not (linux))) (mark-name (z "w-bootstrap")) 0)
   (if (m32 DBG-ON) (dbg-link) 0)
   (if (> (m32 INTENT-NS) 0) (mark-name (z "rt-query-step")) 0)
   (if (= (m32 TARGET) 1) (mark-name (z "ExitProcess")) 0)

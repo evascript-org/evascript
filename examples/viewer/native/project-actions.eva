@@ -4,8 +4,9 @@
                   (clamp (+ (pg PG-POS) amount) 0 (- (pg PG-COUNT) 1)))]
       (pg-pick (pg-item PG-LIST next))) 0))
 (fn pg-pick [p]
-  (if (= (pg PG-MODE) PG-CALLS) (pg-open-symbol p)
-    (pg-open (pg PG-MODE) p 0)))
+  (cond (bh-active) (pg-open PG-BEHAVIOR (m32 p) p)
+        (= (pg PG-MODE) PG-CALLS) (pg-open-symbol p)
+        :else (pg-open (pg PG-MODE) p 0)))
 (fn pg-change [mode]
   (let [m (if (pg PG-FILE) (pg PG-FILE) (ix IX-PRIMARY))
         d (pg PG-DEF)]
@@ -19,13 +20,14 @@
                    :else (pg-rows))]
     (pg! off (clamp (+ (pg off) (* direction step)) 0 (pg-last-page total step)))))
 (fn pg-wheel [x ticks]
+  (if (and (bh-active) (>= x PG-X)) (bh-step (- 0 ticks))
   (if (wb-active) (wb-step (- 0 ticks))
   (if (fd-active) (if (and (dv-active) (>= x 318)) (dv-move (- 0 ticks))
                     (fd-step (>= x 318) (- 0 ticks)))
     (pg-page (cond (< x PG-X) PG-PAGE (pg PG-SITES) PG-SITE-PAGE
                  (= (pg PG-MODE) PG-ISSUES) PG-RIGHT
                  (and (< x (pg-center)) (pg PG-IN)) PG-LEFT :else PG-RIGHT)
-             (- 0 ticks)))))
+             (- 0 ticks))))))
 (fn pg-import-site [l] (pg-source (m32 l) (ig l 20) (ig l 24)))
 (fn pg-follow [item left]
   (let [target (pg-adjacent item left)]
@@ -39,7 +41,7 @@
       (do (pg! PG-MODE 0) (s32 HOVER 0)))))
 (fn pg-rotate [direction]
   (let [mode (pg PG-MODE) next (+ mode direction)]
-    (pg-change (cond (> next PG-WORK) PG-STRUCTURE (< next 1) PG-WORK
+    (pg-change (cond (> next PG-BEHAVIOR) PG-STRUCTURE (< next 1) PG-BEHAVIOR
                      (= next PG-ISSUES) (if (> direction 0) PG-FIELDS PG-CALLS) :else next))))
 (fn pg-command [cmd arg]
   (if (and (pg JR-CASE) (or (same cmd (z ":pg-mode")) (same cmd (z ":wb-tab"))
@@ -77,6 +79,8 @@
     (same cmd (z ":pg-clear")) (pg-search (z ""))
     (same cmd (z ":pg-prev")) (pg-page arg -1)
     (same cmd (z ":pg-next")) (pg-page arg 1)
+    (and (bh-active) (not (or (same cmd (z ":left")) (same cmd (z ":right"))
+                              (same cmd (z ":next")) (same cmd (z ":previous"))))) (bh-command cmd arg)
     (same cmd (z ":page-up")) (pg-page PG-PAGE -1)
     (same cmd (z ":page-down")) (pg-page PG-PAGE 1)
     (same cmd (z ":left")) (pg-rotate -1)

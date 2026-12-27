@@ -1,6 +1,6 @@
 # Exploring an EvaScript project
 
-EvaView 3.0 and `eva inspect` use the same [read-only index](../compiler/src/index.eva) on Windows x64. Opening a project reads source locally. It never evaluates top-level forms, launches the application or loads its host extensions. There is no registration step or model service. The [debugger](debug.md) checks recorded locations against this index.
+EvaView 3.1 and `eva inspect` use the same [read-only index](../compiler/src/index.eva) on Windows x64. Opening a project reads source locally. It never evaluates top-level forms, launches the application or loads its host extensions. There is no registration step or model service. The [debugger](debug.md) checks recorded locations against this index.
 
 ## Two walks through the examples
 
@@ -55,6 +55,28 @@ Locations use one-based lines and UTF-8 byte columns, excluding the initial BOM.
 The index shares [syntax rules](../compiler/src/syntax.eva) with the compiler and uses a tolerant reader to preserve unaffected files. It tracks local bindings, imports, exports and statically visible calls. Higher-order calls may remain unresolved. Counts describe code locations. Execution order, actual branch choices and runtime frequencies require a trace.
 
 The scan is bounded by 1,024 files, 4,096 directories, 48 directory levels, 512 KiB and 32,000 lines per source, 16 MiB of total source, 8,192 imports, 24,576 symbols, 24,576 record fields, 98,304 uses and 2,048 diagnostics. Reader depth, string storage and work budgets can stop analysis earlier. Narrow the folder or inspect an entry to focus a large project.
+
+## Behavior sites
+
+`eva inspect examples/appointments --json` and `EvaView --folder examples/appointments --project-json` add a `behavior` object to `evascript.project/v1`. Check both the project status and `behavior.truncated`. The behavior table has its own limit of 32,768 sites. A complete call index may coexist with an incomplete behavior table.
+
+| Field | Meaning |
+| --- | --- |
+| `kind`, `kernelOperations` | `static` and a separate count of recognized low-level operators. |
+| `sites[].from` | Symbol ID within this snapshot. Join to `symbols` for the file and owner. |
+| `category`, `operation`, `detail` | Possible test, rejection, read, effect, result or unresolved action. Short comparisons may include names and integer bounds. |
+| `line`, `column`, `byteLength` | Position and span of the responsible token in its source file. |
+| `statement` | Optional verb and simple table name from a recognized literal SQLite write. Dynamic SQL may have no label. |
+
+The reader recognizes systems syntax per file from an explicit `extern`, `include`, `embed`, `callback` or `thread-entry` form. An unshadowed low-level operator such as `m32` or `quot` in that file contributes to `kernelOperations`. An explicit host call has kind `external`, a declaration target and a `nativeCall` effect. Parameters can still be dynamic. A same-named local function remains a direct call. A file without those markers uses ordinary resolution even when a compiler invocation elsewhere selects a systems profile. The map neither links host libraries nor analyzes what they do.
+
+```powershell
+.\EvaView.exe --folder examples/appointments --graph behavior --focus service.eva::post --page effects --dump | Out-String
+```
+
+The filtered export is `evascript.behavior-map/v1` with `executed=false`. Check `indexComplete`. `reached` lists each symbol once in breadth-first order. A non-root row has `parent`, a source line `at` in its parent and `via` equal to `call`, `reference` or `callback`. Passing a function value creates a possible edge even when the recipient never calls it. `total` counts reachable sites before filtering. `selection` is one-based within `sites` or null. `recording` reports `absent`, `unavailable`, `partial` or `validated`. `selectedLine` carries the event count and first and last steps on a matching line when available. [Open the map](evaview.md#behavior-map) to explore them.
+
+This is a navigation aid. It can miss indirect effects and include branches that cannot run together. Quoted arguments, full SQL text and bound values are omitted from the behavior table. Review identifiers, names, simple bounds, paths and any actual recording before sharing.
 
 ## Local measurements
 

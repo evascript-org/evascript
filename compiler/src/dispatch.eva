@@ -121,10 +121,15 @@
             (c-int cache) (call-name (z "rt-field")) (x-here done)))))))
 ; Size is statically bounded by fixed-collection. Check the active arena
 ; limit even in UI code, where the active semispace switches between events.
+; EDX contains the proposed end. Both collection and numeric fast paths
+; fall back to their allocating helpers before touching an uncommitted page.
+(fn x-commit-guard []
+  (if (and (m32 WORKER-RT) (not (linux)))
+    (do (hex (z "413b97")) (dword 2968) (x-branch 135)) 0))
 (fn x-fixed-allocation [size]
   (hex (z "418b8700010000 8d90")) (dword (align size 8))
   (hex (z "413b9704010000"))
-  (let [miss (x-branch 135)]
+  (let [miss (x-branch 135) grow (x-commit-guard)]
     (hex (z "41899700010000 50"))
     (let [done (x-jump)]
-      (x-here miss) (c-int size) (call-name (z "rt-alloc")) (x-here done))))
+      (x-here miss) (x-here grow) (c-int size) (call-name (z "rt-alloc")) (x-here done))))

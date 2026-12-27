@@ -1,5 +1,8 @@
 ; Tagged values: nil=0, false=2, true=6, small integers=(n << 2) | 1.
 ; Aligned handles point to [kind, length, payload...]. Text is UTF-8.
+; The address bound is independent of the active region limit. Keep the
+; offset synchronized with x-fixed-allocation in compiler/src/dispatch.eva.
+(def RT-COMMITTED 2968)
 (def RT-HEAP 256)
 (def RT-LIMIT 260)
 (def RT-BASE 264)
@@ -38,6 +41,7 @@
   (if (m32 RT-PURE) (rt-fail (z "Effects are disabled in a parallel task")) 0)
   (rt-observe))
 (fn rt-memory [ui]
+  (if (not (m32 RT-COMMITTED)) (s32 RT-COMMITTED RT-END) 0)
   (s32 RT-BASE RT-FIRST) (s32 RT-HEAP RT-FIRST)
   (s32 RT-LIMIT (if (= ui 1) RT-SECOND RT-END))
   (d-from 512 0) (d-from 520 1) (d-from 528 10)
@@ -52,6 +56,7 @@
   (let [p (m32 RT-HEAP) end (+ p (band (+ n 7) -8))]
     (if (or (< n 0) (> n RT-END) (> end (m32 RT-LIMIT)))
       (rt-fail (z "Value arena exhausted")) 0)
+    (if (> end (m32 RT-COMMITTED)) (rt-grow end) 0)
     (s32 RT-HEAP end) p))
 (fn rt-object [kind len size]
   (let [p (rt-alloc (+ size 8))]

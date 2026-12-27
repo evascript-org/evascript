@@ -39,6 +39,7 @@ compiler/src/index-files.eva
 compiler/src/index-reader.eva
 compiler/src/index-modules.eva
 compiler/src/index-uses.eva
+compiler/src/index-behavior.eva
 compiler/src/index-resolve.eva
 compiler/src/index-json.eva
 compiler/src/diagnostics.eva

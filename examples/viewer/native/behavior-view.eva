@@ -1,0 +1,200 @@
+; Behavior map. The list and the selected path only use symbols and
+; locations from the read-only snapshot. All rendering scratch is per frame.
+(fn bh-title [key] (pg-text (join2 (z ":bh-") key)))
+(fn bh-label [i] (if i (bh-title (ix-category i)) (pg-text (z ":bh-all"))))
+(fn bh-color [kind]
+  (cond (= kind IX-FAILURE) (z "#AB4426") (= kind IX-RULE) (z "#3754A0")
+        (= kind IX-READ) (z "#17647B") (= kind IX-EFFECT) (z "#7350A9")
+        (= kind IX-UNKNOWN) (z "#805217") :else (z "#08694F")))
+(fn bh-wash [kind]
+  (cond (= kind IX-FAILURE) (z "#FFECE4") (= kind IX-RULE) (z "#EAF0FE")
+        (= kind IX-READ) (z "#E1F3F7") (= kind IX-EFFECT) (z "#F0EAFB")
+        (= kind IX-UNKNOWN) (z "#FFF1D1") :else (z "#DCF5EB")))
+(fn bh-complete [] (and (ix-complete) (not (ix IX-PARTIAL))))
+(fn bh-heading []
+  (let [right (- (screen-w) 20) ok (bh-complete)]
+    (box 0 68 (screen-w) 70 0 (z "#FFFFFF"))
+    (pg-rule 0 137 (screen-w))
+    (folder-glyph 25 96 (z "#078168"))
+    (pg-left (root-label) 53 68 196 70 21 true (z "#163B3C"))
+    (pg-left (pg-text (z ":behavior")) PG-X 69 120 68 22 true (z "#153E3C"))
+    (pg-pill (pg-text (cond (not ok) (z ":bh-partial") (= (pg BH-TRACE) 2) (z ":bh-invalid")
+                           :else (z ":bh-static")))
+      393 86 (if ok 175 255) 33 (if ok (z "#065D4E") (z "#8C481C"))
+      (if ok (z "#E2F5ED") (z "#FFEDD4")))
+    (cond (not ok)
+            (pg-nav (z ":pg-issues") 0 (pg-text (z ":issues")) (- right 282) 85 132 36 false)
+          (not (= (win-attributes (ix-full (z "journey.json"))) -1))
+            (pg-nav (z ":bh-lesson") 0 (pg-text (z ":bh-lesson")) (- right 282) 85 132 36 false)
+          (not (= (win-attributes (ix-full (z "trace.json"))) -1))
+            (pg-nav (z ":pg-mode") PG-DEBUG (pg-text (z ":bh-trace")) (- right 282) 85 132 36 false)
+          :else 0)
+    (pg-nav (z ":pg-refresh") 0 (pg-text (z ":refresh")) (- right 139) 85 139 36 (not ok))))
+(fn bh-group [i unit]
+  (if (<= i 6)
+    (let [x (+ (+ PG-X 15) (* i unit)) w (- unit 6) on (= i (pg PG-LEFT))
+          hot (button (z ":bh-group") i x 213 w 36)
+          fg (if on (z "#FFFFFF") (bh-color i)) bg (if on (bh-color i) (if hot (bh-wash i) (z "#F1F6F5")))
+          label (join3 (bh-label i) (z "  ") (digits (bh-count i)))]
+      (box x 213 w 36 9 bg)
+      (pg-center-text label x 213 w 36 (if (< unit 130) 13 14) true fg)
+      (bh-group (+ 1 i) unit)) 0))
+(fn bh-columns [] (n-min 520 (quot (* (pg-w) 42) 100)))
+(fn bh-divider [] (- (+ PG-X (pg-w)) (bh-columns)))
+(fn bh-width [] (- (- (bh-divider) PG-X) 38))
+(fn bh-rows [] (clamp (quot (- (pg-bottom) 321) 58) 5 28))
+(fn bh-tight []
+  (and (bh-observed) (bh-site) (>= (bh-columns) 372)
+       (> (* 44 (bh-depth (m32 (bh-site)))) (- (pg-bottom) 556))))
+(fn bh-pitch [] (if (bh-tight) 36 44))
+(fn bh-span []
+  (clamp (quot (- (pg-bottom) (if (bh-observed) 556 450)) (bh-pitch)) 2 28))
+(fn bh-op [s] (bh-title (ig s 8)))
+(fn bh-description [s]
+  (let [text (bh-op s) info (ig s 12) sql (ig s 28)]
+    (cond sql
+           (let [insert (has-prefix sql (z "INSERT INTO ")) update (has-prefix sql (z "UPDATE "))
+                 drop (has-prefix sql (z "DELETE FROM "))
+                 verb (cond insert (z ":bh-insert") update (z ":bh-update")
+                            drop (z ":bh-delete") :else (z ":bh-replace"))
+                 table (+ sql (cond insert 12 update 7 drop 12 :else 13))]
+             (join3 (pg-text verb) (z "    ") table))
+          info (join3 text (z "    ") info) :else text)))
+(fn bh-location [s]
+  (let [d (m32 s)]
+    (join3 (pg-short (m32 d)) (z "   ·   ")
+      (join3 (pg-label d) (z "    L") (join3 (digits (ig s 16)) (z ":") (digits (ig s 20)))))))
+(fn bh-row [s pos y]
+  (let [x (+ PG-X 15) w (bh-width) kind (ig s 4)
+        on (= pos (pg PG-RIGHT)) hot (button (z ":bh-pick") pos x y w 54)]
+    (if (or on hot) (box x y w 54 9 (if on (z "#E3F5EE") (z "#F1F6F5"))) 0)
+    (if on (box x (+ y 6) 4 42 2 (z "#07816A")) 0)
+    (pg-pill (bh-label kind) (+ x 14) (+ y 12) 71 29 (bh-color kind) (bh-wash kind))
+    (pg-left (bh-description s) (+ x 99) (+ y 3) (- w 123) 25 15 true (z "#173F3E"))
+    (pg-left (bh-location s) (+ x 99) (+ y 27) (- w 123) 22 13 false (z "#536E69"))
+    (if on (pg-right-text (z "›") (- (+ x w) 29) y 17 54 22 true (z "#0A7860")) 0)))
+(fn bh-items [p i end]
+  (if (< i end)
+    (do (bh-row (pg-item BH-LIST (+ p i)) (+ p i) (+ 266 (* i 58)))
+        (bh-items p (+ i 1) end)) 0))
+(fn bh-fill [dst d n linked]
+  (set-int dst (- n 1) d)
+  (let [edge (bh-via d)]
+    (if (and edge (> n 1))
+      (bh-fill dst (m32 edge) (- n 1) (or linked (not (= (ig edge 20) IX-DIRECT))))
+      linked)))
+(fn bh-node [d x y w final pitch]
+  (let [link (bh-via d) fg (if final (z "#006D57") (z "#35595B"))
+        h (- pitch 3) pos (join3 (pg-short (m32 d)) (z "   L") (digits (ig d 12)))
+        hot (button (z ":bh-focus") d (+ x 20) y (- w 20) h)]
+    (if (or hot final) (box (+ x 20) y (- w 20) h 8 (if final (z "#D9F2E7") (z "#E4EEEC"))) 0)
+    (pg-dot (+ x 7) (+ y (quot h 2)) (if final (z "#008868") (z "#71928B")))
+    (if (< pitch 44)
+      (let [split (quot (* w 39) 100)]
+        (pg-left (pg-label d) (+ x 31) y (- split 38) h 14 true fg)
+        (pg-left pos (+ x split) y (- (- w split) 63) h 12 false (z "#587572")))
+      (do (pg-left (pg-label d) (+ x 31) (+ y 1) (- w 114) 22 15 true fg)
+          (pg-left pos (+ x 31) (+ y 21) (- w 99) 18 12 false (z "#587572"))))
+    (pg-right-text (bh-title (bh-via-kind link)) (- (+ x w) 64) y 51 h 12 true fg)))
+(fn bh-tree [dst x w i start end total]
+  (if (< i end)
+    (let [pos (+ i start) pitch (bh-pitch) y (+ 319 (* i pitch))]
+      (if (< (+ 1 i) end) (box (+ x 6) (+ y (- (quot pitch 2) 2)) 2 pitch 0 (z "#B2CDC4")) 0)
+      (bh-node (int-at dst pos) x y w (= (+ pos 1) total) pitch)
+      (bh-tree dst x w (+ i 1) start end total)) 0))
+(fn bh-range [start end count]
+  (join3 (join3 (digits (+ 1 start)) (z " – ") (digits end)) (z "  /  ") (digits count)))
+(fn bh-pager [cmd x y w start end count]
+  (if (> start 0) (pg-nav cmd -1 (z "‹") x y 31 29 false) 0)
+  (pg-center-text (bh-range start end count) (+ x 32) y (- w 64) 29 13 true (z "#52706B"))
+  (if (< end count) (pg-nav cmd 1 (z "›") (- (+ x w) 31) y 31 29 false) 0))
+(fn bh-replay-button [step x y w]
+  (let [event (bh-event (- step 1)) flag (ig event 8) exp (+ event 12)
+        hot (button (z ":bh-replay") step x y w 60)
+        title (join3 (pg-text (z ":bh-step")) (digits step) (pg-text (z ":bh-unit")))
+        result (cond (= flag 1) (z "true") (= flag 2) (z "false") :else (pg-text (z ":bh-play")))
+        fg (if (= flag 2) (z "#993B23") (z "#00664F"))
+        bg (if (= flag 2) (z "#FFE8DE") (z "#D4F3E5"))]
+    (box x y w 60 9 (if hot (z "#FFFFFF") bg))
+    (pg-center-text title x (+ y 4) w 22 13 false fg)
+    (pg-center-text (if (m8 exp) (join3 exp (z "   ·   ") result) result)
+      (+ x 3) (+ y 24) (- w 6) 32 15 true fg)))
+(fn bh-evidence [x y w]
+  (let [n (pg BH-SAMPLES) unit (quot (- w 15) 2)]
+    (pg-rule x y (- w 6))
+    (pg-left (join3 (pg-text (if (pg BH-PARTIAL) (z ":bh-cut") (z ":bh-records")))
+                    (digits n) (pg-text (z ":bh-events"))) x (+ y 3) w 27 13 true (z "#265653"))
+    (bh-replay-button (pg BH-FIRST) x (+ y 33) unit)
+    (if (> n 1) (bh-replay-button (pg BH-LAST) (+ x (+ unit 9)) (+ y 33) unit) 0)))
+(fn bh-detail [s]
+  (let [d (m32 s) n (bh-depth d) dst (rt-alloc (* 4 n)) referenced (bh-fill dst d n false)
+        x (+ 18 (bh-divider)) w (- (bh-columns) 38)
+        step (bh-span) start (pg! BH-START (n-min (pg BH-START) (pg-last-page n step)))
+        end (n-min (+ start step) n) y (- (pg-bottom) 127)]
+    (box (bh-divider) 264 (- (bh-columns) 10) (- (pg-bottom) 275) 11 (z "#F1F7F5"))
+    (pg-left (pg-text (z ":bh-path")) x 273 (- w 170) 35 16 true (z "#18403F"))
+    (if (> n step)
+      (bh-pager (z ":bh-path") (- (+ x w) 166) 276 166 start end n)
+      (pg-right-text (join3 (digits n) (z " ") (pg-text (z ":bh-in"))) (+ x (- w 142)) 273 135 35 13 true (z "#4E7069")))
+    (bh-tree dst x (- w 4) 0 start (- end start) n)
+    (if (bh-observed) (bh-evidence x (- y 103) w) 0)
+    (pg-rule x y (- w 6))
+    (pg-left (bh-description s) x (+ y 4) w 27 16 true (bh-color (ig s 4)))
+    (pg-left (join3 (m32 (m32 d)) (z "   L") (digits (ig s 16))) x (+ y 30) w 20 13 false (z "#4F6968"))
+    (let [unit (quot (- w 15) 2)]
+      (pg-nav (z ":bh-links") 0 (pg-text (z ":bh-links")) x (+ y 62) unit 36 false)
+      (pg-nav (z ":bh-jump") 0 (pg-text (z ":bh-source")) (+ x (+ unit 9)) (+ y 62) unit 36 true))
+    (pg-left (pg-text (if referenced (z ":bh-explain") (z ":bh-possible")))
+      (+ PG-X 26) (- (pg-bottom) 48) (- (bh-width) 206) 34 12 false (z "#526F6B"))))
+(fn bh-paint []
+  (let [d (pg PG-DEF) site (bh-site) n (pg BH-SHOWN) w (pg-w)
+        step (bh-rows) start (page-start (pg PG-RIGHT) step) end (n-min (+ start step) n)]
+    (pg-card PG-X PG-TOP w (pg-height) 14 (z "#D9E8E3") (z "#FFFFFF"))
+    (pg-left (pg-text (z ":bh-from")) (+ PG-X 22) 159 100 49 14 true (z "#52736C"))
+    (if d
+      (pg-left (join3 (pg-label d) (z "   ·   ") (pg-short (m32 d)))
+        (+ PG-X 122) 157 (- w 392) 51 19 true (z "#153C39")) 0)
+    (pg-right-text (join3 (join3 (digits (pg BH-SEEN)) (z " ") (pg-text (z ":bh-in"))) (z "    /    ")
+                    (join3 (digits (pg BH-ALL)) (z " ") (pg-text (z ":bh-sites"))))
+       (- (pg-right) 255) 159 255 49 15 true (z "#12674F"))
+    (bh-group 0 (quot (- w 24) 7))
+    (if site
+      (do (bh-items start 0 (- end start))
+          (bh-detail site)
+          (bh-pager (z ":bh-by") (- (bh-divider) 204) (- (pg-bottom) 45) 181 start end n))
+      (do (pg-void (pg-text (z ":bh-nothing")))
+          (pg-center-text (pg-text (z ":bh-select")) PG-X (+ 8 (pg-mid)) w 32 14 false (z "#537369"))))))
+(fn bh-test-window []
+  (check-view (and (bh-active) (hwnd) (screen)) (z "behavior window"))
+  (let [d (pg PG-DEF) all (pg BH-ALL)]
+    (if (bh-observed)
+      (let [first (pg BH-FIRST) last (pg BH-LAST)]
+        (test-press (z ":bh-replay") first)
+        (check-view (and (dv-active) (= first (pg DV-STEP))) (z "first recorded line"))
+        (test-press (z ":pg-back") 0)
+        (check-view (and (bh-observed) (= first (pg BH-FIRST))) (z "first trace return"))
+        (print-number (z "recorded-step") first)
+        (test-press (z ":bh-replay") last)
+        (check-view (and (dv-active) (= last (pg DV-STEP))) (z "matched recorded line"))
+        (test-press (z ":pg-back") 0)
+        (check-view (and (bh-active) (= last (pg BH-LAST))) (z "trace return"))
+        (print-number (z "recorded-step") last)) 0)
+    (test-press (z ":bh-group") IX-FAILURE)
+    (check-view (= (pg BH-SHOWN) (bh-count IX-FAILURE)) (z "failure filter"))
+    (test-press (z ":bh-group") 0)
+    (if (> all 1)
+      (do (test-press (z ":bh-pick") 1)
+          (check-view (= (pg PG-RIGHT) 1) (z "behavior row"))) 0)
+    (if (and (bh-site) (ix-complete))
+      (let [selected (bh-site)]
+        (test-press (z ":bh-jump") 0)
+        (check-view (not (graphing)) (z "behavior source"))
+        (route-key 53 true false false)
+        (check-view (and (bh-active) (= d (pg PG-DEF)) (= (bh-site) selected)) (z "behavior return"))) 0)
+    (test-press (z ":pg-mode") PG-STRUCTURE)
+    (test-press (z ":pg-mode") PG-BEHAVIOR)
+    (route-key 116 false false false)
+    (layout-window 1160 720)
+    (check-view (and (bh-active) (= all (pg BH-ALL))) (z "behavior refresh"))
+    (s32 WINDOW-TESTED 1)
+    (write-z (z "EvaView behavior window passed\n"))))

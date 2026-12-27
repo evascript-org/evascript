@@ -1,0 +1,6 @@
+; Selecting the worker runtime enables lazy arena commitment on Windows.
+; The floating-point fast path must cross a 64 KiB boundary safely.
+(import "std/parallel" :as par)
+(fn count-up [left x]
+  (if (= left 0) x (count-up (- left 1) (+ x 1))))
+(print (count-up 12288 0.5))

@@ -29,6 +29,8 @@
 (def LX-TIMEOUT 2564)
 (def LX-IDLE 2568)
 (def LX-SLOT-SIZE 83040)
+(fn net-data [slot] (+ slot 1120))
+(fn net-space [slot n] 0)
 ; Offsets within MAP_SHARED, including NET-TICKETS used by claim-request.
 (def LX-STOP 2440)
 (def LX-LIVE 2444)
@@ -267,6 +269,8 @@
         requested (if workers workers 8) width (if (< capacity requested) capacity requested)
         public (= (http-get options (z ":container") 2) 6)
         timeout (rt-integer (http-get options (z ":request-timeout-ms") (rt-small 3000)))]
+    (if (or (http-get options (z ":sqlite-file") 0) (http-get options (z ":sqlite-reuse") 0))
+      (rt-fail (z "sqlite-file requires Windows storage")) 0)
     (if (or (< port 0) (> port 65535) (< limit 0) (> limit 1000000) (< idle 0) (> idle 86400)
             (< workers 0) (> workers 32) (< capacity 1) (> capacity 256) (< timeout 100) (> timeout 60000))
       (rt-fail (z "Invalid HTTP listener options")) 0)

@@ -49,15 +49,15 @@
 (fn pg-test-window []
   (check-view (and (graphing) (pg-ready) (hwnd) (edit) (screen)) (z "graph window"))
   (let [m (pg PG-FILE) d (pg PG-DEF) count (ix IX-FILES)]
-    (test-point 513 254 32)
+    (test-press (z ":pg-mode") PG-STRUCTURE)
     (check-view (= (pg PG-MODE) PG-STRUCTURE) (z "structure tab"))
-    (test-point 513 386 32)
+    (test-press (z ":pg-mode") PG-MODULES)
     (check-view (= (pg PG-MODE) PG-MODULES) (z "dependency tab"))
     (if (test-control (z ":pg-scope") 0 0)
       (do (test-press (z ":pg-scope") 0)
           (check-view (pg PG-LOCAL) (z "neighborhood"))
           (test-press (z ":pg-scope") 0)) 0)
-    (test-point 513 508 32)
+    (test-press (z ":pg-mode") PG-CALLS)
     (check-view (= (pg PG-MODE) PG-CALLS) (z "call tab"))
     (if (and (pg-candidate d) (ix-complete))
       (do (check-view (= (pg PG-DEF) d) (z "selected symbol"))

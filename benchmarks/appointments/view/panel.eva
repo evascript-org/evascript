@@ -1,0 +1,207 @@
+; The report has no networking or file capability. Both hosts retain
+; one layout and update the changed labels and bar segments in place.
+(import "../../../evaui/ui.eva" :as ui)
+(import "./zh-CN.eva" :as msg)
+(def standard ["eva31" "eva30" "rust" "go" "py"])
+(def tuned ["eva31" "eva30-wide" "rust-pool" "go-win-pool" "py-pool"])
+(def controls ["eva31" "eva31-no-reuse" "eva31-old-sql" "eva31-wide" "eva30-wide"])
+(def engines ["go-win-pool" "go-pool" "eva31" "rust-pool" "py-pool"])
+(def groups [["reads" "retries" "history" "http" "extended"]
+             ["single" "defaultReads" "defaultMix" "capacity"] ["serial" "moves" "races"]
+             ["reads" "retries" "reads" "retries" "defaultReads"]
+             ["existing" "fresh" "source" "existing" "fresh"]])
+(def tab-index {"tab0" 0 "tab1" 1 "tab2" 2 "tab3" 3 "tab4" 4})
+(def page-index {"page0" 0 "page1" 1 "page2" 2 "page3" 3 "page4" 4})
+(def row-index {"pick0" 0 "pick1" 1 "pick2" 2 "pick3" 3 "pick4" 4})
+(def column-index {"head0" 0 "head1" 1 "head2" 2 "head3" 3})
+(def columns [["rps" "p95" "private" "rss"] ["p50" "p95" "private" "rss"] ["lines" "physical" "nonspace" "bytes"]
+              ["rps" "durableRps" "post95" "batch95"]])
+(def five [0 1 2 3 4])
+(def four [0 1 2 3])
+(def ticks [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31])
+(def dark "#103936")
+(def ink "#103531")
+(def muted "#486962")
+(def mint "#8DF1CF")
+(def green "#007960")
+(def soft "#DDF6ED")
+(def paper "#EFF5F3")
+(def white "#FFFFFF")
+(def gray "#E1EBE7")
+(def blue "#4466AE")
+(def orange "#AC421D")
+(fn caption [key] (get msg/copy key))
+(fn start [sample] {:data sample :tab 0 :page 0 :focus 0 :metric 0})
+(fn page [s] (get (get groups (get s :tab)) (get s :page)))
+(fn kind [s]
+  (cond (= (page s) "source") 2 (= (get s :tab) 4) 1
+        (or (= (page s) "moves") (= (page s) "races")) 3 :else 0))
+(fn roster [s]
+  (cond (= (page s) "capacity") ["eva31" "eva30-wide" "eva30"]
+        (= (page s) "extended") ["eva31"]
+        (and (= (get s :tab) 3) (= (get s :page) 4)) tuned
+        (and (= (get s :tab) 4) (> (get s :page) 2)) tuned
+        (= (get s :tab) 3) (if (< (get s :page) 2) controls engines)
+        (or (= (get s :tab) 1) (= (get s :tab) 4)) standard
+        :else tuned))
+(fn group [s]
+  (let [data (get s :data) k (kind s)]
+    (if (= k 2) (get data "sources")
+        (get (get data (if (= k 1) "startup" "workloads")) (page s) {}))))
+(fn names [s] (get msg/menu (get s :tab)))
+(fn choose [s i] (assoc s :page i :focus 0 :metric 0))
+(fn update [s event]
+  (let [tab (get tab-index event) i (get page-index event)
+        pick (get row-index event) col (get column-index event) n (count (names s))]
+    (cond (not (= tab nil)) (choose (assoc s :tab tab) 0)
+          (and (not (= i nil)) (< i n)) (choose s i)
+          (and (not (= pick nil)) (< pick (count (roster s)))) (assoc s :focus pick)
+          (not (= col nil)) (assoc s :metric col)
+          (= event "next") (choose s (% (+ (get s :page) 1) n))
+          (= event "prev") (choose s (% (+ (get s :page) n -1) n))
+          :else s)))
+
+(fn text [id size color side] (ui/label id "" size color side))
+(fn bold [id size color side] (assoc (text id size color side) :bold true))
+(fn btn [id size] (assoc (ui/button id "" id) :size size :bold true :radius 8 :bg white :fg muted))
+(fn tab [i] (assoc (btn (str "tab" i) 16) :text (get msg/tabs i)))
+(fn segment [i n] (assoc (text (str "b" i "-" n) 6 gray :left) :bg gray :radius 2))
+(fn chart [i]
+  (ui/column [0 13 0] 0 [nil (ui/row (map (lambda [n] 0) ticks) 1
+                       (map (lambda [n] (segment i n)) ticks)) nil]))
+(def widths [190 0 115 105 110 115 85])
+(fn headings []
+  (ui/row widths 10
+    [(ui/label "pick-title" (caption :tool) 14 muted :left)
+     (bold "chart-caption" 14 green :left)
+     (btn "head0" 15) (btn "head1" 15) (btn "head2" 15) (btn "head3" 15)
+     (text "rounds" 14 muted :center)]))
+(fn value [i j] (bold (str "v" i "-" j) 18 ink :center))
+(fn line [i]
+  (ui/row widths 10
+    [(assoc (btn (str "pick" i) 16) :align :left :inset 12)
+     (chart i) (value i 0) (value i 1) (value i 2) (value i 3)
+     (assoc (bold (str "done" i) 15 green :center) :radius 8)]))
+(fn view [state]
+  {:title (str "EvaScript 3.1    /    " msg/title) :width 1168 :height 736
+   :keys {"1" "tab0" "2" "tab1" "3" "tab2" "4" "tab3" "5" "tab4"
+          "ArrowLeft" "prev" "ArrowRight" "next" "Left" "prev" "Right" "next"}
+   :body (ui/panel paper 0 0
+     (ui/column [70 0] 0
+       [(ui/panel dark 0 [26 14]
+          (ui/row [187 0 420] 12
+            [(assoc (bold "brand" 22 mint :left) :text "EvaScript   3.1")
+             (assoc (bold "title" 23 white :left) :text msg/title)
+             (bold "completion" 15 white :right)]))
+        (ui/panel paper 0 [24 15]
+          (ui/column [44 36 33 345 110 0] 9
+            [(ui/row [0 0 0 0 0] 8 (map tab five))
+             (ui/row [162 162 162 162 162 0] 8
+               [(btn "page0" 15) (btn "page1" 15) (btn "page2" 15)
+                (btn "page3" 15) (btn "page4" 15)
+                (ui/label "tip" (caption :page) 14 muted :right)])
+             (text "note" 16 ink :left)
+             (ui/panel white 14 [20 14]
+               (ui/column [37 1 0 0 0 0 0] 8
+                 [(headings) (ui/panel gray 0 0 nil)
+                  (line 0) (line 1) (line 2) (line 3) (line 4)]))
+             (ui/panel dark 14 [22 12]
+               (ui/column [29 27 24] 3
+                 [(ui/row [555 0] 0 [(bold "focus" 18 mint :left) (text "reason" 15 white :right)])
+                  (bold "detail" 17 white :left)
+                  (text "scope" 14 "#C0DFD6" :left)]))
+             (ui/row [0 420] 6 [(text "host" 14 muted :left)
+               (ui/label "keys" (caption :select) 14 muted :right)])]))]))})
+
+(fn nearest [x] (let [v (+ x 0.5)] (- v (% v 1))))
+(fn commas [s]
+  (let [n (count s)]
+    (if (> n 3) (str (commas (slice s 0 (- n 3))) "," (slice s (- n 3))) s)))
+(fn whole [x] (commas (str (nearest x))))
+(fn decimal [x]
+  (let [n (nearest (* x 100)) fraction (% n 100)]
+    (str (whole (/ (- n fraction) 100)) "." (if (< fraction 10) "0" "") fraction)))
+(fn fmt [x mode j]
+  (cond (= x nil) "—" (or (= mode 2) (and (not (= mode 1)) (= j 0))) (whole x)
+        :else (decimal x)))
+(fn accent [on] (if on {:bg dark :fg white} {:bg white :fg muted}))
+(fn note [s]
+  (if (= (get s :tab) 3) (cond (< (get s :page) 2) msg/variants (= (get s :page) 4) msg/aligned :else msg/engines)
+    (get msg/notes (page s))))
+(fn header [s m]
+  (let [k (kind s) j (get s :metric) data (get s :data) failures (count (get data "failures"))
+        label (get (get msg/headers k) j) low (not (and (= k 0) (= j 0)))
+        pilot (get data "pilot")]
+    (assoc m
+      "host" {:text (if pilot (caption :pilot) (caption :scope)) :fg (if pilot orange muted)}
+      "completion" {:text (str (caption :completed) "   " (get data "passed") " / " (get data "attempts")
+                          "      ·      " (if (> failures 0) (str failures " " (caption :failure))
+                            (str (caption :starts) " " (get data "starts"))))
+                    :fg (if (> failures 0) "#FFBE9E" white)}
+      "note" {:text (note s)}
+      "chart-caption" {:text (str label "    ·    " (caption (cond (= k 2) :size (= k 3) (if (< j 2) :high :latency) low :low :else :high)))}
+      "rounds" {:text (caption (if (= k 2) :sample :rounds))})))
+(fn controls-for [s]
+  (let [tabs (reduce (lambda [m i]
+             (let [on (= i (get s :tab)) id (str "tab" i) p (get (names s) i)]
+               (assoc m id (accent on) (str "page" i)
+                 (if p (assoc (if (= i (get s :page)) {:fg white :bg green} {:fg ink :bg white}) :text p)
+                   {:hidden true :disabled true})))) {} five)]
+    (reduce (lambda [m i] (assoc m (str "head" i)
+              (assoc (accent (= i (get s :metric))) :text (get (get msg/headers (kind s)) i)))) tabs four)))
+(fn ratio [r] (str (get r "passed") " / " (get r "planned")))
+(fn complete? [r k] (and r (or (= k 2) (get r "complete"))))
+(fn max-value [rows k key]
+  (reduce (lambda [best r] (if (and (complete? r k) (> (get r key) best)) (get r key) best)) 0 rows))
+(fn line-patch [m s rows scale i]
+  (let [name (get (roster s) i) r (get rows i) k (kind s) j (get s :metric) keys (get columns k)
+        on (= i (get s :focus)) ok (complete? r k) tone (if on green blue)
+        size (if (and ok (> scale 0)) (/ (* 32 (get r (get keys j))) scale) 0)
+        start (assoc m
+                (str "pick" i) (if name {:text (get msg/names name) :bg (if on soft paper)
+                                        :fg (if on green ink)} {:hidden true :disabled true})
+                (str "done" i) (if name {:text (cond (not r) "—" (= k 2) "UTF-8" :else (ratio r))
+                                     :fg (if ok green orange) :bg (if ok paper "#FFF0E8")} {:hidden true}))
+        values (reduce (lambda [nodes col]
+                  (assoc nodes (str "v" i "-" col)
+                         {:text (cond (not name) "" ok (fmt (get r (get keys col)) k col) :else "—")
+                          :fg (if (= j col) tone ink)})) start four)]
+    (reduce (lambda [nodes n] (assoc nodes (str "b" i "-" n)
+              {:bg (cond (not name) white (< (+ n 0.5) size) tone :else gray)})) values ticks)))
+(fn detail [r k]
+  (cond (not r) (caption :unavailable)
+        (= k 2) (str (whole (get r "lines")) "  " (get (get msg/headers k) 0) "       /       "
+                     (whole (get r "nonspace")) "  " (get (get msg/headers k) 2))
+        (= (get r "passed") 0) (caption :empty)
+        (= k 1) (str (caption :ready) "    " (decimal (get r "minMs")) " – " (decimal (get r "maxMs"))
+                     " ms       /       " (caption :listen) "    " (decimal (get r "listen")) " ms")
+        :else (str (caption :range) "    " (whole (get r "minRps")) " – " (whole (get r "maxRps"))
+                   "       /       P99    " (decimal (get r "p99")) " ms       /       "
+                   (caption :qualified) "    " (whole (get r "checked")) "       /       "
+                   (caption :commits) "    " (whole (get r "commits")))))
+(fn tail [r k]
+  (cond (not r) "" (= k 2) (caption :notes)
+        (not (get r "complete")) (caption :skip)
+        (= k 1) (caption :memory)
+        :else
+        (str (caption :refused) "   " (whole (get r "conflicts"))
+             "       /       " (caption :peak) "   " (decimal (get r "peakPrivate")) " MiB"
+             (if (get r "durableRps") (str "       /       " (caption :rate) "   " (decimal (get r "durableRps"))) "")
+             (if (get r "batch95") (str "       /       " (caption :batch) "   " (decimal (get r "batch95")) " ms") "")
+             (if (get r "post95") (str "       /       " (caption :post) "   " (decimal (get r "post95")) " ms") ""))))
+(fn reason [s name]
+  (reduce (lambda [text row]
+     (if (and (= name (get row "server")) (= (page s) (get row "group")) (< (count text) 40))
+       (str text "   #" (get row "round") " " (get row "error")) text)) "" (get (get s :data) "failures")))
+(fn bind [s]
+  (let [k (kind s) data (group s) rows (map (lambda [n] (get data n)) (roster s))
+        key (get (get columns k) (get s :metric)) limit (max-value rows k key)
+        m (reduce (lambda [nodes i] (line-patch nodes s rows limit i)) (header s (controls-for s)) five)
+        name (get (roster s) (get s :focus)) r (get rows (get s :focus))
+        ok (complete? r k) config (if (= k 2) (caption :code) (get msg/configs name))]
+    {:nodes (assoc m
+        "focus" {:text (str (get msg/names name) "       /       " (cond ok config r (caption :partial) :else (caption :unavailable)))}
+        "reason" {:text (if ok (str (caption :total) "    " (whole (get (get s :data) "total"))) (reason s name))
+                  :fg (if ok white "#FFBE9E")}
+        "detail" {:text (detail r k)} "scope" {:text (tail r k)})}))
+(export start view update bind)

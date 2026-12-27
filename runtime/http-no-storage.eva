@@ -1,0 +1,6 @@
+; Keep the normal HTTP image free of SQLite imports.
+(fn http-store-start [options]
+  (if (or (http-get options (z ":sqlite-file") 0) (http-get options (z ":sqlite-reuse") 0))
+    (rt-fail (z "The sqlite-file option requires std/sqlite and --storage")) 0))
+(fn http-store-close [] 0)
+(fn http-store-end [pool count] 0)

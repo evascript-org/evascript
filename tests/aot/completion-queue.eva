@@ -1,0 +1,7 @@
+; A single slow HTTP handler with no storage or business logic.
+(import "std/http" :as http)
+(import "std/parallel" :as clock)
+(fn handle [request]
+  (if (= (get request :target) "/pause") (clock/sleep-ms 1050) nil)
+  {:status 200 :body "ok"})
+(http/serve (assoc (assoc (http/options 0) :request-timeout-ms 500) :max-clients 32) handle)

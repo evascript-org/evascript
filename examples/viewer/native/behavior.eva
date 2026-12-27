@@ -1,0 +1,206 @@
+; Static reachability for a selected entry, using only the verified index.
+; All arrays share the graph workspace with the other mutually exclusive
+; tabs. One 16-byte cell per declaration, one link per use/site and a queue.
+(def BH-SEEN 320)
+(def BH-ALL 324)
+(def BH-SHOWN 328)
+(def BH-TOTALS 336)
+(def BH-START 368)
+(def BH-TRACE 372)
+(def BH-COUNT 376)
+(def BH-SAMPLES 380)
+(def BH-FIRST 384)
+(def BH-LAST 388)
+(def BH-PARTIAL 392)
+(def BH-DIGEST 14200)
+; Fixed 48-byte rows. Retain source IDs, lines and Boolean flags, with
+; optional short numeric comparisons. Never persist free text or operands
+; from arbitrary trace events. All JSON-decoder storage is transient.
+(fn bh-event [i] (pg-addr (+ 1452000 (* i 48))))
+(fn bh-numeric [p end seen]
+  (if (= p end) seen
+    (let [c (m8 p)]
+      (and (or (digit c) (= c 32) (= c 45) (= c 46) (= c 60) (= c 61) (= c 62))
+           (bh-numeric (+ p 1) end (or seen (= c 60) (= c 61) (= c 62)))))))
+(fn bh-events [steps i]
+  (if (< i (rt-size steps))
+    (let [event (rt-nth steps i) loc (rt-nth event 3) path (rt-a loc) v (rt-c event)
+          file (ix-file-by-name (rt-data path) 0) row (bh-event i)]
+      (if (or (not file) (not (rt-text-eq path (m32 file)))) (rt-fail (z "Unknown trace file")) 0)
+      (s32 row file) (ip row 4 (rt-integer (rt-b loc)))
+      (ip row 8 (cond (rt-text-eq v (z "true")) 1 (rt-text-eq v (z "false")) 2 :else 0))
+      (let [name (rt-b event) p (rt-data name) n (rt-size name)]
+        (if (and (ig row 8) (rt-text-eq (rt-a event) (z "eval")) (> n 2) (<= n 24)
+                 (bh-numeric p (+ p n) false))
+          (ix-dup (+ row 12) p n) (s8 (+ row 12) 0)))
+      (bh-events steps (+ i 1))) 0))
+(fn bh-index-trace [unused]
+  (fd-load)
+  (if (and (= (fd-state) 1) (pg DV-SINGLE))
+    (let [raw (m32 FD-BYTES) value (rt-nth (p-json-parse (rt-one raw)) 3)
+          steps (rt-lookup value (rt-str (z "steps")) 0)]
+      (if (or (not (= (rt-kind steps) RT-VEC)) (> (rt-size steps) 2048))
+        (rt-fail (z "Invalid steps")) 0)
+      (mem-copy (pg-addr BH-DIGEST) (rt-data (sha-value raw)) 65)
+      (bh-events steps 0)
+      (pg! BH-PARTIAL (= (rt-lookup value (rt-str (z "truncated")) 0) 6))
+      (pg! BH-COUNT (rt-size steps)) (pg! BH-TRACE 1)) 0))
+(fn bh-recording []
+  (if (and (not (pg BH-TRACE)) (not (m32 CLI-LIVE))
+           (not (= (win-attributes (ix-full (z "trace.json"))) -1)))
+    (let [mark (m32 RT-HEAP)]
+      (pg! PG-MODE PG-DEBUG) (pg! BH-TRACE 2)
+      (if (guard-call bh-index-trace 0) (pg! FD-STATE 2) 0)
+      (pg! PG-MODE PG-BEHAVIOR) (s32 RT-HEAP mark)) 0))
+(fn bh-scan [file line i]
+  (if (< i (pg BH-COUNT))
+    (let [row (bh-event i)]
+      (if (and (= file (m32 row)) (= line (ig row 4)))
+        (do (if (not (pg BH-SAMPLES)) (pg! BH-FIRST (+ i 1)) 0)
+            (pg! BH-LAST (+ i 1)) (pg! BH-SAMPLES (+ 1 (pg BH-SAMPLES)))) 0)
+      (bh-scan file line (+ i 1))) 0))
+(fn bh-matches []
+  (pg! BH-SAMPLES 0)
+  (let [s (bh-site)]
+    (if (and s (= (pg BH-TRACE) 1) (not (ix IX-STALE)))
+      (bh-scan (m32 (m32 s)) (ig s 16) 0) 0)))
+(fn bh-observed [] (and (= (pg BH-TRACE) 1) (pg BH-SAMPLES) (not (ix IX-STALE))))
+(fn bh-replay [step]
+  (if (and (bh-observed) (or (= step (pg BH-FIRST)) (= step (pg BH-LAST))))
+    (do (pg-save) (dv-reset) (pg! DV-PIN 0) (pg! DV-STEP step)
+        (pg! FD-ONLY 0) (pg! FD-CASE 1) (pg! FD-INIT 0)
+        (pg-select PG-DEBUG (ix IX-PRIMARY) 0)
+        (if (and (= (fd-state) 1) (pg DV-SINGLE)
+                 (rt-text-eq (sha-value (m32 FD-BYTES)) (pg-addr BH-DIGEST))) 0
+          (do (pg! BH-TRACE 2) (pg! FD-STATE 3) (pg-back)))) 0))
+(def BH-EDGES 520000)
+(def BH-QUEUE 920000)
+(def BH-LINKS 1020000)
+(def BH-SITES 1160000)
+(def BH-LIST 1320000)
+(fn bh-active [] (and (graphing) (= (pg PG-MODE) PG-BEHAVIOR)))
+(fn bh-cell [d] (+ (pg-addr PG-A) (* (ix-def-id d) 16)))
+(fn bh-depth [d] (ig (bh-cell d) 8))
+(fn bh-via [d] (ig (bh-cell d) 4))
+(fn bh-symbol [m]
+  (cond (not m) 0 (ig m 76) (ig m 40) :else (pg-start-def m)))
+(fn bh-edge [i]
+  (if (>= i 0)
+    (let [u (ix-use i) d (m32 u) target (ig u 4) kind (ig u 20)]
+      (if (and target (or (= kind IX-DIRECT) (= kind IX-CALLBACK) (= kind IX-REFERENCE)))
+        (let [cell (bh-cell d)]
+          (set-int (pg-addr BH-EDGES) i (m32 cell)) (s32 cell (+ i 1))) 0)
+      (bh-edge (- i 1))) 0))
+(fn bh-link [i]
+  (if (>= i 0)
+    (let [cell (bh-cell (m32 (ix-site i)))]
+      (set-int (pg-addr BH-LINKS) i (ig cell 12)) (ip cell 12 (+ i 1))
+      (bh-link (- i 1))) 0))
+(fn bh-push [d edge level]
+  (let [cell (bh-cell d)]
+    (if (not (ig cell 8))
+      (do (ip cell 4 edge) (ip cell 8 level) (pg-append BH-QUEUE BH-SEEN d)) 0)))
+(fn bh-expand [next depth]
+  (if next
+    (let [i (- next 1) u (ix-use i)]
+      (bh-push (ig u 4) u depth)
+      (bh-expand (pg-item BH-EDGES i) depth)) 0))
+(fn bh-total [kind] (pg-addr (+ BH-TOTALS (* kind 4))))
+(fn bh-count [kind] (if kind (m32 (bh-total kind)) (pg BH-ALL)))
+(fn bh-collect [next]
+  (if next
+    (let [i (- next 1) site (ix-site i)]
+      (pg-append BH-SITES BH-ALL site)
+      (ix-inc (bh-total (ig site 4)) 0)
+      (bh-collect (pg-item BH-LINKS i))) 0))
+(fn bh-walk [i]
+  (if (< i (pg BH-SEEN))
+    (let [d (pg-item BH-QUEUE i) cell (bh-cell d)]
+      (bh-collect (ig cell 12))
+      (bh-expand (m32 cell) (+ 1 (ig cell 8)))
+      (bh-walk (+ 1 i))) 0))
+(fn bh-visible [filter i]
+  (if (< i (pg BH-ALL))
+    (let [site (pg-item BH-SITES i)]
+      (if (or (not filter) (= (ig site 4) filter)) (pg-append BH-LIST BH-SHOWN site) 0)
+      (bh-visible filter (+ 1 i))) 0))
+(fn bh-site []
+  (if (and (pg BH-SHOWN) (< (pg PG-RIGHT) (pg BH-SHOWN))) (pg-item BH-LIST (pg PG-RIGHT)) 0))
+(fn bh-select [index]
+  (pg! PG-RIGHT (clamp index 0 (n-max 0 (- (pg BH-SHOWN) 1))))
+  (pg! BH-START 0) (bh-matches))
+(fn bh-filter [kind index]
+  (pg! PG-LEFT kind) (pg! BH-SHOWN 0)
+  (bh-visible kind 0) (bh-select index))
+(fn bh-load [d]
+  (mem-fill (pg-addr PG-A) 0 (* (ix IX-DEFS) 16))
+  (mem-fill (pg-addr BH-TOTALS) 0 28)
+  (pg! BH-SEEN 0) (pg! BH-ALL 0)
+  (if d
+    (do (bh-edge (- (ix IX-USES) 1)) (bh-link (- (ix IX-BEHAVIOR) 1))
+        (bh-push d 0 1) (bh-walk 0)) 0)
+  (bh-recording)
+  (bh-filter (pg PG-LEFT) (pg PG-RIGHT)))
+(fn bh-category [s i]
+  (cond (> i 6) -1 (same s (ix-category i)) i :else (bh-category s (+ i 1))))
+(fn bh-options [id page]
+  (let [kind (if (and page (not (same page (z "all")))) (bh-category page 1) 0)
+        pos (if id (number-argument id) 1)]
+    (require-option (and (>= kind 0) (or (not id) (and (> pos 0) (<= pos (bh-count kind))))))
+    (bh-filter kind (- pos 1))))
+(fn bh-via-kind [u]
+  (cond (not u) (z "root") (= (ig u 20) IX-CALLBACK) (z "callback")
+        (= (ig u 20) IX-REFERENCE) (z "reference") :else (z "call")))
+; Each row names its parent, so even a very deep path is linear to export.
+(fn bh-dump-defs [i]
+  (if (< i (pg BH-SEEN))
+    (let [d (pg-item BH-QUEUE i) u (bh-via d)]
+      (ij-comma i) (ij (z "{\"id\":")) (ij-n (ix-def-id d))
+      (ij (z ",\"file\":")) (ij-string (m32 (m32 d)))
+      (ij (z ",\"symbol\":")) (ij-string (ig d 4))
+      (ij (z ",\"line\":")) (ij-n (ig d 12))
+      (ij (z ",\"via\":")) (ij-string (bh-via-kind u))
+      (if u
+        (do (ij (z ",\"parent\":")) (ij-n (ix-def-id (m32 u)))
+            (ij (z ",\"at\":")) (ij-n (ig u 12))) 0)
+      (ij-byte 125) (bh-dump-defs (+ 1 i))) 0))
+(fn bh-dump-list [i]
+  (if (< i (pg BH-SHOWN))
+    (do (ij-comma i) (ij-site (pg-item BH-LIST i)) (bh-dump-list (+ 1 i))) 0))
+(fn bh-dump []
+  (ix-recheck) (ix! IX-CURSOR 0)
+  (ij (z "{\"schema\":\"evascript.behavior-map/v1\",\"kind\":\"static\",\"executed\":false,\"indexComplete\":"))
+  (ij-bool (and (ix-complete) (not (ix IX-PARTIAL))))
+  (ij (z ",\"total\":")) (ij-n (pg BH-ALL))
+  (ij (z ",\"selection\":")) (if (bh-site) (ij-n (+ 1 (pg PG-RIGHT))) (ij (z "null")))
+  (ij (z ",\"recording\":"))
+  (ij-string (cond (or (ix IX-STALE) (= (pg BH-TRACE) 2)) (z "unavailable")
+                   (not (pg BH-TRACE)) (z "absent") (pg BH-PARTIAL) (z "partial") :else (z "validated")))
+  (ij (z ",\"selectedLine\":"))
+  (if (bh-observed)
+    (do (ij (z "{\"events\":")) (ij-n (pg BH-SAMPLES))
+        (ij (z ",\"firstStep\":")) (ij-n (pg BH-FIRST))
+        (ij (z ",\"lastStep\":")) (ij-n (pg BH-LAST)) (ij-byte 125))
+    (ij (z "null")))
+  (ij (z ",\"reached\":[")) (bh-dump-defs 0)
+  (ij (z "],\"sites\":[")) (bh-dump-list 0) (ij (z "]}\n")) (ix-flush))
+(fn bh-jump []
+  (let [site (bh-site)]
+    (if site (pg-source (m32 (m32 site)) (ig site 16) (ig site 20)) 0)))
+(fn bh-step [n] (bh-select (+ (pg PG-RIGHT) n)))
+(fn bh-command [cmd arg]
+  (cond (same cmd (z ":bh-group")) (bh-filter arg 0)
+        (same cmd (z ":bh-pick")) (bh-select arg)
+        (same cmd (z ":bh-step")) (bh-step arg)
+        (same cmd (z ":bh-by")) (bh-step (* arg (bh-rows)))
+        (same cmd (z ":bh-path")) (pg! BH-START (n-max 0 (+ (pg BH-START) (* arg (bh-span)))))
+        (same cmd (z ":bh-focus")) (pg-open PG-BEHAVIOR (m32 arg) arg)
+        (same cmd (z ":bh-jump")) (bh-jump)
+        (same cmd (z ":bh-links")) (pg-open-symbol (m32 (bh-site)))
+        (same cmd (z ":bh-lesson")) (jr-overview 1)
+        (same cmd (z ":bh-replay")) (bh-replay arg)
+        (same cmd (z ":up")) (bh-step -1)
+        (same cmd (z ":down")) (bh-step 1)
+        (same cmd (z ":page-up")) (bh-step (- 0 (bh-rows)))
+        (same cmd (z ":page-down")) (bh-step (bh-rows))
+        :else 0))

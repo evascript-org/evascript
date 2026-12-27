@@ -41,6 +41,13 @@
   (test/equal (code (db/transaction id (lambda [x] (db/transaction x write)))) :nested-transaction "nested")
   (test/equal (code (db/memory write)) :nested-session "owned")
   (test/equal (unwrap (db/query id "SELECT ?,?,?,?" [-42 "" true false])) [[-42 "" 1 0]] "values")
+  (let [cte "WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM t WHERE n < ?) SELECT n FROM t"]
+    (map (lambda [n]
+           (let [rows (unwrap (db/query id cte [n]))]
+             (test/equal (count rows) n "result size")
+             (test/equal (get rows (- n 1)) [n] "result contents")))
+         [1 4 5 16 17 128 129 2048])
+    (test/equal (code (db/query id cte [2049])) :limit "row bound"))
   (Ok id))
 (def stale (unwrap (db/memory test-session)))
 (test/equal (code (db/query stale "SELECT 1" [])) :closed "stale")

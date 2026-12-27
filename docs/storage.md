@@ -30,10 +30,11 @@ the database and its journal. Do not expose a SQL string or a file path from a r
 (print (sql/memory start))
 ```
 
-* `memory callback`, `with-db file callback` and `read-only file callback` open one
-  connection per invocation. Always return a Result. Statements and connections close on
-  success, rejection and caught callback errors. Keep the handle in its scope on the same
-  worker. Nested sessions, expired handles and nested transactions are errors.
+* `memory callback`, `with-db file callback` and `read-only file callback` create one
+  scope per invocation. Always return a Result. By default, the physical connection
+  closes at scope exit. Statements are finalized and the scope's handle expires
+  on success, rejection or caught callback failure. Use the handle only in that
+  scope on the same worker. Nested sessions and nested transactions are errors.
 * `transaction db callback` uses [BEGIN IMMEDIATE](https://www.sqlite.org/lang_transaction.html),
   a 3 second busy timeout and foreign key enforcement. Ok commits. Err, a callback failure
   or a failed commit triggers rollback when the transaction is still active. Handle busy
@@ -60,6 +61,54 @@ See the [booking service](../examples/appointments/README.md). Run
 [the check script](https://github.com/evascript-org/evascript/blob/main/tools/check.ps1). The test uses disposable synthetic records.
 `tools/appointment-log.eva` writes the before, uncommitted and after snapshots for EvaView
 to a new exercise directory. The UI reads the recorded evidence without opening the database.
+
+### Worker connections
+
+A Windows HTTP service can opt in for **one existing, trusted local file**.
+Initialize and migrate it before listening. Compile with `--storage`, import
+`std/sqlite` and `std/http` and pass `:sqlite-file` to `http/serve`. For
+example, the [appointment service](../examples/appointments/service.eva)
+includes `(assoc (assoc (http/options 8794) :max-clients 128) :sqlite-file path)`.
+Neither setting is required for other HTTP services.
+
+- Matching uses the exact string passed to `with-db` or `read-only`. A different
+  spelling, another database or `memory` uses the normal short-lived scope.
+  Keep the file and its directory stable while serving. Aliases can bypass the
+  local gate. Stop and drain the service before replacing or moving the file.
+- Each worker lazily holds at most one read-only and one read-write connection
+  for this file. Eight workers can therefore retain 16 handles. Sockets and
+  SQLite handles have different lifetimes. Each invocation gets a new scope ID
+  even on the same connection. A worker returns `:limit` after 536,870,911
+  sessions. Scope IDs are local to that worker.
+- `transaction` waits up to three seconds for the service's local writer mutex,
+  then uses `BEGIN IMMEDIATE`. SQLite can separately wait up to three seconds
+  on a busy file. Other processes still coordinate through file locks.
+  Plain `exec` outside a transaction does not acquire this local mutex.
+  With `:sqlite-file` present, `:sqlite-reuse false` keeps writer coordination
+  but closes every connection at the end of its scope.
+- A failed callback, abandoned transaction, failed commit or cleanup error
+  retires the connection. A normal business rejection can return a clean
+  connection after rollback. Schema-changing statements, including temporary
+  table creation, and mutable pragmas conservatively retire it. This check
+  also retires a connection after `DELETE`. No prepared statement or query
+  result is cached by the adapter.
+- SQLite connection-local state such as `changes()` or `last_insert_rowid()`
+  can survive reuse. Use a fresh scope without pooling if such state matters.
+  Never build SQL or choose a database file from untrusted input.
+
+A graceful stop prints `SQLITE opened=… reused=… closed=… busy=…` for the
+configured file. Check `opened == closed` after draining. `reused` counts
+borrows of physical connections. A request may use zero or multiple scopes.
+An abrupt process termination cannot supply a final counter snapshot.
+
+Run `node tests/aot/worker-storage.cjs eva.exe` to exercise these lifetimes.
+The [worker fixture](../tests/aot/storage-worker.eva) creates a deferred
+foreign key so the statement succeeds and the commit fails. Two such
+requests and a forced engine rollback must discard three writers. The
+next two reads share a clean reader and observe no new rows. The check
+also covers 15 receives queued behind a long callback, two genuine read
+timeouts, a normal stop with a pending read, invalid options and the
+transition from small payloads to a 64 KiB response.
 
 ### Moving an existing booking to schema 2
 
@@ -120,6 +169,13 @@ requests run concurrently. The database file must remain byte-identical while
 these batches run. A new service must read the original state and accept a
 720-minute cancellation. A second restart must see the committed cancellation.
 
+The [3.1 observation](measurements/appointments-stability-v3.1.json)
+records the matching compiler, service and connection counts. The
+[service comparison](performance-v3.1.md) separates this paced check from
+sustained load. In a matching **3.1 checkout** or SDK, run
+`node tests/aot/measurements-31.cjs eva.exe EvaView.exe --reproduce` to
+compare a new build of the service with both saved reports.
+
 The [Windows x64 recording](measurements/appointments-v3.0.jsonl) contains
 60 progress samples and the stop counters for the 3.0.0 service. It ran for
 3,600,067 ms. All 86,403 responses matched, including the expected conflicts.
@@ -132,7 +188,7 @@ It reclaimed 1,242,866 KiB cumulatively. The arena counter excludes the OS
 working set. The driver paces each batch to measure stability. Use the
 [latency samples](runtime.md) for timing comparisons.
 
-Run `node tests/aot/measurements.cjs eva.exe EvaView.exe --reproduce` on
+In the matching **3.0 checkout**, run `node tests/aot/measurements.cjs eva.exe EvaView.exe --reproduce` on
 Windows to check the recorded counts, elapsed intervals and the hash of
 the rebuilt service. This verifies the saved data without repeating the hour.
 

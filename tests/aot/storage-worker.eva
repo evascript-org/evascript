@@ -1,0 +1,52 @@
+; All storage operations below stay inside a temporary test directory.
+(import "std/sqlite" :as sql)
+(import "std/http" :as http)
+(import "std/parallel" :as clock)
+(def file "one-Ω.db")
+(def query "SELECT count(*) FROM entry")
+(fn unwrap [r] (match r (Ok value) value (Err reason) (fail (str reason))))
+(fn error [r] (match r (Ok _) "unexpected" (Err reason) reason))
+(fn create [db]
+  (let-ok [base (sql/exec db "CREATE TABLE IF NOT EXISTS entry(id INTEGER PRIMARY KEY)" [])]
+    (sql/exec db
+      "CREATE TABLE IF NOT EXISTS child(id INTEGER REFERENCES entry(id) DEFERRABLE INITIALLY DEFERRED)" [])))
+(fn number [db] (sql/scalar db query []))
+(fn change [db] (sql/exec db "INSERT INTO entry DEFAULT VALUES" []))
+(fn rollback [db]
+  (unwrap (change db))
+  (fail "test fault after writing"))
+; The insert must succeed before SQLite refuses COMMIT. The preceding
+; valid change must disappear too, and the next request needs a clean writer.
+(fn late-error [db]
+  (unwrap (change db))
+  (unwrap (sql/exec db "INSERT INTO child VALUES(100000)" []))
+  (Ok true))
+(fn abort-engine [db]
+  (sql/exec db "INSERT OR ROLLBACK INTO entry(id) VALUES(1)" [])
+  (Ok true))
+(fn body [name]
+  (match name
+    "/count" (unwrap (sql/read-only file number))
+    "/pause" (do (clock/sleep-ms 1400) "done")
+    "/other" (unwrap (sql/read-only "two.db" number))
+    "/nested" (error (sql/with-db file (lambda [id] (sql/with-db file number))))
+    "/readonly" (error (sql/read-only file change))
+    "/new" (unwrap (sql/with-db file (lambda [db] (sql/transaction db change))))
+    "/fault" (error (sql/with-db file (lambda [db] (sql/transaction db rollback))))
+    "/commit-error" (error (sql/with-db file (lambda [db] (sql/transaction db late-error))))
+    "/aborted" (error (sql/with-db file (lambda [db] (sql/transaction db abort-engine))))
+    "/children" (unwrap (sql/read-only file (lambda [db] (sql/scalar db "SELECT count(*) FROM child" []))))
+    "/throw" (error (sql/with-db file (lambda [db] (fail "callback"))))
+    "/memory" (error (sql/memory number))
+    "/temp" (unwrap (sql/with-db file (lambda [db] (sql/exec db "CREATE TEMP TABLE scratch(n)" []))))
+    "/hidden" (error (sql/with-db file (lambda [db] (sql/query db "SELECT * FROM scratch" []))))
+    "/stale" (let [old (unwrap (sql/with-db file (lambda [db] (Ok db))))]
+               (error (sql/with-db file (lambda [current] (number old)))))
+    _ "unknown"))
+(fn handler [request]
+  (let [route (get request :target)]
+    (if (= route "/echo") {:status 200 :format :bytes :body (get request :body)}
+      {:status 200 :body (body route)})))
+(unwrap (sql/with-db file create))
+(unwrap (sql/with-db "two.db" create))
+(http/serve (assoc (http/options 0) :sqlite-file file) handler)

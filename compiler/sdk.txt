@@ -5,6 +5,7 @@ compiler/src/linux-driver.eva
 runtime/http-linux.eva
 runtime/wasm.eva
 runtime/values.eva
+runtime/arena-flat.eva
 runtime/regions.eva
 runtime/regions.def
 stdlib/memory.eva
@@ -41,6 +42,8 @@ runtime/http-shared.eva
 runtime/http.eva
 runtime/http-windows.eva
 runtime/http-iocp.eva
+runtime/http-sqlite.eva
+runtime/http-no-storage.eva
 runtime/http.def
 stdlib/http.eva
 runtime/http-client-windows.eva

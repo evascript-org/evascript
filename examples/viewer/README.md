@@ -2,6 +2,17 @@
 
 EvaView 是用 EvaScript 实现的 Windows x64 桌面程序。可以查看单个文件、浏览整个项目，或选中一个业务场景追到运行记录与验收结果。打开陌生文件夹只在本机建索引，不会执行项目。
 
+## 从任意函数看可能的行为
+
+```powershell
+.\EvaView.exe --folder examples/appointments --graph behavior --focus service.eva::post --page rules --case 60
+.\EvaView.exe --folder examples/calculator --graph behavior --focus model.eva::evaluate
+```
+
+打开「行为地图」，从入口沿调用、函数引用和回调看判断、失败、读取、外部操作、结果与待确认的调用。用上下键切换，按 Page Up 或 Page Down 翻页。预约样例中第 60 个条件是 `minutes >= threshold`。点两条记录，分别查看第 980 步和第 1318 步的实际取值。选取其他函数后可从新入口继续追踪。
+
+地图只读当前项目，路径代表可能性。执行记录按文件和行关联，同一行多个表达式会共享位置。没有录制、文件已变化或记录无效时，不能据此断定某个条件实际走了哪条分支。加 `--dump` 可导出[静态行为与定位数据](https://github.com/evascript-org/evascript/blob/main/docs/project-index.md#behavior-sites)。
+
 ## 跟着一次预约操作走
 
 ```powershell
@@ -181,7 +192,7 @@ Clean 用缩进和中缀运算表示结构，保留减法、除法等操作的�
 
 ## 构建
 
-在有 `eva.exe` 的目录执行。单独的查看器源码压缩包也可以配合 3.0.0 编译器使用。更新原地 EXE 前先关闭它。
+在有 `eva.exe` 的目录执行。单独的查看器源码压缩包也可以配合 3.1.0 编译器使用。更新原地 EXE 前先关闭它。
 
 ```powershell
 .\eva.exe check --host examples/viewer/desktop.eva examples/viewer/viewer.eva
@@ -189,7 +200,7 @@ Clean 用缩进和中缀运算表示结构，保留减法、除法等操作的�
 .\eva.exe run --tools tools/build-viewer.eva
 ```
 
-第三条命令同时更新根目录的 EXE，生成 `bin/v3.0.0/EvaView.exe` 和带源码的 `EvaView.zip`。指定 `-- out/EvaView` 即可只写自定义路径。`--host` 是有系统调用权限的可信模块，只能用于可信源码。
+第三条命令同时更新根目录的 EXE，生成 `bin/v3.1.0/EvaView.exe` 和带源码的 `EvaView.zip`。指定 `-- out/EvaView` 即可只写自定义路径。`--host` 是有系统调用权限的可信模块，只能用于可信源码。
 
 ## 无界面验证
 

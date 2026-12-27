@@ -1,4 +1,4 @@
-; One connection per scope. All writes, the idempotency receipt and its
+; One scoped handle per operation. All writes, the idempotency receipt and its
 ; corresponding journal event share one immediate transaction.
 (import "std/sqlite" :as sql)
 (import "std/json" :as wire)
@@ -45,20 +45,39 @@
                        event (sql/exec db "INSERT INTO events(token,booking,action) VALUES(?,?,?)"
                                     [key (get request "id") (get request "action")])]
                 (Ok (domain/answer change false)))))))
-(fn apply-request [db request interrupt]
-  (let-ok [prior (sql/one db "SELECT request,payload FROM receipts WHERE token=?" [(get request "key")])]
-    (match prior
+; One SQLite statement sees a coherent receipt, booking and capacity.
+; A replay or refusal can finish here without competing for a writer.
+; A proposed change is always recomputed after BEGIN IMMEDIATE.
+(def decision-snapshot
+  (str "SELECT r.request,r.payload,b.slot,b.status,"
+       "(SELECT remaining FROM slots WHERE id='A'),"
+       "(SELECT remaining FROM slots WHERE id='B'),(SELECT count(*) FROM slots) "
+       "FROM (SELECT ? AS token,? AS id) x LEFT JOIN receipts r ON r.token=x.token "
+       "LEFT JOIN bookings b ON b.id=x.id"))
+(fn evaluate [db request]
+  (let-ok [one (sql/one db decision-snapshot [(get request "key") (get request "id")])]
+    (match one
+      (None) (Err :capacity-invariant)
       (Some row)
-        ; Older writers may have serialized the same fields in another order.
-        (if (= (wire/decode (first row)) request)
-          (Ok (domain/answer (wire/decode (get row 1)) true)) (Err :key-conflict))
-      (None)
-        (let-ok [before (seats db) record (lookup db (get request "id"))
-                 change (domain/decision request record before)]
-          (store db request change interrupt)))))
+        (let [saved (first row) slot (get row 2) a (get row 4) b (get row 5)]
+          (cond saved
+                  ; Older writers may have serialized fields in another order.
+                  (if (= (wire/decode saved) request)
+                    (Ok (domain/answer (wire/decode (get row 1)) true)) (Err :key-conflict))
+                (or (not (= (get row 6) 2)) (= a nil) (= b nil)) (Err :capacity-invariant)
+                :else
+                  (let [record (if slot {"slot" slot "status" (get row 3)} nil)]
+                    (let-ok [change (domain/decision request record {"A" a "B" b})]
+                      (Ok (domain/answer change false)))))))))
+(fn apply-request [db request interrupt]
+  (let-ok [checked (evaluate db request)]
+    (if (get checked "replayed") (Ok checked)
+      (store db request (get checked "record") interrupt))))
 (fn perform [db raw interrupt]
-  (let-ok [request (domain/decode raw)]
-    (sql/transaction db (lambda [active] (apply-request active request interrupt)))))
+  (let-ok [request (domain/decode raw)
+           first-pass (evaluate db request)]
+    (if (get first-pass "replayed") (Ok first-pass)
+      (sql/transaction db (lambda [active] (apply-request active request interrupt))))))
 (fn submit [db raw] (perform db raw false))
 ; Available only to the explicit local test driver, never an HTTP option.
 (fn rollback-test [db raw] (perform db raw true))

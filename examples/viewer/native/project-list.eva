@@ -83,12 +83,13 @@
       (clamp (pg PG-PAGE) 0 (pg-last-page (pg PG-COUNT) (pg-list-size))))))
 (fn pg-filter []
   (pg! PG-COUNT 0) (pg! PG-POS -1)
-  (if (= (pg PG-MODE) PG-CALLS) (pg-functions 0) (pg-files 0))
+  (if (pg-symbol-mode) (pg-functions 0) (pg-files 0))
   (pg-list-focus))
 (fn pg-relist []
   (pg-filter) (pg! PG-IN 0) (pg! PG-OUT 0)
   (let [m (pg PG-FILE) d (pg PG-DEF) mode (pg PG-MODE)]
     (cond
+      (= mode PG-BEHAVIOR) (bh-load d)
       (= mode PG-ISSUES) (pg-file-issues m 0)
       (not m) 0
       (= mode PG-STRUCTURE)

@@ -2,6 +2,18 @@
 
 All records are synthetic. A standard booking needs at least 1,440 minutes of notice for free cancellation. A member needs 720. The minute immediately below the threshold still incurs the fee.
 
+## From a request to its effects
+
+```powershell
+.\EvaView.exe --folder examples/appointments --graph behavior --focus service.eva::post --page rules --case 60
+```
+
+Follow the path to `minutes >= threshold`. Compare the two matching events at 719 and 720 minutes. Switch to `failures` for `:fee-required` and `effects` for `UPDATE slots`. These are [possible paths](../../docs/evaview.md#behavior-map). Check the transaction view for the recorded outcome.
+
+The 3.1 service opts into [worker-local SQLite connections](../../docs/storage.md#worker-connections) and sets a 128-connection ceiling. Receipt, booking and seats are read from one snapshot. Rejections and duplicate receipts can return immediately. An actual change is re-evaluated under `BEGIN IMMEDIATE` before any seat moves. A writer in another process may have won in between. Schema 2, prior receipts and the cancellation thresholds remain compatible.
+
+The [five-service comparison](../../docs/performance-v3.1.md) includes the unchanged 3.0 executable and a second 3.0 build that only raises the connection limit. The offline SDK ships EvaBench for inspecting the same data without running a server.
+
 ## Start with one booking
 
 In the checkout or extracted SDK, run `.\EvaView.exe --folder examples/appointments`. Compare the two minute presets in **场景总览**. Follow the bottom cards to the button, the recorded decision, the database write and the independent check. Choose the call graph to find `free?`. The cards link separate, reproducible experiments using the same inputs. They do not monitor a running server.
@@ -21,7 +33,7 @@ In the checkout or extracted SDK, run `.\EvaView.exe --folder examples/appointme
 On Windows x64 the extracted SDK already includes the app. From a source checkout, build once with `.\eva.exe run --tools tools/build-appointments.eva`. For a second build, specify a fresh directory with `-- bin/another-demo`.
 
 ```powershell
-$open = '.\bin\v3.0.0\appointments\OpenAppointments.exe'
+$open = '.\bin\v3.1.0\appointments\OpenAppointments.exe'
 & $open
 ```
 

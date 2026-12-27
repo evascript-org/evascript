@@ -1,0 +1,59 @@
+; Captions describe what this particular HTTP experiment measures.
+(def title "预约服务性能对照")
+(def tabs ["128 并发" "默认配置" "真实写入" "单项对照" "启动与代码"])
+(def names {"eva31" "EvaScript 3.1" "eva30" "EvaScript 3.0" "eva30-wide" "3.0 · 连接上限 128"
+            "eva31-no-reuse" "3.1 · 关闭复用" "eva31-old-sql" "3.1 · 旧预约逻辑"
+            "eva31-wide" "3.1 · 编译旧源码" "rust" "Rust" "rust-pool" "Rust · 连接池"
+            "go" "Go" "go-pool" "Go · 自带 SQLite" "go-win-pool" "Go · WinSQLite"
+            "py" "Python" "py-pool" "Python · 连接池"})
+(def configs {"eva31" "自动线程数   /   复用" "eva30" "原版   /   上限 32"
+              "eva30-wide" "仅提高连接上限" "eva31-no-reuse" "保留进程内写锁"
+              "eva31-old-sql" "连接复用开启" "eva31-wide" "旧逻辑   /   无复用"
+              "rust" "Axum   /   逐次连接" "rust-pool" "Axum   /   8 路"
+              "go" "自动调度   /   零空闲" "go-pool" "8 路   /   连接池"
+              "go-win-pool" "8 路   /   连接池" "py" "标准库   /   逐次连接"
+              "py-pool" "标准库   /   8 路"})
+(def menu [["预约查询" "持续重试" "较大账本" "仅 HTTP" "两分钟重试"]
+           ["单连接" "32 路查询" "32 路重试" "128 路短连接"]
+           ["连续提交" "边改边读" "争抢末位"]
+           ["查询对照" "重试对照" "Go 查询" "Go 重试" "调优后 32 路"]
+           ["已有数据库" "新建数据库" "服务代码" "调优已有库" "调优新库"]])
+(def notes
+  {"reads" "128 条长连接查询同一笔预约，每轮 4 秒。3.0 只提高连接上限，其他语言启用连接池。"
+   "retries" "每轮 30 秒。每 6 次请求含 2 次幂等重放、2 次预期拒绝和 2 次读取，没有新增提交。"
+   "history" "128 条长连接读取同一份含 5,766 条事件的账本。响应必须包含正确的预约与事件数。"
+   "http" "仅请求健康检查端点。计入 HTTP 和 JSON，处理器不查询数据库。"
+   "extended" "仅测 3.1，128 条长连接连续重试 120 秒。混合重放、拒绝和查询，核对数据库字节。"
+   "single" "逐个请求同一份预约快照。使用各示例的基准配置，3.0 保持原样。"
+   "defaultReads" "32 条长连接查询预约。3.0 使用原版连接上限，3.1 示例开启复用，其余示例逐次连接。"
+   "defaultMix" "32 条长连接每轮重试 8 秒。预期的 409 按正确响应计数，数据库必须保持不变。"
+   "capacity" "每轮 4 波，每波同时发起 128 个短连接请求。比较原版 3.0、仅调高上限的副本和 3.1。"
+   "serial" "单连接连续完成 32 次预约、改期和取消，每轮 96 次持久化提交。每次均开启完整同步。"
+   "moves" "每波 1 次改期和 127 次读取，共 64 波。快照只能匹配改期前或改期后的完整状态。"
+   "races" "每波 128 个不同请求抢 1 个名额，恰好 1 个成功，随后取消。24 波共 48 次真实提交。"
+   "existing" "每次启动新进程，打开已有账本，计时到首个正确的预约响应。文件缓存已预热。"
+   "fresh" "每次启动新进程并创建数据库，计时到首个正确的预约响应。返回后等 250 毫秒采样内存。"
+   "source" "只统计服务及其直接和间接业务模块。排除空行、整行注释、测试、第三方库和压测程序。"})
+(def variants "前两行只切换 SQLite 复用。首行和第三行比较预约逻辑，最后两行用同一份旧代码比较编译器。")
+(def engines "Go 两组都用 8 路调度和连接池，分别链接系统与自带 SQLite。其余三组用于参照。")
+(def aligned "同样保持 32 条长连接。3.0 提高上限至 128，Rust、Go 和 Python 开启连接池。")
+(def headers [["响应 / 秒" "P95 毫秒" "私有 MiB" "工作集 MiB"]
+              ["启动毫秒" "P95 毫秒" "私有 MiB" "工作集 MiB"]
+              ["有效行" "总行数" "非空白字符" "字节数"]
+              ["响应 / 秒" "提交 / 秒" "POST P95" "整批 P95"]])
+
+(def copy
+  {:chart "相对长度" :tool "选择服务查看细节" :rounds "完成轮次" :sample "统计范围"
+   :high "越高越好" :low "越低越好" :latency "毫秒 · 越低越好" :size "只表示规模" :page "选择列名切换图表"
+   :select "数字键 1 – 5 切换分组     ·     左右键切换场景" :code "服务源码"
+   :scope "同一台 Windows x64 主机     /     合成数据     /     回环 HTTP"
+   :failure "轮未通过" :completed "HTTP 完成" :attempts "轮" :starts "启动采样"
+   :partial "未全部完成，单独列出" :empty "无完整轮次" :unavailable "没有该组记录"
+   :qualified "核验响应" :commits "真实提交" :refused "预期 409" :rate "提交 / 秒"
+   :post "写请求 P95" :peak "峰值私有" :range "响应 / 秒范围" :batch "整批 P95"
+   :ready "首次响应范围" :listen "监听就绪" :from "首个正确响应" :memory "工作集包含可共享页，私有提交量记录进程占用的提交额度。两者均以 MiB 计。"
+   :notes "排版会影响行数。非空白字符按有效行统计，字节数是整个服务源码的 UTF-8 长度。"
+   :skip "只对完整轮次取中位数。部分失败组保留完成比例，已通过轮次的统计仅供诊断。"
+   :only "部分轮次失败，以下为成功轮次的结果" :pageOnly "未完成，查看失败原因"
+   :milli "毫秒" :label "预约服务" :offline "本地实测" :total "核验响应总数" :pilot "协议预检数据    ·    不用于性能结论"})
+(export title tabs names configs menu notes variants engines aligned headers copy)

@@ -20,6 +20,20 @@ The overview uses zero-based case numbers. Use its tabs and cards to change the 
 
 For an unfamiliar project, static graphs work directly from source. Execution, data, checks and previews need their own recordings. Opening a folder never generates these by running untrusted code.
 
+## Behavior map
+
+```powershell
+.\EvaView.exe --folder examples/appointments --graph behavior --focus service.eva::post --page rules --case 60
+.\EvaView.exe --folder examples/calculator --graph behavior --focus model.eva::evaluate
+.\EvaView.exe --folder examples/fluxdrop --graph behavior --focus game.eva::play --page results --dump | Out-String
+```
+
+In **行为地图**, select a rule to display one shortest path from the chosen symbol. Follow the possible callback through storage to the cancellation policy. The comparison `minutes >= threshold` has two matching events in this sample. Click the first or last recording to see the actual inputs at steps 980 and 1318. Return to the map and select **外部操作** (`effects`) to find `UPDATE slots`, then **失败** (`failures`) to locate `:fee-required`. A reachable write can still be skipped or rolled back.
+
+For other projects, open a folder, select a symbol in the call graph and switch to the map. Use Up/Down to select a site and Page Up/Down to move by a page. Filter with `--page all|rules|failures|reads|effects|results|unknown`. `--case` is **one-based within this filter**. The position can change after an edit. Select by symbol and inspect the displayed operation again.
+
+A recording is optional. The map checks `trace.json` against the project, then matches events on the selected source line. Two calls on the same line may share a link. A line match alone cannot tell you which caller ran, or which expression on that line produced a value. A stale or malformed capture disables the jump. The map still works when there is no trace. See the [export fields and limits](project-index.md#behavior-sites).
+
 ## Explore an EvaScript project
 
 Open a folder using **Ctrl+Shift+O**, drag a folder onto the viewer, or run `.\eva.exe --view examples/calculator`. The structure, dependency and call views share one read-only [index](project-index.md). Use the left and right arrow keys to switch views, Ctrl+F to narrow the list, F12 to read a definition, Ctrl+5 to return, and F5 to refresh. The [Chinese guide](../examples/viewer/README.md) covers the native controls and examples.
@@ -38,7 +52,7 @@ The [field guide](records.md#following-a-field-in-evaview) documents local evide
 
 For the 2.0 release workflow, see [rehearsing a release](release.md). Run `.\eva.exe run --tools tools/release.eva -- demo returns auto recorded` to open a supervised review. `EvaView.exe --release plan.json` and `--release result.json` open read-only views. The earlier shipping study and report viewer below remain independent of the release gate.
 
-EvaView 3.0 runs natively on Windows x64 with Chinese labels. The shipping review can hide source and runs offline. The example covers integer CNY amounts from 0 through 100, two membership states and GET and POST requests, for 404 requests across 202 distinct orders. These counts do not measure traffic or money lost.
+EvaView 3.1 runs natively on Windows x64 with Chinese labels. The shipping review can hide source and runs offline. The example covers integer CNY amounts from 0 through 100, two membership states and GET and POST requests, for 404 requests across 202 distinct orders. These counts do not measure traffic or money lost.
 
 From the repository root with a [built compiler](../README.md#build-on-windows-x64), run the following commands.
 

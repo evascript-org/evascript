@@ -1,0 +1,19 @@
+[package]
+name = "booking-rust"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+rusqlite = "0.32.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "net"] }
+
+[[bin]]
+name = "settings"
+path = "settings.rs"
+
+[profile.release]
+strip = "symbols"

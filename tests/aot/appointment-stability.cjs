@@ -51,6 +51,13 @@ async function exercise(){
     return elapsed(start);
   },4,full?4200000:45000);
   const metrics=result.log.match(/STOP requests=[^\r\n]+/)[0];
+  const leases=result.log.match(/SQLITE opened=(\d+) reused=(\d+) closed=(\d+) busy=(\d+)/);
+  assert(leases,result.log);
+  const [,opened,reused,closed,busy]=leases.map(Number);
+  assert.equal(opened,closed);
+  assert.equal(busy,0);
+  assert(opened<=8&&reused>0);
+  assert.equal(opened+reused,requests);
   assert.match(metrics,/\bexpired=0\b/);
   await serve(exe,dir,3,async req=>{
     assert.deepEqual(await req(page),[200,pending]);
@@ -61,6 +68,7 @@ async function exercise(){
   });
   await serve(exe,dir,1,async req=>assert.deepEqual(await req(page),[200,cleared]));
   console.log(JSON.stringify({run:full?"hour":"short",compiler:hash(fs.readFileSync(compiler)),
-    server:build.sha256,elapsedMs:result.result,requests,metrics,restarts:2,events:3,status:"passed"}));
+    server:build.sha256,elapsedMs:result.result,requests,metrics,opened,reused,closed,busy,
+    restarts:2,events:3,status:"passed"}));
 }
 exercise().catch(error=>{console.error(error);process.exitCode=1}).finally(clean);

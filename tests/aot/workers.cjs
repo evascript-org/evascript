@@ -184,8 +184,24 @@ async function recovery() {
   assert.equal(stats.handlerErrors,0);
   assert.equal(stats.expired,1);
 }
+// A sparse service image must not charge the full 128 MiB linear arena
+// as initialized PE storage before the first user instruction.
+function checkWorkerImage(image) {
+  const pe=image.readUInt32LE(60), sections=image.readUInt16LE(pe+6);
+  const table=pe+24+image.readUInt16LE(pe+20);
+  for(let i=0;i<sections;i++) {
+    const p=table+40*i;
+    if(image.toString("ascii",p,p+5)!==".data")continue;
+    const size=image.readUInt32LE(p+8), raw=image.readUInt32LE(p+16);
+    assert(raw>0 && raw<2**21);
+    assert.equal(size,Math.ceil(raw/4096)*4096);
+    return;
+  }
+  assert.fail("Missing service data section");
+}
 async function main() {
   execute(compiler,["build","--tools",path.join(__dirname,"workers.eva"),"-o",exe]);
+  checkWorkerImage(fs.readFileSync(exe));
   for(const width of ["33","-1","broken"]) {
     assert.match(execute(exe,["0","0","1",width],1),/Expected 0\.\.32 workers/);
   }

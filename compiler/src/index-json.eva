@@ -127,5 +127,6 @@
   (ij (z "],\"calls\":[")) (ij-uses 0 true 0)
   (ij (z "],\"references\":[")) (ij-uses 0 false 0)
   (ij (z "],\"access\":[")) (ij-access 0)
-  (ij (z "],\"diagnostics\":[")) (ij-errors 0)
+  (ij (z "],\"behavior\":")) (ij-behavior)
+  (ij (z ",\"diagnostics\":[")) (ij-errors 0)
   (ij (z "]}\n")) (ix-flush))

@@ -10,6 +10,7 @@
 (def IX-INTENT 4)
 (def IX-HOST 5)
 (def IX-RECORD 6)
+(def IX-EXTERN 7)
 (def IX-FIELDS 136)
 ; One row per declared field. The directory stack ends before 18 MiB.
 (fn ix-attr [i] (+ (ix-base 18874368) (* i 24)))
@@ -131,14 +132,15 @@
     (let [h (ix-head n) is-import (same h (z "import"))]
       (cond
         is-import (do (if (not preamble) (ix-report m (z "E_IMPORT_ORDER") n) 0) (ix-import m n false))
-        (same h (z "include")) (ix-import m n true)
+        (same h (z "include")) (do (ip m 92 1) (ix-import m n true))
         (and (same h (z "record")) (= (ix-kind (ix-third n)) 123))
           (ix-fields (ix-declare m n IX-RECORD) (ix-third n) (ix-child (ix-third n)))
         (same h (z "fn")) (ix-declare m n IX-FUNCTION)
         (same h (z "def")) (ix-declare m n IX-VALUE)
         (same h (z "intent")) (ix-declare m n IX-INTENT)
-        (or (same h (z "extern")) (same h (z "embed")) (same h (z "callback")))
-          (ix-declare m n IX-HOST)
+        (same h (z "extern")) (do (ip m 92 1) (ix-declare m n IX-EXTERN))
+        (or (same h (z "embed")) (same h (z "callback")) (same h (z "thread-entry")))
+          (do (ip m 92 1) (ix-declare m n IX-HOST))
         (or (same h (z "export")) (same h (z "expose")) (same h (z "app-icon"))) 0
         :else (do (if (not (ig m 76)) (ip (ig m 40) 12 (ig n 8)) 0)
                   (ip m 76 1) (ip (ig m 40) 20 (ig n 24))))

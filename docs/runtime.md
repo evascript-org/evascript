@@ -41,6 +41,41 @@ Allow at least an hour. It writes JSON lines and fails on a wrong key, number,
 byte sequence, closure result or less than 1 GiB reclaimed. A short test
 cannot establish the duration of the long test.
 
+## Committing worker memory
+
+In 3.1, Windows x64 programs using HTTP workers or parallel tasks reserve
+their value range and commit storage as needed. The main arena retains its
+logical ceiling. Each worker starts with its initialized image, operating
+system scratch space and the live values copied from the parent. Values
+grow in 64 KiB steps. Allocation checks cover fixed-size constructors and
+boxed floating-point results as well as general allocation. A change to
+these paths must pass the [page boundary loop](../tests/aot/commit-pages.eva)
+and [long-running allocation test](../tests/aot/pressure.eva).
+
+```powershell
+.\eva.exe run tests/aot/commit-pages.eva
+.\eva.exe run tests/aot/pressure.eva -- --extended
+```
+
+During development the first loop exposed an access violation in the boxed
+number fast path. Its expected final value is `12288.5`. The extended test
+checks 33,554,432 iterations, including the values held by closures after
+each compaction. The 3.1 run completed 8,192 collections with zero deferrals.
+This is a fixed-work correctness check. The hour-long test below also
+requires elapsed wall time.
+
+An HTTP slot reserves 86,016 bytes and starts with 12 KiB committed. Larger
+input or output commits more pages on demand. The high-water allocation can
+remain available for the next request. Rewinding the request arena does not
+decommit its pages. Measure private committed bytes separately from the
+resident working set and from EvaScript's logical allocation counters.
+The [appointment measurements](performance-v3.1.md) report both Windows
+metrics at startup and under concurrent reads and retries.
+
+These changes apply to the Windows worker runtime. The ordinary flat arena,
+window host, Linux process model and WASM memory use their own paths. Storage
+limits and the HTTP body limit remain in force.
+
 ## Hour-long runs with a bounded live set
 
 Each Windows x64 process ran the same [script](../tools/endurance.eva) and

@@ -2,6 +2,7 @@
 const {area,assert,run,compiler,viewer,fs,read,hash}=require("./workspace.cjs");
 const {file,clean,reset,view,project,write,src}=area("regions");
 try {
+  assert.equal(run(compiler,["run","tests/aot/commit-pages.eva"]).trim(),"12288.5");
   for(const [name,expected] of [["regions","Region checks passed"],["churn","item-1200000"]]) {
     const entry="tests/aot/"+name+".eva", dest=file(name+".wasm");
     run(compiler,["build","--wasm",entry,"-o",dest]);

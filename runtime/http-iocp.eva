@@ -19,6 +19,36 @@
 (fn io-port [] (m64 IO-PORT))
 (fn io-record [] (offset (m64 IO-SHARED)))
 (fn io-slot [i] (+ (m32 SLOTS) (* i SLOT-SIZE)))
+(def IO-OVERLAPPED 1120)
+; WSABUF and receive flags occupy bytes 1152..1171. These fields belong
+; to the worker and stay outside the OVERLAPPED and request reset ranges.
+(def IO-DUE 1172)
+(def IO-SPAN 1180)
+(def IO-DATA 1184)
+(fn net-data [slot] (+ slot IO-DATA))
+; Back headers at startup. Each slot can grow once per page; its high
+; water mark is outside both the request reset and OVERLAPPED ranges.
+(fn net-space [slot n]
+  (let [span (+ slot IO-SPAN) available (m32 span) need (+ IO-DATA n)]
+    (if (> need available)
+      (let [size (band (+ 4095 need) -4096)]
+        (if (or (> size SLOT-SIZE)
+                (not (WorkerAlloc (ptr (+ slot available)) (- size available) 4096 4)))
+          (rt-fail (z "Cannot commit HTTP payload")) 0)
+        (s32 span size)) 0)))
+(fn io-headers [i cap]
+  (if (< i cap)
+    (let [slot (io-slot i)]
+      (if (not (WorkerAlloc (ptr slot) 12288 4096 4)) (rt-fail (z "Cannot commit HTTP headers")) 0)
+      (s32 (+ slot IO-SPAN) 12288)
+      (io-headers (+ i 1) cap)) 0))
+(fn io-reserve [cap]
+  ; Skip exactly one reserved range below the request arena. Worker images
+  ; are never forked, collected, or copied back across this range.
+  (let [start (w-round (m32 RT-HEAP)) end (+ start (* cap SLOT-SIZE))]
+    (if (> end (m32 RT-LIMIT)) (rt-fail (z "Insufficient HTTP arena")) 0)
+    (s32 SLOTS start) (io-headers 0 cap)
+    (s32 RT-HEAP end) (s32 RT-COMMITTED end)))
 (fn io-free-slot [i]
   (cond (>= i (m32 CLIENT-CAP)) 0
         (= (m64 (io-slot i)) 0) (io-slot i)
@@ -33,7 +63,9 @@
     (s64 slot 0) (s32 N-CLIENTS (- (m32 N-CLIENTS) 1))
     (io-retire)))
 (fn io-buffer [slot offset length]
-  (let [ov (+ slot 83040) span (+ ov 32)]
+  (let [ov (+ slot IO-OVERLAPPED) span (+ ov 32)]
+    ; A completion consumed before the scan marker disarms the old wait.
+    (s32 (+ slot IO-DUE) 0)
     (mem-fill ov 0 32)
     (s32 span length) (s64 (+ span 8) (ptr (+ (net-data slot) offset))) ov))
 (fn io-issued [slot result]
@@ -43,6 +75,7 @@
         cap (cond (= head 0) HEAD-LIMIT (= need -1) WIRE-LIMIT
                   :else (+ (- head (net-data slot)) need))
         ov (io-buffer slot old (- cap old)) flags (+ ov 48)]
+    (net-space slot cap)
     (s32 flags 0)
     (io-issued slot (IoRead (m64 slot) (ptr (+ ov 32)) 1 0 (ptr flags) (ptr ov) 0))))
 (fn io-write-pending [slot offset]
@@ -76,7 +109,9 @@
           (not (claim-request)) (io-close slot)
           :else
             (do (dispatch-frame slot (if (= status -1) 413 status))
-                (s32 (+ slot 24) now) (io-send slot now))))))
+                ; A synchronous handler can spend the entire timeout in
+                ; SQLite. Charge the next socket wait from dispatch end.
+                (let [sent (NetTime)] (s32 (+ slot 24) sent) (io-send slot sent)))))))
 (fn io-admit [fd now]
   (let [slot (io-free-slot 0)]
     (if (or (not slot) (limit-hit) (m32 IO-STOP)
@@ -85,15 +120,34 @@
       (do (mem-fill slot 0 96) (s64 slot fd) (s32 (+ slot 24) now)
           (s32 N-CLIENTS (+ (m32 N-CLIENTS) 1))
           (io-receive slot)))))
-(fn io-sweep [i now stopping]
+; OVERLAPPED.Internal can still say pending when the completion is already
+; queued. One thread owns the port. Tag overdue operations and post a marker
+; behind the existing packets. A handler or slot reuse may start a new wait
+; before the marker arrives. io-buffer always disarms that operation first.
+(fn io-mark [i now any]
+  (if (>= i (m32 CLIENT-CAP)) any
+    (let [slot (io-slot i) fd (m64 slot)
+          due (and fd (not (= fd -1)) (expired now (m32 (+ slot 24)) (m32 CLIENT-MS)))]
+      (if due (s32 (+ slot IO-DUE) 1) 0)
+      (io-mark (+ i 1) now (or due any)))))
+(fn io-sweep [i stopping]
   (if (>= i (m32 CLIENT-CAP)) 0
     (let [slot (io-slot i) fd (m64 slot)]
-      (if (and fd (not (= fd -1)))
-        (let [timed (expired now (m32 (+ slot 24)) (m32 CLIENT-MS))]
-          (if (or timed (and stopping (not (out-len slot))))
-            (do (if timed (s32 EXPIRED (+ 1 (m32 EXPIRED))) 0)
-                (s64 slot -1) (IoShutdown fd 1) (NetClose fd)) 0)) 0)
-      (io-sweep (+ i 1) now stopping))))
+      (if (and fd (not (= fd -1))
+               (if stopping (not (out-len slot)) (m32 (+ slot IO-DUE))))
+        (do (if stopping 0 (s32 EXPIRED (+ 1 (m32 EXPIRED))))
+            (s64 slot -1) (IoShutdown fd 1) (NetClose fd)) 0)
+      (io-sweep (+ i 1) stopping))))
+; The first 24 bytes hold the three completion outputs. Only one timer
+; marker (two bytes, no OVERLAPPED) may be outstanding at a time.
+(fn io-check-timeouts [p now]
+  (if (and (not (m32 (+ p 24))) (expired now (m32 IO-SCAN) 64))
+    (let [scan (NetTime)]
+      (s32 IO-SCAN scan)
+      (if (and (m32 N-CLIENTS) (io-mark 0 scan false))
+        (do (s32 (+ p 24) 1)
+            (if (not (IoPost (io-port) 2 0 0))
+              (rt-fail (z "Cannot post socket timeout check")) 0)) 0)) 0))
 (fn io-loop [p]
   (if (and (m32 IO-STOP) (= (m32 N-CLIENTS) 0)) 0
     (let [ok (IoTake (io-port) (ptr p) (ptr (+ p 8)) (ptr (+ p 16)) 64)
@@ -101,20 +155,22 @@
       (cond
         (m64 (+ p 16)) (io-complete (m64 (+ p 8)) ok (m32 p) now)
         (not ok) (if (not (= err 258)) (rt-fail (z "Completion port wait failed")) 0)
-        (m32 p) (do (s32 IO-STOP 1) (io-sweep 0 now true))
+        (= (m32 p) 2) (do (s32 (+ p 24) 0) (io-sweep 0 false))
+        (m32 p) (do (s32 IO-STOP 1) (io-sweep 0 true))
         :else (io-admit (m64 (+ p 8)) now))
-      (if (expired now (m32 IO-SCAN) 64)
-        (do (s32 IO-SCAN now) (io-sweep 0 now (m32 IO-STOP))) 0)
+      (io-check-timeouts p now)
       (io-loop p))))
 (fn io-worker []
   (if (w-ready)
     (let [record (+ (+ (w-root) (m32 NET-RECORDS)) (* (m32 W-ID) 128))
-          p (rt-alloc 24) cap (m32 (+ record 4))]
+          p (rt-alloc 32) cap (m32 (+ record 4))]
+      (s32 (+ p 24) 0)
       (s64 IO-SHARED (ptr record))
       (s64 IO-PORT (m64 (+ record 8)))
       (s32 CLIENT-CAP cap)
-      (s32 SLOTS (rt-alloc (* cap SLOT-SIZE)))
+      (io-reserve cap)
       (s32 ARENA-START (m32 RT-HEAP)) (s32 IO-SCAN (NetTime)) (s32 IO-STOP 0)
       (io-loop p)
+      (http-store-close)
       (s32 ARENA-START (- (m32 RT-HEAP) (m32 ARENA-START))) 0) 0))
 (thread-entry HttpEntry io-worker)

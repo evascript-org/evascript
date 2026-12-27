@@ -30,7 +30,7 @@ public static class EvaStartupWindow {
   static extern IntPtr SendMessageTimeout(IntPtr h,uint msg,IntPtr w,IntPtr l,uint flags,uint timeout,out IntPtr result);
   public static IntPtr Find(int pid, string folder) {
     IntPtr h=IntPtr.Zero;
-    while((h=FindWindowEx(IntPtr.Zero,h,"EvaScript.EvaView.3.0",null))!=IntPtr.Zero) {
+    while((h=FindWindowEx(IntPtr.Zero,h,"EvaScript.EvaView.3.1",null))!=IntPtr.Zero) {
       uint found;
       GetWindowThreadProcessId(h,out found);
       if(found!=pid)continue;

@@ -1,0 +1,26 @@
+; Build an offline report from aggregated measurements. Start at the
+; repository root so the generated module has a stable relative import.
+(import "std/json" :as wire)
+(import "../../../tools/application.eva" :as app)
+(fn fresh [i]
+  (let [path (str "bin/bench-view-" i)]
+    (if (exists? path) (fresh (+ i 1)) path)))
+(fn render [source base]
+  (let [data (wire/decode (read-text source)) stage (fresh 1)
+        entry (path-join stage "main.eva")]
+    (if (not (and (= (get data "schema") "evascript.appointment-benchmark/v1")
+                  (get (get (get data "workloads") "reads") "eva31")))
+        (fail "Expected a v3.1 comparison with a workspace group") nil)
+    (if (not (create-directory stage)) (fail "Cannot create report directory") nil)
+    (write-text entry
+      (str "(import \"../../benchmarks/appointments/view/panel.eva\" :as panel)\n"
+           "(import \"std/json\" :as wire)\n"
+           "(def sample (wire/decode " (json (json data)) "))\n"
+           "{:state (panel/start sample) :view panel/view :update panel/update :bind panel/bind}\n"))
+    (if (= (get (args) 2) "--bundle")
+      (app/release entry base)
+      (do (compile-file entry :windows (str base ".exe"))
+          (compile-file entry :wasm (str base ".wasm"))))))
+(if (or (> (count (args)) 3) (and (= (count (args)) 3) (not (= (get (args) 2) "--bundle"))))
+  (fail "Usage: build.eva -- [comparison.json] [output base] [--bundle]") nil)
+(render (get (args) 0 "docs/measurements/appointments-v3.1.json") (get (args) 1 "bin/EvaBench"))

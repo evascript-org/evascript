@@ -61,6 +61,8 @@
 (fn ix-resolve-to [u target]
   (let [tag (ig u 20) d (m32 u)]
     (cond (ig target 52) (ix-unresolved u (z "E_AMBIGUOUS"))
+          (and (= tag IX-DIRECT) (= (ig target 8) IX-EXTERN))
+            (do (ip u 4 target) (ip u 20 IX-REMOTE) (ix-use-site u IX-EFFECT (z "nativeCall")))
           (and (= tag IX-DIRECT) (= (ig target 8) IX-RECORD))
             (do (ip u 20 IX-REFERENCE) (ip u 28 IX-REFERENCE) (ix-resolve-to u target))
           (and (not (= tag IX-REFERENCE)) (not (= (ig target 8) IX-FUNCTION)))
@@ -78,7 +80,11 @@
     (s8 sep 47)
     (cond (not l) (ix-unresolved u (z "E_NAMESPACE"))
           (= (ig l 16) IX-MISSING) (ix-unresolved u 0)
-          (not (ig l 12)) (ip u 20 IX-REMOTE)
+          (not (ig l 12))
+            (do (ip u 20 IX-REMOTE)
+                (if (= (ig l 16) IX-STANDARD)
+                  (ix-library-site u (ig l 4) (+ sep 1))
+                  (if (= (ig u 28) IX-DIRECT) (ix-use-site u IX-UNKNOWN (z "external")) 0)))
           :else
             (let [target (ix-lookup (ig l 12) (+ sep 1))]
               (if (and target (ig target 24)) (ix-resolve-to u target)
@@ -93,7 +99,8 @@
               (let [target (ix-lookup m s)]
                 (if target (ix-resolve-to u target) (ix-unresolved u 0))))
       (if (or (= (ig u 20) IX-INDIRECT) (and (= (ig u 20) IX-UNBOUND) (not (= (ig u 28) IX-REFERENCE))))
-        (do (ix-add IX-DYNAMIC) (ix-inc (m32 u) 40)) 0)
+        (do (ix-add IX-DYNAMIC) (ix-inc (m32 u) 40)
+            (ix-use-site u IX-UNKNOWN (z "dynamic"))) 0)
       (ix-resolve (+ i 1)))))
 ; A partial pass must never present an unresolved token as a direct call.
 (fn ix-pending [i]

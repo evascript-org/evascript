@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.1.0 · Behavior maps and Windows services
+
+- Open the [behavior map](docs/evaview.md#behavior-map) from a project symbol. Inspect possible decisions, refusals, reads and writes. Follow matching recorded lines without executing the project. The [static index](docs/project-index.md#behavior-sites) distinguishes recognized kernel operations, explicit host calls and dynamic targets.
+- [Commit Windows worker memory](docs/runtime.md#committing-worker-memory) on demand. Exercise fixed-size and floating-point allocation across page boundaries. Grow HTTP payload buffers as needed.
+- Start socket waits after synchronous dispatch and keep completed I/O queued behind a busy worker. Cover slow handlers, timeout cleanup and persistent retries.
+- Opt in to [SQLite reuse](docs/storage.md#worker-connections) for one local file. Match scoped handles with worker-local physical connections, coordinate immediate transactions and report cleanup counters on graceful shutdown.
+- The [appointment example](examples/appointments/README.md) now uses one decision snapshot, repeats the check inside the write transaction and accepts up to 128 simultaneous connections. The library default stays at 32. See the [migration guide](docs/migration.md).
+- Compare [five appointment services](docs/performance-v3.1.md) and four controls. The offline EvaBench application reads the checked aggregate. The [comparison harness](https://github.com/evascript-org/evascript/tree/main/benchmarks/appointments) is optional.
+
 ## 3.0.0 · Application review and offline SDK (candidate)
 
 - Open [appointments](examples/appointments/README.md) in EvaView. Follow the same 719- or 720-minute input to a control, evaluated branch, database transaction, audit row and call graph. Stale evidence blocks linked navigation.

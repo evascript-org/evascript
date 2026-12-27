@@ -1,6 +1,6 @@
 (fn pg-item-y [i] (+ 253 (* 47 i)))
 (fn pg-side-row [p y]
-  (let [fn-mode (= (pg PG-MODE) PG-CALLS) m (if fn-mode (m32 p) p)
+  (let [fn-mode (pg-symbol-mode) m (if fn-mode (m32 p) p)
         on (= p (pg-current)) hot (button (z ":pg-pick") p 30 y 214 44)
         name (if fn-mode (pg-label p) (pg-short m))
         path (m32 m) prefix (- (ix-basename path) path)
@@ -21,7 +21,7 @@
     (do (pg-side-row (pg-item PG-LIST (+ (pg PG-PAGE) i)) (pg-item-y i))
         (pg-side-rows (+ i 1) count)) 0))
 (fn pg-sidebar []
-  (let [fn-mode (= (pg PG-MODE) PG-CALLS) size (pg-list-size) total (pg PG-COUNT)
+  (let [fn-mode (pg-symbol-mode) size (pg-list-size) total (pg PG-COUNT)
         pos (pg! PG-PAGE (clamp (pg PG-PAGE) 0 (pg-last-page total size)))
         focus (editing) query (pg-q)]
     (pg-card 19 PG-TOP 236 (pg-height) 14 (z "#DDE9E5") (z "#FFFFFF"))

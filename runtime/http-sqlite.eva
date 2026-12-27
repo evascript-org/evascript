@@ -1,0 +1,48 @@
+; One explicit, existing local file per server. Pool state lives below
+; the worker snapshot boundary. Only the writer mutex is shared.
+(extern SqMutex "kernel32.dll" "CreateMutexW" 3)
+(fn http-store-start [options]
+  (let [path (http-get options (z ":sqlite-file") 0)
+        reuse (http-get options (z ":sqlite-reuse") 6)]
+    (cond (not path) (if (http-get options (z ":sqlite-reuse") 0)
+                       (rt-fail (z "sqlite-reuse requires sqlite-file")) 0)
+          (not (= (rt-kind reuse) RT-BOOL)) (rt-fail (z "Expected a boolean sqlite-reuse"))
+          (or (m32 SQL-CURRENT) (m32 SQL-POOL))
+            (rt-fail (z "Cannot start pooled HTTP inside a storage scope"))
+          (or (not (sq-file? path)) (not (sq-local (rt-data path) 0))
+              (band (win-attributes (rt-data path)) 1040))
+            (rt-fail (z "Expected an existing local SQLite file for sqlite-file"))
+          :else
+            (let [block (rt-alloc 48) gate (SqMutex 0 0 0)]
+              (if (not gate) (rt-fail (z "Cannot create SQLite writer mutex")) 0)
+              (mem-fill block 0 48)
+              (s32 block path) (s32 (+ block 4) (= reuse 6))
+              (s64 (+ block 24) gate)
+              (s32 SQL-POOL block)))))
+; Exclude URIs, device/UNC names, alternate streams and in-memory names.
+(fn sq-local [p i]
+  (let [c (m8 (+ p i))]
+    (cond (not c) true
+          (and (= i 0) (win-separator c)) false
+          (and (= c 58) (not (and (= i 1) (win-separator (m8 (+ p 2)))))) false
+          :else (sq-local p (+ i 1)))))
+(fn http-store-close []
+  (let [block (m32 SQL-POOL)]
+    (if block
+      (do (sq-drop (+ block 8)) (sq-drop (+ block 16))) 0)))
+(fn http-store-sum [pool block i]
+  (if (< i 0) 0
+    (let [base (w-base pool i)]
+      (net-sum base (+ block 32)) (net-sum base (+ block 36))
+      (net-sum base (+ block 40)) (net-sum base (+ block 44))
+      (http-store-sum pool block (- i 1)))))
+(fn http-store-end [pool count]
+  (let [block (m32 SQL-POOL)]
+    (if block
+      (do (http-store-sum pool block (- count 1))
+          (WClose (m64 (+ block 24))) (s32 SQL-POOL 0)
+          (log-number (z "SQLITE opened=") (m32 (+ block 32)))
+          (log-number (z " reused=") (m32 (+ block 36)))
+          (log-number (z " closed=") (m32 (+ block 40)))
+          (log-number (z " busy=") (m32 (+ block 44)))
+          (rt-say (z "\n"))) 0)))

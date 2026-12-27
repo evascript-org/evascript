@@ -1,0 +1,7 @@
+(import "std/sqlite" :as db)
+(fn inspect [connection]
+  (db/query connection
+    "SELECT sqlite_version(),synchronous,journal_mode,foreign_keys,timeout FROM pragma_synchronous,pragma_journal_mode,pragma_foreign_keys,pragma_busy_timeout" []))
+(match (db/with-db "appointments.db" inspect)
+  (Ok rows) (print (json (first rows)))
+  (Err reason) (fail (str reason)))

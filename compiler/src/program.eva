@@ -330,6 +330,10 @@
   (if (m32 DBG-OUT) (do (ty-include) (dbg-enable) (dbg-install)) 0)
   (if (m32 REVIEW-MODE) (load-unit (z "std/review") 0) 0)
   (s32 APP-ENTRY (load-unit (canonical src) 0))
+  (if (and (m32 WORKER-RT) (not (linux))) 0 (sdk-include (z "runtime/arena-flat.eva")))
+  ; Link the optional bridge after resolving every import, in either order.
+  (if (and (m32 HTTP-NS) (not (linux)))
+    (sdk-include (if (m32 SQL-NS) (z "runtime/http-sqlite.eva") (z "runtime/http-no-storage.eva"))) 0)
   (if (program-ui (last-node (at (m32 APP-ENTRY) 12))) (s32 GUI 1) 0)
   (if (and (m32 PREVIEW-NS)
            (or (m32 GUI) (m32 WORKER-RT) (m32 HTTP-CLIENT-NS) (m32 CLI-NS) (m32 DBG-OUT)

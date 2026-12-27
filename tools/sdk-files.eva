@@ -59,10 +59,10 @@
    "docs/study.md" "tools/study/session.eva" "tools/study/present.ps1"
    "tools/study/cards.eva" "tools/study/zh-CN.eva" "tools/study/extra.eva"
    "tools/study/missed.eva" "tests/aot/study.cjs"
-   "bin/v3.0.0/appointments/BookingService.exe" "bin/v3.0.0/appointments/ReadOnlyService.exe"
-   "bin/v3.0.0/appointments/AppointmentDesk.exe" "bin/v3.0.0/appointments/images.json"
-   "bin/v3.0.0/appointments/OpenAppointments.exe"
-   "bin/v3.0.0/appointments/Preview.exe" "bin/v3.0.0/appointments/Preview.wasm" "bin/v3.0.0/appointments/Preview.html"
+   "bin/v3.1.0/appointments/BookingService.exe" "bin/v3.1.0/appointments/ReadOnlyService.exe"
+   "bin/v3.1.0/appointments/AppointmentDesk.exe" "bin/v3.1.0/appointments/images.json"
+   "bin/v3.1.0/appointments/OpenAppointments.exe"
+   "bin/v3.1.0/appointments/Preview.exe" "bin/v3.1.0/appointments/Preview.wasm" "bin/v3.1.0/appointments/Preview.html"
    "compiler/sources.txt" "compiler/sdk.txt"
    "tests/aot/binary.eva" "tests/aot/files.eva" "tests/aot/fluxdrop.eva"
    "tests/aot/intents.eva" "tests/aot/sequence.eva" "tests/aot/serialization.eva"
@@ -83,16 +83,16 @@
    "examples/server/docker/README.md" "examples/server/docker/compose.yaml" "examples/server/docker/Dockerfile"
    "examples/server/docker/start.ps1" "examples/server/docker/verify.eva"
    "tests/aot/project.cjs" "tests/aot/project-files.ps1"
-   "bin/v3.0.0/EvaLocal.exe" "bin/v3.0.0/EvaClient.exe" "bin/v3.0.0/server-check.wasm"
+   "bin/v3.1.0/EvaLocal.exe" "bin/v3.1.0/EvaClient.exe" "bin/v3.1.0/server-check.wasm"
    "tests/aot/viewer-dialog.ps1"])
 (fn outputs [name]
-  (map (lambda [ext] (str "bin/v3.0.0/" name "." ext)) ["exe" "html" "wasm" "zip"]))
+  (map (lambda [ext] (str "bin/v3.1.0/" name "." ext)) ["exe" "html" "wasm" "zip"]))
 (fn prepend [out file] (cons file out))
 (fn files [groups]
   (reduce (lambda [out group] (reduce prepend out group)) () groups))
 (def sources (files [project (manifest "compiler/sources.txt") (manifest "compiler/sdk.txt")
                       samples studio/application review-files guard-files repair-files viewer/sources release-files returns-files
                       (outputs "FluxDrop") (outputs "EvaCalc") (outputs "EvaReview")
-                      (outputs "EvaGuard") (outputs "EvaRepair")]))
+                      (outputs "EvaGuard") (outputs "EvaRepair") (outputs "EvaBench")]))
 (def catalog (map (lambda [path] path) (cons "README.md" (cons "README.zh-CN.md" sources))))
 (export catalog)

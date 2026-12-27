@@ -34,6 +34,8 @@
 (def PG-FIELDS 5)
 (def PG-DEBUG 6)
 (def PG-WORK 7)
+(def PG-BEHAVIOR 8)
+(fn pg-symbol-mode [] (or (= (pg PG-MODE) PG-CALLS) (= (pg PG-MODE) PG-BEHAVIOR)))
 (fn pg-addr [off] (+ (m32 PG) off))
 (fn pg [off] (m32 (pg-addr off)))
 (fn pg! [off value] (s32 (pg-addr off) value))
@@ -42,15 +44,17 @@
 (fn graphing [] (and (pg-ready) (pg PG-MODE)))
 (fn pg-text [key] (text-of (cfg (z ":project-labels")) key))
 (fn pg-init []
-  (let [p (rt-alloc 1500000) arena (rt-alloc IX-BYTES)]
+  (let [p (rt-alloc 1600000) arena (rt-alloc IX-BYTES)]
     (s32 PG p) (mem-fill p 0 1024) (ix-clear arena) (fd-init) (wb-init)
     (s32 SCRATCH-START (m32 RT-HEAP))))
 (fn pg-mode-name [mode]
-  (cond (= mode PG-WORK) (wb-kind) (= mode PG-MODULES) (z "dependencies") (= mode PG-CALLS) (z "calls")
+  (cond (= mode PG-BEHAVIOR) (z "behavior")
+        (= mode PG-WORK) (wb-kind) (= mode PG-MODULES) (z "dependencies") (= mode PG-CALLS) (z "calls")
         (= mode PG-DEBUG) (z "debug") (= mode PG-FIELDS) (z "fields")
         (= mode PG-ISSUES) (z "issues") :else (z "structure")))
 (fn pg-mode-number [s]
   (cond (same s (z "structure")) PG-STRUCTURE (same s (z "dependencies")) PG-MODULES
+        (same s (z "behavior")) PG-BEHAVIOR
         (same s (z "fields")) PG-FIELDS
         (same s (z "debug")) PG-DEBUG
         (same s (z "calls")) PG-CALLS (same s (z "issues")) PG-ISSUES :else (wb-choose s)))
@@ -76,13 +80,14 @@
     (let [focus (ig m 44) fn1 (pg-first-fn m (ig m 16) false)]
       (cond focus focus fn1 fn1 (ig m 12) (pg-first-fn m (ig m 16) true)
             (ig m 76) (ig m 40) :else 0))))
-(fn pg-current [] (if (= (pg PG-MODE) PG-CALLS) (pg PG-DEF) (pg PG-FILE)))
+(fn pg-current [] (if (pg-symbol-mode) (pg PG-DEF) (pg PG-FILE)))
 (fn pg-reset-page []
   (pg! PG-SITES 0) (pg! PG-LEFT 0) (pg! PG-RIGHT 0) (pg! PG-SITE-PAGE 0)
   (pg! PG-ISSUE 0) (pg! PG-POS -1) (s32 HOVER 0))
 (fn pg-select [mode m d]
   (let [switch (not (= (pg PG-MODE) mode))
-        sym (if (and (= mode PG-CALLS) (not d)) (pg-start-def m) d)]
+        sym (cond d d (= mode PG-BEHAVIOR) (bh-symbol m)
+                  (= mode PG-CALLS) (pg-start-def m) :else 0)]
     (if switch (do (s8 (pg-q) 0) (pg! PG-PAGE 0)) 0)
     (pg! PG-MODE mode) (pg! PG-LAST mode)
     (pg! PG-FILE (if sym (m32 sym) m)) (pg! PG-DEF sym)
@@ -104,7 +109,8 @@
         (pg PG-DEPTH)
           (let [slot (pg-history (pg! PG-DEPTH (- (pg PG-DEPTH) 1)))]
             (pg-select (m32 slot) (ig slot 4) (ig slot 8))
-            (pg! PG-LEFT (ig slot 12)) (pg! PG-RIGHT (ig slot 16)) (pg! PG-LOCAL (ig slot 20)))
+            (pg! PG-LEFT (ig slot 12)) (pg! PG-RIGHT (ig slot 16)) (pg! PG-LOCAL (ig slot 20))
+            (if (bh-active) (bh-filter (pg PG-LEFT) (pg PG-RIGHT)) 0))
         :else (pg-select PG-STRUCTURE (ix IX-PRIMARY) 0)))
 (fn pg-find-id [s p]
   (cond (not (m8 p)) 0
@@ -121,6 +127,7 @@
   (print-pair (z "graph") (if (graphing) (pg-mode-name (pg PG-MODE)) (z "source")))
   (if (fd-active) (fd-dump) 0)
   (if (wb-active) (wb-dump) 0)
+  (if (bh-active) (print-number (z "behavior-sites") (pg BH-SHOWN)) 0)
   (print-number (z "project-files") (ix IX-FILES))
   (print-number (z "project-imports") (ix IX-LINKS))
   (print-number (z "project-functions") (ix IX-FNS))
@@ -154,6 +161,7 @@
 (fn pg-refresh []
   (let [m (pg PG-FILE) d (pg PG-DEF) mode (pg PG-MODE)
         linked (pg JR-CASE) destination (pg JR-MODE)
+        group (pg PG-LEFT) selected (pg PG-RIGHT)
         picked (pg FD-CASE) only (pg FD-ONLY) row (pg FD-ROW) cursor (pg DV-STEP)
         point (pg DV-STOP) paired (pg DV-PIN) tab (pg WB-TAB) pos (pg WB-POS) filter (pg WB-FILTER)
         saved (wb-remember)
@@ -169,6 +177,7 @@
               (let [next (if path (ix-file-by-name path 0) 0)]
                 (pg! WB-TAB tab) (pg! WB-POS pos) (pg! WB-FILTER filter)
                 (pg-select mode (if next next (ix IX-PRIMARY)) (if (and next name) (ix-lookup next name) 0))
+                (if (and (bh-active) next (pg PG-DEF)) (bh-filter group selected) 0)
                 (wb-restore saved)
                 (pg! FD-ONLY only) (pg! FD-CASE picked) (pg! DV-STEP cursor)
                 (pg! DV-PIN paired) (if (m32 CLI-LIVE) (pg! DV-STOP point) 0)

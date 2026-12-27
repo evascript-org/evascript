@@ -50,14 +50,15 @@
 (fn ix-add [off] (ix! off (+ (ix off) 1)))
 ; M: path, digest, lines, function count, symbol range, import range, incoming,
 ; entry, synthetic root, focus, size, mtime pair, status, id, exports, visit,
-; application, hash chain, entry hint, reserved, reserved, reserved, reserved.
+; application, hash chain, entry hint, indexed, system syntax, reserved, reserved.
 (fn ix-file [i] (+ (ix-base 4096) (* i 104)))
 ; L: owner, path, alias, target, kind, line, byte column, cycle, include, length.
 (fn ix-link [i] (+ (ix-base 114688) (* i 40)))
 ; D: module, name, kind, line, byte column, end row, exported, id, direct in,
 ; direct out, dynamic, references in, references out, duplicate, name length.
 (fn ix-def [i] (+ (ix-base 458752) (* i 60)))
-; U: source, target, spelling, line, byte column, kind, role, position, length, reserved.
+; U: owner, target, spelling, line, column, kind, role, original kind,
+; length, transient SQL target until linking (then reused for graph grouping).
 (fn ix-use [i] (+ (ix-base 1966080) (* i 40)))
 ; E: module, code, line, byte column, length, reserved.
 (fn ix-error [i] (+ (ix-base 5963776) (* i 24)))

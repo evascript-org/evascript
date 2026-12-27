@@ -1,2 +1,6 @@
 (import "../../tools/pressure.eva" :as test)
-(test/exercise 0 4194304 0)
+(import "std/cli" :as cli)
+(let [flags (cli/arguments)]
+  (cond (empty? flags) (test/exercise 0 4194304 0)
+        (and (= (count flags) 1) (= (first flags) "--extended")) (test/exercise 0 33554432 0)
+        :else (fail "Expected --extended or no arguments")))

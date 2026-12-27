@@ -51,7 +51,9 @@ English wording or assume that an identifier contains no sensitive material.
 `eva inspect --json` is a separate [static project index](project-index.md).
 It accepts a folder or entry before `--json`. It can retain partial information,
 including multiple errors and unresolved dynamic calls. `check` is the
-authoritative compile test for one entry and target.
+authoritative compile test for one entry and target. The [behavior site table](project-index.md#behavior-sites)
+and `evascript.behavior-map/v1` describe possible effects. Their `from` and
+`parent` IDs are meaningful only inside the originating snapshot.
 
 ## Execution
 

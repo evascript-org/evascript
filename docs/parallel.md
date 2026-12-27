@@ -1,4 +1,4 @@
-# EvaScript 3.0 · 并行任务与并发服务
+# EvaScript 3.1 · 并行任务与并发服务
 
 独立计算可使用 Windows x64 的 `std/parallel`。同时处理多个 HTTP 连接则通过 `std/http` 设置 `:workers`。Windows 服务使用工作线程，[Linux 服务](targets.md)采用多进程。两类监听器都要求控制台入口。WASM 和桌面 UI 不能使用原生工作线程。
 
@@ -34,8 +34,8 @@
 
 ```powershell
 .\eva.exe run examples/parallel.eva
-.\eva.exe build examples/parallel.eva -o bin/v3.0.0/Parallel.exe
-.\bin\v3.0.0\Parallel.exe
+.\eva.exe build examples/parallel.eva -o bin/v3.1.0/Parallel.exe
+.\bin\v3.1.0\Parallel.exe
 ```
 
 ### 标准库接口
@@ -79,10 +79,12 @@
 
 每个 HTTP 线程有自己的 Windows I/O 完成端口、连接槽位和约 8 MiB 请求工作区。不同连接之间可交错等待网络读写。同一线程上的处理器仍同步执行。阻塞操作会拖慢分到该线程的其他连接。应根据负载测量实际吞吐和尾延迟，避免按逻辑处理器数量盲目增加工作线程。
 
+Windows v3.1 的工作区先保留地址范围，再按使用量提交内存。逻辑限额、进程私有提交量和工作集分别统计。请求结束后工作区可被下次请求复用。若服务配置了 `:sqlite-file`，每个线程在自己的连接上执行数据库操作，进程内写事务由同一个互斥量协调。多个进程仍通过 SQLite 文件锁协调。参阅[内存管理](runtime.md#committing-worker-memory)和[连接生命周期](storage.md#worker-connections)。
+
 [运费服务](../examples/server/main.eva) 的第四个命令行参数可调节线程数。下面的命令启动 8 个线程，空闲 60 秒自动退出。总连接上限是 128。
 
 ```powershell
-.\bin\v3.0.0\EvaLocal.exe 8787 0 60 8
+.\bin\v3.1.0\EvaLocal.exe 8787 0 60 8
 ```
 
 配置、超时、错误响应和停止统计见 [HTTP 手册](http.md)。

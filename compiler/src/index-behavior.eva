@@ -1,0 +1,165 @@
+; Possible behavior sites on parsed, lexically resolved source. A site
+; describes syntax, never a recorded outcome. Do not retain raw source,
+; quoted values, SQL parameters or full statements in the persistent table.
+(def IX-BEHAVIOR 148)
+(def IX-PARTIAL 152)
+(def IX-INTRINSICS 156)
+; Low-level operators have special meaning only in source with explicit
+; system declarations. Name resolution and parameter shadowing win first.
+(fn ix-kernel-op [s]
+  (or (same s (z "z")) (same s (z "quot")) (same s (z "band")) (same s (z "bor"))
+      (same s (z "bxor")) (same s (z "shl")) (same s (z "shr"))
+      (same s (z "m8")) (same s (z "m32")) (same s (z "m64"))
+      (same s (z "s8")) (same s (z "s32")) (same s (z "s64"))
+      (same s (z "mem-copy")) (same s (z "mem-fill")) (same s (z "ptr")) (same s (z "offset"))
+      (same s (z "fn-address")) (same s (z "atomic-add32")) (same s (z "atomic-cas32"))
+      (same s (z "guard-call")) (same s (z "d-from")) (same s (z "d-int"))
+      (same s (z "d-add")) (same s (z "d-sub")) (same s (z "d-mul")) (same s (z "d-div"))
+      (same s (z "d-eq")) (same s (z "d-lt")) (same s (z "d-le")) (same s (z "d-neg"))))
+(def IX-MAX-SITES 32768)
+(def IX-RULE 1)
+(def IX-FAILURE 2)
+(def IX-READ 3)
+(def IX-EFFECT 4)
+(def IX-OUTCOME 5)
+(def IX-UNKNOWN 6)
+; Starts after the field table and ends at byte 20,709,376 of 20 MiB.
+; Owner, category, operation, optional label, line, column, length, SQL target.
+(fn ix-site [i] (+ (ix-base 19660800) (* 32 i)))
+(fn ix-category [kind]
+  (cond (= kind IX-RULE) (z "rules") (= kind IX-FAILURE) (z "failures")
+        (= kind IX-READ) (z "reads") (= kind IX-EFFECT) (z "effects")
+        (= kind IX-OUTCOME) (z "results") :else (z "unknown")))
+(fn ix-note [d kind op label line col size]
+  (let [i (ix IX-BEHAVIOR)]
+    (if (>= i IX-MAX-SITES) (ix! IX-PARTIAL 1)
+      (let [p (ix-site i)]
+        (ix-add IX-BEHAVIOR)
+        (s32 p d) (ip p 4 kind) (ip p 8 op) (ip p 12 label)
+        (ip p 16 line) (ip p 20 col) (ip p 24 size) (ip p 28 0)))))
+(fn ix-token-site [d n kind op label]
+  (if n (ix-note d kind op label (ig n 8) (ig n 12) (ig n 4)) 0))
+; Preserve at most a bare SQL table identifier after a known verb.
+; Never retain values, bound parameters, quoted names or an SQL string.
+(fn ix-identifier-end [p end n]
+  (let [c (ix-lower (m8 p))]
+    (cond (or (>= (+ p 1) end) (> n 63)) 0
+          (or (and (>= c 97) (<= c 122)) (= c 95) (and n (digit c)))
+            (ix-identifier-end (+ p 1) end (+ n 1))
+          (and n (or (= c 32) (= c 40))) p
+          :else 0)))
+(fn ix-table [node]
+  (if (= (ix-kind node) 34)
+    (let [start (+ 1 (m32 node)) end (- (+ (m32 node) (ig node 4)) 1)
+          size (- end start)
+          off (cond (and (> size 12) (has-prefix start (z "INSERT INTO "))) 12
+                    (and (> size 7) (has-prefix start (z "UPDATE "))
+                         (not (and (> size 10) (has-prefix start (z "UPDATE OR "))))) 7
+                    (and (> size 12) (has-prefix start (z "DELETE FROM "))) 12
+                    (and (> size 13) (has-prefix start (z "REPLACE INTO "))) 13 :else 0)
+          stop (if off (ix-identifier-end (+ start off) end 0) 0)]
+      (if stop (ix-keep start (- stop start)) 0)) 0))
+(fn ix-write-site [u]
+  (let [i (ix IX-BEHAVIOR)]
+    (ix-use-site u IX-EFFECT (z "sqlWrite"))
+    (if (< i (ix IX-BEHAVIOR)) (ip (ix-site i) 28 (ig u 36)) 0)))
+; Show identifiers and small integer boundaries. Never copy quoted values,
+; large numbers, compound operands or arbitrary source spans.
+(fn ix-tiny-int [s]
+  (if (m8 s) (and (digit (m8 s)) (ix-tiny-int (+ s 1))) true))
+(fn ix-operand [n]
+  (and n (< (ig n 4) 40)
+       (or (ix-name n) (and (<= (ig n 4) 3) (m8 (ix-word n)) (ix-tiny-int (ix-word n))))))
+(fn ix-compare-add [tmp op n]
+  (ix-cat (ix-zend tmp) op (z " ")) (ix-cat (ix-zend tmp) (ix-word n) (z "")))
+(fn ix-comparison [n site]
+  (if (same (ig site 8) (z "compare"))
+    (let [a (ix-second n) b (ix-third n) c (ix-after n b)
+          tmp (+ (ix-work) 50000) op (ig site 12)]
+      (if (and (ix-operand a) (ix-operand b) (or (not c) (and (ix-operand c) (not (ix-after n c)))))
+        (do (ix-cat tmp (ix-word a) (z " ")) (ix-compare-add tmp op b)
+            (if c (do (ix-cat (ix-zend tmp) (z " ") (z "")) (ix-compare-add tmp op c)) 0)
+            (ip site 12 (ix-store tmp))) 0)) 0))
+(fn ix-operator [d n op scope]
+  (let [before (ix IX-USES) start (ix IX-BEHAVIOR)]
+    (ix-mark-use d op scope IX-DIRECT 0)
+    (if (< start (ix IX-BEHAVIOR)) (ix-comparison n (ix-site start)) 0)
+    (if (and (> (ix IX-USES) before) (= (ig (ix-use before) 20) IX-DIRECT))
+      (let [s (ix-word op) sep (member-slash s)]
+        (if (and sep (same (+ sep 1) (z "exec")))
+          (ip (ix-use before) 36 (ix-table (ix-third n))) 0)) 0)))
+(fn ix-form-site [d op h first]
+  (cond
+    (or (same h (z "if")) (same h (z "cond")) (same h (z "match")) (same h (z "let-ok")))
+      (ix-token-site d op IX-RULE (ix-store h)
+        (if (and (or (same h (z "if")) (same h (z "match"))) (ix-name first) (< (ig first 4) 64))
+          (ix-store (ix-word first)) 0))
+    (or (same h (z "Err")) (same h (z "None")))
+      (ix-token-site d op IX-FAILURE (ix-store h)
+        (if (and (= (ix-kind first) 58) (< (ig first 4) 96)) (ix-store (ix-word first)) 0))
+    (or (same h (z "Ok")) (same h (z "Some")))
+      (ix-token-site d op IX-OUTCOME (ix-store h) 0)
+    :else 0))
+(fn ix-primitive-site [d n s]
+  (cond
+    (same s (z "fail")) (ix-token-site d n IX-FAILURE (z "fail") 0)
+    (same s (z "print")) (ix-token-site d n IX-EFFECT (z "print") 0)
+    (or (same s (z ">")) (same s (z ">=")) (same s (z "<")) (same s (z "<=")) (same s (z "=")))
+      (ix-token-site d n IX-RULE (z "compare") (ix-store s))
+    (or (same s (z "+")) (same s (z "-")) (same s (z "*")) (same s (z "/")) (same s (z "%")))
+      (ix-token-site d n IX-OUTCOME (z "calculate") (ix-store s))
+    (or (same s (z "map")) (same s (z "filter")) (same s (z "reduce")) (same s (z "assoc")))
+      (ix-token-site d n IX-OUTCOME (z "transform") (ix-store s))
+    (or (same s (z "read-text")) (same s (z "read-bytes")) (same s (z "list-dir"))
+        (same s (z "read-limited")) (same s (z "tool-env")) (same s (z "args")))
+      (ix-token-site d n IX-READ (z "input") (ix-store s))
+    (or (same s (z "write-text")) (same s (z "write-bytes")) (same s (z "mkdir"))
+        (same s (z "create-text")) (same s (z "create-directory")))
+      (ix-token-site d n IX-EFFECT (z "file") (ix-store s))
+    (or (same s (z "compiler-step")) (same s (z "compile-file")))
+      (ix-token-site d n IX-EFFECT (z "process") (ix-store s))
+    :else 0))
+(fn ix-use-site [u kind op]
+  (ix-note (m32 u) kind op (ig u 8) (ig u 12) (ig u 16) (ig u 32)))
+; Use the resolved library, not a guess based on a user-selected alias.
+(fn ix-library-site [u path member]
+  (cond
+    (not (= (ig u 28) IX-DIRECT)) 0
+    (same path (z "std/sqlite"))
+      (cond
+        (same member (z "exec")) (ix-write-site u)
+        (same member (z "migrate")) (ix-use-site u IX-EFFECT (z "sqlWrite"))
+        (same member (z "transaction")) (ix-use-site u IX-EFFECT (z "transaction"))
+        (same member (z "with-db")) (ix-use-site u IX-EFFECT (z "openDatabase"))
+        (or (same member (z "query")) (same member (z "read-only")) (same member (z "scalar"))
+            (same member (z "one")) (same member (z "version")))
+          (ix-use-site u IX-READ (z "sqlRead"))
+        :else 0)
+    (and (same path (z "std/http")) (same member (z "serve")))
+      (ix-use-site u IX-EFFECT (z "listen"))
+    (and (same path (z "std/http/client"))
+         (or (same member (z "get")) (same member (z "request")) (same member (z "post-json"))))
+      (ix-use-site u IX-EFFECT (z "send"))
+    (and (same path (z "std/json")) (or (same member (z "parse")) (same member (z "decode"))))
+      (ix-use-site u IX-READ (z "parse"))
+    (and (same path (z "std/cli")) (same member (z "args"))) (ix-use-site u IX-READ (z "input"))
+    (and (same path (z "std/router")) (same member (z "reply")))
+      (ix-use-site u IX-OUTCOME (z "reply"))
+    (and (same path (z "std/parallel")) (or (same member (z "run")) (same member (z "map"))))
+      (ix-use-site u IX-EFFECT (z "spawn"))
+    :else 0))
+(fn ij-site [p]
+  (ij (z "{\"from\":")) (ij-n (ix-def-id (m32 p)))
+  (ij (z ",\"category\":")) (ij-string (ix-category (ig p 4)))
+  (ij (z ",\"operation\":")) (ij-string (ig p 8))
+  (ij (z ",\"detail\":")) (ij-string (ig p 12))
+  (if (ig p 28) (do (ij (z ",\"statement\":")) (ij-string (ig p 28))) 0)
+  (ij-location (ig p 16) (ig p 20) (ig p 24)) (ij-byte 125))
+(fn ij-sites [i]
+  (if (< i (ix IX-BEHAVIOR))
+    (do (ij-comma i) (ij-site (ix-site i)) (ij-sites (+ i 1))) 0))
+(fn ij-behavior []
+  (ij (z "{\"kind\":\"static\",\"truncated\":"))
+  (ij-bool (or (ix IX-PARTIAL) (ix IX-LIMIT)))
+  (ij (z ",\"kernelOperations\":")) (ij-n (ix IX-INTRINSICS))
+  (ij (z ",\"sites\":[")) (ij-sites 0) (ij (z "]}")))

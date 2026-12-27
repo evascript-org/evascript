@@ -32,6 +32,7 @@
    "examples/viewer/workbench/scenes.eva" "examples/viewer/workbench/components.eva"
    "examples/viewer/native/project-list.eva"
    "examples/viewer/native/project-frame.eva"
+   "examples/viewer/native/behavior.eva" "examples/viewer/native/behavior-view.eva"
    "examples/viewer/native/project-sidebar.eva"
    "examples/viewer/native/project-structure.eva"
    "examples/viewer/native/project-connections.eva"
@@ -59,7 +60,7 @@
    "compiler/src/index-files.eva"
    "compiler/src/index-reader.eva"
    "compiler/src/index-modules.eva"
-   "compiler/src/index-uses.eva"
+   "compiler/src/index-uses.eva" "compiler/src/index-behavior.eva"
    "compiler/src/index-resolve.eva"
    "compiler/src/index-json.eva"])
 (def dependencies (reduce (lambda [out path] (cons path out)) sources shared))

@@ -42,19 +42,39 @@
         (do (if (WWait thread -1) (rt-fail (z "Worker wait failed")) 0)
             (WClose thread) (s64 p 0)) 0)
       (w-wait pool i))))
-; Fresh VirtualAlloc pages are zero. Copy the initialized PE data, cached
-; arguments and live heap, skipping the unused 2 MiB of OS scratch space.
+; Reserve the logical range without charging it all to the process. Leave
+; the gap between the last static literal and the OS scratch untouched.
+; Every reservation ends on a 64 KiB boundary, including partial workers.
+(fn w-round [n] (band (+ n 65535) -65536))
+(fn w-storage [bytes limit]
+  (let [addr (WorkerAlloc 0 (w-round limit) 8192 4) high (w-round bytes)]
+    (cond (not addr) 0
+          (and (WorkerAlloc addr (m32 W-STATIC-SIZE) 4096 4)
+               (WorkerAlloc (+ addr 1572864) (- high 1572864) 4096 4)) addr
+          :else (do (WorkerFree addr 0 32768) 0))))
+(fn w-bootstrap []
+  (let [addr (w-storage RT-FIRST RT-END)]
+    (if (not addr) (stop 1) 0)
+    (mem-copy (offset addr) 0 (m32 W-STATIC-SIZE))
+    (s32 (+ (offset addr) RT-COMMITTED) RT-FIRST)
+    addr))
+(fn rt-grow [end]
+  (let [from (m32 RT-COMMITTED) to (w-round end)]
+    (if (WorkerAlloc (ptr from) (- to from) 4096 4)
+      (s32 RT-COMMITTED to) (rt-fail (z "Cannot commit value arena")))))
+; Copy just the initialized data, cached arguments and live heap.
 (fn w-snapshot [base bytes]
   (mem-copy base 0 (m32 W-STATIC-SIZE))
   ; A live scoped connection belongs to its originating thread only.
   (s32 (+ base 2960) 0)
+  (s32 (+ base RT-COMMITTED) (w-round bytes))
   (if (m64 1024)
     (do (mem-copy (+ base 1703936) 1703936 (* (arg-count) 4))
         (mem-copy (+ base 1835008) 1835008 (- (m32 1060) 1835008))) 0)
   (mem-copy (+ base RT-FIRST) RT-FIRST (- bytes RT-FIRST)))
 (fn w-clone [pool count bytes limit i]
   (if (= i count) pool
-    (let [addr (WorkerAlloc 0 limit 12288 4)]
+    (let [addr (w-storage bytes limit)]
       (if (= addr 0)
         (do (w-release pool i) (rt-fail (z "Worker allocation failed")))
         (let [base (offset addr)]

@@ -33,4 +33,4 @@
                          ["GET" "/appointments/:id" find] ["POST" "/appointments" post]]))
 (match (sql/with-db path repo/initialize)
   (Err error) (fail (str "Storage startup failed " error))
-  (Ok _) (http/serve (http/options 8794) routes))
+  (Ok _) (http/serve (assoc (assoc (http/options 8794) :max-clients 128) :sqlite-file path) routes))

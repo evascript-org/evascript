@@ -14,7 +14,8 @@
 (extern NetError "ws2_32.dll" "WSAGetLastError" 0)
 (extern NetTime "kernel32.dll" "GetTickCount" 0)
 (def CLIENT-CAP 2120)
-(def SLOT-SIZE 83104)
+; A page-aligned reservation for metadata, OVERLAPPED, and 80 KiB of wire data.
+(def SLOT-SIZE 86016)
 (def CLIENT-MS 2124)
 (def NET-ONE 2076)
 (def N-CLIENTS 2080)
@@ -188,6 +189,7 @@
     (s32 NET-ACTIVE 0) (s32 NET-TICKETS 0) (s32 HANDLER-ERRORS 0)
     (s32 NEXT-WORKER 0) (s32 BUSY-WORKERS 0)
     (s32 NET-RECORDS (rt-alloc (* width 128)))
+    (http-store-start options)
     (let [listener (start-listener port) poll (rt-alloc 16)
           slots (quot (+ capacity (- width 1)) width)
           pool (w-pool width (+ 8454144 (* slots SLOT-SIZE)))]
@@ -200,6 +202,7 @@
         (NetClose listener) (net-stop-workers (- width 1))
         (w-join pool width gate))
       (net-results pool width 0)
+      (http-store-end pool width)
       (w-release pool width) (NetStop)
       (net-report width))
     (s32 HANDLER 0)

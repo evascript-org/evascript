@@ -142,7 +142,7 @@
         :else (rt-short-join (+ p 4) end (rt-short-fragment (m32 p) dest limit) limit)))
 (fn p-str [args]
   (let [start (+ args 8) count (m32 (+ args 4)) v (m32 RT-HEAP)
-        end (if (<= (+ v 208) (m32 RT-LIMIT))
+        end (if (and (<= (+ v 208) (m32 RT-LIMIT)) (<= (+ v 208) (m32 RT-COMMITTED)))
               (rt-short-join start (+ start (* 4 count)) (+ v 8) (+ v 200)) 0)]
     (if (= end 0) (rt-join args (z "") false)
       (do (s32 v RT-STRING) (s32 (+ v 4) (- end (+ v 8))) (s8 end 0)
