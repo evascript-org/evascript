@@ -17,7 +17,7 @@ The [plan](../examples/appointments/targets.plan.json) includes both desired bui
 
 The [3.2 observations](../examples/appointments/targets.tests.json) contain 103 samples bound to eight image digests. Windows, Linux and Wasm each checked seven quote boundaries. Windows and Linux each served 29 loopback requests. Windows, a Wasm test host and Playwright Headless Shell each checked eight UI states. The Linux host ran in an isolated x86-64 QEMU guest with Alpine Linux and loopback only. It rebuilt the compiler and all 12 permitted images and reproduced the Windows compiler. These are functional checks. The [performance data](performance-v3.1.md) still describes the separately measured 3.1 builds.
 
-The [paired report](../examples/appointments/targets.json) identifies the 3.2.0 Windows compiler by its full digest `2adc8f209e418b7f21a2256d5a943e225fa3702e3d5f28065128cabb3416d6cd`. The Linux compiler for this verification has SHA-256 `05741e00201b0d0669c80ad8da51d34496045ea6e7d1ae270ec0d90833ed1f04`. Keep a matching compiler and sample together. After changing code generation, collect new observations before making a new comparison.
+The [paired report](../examples/appointments/targets.json) identifies the 3.2.0 Windows compiler by its full digest `087e7cec65b1da48bc507686a0f73f02bd6e637d073cba79288991900ad484fe`. The Linux compiler for this verification has SHA-256 `729c8cd90e55c95d2ddbde4a30b2774d18c115cf52825b1950c2b1c02dbe37dd`. Keep a matching compiler and sample together. After changing code generation, collect new observations before making a new comparison.
 
 For an independent build, make a second fresh copy of the locked input directory. No change to either source tree is required.
 

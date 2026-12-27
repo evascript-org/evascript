@@ -3,6 +3,21 @@ const {area,assert,fs,run,compiler,viewer,hash,read,path}=require("./workspace.c
 const {host,native,replay}=require("./scene-host.cjs");
 const {reset,project,file,src,write,view,clean}=area("components");
 const keys=["1","r","2","Left","3","Right","3"];
+function checkViewport(html) {
+  // A previously wider scene must not enlarge the layout viewport on shrink.
+  // Only its root is viewport-relative. Controls keep local scene coordinates.
+  const css=html.match(/<style>([\s\S]*?)<\/style>/)[1];
+  const scene=css.match(/#app\s*\{([^}]*)\}/)[1];
+  const controls=css.match(/#app\s*>\s*\*\s*\{([^}]*)\}/)[1];
+  assert.match(scene,/\bposition:\s*fixed\b/);
+  assert.match(scene,/\bleft:\s*50%/);
+  assert.match(scene,/\btop:\s*50%/);
+  assert.match(controls,/\bposition:\s*absolute\b/);
+  const viewport=html.match(/<meta name="viewport" content="([^"]+)"/)[1];
+  assert.match(viewport,/\bwidth=device-width\b/);
+  assert.doesNotMatch(viewport,/\b(?:user-scalable|minimum-scale|maximum-scale)\s*=/i);
+  assert.match(scene,/\btouch-action:\s*manipulation\b/);
+}
 function checkFrame(frame,row) {
   assert.deepEqual(JSON.parse(frame.copy),row.observation);
   assert.deepEqual(frame.tree,row.tree.map(n=>n.with(2,null)));
@@ -64,7 +79,9 @@ function verify(){
   for(const [target,bin] of [["windows",win],["wasm",wasm],["web",web]])
     run(compiler,["build","--"+target,src("preview.eva"),"-o",bin]);
   const bytes=fs.readFileSync(wasm);
-  assert.deepEqual(bytes,Buffer.from(read(web).match(/atob\("([^"]+)"\)/)[1],"base64"));
+  const html=read(web);
+  checkViewport(html);
+  assert.deepEqual(bytes,Buffer.from(html.match(/atob\("([^"]+)"\)/)[1],"base64"));
   assert(!/winsqlite3\.dll|winhttp\.dll|ws2_32\.dll/i.test(fs.readFileSync(win).toString("latin1")));
   const [states,edges]=visit(doc.body,bytes);
   const evts=replay(bytes,keys);
