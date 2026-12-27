@@ -1,0 +1,45 @@
+; Fixed read-only Windows entry. Resolve the SDK beside this executable,
+; never from PATH, a registry association, the working directory or a plan.
+(include "../../runtime/process.eva")
+(include "../../runtime/integrity.eva")
+(app-icon "../../examples/viewer/assets/EvaView.ico")
+(extern ReplayMessage "user32.dll" "MessageBoxW" 4)
+(fn replay-path [dir name] (rt-data (rt-cat dir (rt-str name))))
+(fn replay-error [message]
+  (if (= (arg-count) 0)
+    (ReplayMessage 0 (win-wide message (rt-alloc 1024) 512)
+      (win-wide (z "EvaScript Replay") (rt-alloc 128) 64) 16) 0)
+  (rt-fail message))
+; Keep the verified handles open without share-write or share-delete while
+; the child reads the record. The viewer also checks the embedded pin.
+(fn replay-lock [path expected]
+  (let [attr (win-attributes path)
+        file (if (and (not (= attr -1)) (= (band attr 1040) 0))
+               (WCreate (win-path path) -2147483648 1 0 3 2097152 0) -1)
+        size (rt-alloc 8) used (rt-alloc 4)]
+    (if (or (= file -1) (not (WFileSize file (ptr size)))
+            (<= (m64 size) 0) (> (m64 size) 4194304))
+      (replay-error (z "Missing or invalid replay files. Extract the complete SDK.")) 0)
+    (let [n (m32 size) data (rt-blob RT-BYTES n)]
+      (if (and (WRead file (ptr (rt-data data)) n (ptr used) 0) (= (m32 used) n)
+               (rt-text-eq (sha-value data) (rt-data expected))) file
+        (replay-error (z "Replay file digest mismatch. Extract a verified copy of the SDK."))))))
+(fn replay-open [args]
+  (let [n (arg-count) test (if (= n 1) (rt-str (arg-at 0)) 0) path (exe-path)]
+    (if (not (and path (or (= n 0) (and test (or (rt-text-eq test (z "--dump"))
+                                                  (rt-text-eq test (z "--window-test")))))))
+      (replay-error (z "Usage: OpenReplay [--dump | --window-test]")) 0)
+    (let [dir (rt-path-dir (rt-str path)) exe (replay-path dir (z "/EvaView.exe"))
+          base (replay-path dir (z "/examples/timeline/booking"))
+          doc (replay-path dir (z "/examples/timeline/719.record.json"))
+          app (replay-lock exe (rt-a args)) record (replay-lock doc (rt-b args))
+          argv (rt-alloc 36)]
+      (s32 argv (z "--timeline")) (s32 (+ argv 4) doc)
+      (s32 (+ argv 8) (z "--pin")) (s32 (+ argv 12) (rt-data (rt-b args)))
+      (s32 (+ argv 16) (z "--project")) (s32 (+ argv 20) base)
+      (s32 (+ argv 24) (z "--step")) (s32 (+ argv 28) (z "14"))
+      (if test (s32 (+ argv 32) (rt-data test)) 0)
+      (let [status (win-launch exe argv (+ n 8) (rt-alloc 131072))]
+        (WClose record) (WClose app)
+        (if (< status 0) (replay-error (z "Cannot start EvaView.")) (stop status))))))
+(expose open-replay replay-open 2)

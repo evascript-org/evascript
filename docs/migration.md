@@ -1,9 +1,13 @@
-# Moving to the 3.1 SDK
+# Moving to the 3.2 SDK
 
-The 3.1.0 source tree builds an offline SDK. Independent onboarding and the
+The 3.2.0 source tree builds an offline SDK. Independent onboarding and the
 [human review study](study.md) remain open. No participant scores have been collected.
 
-## Changes since 3.0
+## Changes since 3.1
+
+Use the [timeline](timeline.md) on Windows x64 to compare two pure step functions. OpenReplay reads the bundled record without running either version. Existing projects still open with `EvaView --folder`. Existing service and package workflows are unchanged. Keep the original trusted compiler and sources for recovery. A new compiler can read a compatible record, but restoring it requires the recorded compiler and executable bytes. The bundled EvaBench data still describes the [3.1 measurements](performance-v3.1.md).
+
+## Changes in 3.1
 
 - Rebuild executables and refresh lock-dependent reports with the same compiler. The Windows worker runtime commits storage as it grows. It still enforces the same value limits. A regression test now covers boxed floating-point values crossing a commit boundary.
 - The default Windows HTTP connection limit remains 32. The appointment example now explicitly chooses 128. Its schema stays at 2. Replaying a receipt or rejecting a request can finish with a single read. A prospective change is checked again inside the write transaction.
@@ -13,7 +17,7 @@ The 3.1.0 source tree builds an offline SDK. Independent onboarding and the
 ## Start with separate copies
 
 Keep your previous compiler, executable, source, locks and previously approved
-artifacts together. Use a separate directory for 3.1. The repository starts
+artifacts together. Use a separate directory for 3.2. The repository starts
 with the pinned seed described in the
 [bootstrap notes](https://github.com/evascript-org/evascript/blob/main/bootstrap/README.md).
 Build the compiler, check one script and produce a complete SDK from the
@@ -25,7 +29,7 @@ repository root in Windows x64 PowerShell.
 .\eva.exe check --json examples/appointments/desktop.eva
 .\eva.exe run tests/aot/language.eva
 .\eva.exe run --tools tools/make-sdk.eva -- bin/portable
-Get-FileHash .\bin\portable\EvaScript-3.1.0-x64.zip
+Get-FileHash .\bin\portable\EvaScript-3.2.0-x64.zip
 ```
 
 The last build command requires a new directory one level below `bin`. It
@@ -46,7 +50,7 @@ who can replace the entire ZIP can also replace its manifest.
 ```powershell
 .\eva.exe run --tools tools/verify-sdk.eva
 .\eva.exe run --tools tools/make-sdk.eva -- bin/rebuilt
-Get-FileHash .\bin\rebuilt\EvaScript-3.1.0-x64.zip
+Get-FileHash .\bin\rebuilt\EvaScript-3.2.0-x64.zip
 .\EvaView.exe --folder examples/appointments
 ```
 
@@ -69,6 +73,7 @@ Keep the exact compiler digest for reproducing an artifact.
 
 | Existing project | Action |
 | --- | --- |
+| Dual-version timelines | Keep the original JSON bytes and independent SHA-256. Use the original compiler, the full snapshot and the same source tree for a resume. A reader can verify a compatible recording without running it. |
 | Plain scripts and relative imports | Continue using `check`, `run` and `build`. Type annotations, manifests and reports are optional. Rebuild native outputs for the new runtime. |
 | Records and typed functions | Compare absent, null, invalid and valid input separately. Check closed pattern matches and error propagation using the [record examples](records.md). |
 | Tooling that parses human messages | Use `check --json` and its exit status. Branch on the schema and diagnostic code. Locations use UTF-8 byte columns. Diagnostic prose can change. |
@@ -88,7 +93,7 @@ Keep the exact compiler digest for reproducing an artifact.
    For the [appointment project](../examples/appointments/README.md), the
    minute grid covers 2,882 decisions. The database and UI have their own
    tests. A passing grid does not establish the behavior of every request.
-3. Run `.\bin\v3.1.0\appointments\OpenAppointments.exe` in the extracted SDK.
+3. Run `.\bin\v3.2.0\appointments\OpenAppointments.exe` in the extracted SDK.
    Try booking, duplicate submission, moving, cancellation and read-only
    fallback in the [documented sequence](../examples/appointments/README.md#use-the-desktop-and-real-storage).
 4. Try [equipment loans](../examples/loans/README.md) with the same binaries.

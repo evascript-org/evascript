@@ -1,0 +1,223 @@
+; Embedded Windows controller. Only run and a fully checked resume may
+; reach the native driver. Verify needs no compiler, plan or application.
+(import "std/json" :as wire)
+(import "std/collections" :as seq)
+(import "./timeline.eva" :as t)
+(def limit 4194304)
+(fn bad [code] {:status "blocked" :error code :driverCalls 0})
+; Report the first broken slot in the supplied sequence, including the
+; boundary after the last expected step. Never echo request bodies.
+(fn at-location [result field position expected actual]
+  (assoc result :field field :position position :expected expected :actual actual))
+(fn input-location [v result i]
+  (let [items (get v "inputs") n (get v "count") pos (+ i 1)
+        row (get items i) value (if (t/object? row) (get row "step") nil)
+        actual (if (= (type value) :number) value nil)]
+    (cond (>= i n) (at-location result "step" pos nil actual)
+          (not (= actual pos)) (at-location result "step" pos pos actual)
+          (or (not (= (count row) 2)) (= (get row "request" :absent) :absent))
+            (at-location result "request" pos "present" "invalid")
+          :else (input-location v result (+ i 1)))))
+(fn invalid [v code]
+  (cond (or (= code "INPUT_COUNT_MISMATCH") (= code "INPUT_ORDER_MISMATCH"))
+          (input-location v (bad code) 0)
+        (= code "INVALID_INPUT")
+          (if (t/index? (get v "count")) (bad code)
+            (assoc (bad code) :field "count" :minSteps 0 :maxSteps t/maximum))
+        (= code "INVALID_VERSION_ID")
+          (assoc (bad code) :field "id" :minCharacters 1 :maxCharacters 80)
+        :else (bad code)))
+(fn request-location [plan record i]
+  (let [a (get (get plan "inputs") i) b (get (get record "inputs") i)]
+    (cond (and (not a) (not b)) (bad "INPUT_MISMATCH")
+          (= (json a) (json b)) (request-location plan record (+ 1 i))
+          :else (at-location (bad "INPUT_MISMATCH") "requestSha256" (+ i 1)
+                  (if b (sha256 (json b)) nil) (if a (sha256 (json a)) nil)))))
+(fn snapshot-error [code candidate side step]
+  (let [out (bad code)]
+    (cond (= code "STEP_MISMATCH")
+            (let [actual (get candidate "step")
+                  n (if (= actual step) (get (get candidate "source") "step") actual)]
+              (at-location out "step" step step (if (t/index? n) n nil)))
+          (= code "VERSION_MISMATCH")
+            (let [actual (get (get candidate "source") "side")]
+              (if (= actual side) out
+                (at-location out "side" step side (if (seq/contains? ["A" "B"] actual) actual nil))))
+          :else (assoc out :position step))))
+(fn collect [args i keys out]
+  (if (= i (count args)) (if (= (count keys) (count out)) out nil)
+    (let [flag (get args i) value (get args (+ i 1))]
+      (if (and value (not (empty? value)) (seq/contains? keys flag) (not (get out flag)))
+        (collect args (+ i 2) keys (assoc out flag value)) nil))))
+(fn options [args]
+  (let [op (get args 1) path (get args 2)
+        keys (match op "run" ["-o"] "verify" ["--pin"]
+                   "resume" ["--record" "--pin" "--side" "--step" "--snapshot" "-o"] _ nil)
+        opts (if (and keys path (not (empty? path))) (collect args 3 keys {}) nil)]
+    (if opts (assoc opts :op op :path path) (bad "INVALID_ARGUMENTS"))))
+(fn parsed [text] (if text (__guard-read-json text) nil))
+(fn value-of [r] (if r (get r :value) nil))
+(fn limit-issue [r field]
+  (let [code (t/json-limit r)]
+    (if code (assoc (bad code) :field field :reason (t/describe-limit code) :offset (get r :offset)) nil)))
+(fn output-limit [calls]
+  {:status (if (= calls 0) "blocked" "incomplete") :error "OUTPUT_TOO_LARGE"
+   :maxBytes limit :driverCalls calls})
+(fn output-json [r calls]
+  {:status "incomplete" :error "OUTPUT_JSON_LIMIT" :reason (t/describe-limit (t/json-limit r))
+   :maxNodes 262144 :maxKeys 4096 :maxDepth 64 :driverCalls calls})
+(fn too-large? [path] (and (file? path) (plain-path? path) (> (file-size path) limit)))
+(fn over-limit [file] (assoc (bad "TIMELINE_TOO_LARGE") :field file :maxBytes limit))
+(fn read-module [root name]
+  (let [path (reduce (lambda [base part]
+                       (if base (let [p (path-join base part)] (if (plain-path? p) p nil)) nil))
+                     root (split name "/"))]
+    (if path (read-limited path 1048576) nil)))
+(fn capture [root d compiler]
+  (let [files (map (lambda [name] [name (read-module root name)]) (get d "files"))]
+    (if (seq/every? (lambda [f] (not (= (get f 1) nil))) files)
+      {:files files :program (t/program sha256 (get d "id") (get d "entry")
+        (map (lambda [f] [(first f) (sha256 (get f 1))]) files) compiler)}
+      (bad "MODULE_UNAVAILABLE"))))
+; The report stores initial and every request once at the top level and
+; once in each side's rows. Count only those mandatory bytes, before
+; allocating manifests, hashes or driver packets.
+(fn impossible-size? [plan]
+  (> (* 3 (count (utf8 (json [(get plan "initial") (get plan "inputs")])))) limit))
+(fn load-plan [path]
+  (let [r (parsed (read-limited path limit)) plan (value-of r) issue (limit-issue r "plan")
+        err (t/plan-error plan)]
+    (cond issue issue
+          err (invalid plan err)
+          (impossible-size? plan) (output-limit 0)
+          :else
+            (let [root (path-dir (absolute path)) compiler (compiler-digest)
+                  a (capture root (get plan "A") compiler) b (capture root (get plan "B") compiler)]
+              (cond (get a :error) a (get b :error) b
+                    :else {:plan plan :origin (t/origin sha256 plan) "A" a "B" b})))))
+(fn field [s] (let [v (utf8 s)] (bytes (u32le (count v)) v)))
+(fn packet [bundle]
+  (let [entry (get (get bundle :program) "entry") root "timeline-root.eva"
+        adapter (str "(import \"./" entry "\" :as app)\n"
+                     "(fn transition [pair] (app/step (first pair) (get pair 1)))\ntransition\n")]
+    (bytes (field root) (field "@timeline/v1") (field "") (field root) (field adapter)
+           (map (lambda [f] (bytes (field (first f)) (field (get f 1)))) (get bundle :files)))))
+(fn fault [code calls side why]
+  {:status "incomplete" :error code :driverCalls calls :side side :reason why})
+(fn driver [ctx side at state expected]
+  (let [bundle (get ctx side) suffix (slice (get (get ctx :plan) "inputs") at)
+        input (if (empty? suffix) nil
+                (json {:role "timeline" :state state :requests (map (lambda [e] (get e "request")) suffix)}))
+        result (__guard-timeline (packet bundle) input expected) err (first result) value (get result 1)]
+    (cond (= err "build_mismatch") (bad "BUILD_MISMATCH")
+          (= err "timeline_output_limit") (output-limit (count suffix))
+          err (fault "DRIVER_FAILED" (if (seq/contains? ["invalid_program" "compiler_timeout" "packet_error"
+                    "request_error" "compiler_missing"] err) 0 nil) side err)
+          :else
+            (let [r (if input (parsed (decode-utf8 (get value 1))) nil)
+                  body (if input (value-of r) {"rows" []})
+                  pairs (if (t/object? body) (get body "rows") nil)]
+              (cond (t/json-limit r) (output-json r (count suffix))
+                    (and (t/object? body) (get body "error"))
+                      (fault "STEP_FAILED" (+ 1 (get body "index")) side (get body "error"))
+                    (not (and (t/array? pairs) (= (count pairs) (count suffix))))
+                      (fault "INVALID_DRIVER_RESULT" nil side "incomplete")
+                    :else {:program (assoc (get bundle :program) "build" (first value))
+                           :pairs (seq/reverse pairs) :driverCalls (count suffix)})))))
+(fn points [ctx side anchor out]
+  (let [start (get ctx :origin) p (get out :program) plan (get ctx :plan) inputs (get plan "inputs")
+        base (if anchor anchor (t/initial sha256 start p side (get plan "initial")))
+        offset (get base "step")]
+    (seq/concat [[base] (seq/map-indexed
+      (lambda [i pair]
+        (let [pos (+ i offset)]
+          (t/point sha256 start p side (+ pos 1) (get (get inputs pos) "request") (get pair 1) (first pair))))
+      (get out :pairs))])))
+(fn save [path doc calls]
+  (let [s (str (json doc) "\n")]
+    (if (> (count (utf8 s)) limit) (output-limit calls)
+      (let [r (parsed s)]
+        (cond (not (get r :ok)) (output-json r calls)
+              (not (create-text path s)) {:status "incomplete" :error "OUTPUT_UNAVAILABLE" :driverCalls calls}
+              :else {:status (get doc "mode") :sha256 (sha256 s) :driverCalls calls})))))
+(fn run-both [ctx path]
+  (let [plan (get ctx :plan) start (get plan "initial") a (driver ctx "A" 0 start nil)]
+    (if (get a :error) a
+      (let [b (driver ctx "B" 0 start nil)]
+        (if (get b :error)
+          (assoc b :driverCalls (if (= (get b :driverCalls) nil) nil (+ (get a :driverCalls) (get b :driverCalls))))
+          (let [doc (t/record plan {"A" (get a :program) "B" (get b :program)}
+                      (points ctx "A" nil a) (points ctx "B" nil b))
+                diff (get doc "diff")]
+            (assoc (save path doc (* 2 (get plan "count")))
+                   :firstResponse (get diff "firstResponse") :firstState (get diff "firstState"))))))))
+
+; Pin the original bytes before decoding. Do not accept a digest embedded in
+; a supplied snapshot or an untrusted copy of the record as the trust root.
+(fn lower-pin [s]
+  (if (= (count s) 64)
+    (reduce (lambda [v p] (replace v (first p) (get p 1))) s
+      [["A" "a"] ["B" "b"] ["C" "c"] ["D" "d"] ["E" "e"] ["F" "f"]]) nil))
+(fn verified [path hex]
+  (let [pin (lower-pin hex) raw (read-limited path limit)]
+    (cond (not (t/digest? pin)) (bad "INVALID_PIN")
+          (not raw) (if (too-large? path) (over-limit "record") (bad "RECORD_UNAVAILABLE"))
+          (not (= (sha256 raw) pin)) (bad "PIN_MISMATCH")
+          :else (let [r (parsed raw) doc (value-of r) issue (limit-issue r "record")
+                      err (t/record-error sha256 doc)]
+                  (cond issue issue err (invalid doc err) :else {:record doc :pin pin})))))
+(fn compare-program [p original]
+  (cond (not (= (get p "compiler") (get original "compiler"))) "BUILD_MISMATCH"
+        (not (= (assoc p "build" (get original "build")) original)) "VERSION_MISMATCH"
+        :else nil))
+(fn compare-context [ctx doc]
+  (let [plan (get ctx :plan) ps (get doc "programs")
+        a (compare-program (get (get ctx "A") :program) (get ps "A"))
+        b (compare-program (get (get ctx "B") :program) (get ps "B"))]
+    (cond a a b b
+          (not (= (json (get plan "initial")) (json (get doc "initial")))) "INITIAL_MISMATCH"
+          (not (= (json (get plan "inputs")) (json (get doc "inputs")))) "INPUT_MISMATCH"
+          :else nil)))
+(fn continue-run [ctx ref opts side step anchor]
+  (let [doc (get ref :record) expected (get (get (get doc "programs") side) "build")
+        out (driver ctx side step (get anchor "state") expected)]
+    (if (get out :error) out
+      (let [rows (points ctx side anchor out) calls (get out :driverCalls)]
+        (if (not (= rows (slice (get doc side) step)))
+          (fault "SUFFIX_MISMATCH" calls side "restored_run_diverged")
+          (save (get opts "-o")
+            {"schema" "evascript.timeline-resume/v1" "mode" (if (= calls 0) "verified-end" "resumed")
+             "record" (get ref :pin) "side" side "step" step "driverCalls" calls "points" rows}
+            calls))))))
+(fn restore [ctx ref opts]
+  (let [doc (get ref :record) side (get opts "--side") token (get opts "--step")
+        step (value-of (parsed token)) mismatch (compare-context ctx doc)]
+    (cond (= mismatch "INPUT_MISMATCH") (request-location (get ctx :plan) doc 0)
+          mismatch (bad mismatch)
+          (not (seq/contains? ["A" "B"] side)) (bad "INVALID_SIDE")
+          (too-large? (get opts "--snapshot")) (over-limit "snapshot")
+          (not (and (t/index? step) (<= step (get doc "count")) (= token (str step)))) (bad "STEP_MISMATCH")
+          :else
+            (let [anchor (get (get doc side) step) r (parsed (read-limited (get opts "--snapshot") limit))
+                  candidate (value-of r) issue (limit-issue r "snapshot") err (t/point-error candidate anchor)]
+              (cond issue issue
+                    err (snapshot-error err candidate side step)
+                    :else (continue-run ctx ref opts side step anchor))))))
+(fn command [opts]
+  (let [op (get opts :op) dst (get opts "-o") path (get opts :path)]
+    (cond (get opts :error) opts
+          (and dst (exists? dst)) (bad "OUTPUT_EXISTS")
+          (and dst (too-large? path)) (over-limit "plan")
+          (= op "verify")
+            (let [ref (verified path (get opts "--pin"))]
+              (if (get ref :error) ref
+                {:status "verified" :mode "recorded" :driverCalls 0 :sha256 (get ref :pin)
+                 :count (get (get ref :record) "count")}))
+          :else
+            (let [ctx (load-plan path)]
+              (cond (get ctx :error) ctx
+                    (= op "run") (run-both ctx dst)
+                    :else (let [ref (verified (get opts "--record") (get opts "--pin"))]
+                            (if (get ref :error) ref (restore ctx ref opts))))))))
+(let [result (command (options (args)))]
+  [(if (get result :error) 3 0) (json (assoc result :schema "evascript.timeline-result/v1"))])

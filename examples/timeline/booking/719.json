@@ -1,0 +1,167 @@
+{
+  "schema": "evascript.timeline-plan/v1",
+  "count": 14,
+  "initial": {
+    "events": 0,
+    "receipts": {},
+    "records": {},
+    "seats": {
+      "A": 1,
+      "B": 1
+    }
+  },
+  "inputs": [
+    {
+      "step": 1,
+      "request": {
+        "key": "k01",
+        "action": "book",
+        "id": "P1",
+        "slot": "A"
+      }
+    },
+    {
+      "step": 2,
+      "request": {
+        "key": "k01",
+        "action": "book",
+        "id": "P1",
+        "slot": "A"
+      }
+    },
+    {
+      "step": 3,
+      "request": {
+        "key": "k02",
+        "action": "book",
+        "id": "P2",
+        "slot": "B"
+      }
+    },
+    {
+      "step": 4,
+      "request": {
+        "key": "k03",
+        "action": "cancel",
+        "id": "P1",
+        "member": true,
+        "minutes": 719
+      }
+    },
+    {
+      "step": 5,
+      "request": {
+        "key": "k03",
+        "action": "cancel",
+        "id": "P1",
+        "member": true,
+        "minutes": 719
+      }
+    },
+    {
+      "step": 6,
+      "request": {
+        "key": "k04",
+        "action": "book",
+        "id": "P3",
+        "slot": "A"
+      }
+    },
+    {
+      "step": 7,
+      "request": {
+        "key": "k04",
+        "action": "book",
+        "id": "P3",
+        "slot": "A"
+      }
+    },
+    {
+      "step": 8,
+      "request": {
+        "key": "k05",
+        "action": "cancel",
+        "id": "P2",
+        "member": true,
+        "minutes": 720
+      }
+    },
+    {
+      "step": 9,
+      "request": {
+        "key": "k05",
+        "action": "cancel",
+        "id": "P2",
+        "member": true,
+        "minutes": 720
+      }
+    },
+    {
+      "step": 10,
+      "request": {
+        "key": "k06",
+        "action": "book",
+        "id": "P4",
+        "slot": "B"
+      }
+    },
+    {
+      "step": 11,
+      "request": {
+        "key": "k06",
+        "action": "book",
+        "id": "P4",
+        "slot": "A"
+      }
+    },
+    {
+      "step": 12,
+      "request": {
+        "key": "k07",
+        "action": "cancel",
+        "id": "P4",
+        "member": false,
+        "minutes": 720
+      }
+    },
+    {
+      "step": 13,
+      "request": {
+        "key": "k08",
+        "action": "cancel",
+        "id": "P4",
+        "member": false,
+        "minutes": 1440
+      }
+    },
+    {
+      "step": 14,
+      "request": {
+        "key": "k01",
+        "action": "book",
+        "id": "P1",
+        "slot": "A"
+      }
+    }
+  ],
+  "A": {
+    "id": "booking-A",
+    "entry": "A/adapter.eva",
+    "files": [
+      "A/adapter.eva",
+      "A/domain.eva",
+      "A/packages/booking/policy.eva",
+      "A/packages/booking/window.eva"
+    ]
+  },
+  "B": {
+    "id": "booking-B",
+    "entry": "B/adapter.eva",
+    "files": [
+      "B/adapter.eva",
+      "B/domain.eva",
+      "B/packages/booking/policy.eva",
+      "B/packages/booking/window.eva"
+    ]
+  }
+}

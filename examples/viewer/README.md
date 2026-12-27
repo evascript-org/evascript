@@ -2,6 +2,10 @@
 
 EvaView 是用 EvaScript 实现的 Windows x64 桌面程序。可以查看单个文件、浏览整个项目，或选中一个业务场景追到运行记录与验收结果。打开陌生文件夹只在本机建索引，不会执行项目。
 
+## 从回执追到两版规则
+
+在完整 SDK 中双击 **OpenReplay.exe**，从第 14 笔退到第 6、4 笔。单独使用 EvaView 可执行 `EvaView.exe --timeline record.json --pin <sha256> --project <计划目录> --step 4`。打开记录不运行项目，源码过期后只关闭定位。详情见[双版本回放](../../docs/timeline.zh-CN.md)。
+
 ## 从任意函数看可能的行为
 
 ```powershell
@@ -192,7 +196,7 @@ Clean 用缩进和中缀运算表示结构，保留减法、除法等操作的�
 
 ## 构建
 
-在有 `eva.exe` 的目录执行。单独的查看器源码压缩包也可以配合 3.1.0 编译器使用。更新原地 EXE 前先关闭它。
+在有 `eva.exe` 的目录执行。单独的查看器源码压缩包也可以配合 3.2.0 编译器使用。更新原地 EXE 前先关闭它。
 
 ```powershell
 .\eva.exe check --host examples/viewer/desktop.eva examples/viewer/viewer.eva
@@ -200,7 +204,7 @@ Clean 用缩进和中缀运算表示结构，保留减法、除法等操作的�
 .\eva.exe run --tools tools/build-viewer.eva
 ```
 
-第三条命令同时更新根目录的 EXE，生成 `bin/v3.1.0/EvaView.exe` 和带源码的 `EvaView.zip`。指定 `-- out/EvaView` 即可只写自定义路径。`--host` 是有系统调用权限的可信模块，只能用于可信源码。
+第三条命令同时更新根目录的 EXE，生成 `bin/v3.2.0/EvaView.exe` 和带源码的 `EvaView.zip`。指定 `-- out/EvaView` 即可只写自定义路径。`--host` 是有系统调用权限的可信模块，只能用于可信源码。
 
 ## 无界面验证
 

@@ -48,6 +48,19 @@
    "examples/calculator/README.md" "examples/calculator/eva06.eva" "examples/calculator/arithmetic.eva"
    "examples/calculator/model.eva" "examples/calculator/number.eva" "examples/calculator/zh-CN.eva"
    "examples/calculator/panels.eva" "examples/calculator/session.eva"])
+(def replay-generated
+  ["OpenReplay.exe" "examples/timeline/open.eva" "examples/timeline/719.record.json"
+   "examples/timeline/719.sha256" "examples/timeline/719.A6.json"])
+(def generated (reduce (lambda [index p] (assoc index p true)) {} replay-generated))
+(def replay-files
+  ["tools/build-timeline.eva" "tools/timeline/host.eva" "docs/timeline.md" "docs/timeline.zh-CN.md"
+   "tests/aot/timeline.cjs" "tests/aot/timeline-view.cjs" "tests/aot/timeline-limits.cjs"
+   "examples/timeline/counter/plan.json" "examples/timeline/counter/a.eva" "examples/timeline/counter/b.eva"
+   "examples/timeline/booking/718.json" "examples/timeline/booking/719.json" "examples/timeline/booking/720.json"
+   "examples/timeline/booking/A/adapter.eva" "examples/timeline/booking/A/domain.eva"
+   "examples/timeline/booking/A/packages/booking/policy.eva" "examples/timeline/booking/A/packages/booking/window.eva"
+   "examples/timeline/booking/B/adapter.eva" "examples/timeline/booking/B/domain.eva"
+   "examples/timeline/booking/B/packages/booking/policy.eva" "examples/timeline/booking/B/packages/booking/window.eva"])
 (def project
   ["LICENSE" "eva.exe" "EvaView.exe" "eva-linux.elf" "docs/native.md" "tools/distribute.eva" "tools/sdk-files.eva" "tools/portable.md"
    "tools/make-sdk.eva" "tools/verify-sdk.eva" "tests/aot/language.eva"
@@ -59,10 +72,10 @@
    "docs/study.md" "tools/study/session.eva" "tools/study/present.ps1"
    "tools/study/cards.eva" "tools/study/zh-CN.eva" "tools/study/extra.eva"
    "tools/study/missed.eva" "tests/aot/study.cjs"
-   "bin/v3.1.0/appointments/BookingService.exe" "bin/v3.1.0/appointments/ReadOnlyService.exe"
-   "bin/v3.1.0/appointments/AppointmentDesk.exe" "bin/v3.1.0/appointments/images.json"
-   "bin/v3.1.0/appointments/OpenAppointments.exe"
-   "bin/v3.1.0/appointments/Preview.exe" "bin/v3.1.0/appointments/Preview.wasm" "bin/v3.1.0/appointments/Preview.html"
+   "bin/v3.2.0/appointments/BookingService.exe" "bin/v3.2.0/appointments/ReadOnlyService.exe"
+   "bin/v3.2.0/appointments/AppointmentDesk.exe" "bin/v3.2.0/appointments/images.json"
+   "bin/v3.2.0/appointments/OpenAppointments.exe"
+   "bin/v3.2.0/appointments/Preview.exe" "bin/v3.2.0/appointments/Preview.wasm" "bin/v3.2.0/appointments/Preview.html"
    "compiler/sources.txt" "compiler/sdk.txt"
    "tests/aot/binary.eva" "tests/aot/files.eva" "tests/aot/fluxdrop.eva"
    "tests/aot/intents.eva" "tests/aot/sequence.eva" "tests/aot/serialization.eva"
@@ -83,16 +96,17 @@
    "examples/server/docker/README.md" "examples/server/docker/compose.yaml" "examples/server/docker/Dockerfile"
    "examples/server/docker/start.ps1" "examples/server/docker/verify.eva"
    "tests/aot/project.cjs" "tests/aot/project-files.ps1"
-   "bin/v3.1.0/EvaLocal.exe" "bin/v3.1.0/EvaClient.exe" "bin/v3.1.0/server-check.wasm"
+   "bin/v3.2.0/EvaLocal.exe" "bin/v3.2.0/EvaClient.exe" "bin/v3.2.0/server-check.wasm"
    "tests/aot/viewer-dialog.ps1"])
 (fn outputs [name]
-  (map (lambda [ext] (str "bin/v3.1.0/" name "." ext)) ["exe" "html" "wasm" "zip"]))
+  (map (lambda [ext] (str "bin/v3.2.0/" name "." ext)) ["exe" "html" "wasm" "zip"]))
 (fn prepend [out file] (cons file out))
 (fn files [groups]
   (reduce (lambda [out group] (reduce prepend out group)) () groups))
 (def sources (files [project (manifest "compiler/sources.txt") (manifest "compiler/sdk.txt")
                       samples studio/application review-files guard-files repair-files viewer/sources release-files returns-files
+                      replay-files replay-generated
                       (outputs "FluxDrop") (outputs "EvaCalc") (outputs "EvaReview")
                       (outputs "EvaGuard") (outputs "EvaRepair") (outputs "EvaBench")]))
 (def catalog (map (lambda [path] path) (cons "README.md" (cons "README.zh-CN.md" sources))))
-(export catalog)
+(export catalog generated)

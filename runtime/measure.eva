@@ -1,3 +1,12 @@
+; The compiler emits this private call only for a timeline driver. Its PE
+; is identical for every suffix. The application cannot supply a path.
+(fn timeline-json [args] (p-timeline-json args))
+(fn timeline-request []
+  (let [dir (rt-path-dir (rt-str (exe-path)))
+        name (rt-data (rt-cat dir (rt-str (z "/requests.json")))) n (file-length name)]
+    (if (or (<= n 0) (> n 4194304)) (rt-fail (z "Invalid timeline input")) 0)
+    (let [data (rt-blob RT-STRING n)]
+      (if (= n (load-file name (rt-data data) n)) data (rt-fail (z "Incomplete timeline input"))))))
 ; This table exists only for a probe compiled from approved relative names.
 (fn p-review-location [args]
   (let [f (rt-require (rt-a args) RT-FN (z "Expected measured function"))

@@ -6,6 +6,10 @@ reject unknown versions, unknown commands or malformed navigation data. A
 checksum can detect a disagreement between artifacts. A separate trusted
 verifier and an independently held approval pin are required for acceptance.
 
+## Dual-version timelines
+
+See the [driver and evidence contract](timeline.md#driver-contract) for the Windows timeline commands, the execution report, the separately pinned snapshot and the viewer dump. [Observation files](timeline.md#observations) are read-only and cannot be used as execution or recovery evidence.
+
 ## Compiler diagnostics
 
 ```text

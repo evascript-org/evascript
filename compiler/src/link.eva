@@ -56,6 +56,8 @@
   (mark-name (z "main"))
   (if (and (m32 WORKER-RT) (not (linux))) (mark-name (z "w-bootstrap")) 0)
   (if (m32 DBG-ON) (dbg-link) 0)
+  (if (and (m32 EVIDENCE) (same (m32 EV-PROPOSAL) (z "@timeline/v1")))
+    (mark-name (z "timeline-request")) 0)
   (if (> (m32 INTENT-NS) 0) (mark-name (z "rt-query-step")) 0)
   (if (= (m32 TARGET) 1) (mark-name (z "ExitProcess")) 0)
   (mark-name (z "rt-init")) (mark-name (z "rt-dispatch"))

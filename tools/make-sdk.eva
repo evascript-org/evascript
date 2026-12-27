@@ -1,7 +1,7 @@
 ; One offline build orchestrated by EvaScript. The source tree may contain
 ; other user projects or private files. Only the explicit release lists enter
 ; the ZIP, never the contents of a wildcard directory.
-(def root (get (args) 0 "bin/v3.1.0"))
+(def root (get (args) 0 "bin/v3.2.0"))
 (def desktop (path-join root "appointments"))
 (fn image [name] (path-join root name))
 (fn invoke [argv]
@@ -21,6 +21,7 @@
   (fail "Compiler and checkout disagree. Bootstrap this tree before packaging.") nil)
 (invoke ["self" "--linux" "-o" (image "eva-linux.elf")])
 (run "tools/build-viewer.eva" (image "EvaView"))
+(run "tools/build-timeline.eva" root)
 (run "tools/build-appointments.eva" desktop)
 (run "tools/build-server.eva" root)
 (app "EvaCalc" "examples/calculator/eva06.eva")
@@ -32,6 +33,6 @@
          "docs/measurements/appointments-v3.1.json" (image "EvaBench") "--bundle"])
 (map (lambda [name] (verify desktop name)) ["BookingService" "ReadOnlyService" "AppointmentDesk" "OpenAppointments" "Preview"])
 (map (lambda [name] (verify root name))
-  ["EvaLocal" "EvaClient" "EvaView" "EvaCalc" "FluxDrop" "EvaReview" "EvaGuard" "EvaRepair" "EvaBench"])
-(invoke ["run" "--tools" "tools/distribute.eva" "--" (image "EvaScript-3.1.0-x64.zip") root])
+  ["EvaLocal" "EvaClient" "EvaView" "OpenReplay" "EvaCalc" "FluxDrop" "EvaReview" "EvaGuard" "EvaRepair" "EvaBench"])
+(invoke ["run" "--tools" "tools/distribute.eva" "--" (image "EvaScript-3.2.0-x64.zip") root])
 (print "Offline SDK ready" root)

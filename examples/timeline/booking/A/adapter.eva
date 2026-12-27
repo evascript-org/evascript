@@ -1,0 +1,12 @@
+; Only top-level domain state uses keyword keys. The durable form is JSON.
+(import "./domain.eva" :as booking)
+(import "std/json" :as wire)
+(fn step [state request]
+  (let [s {:seats (get state "seats") :records (get state "records")
+           :receipts (get state "receipts") :events (get state "events")}]
+    (match (booking/preview s request)
+      (Err why) [state {"status" "declined" "reason" (wire/decode (json why))}]
+      (Ok pair)
+        (let [reply (get pair 1)]
+          [(first pair) {"status" (if (get reply "replayed") "replayed" "committed") "reply" reply}]))))
+(export step)

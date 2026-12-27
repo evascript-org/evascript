@@ -1,0 +1,264 @@
+; The user can browse an unpinned record, but only an independently pinned
+; execution with matching source bytes can offer definition navigation.
+(import "std/json" :as wire)
+(import "std/collections" :as seq)
+(import "../../../stdlib/timeline.eva" :as t)
+(import "./fields.eva" :as fields)
+(def observation "evascript.timeline-observations/v1")
+(def observation-max 8192)
+(def pages ["summary" "response" "before" "after" "source"])
+(fn parse [raw] (get (timeline-json raw) :value))
+(fn detect [raw]
+  (let [v (parse raw)]
+    (and (t/object? v) (seq/contains? [observation t/schema] (get v "schema")))))
+(fn nat? [x] (and (= (type x) :number) (>= x 0) (= (% x 1) 0)))
+(fn nonempty? [x] (and (= (type x) :string) (<= 1 (count x) 240)))
+(fn present? [v key] (not (= (get v key :absent) :absent)))
+(fn observation-side? [v]
+  (and (t/object? v) (present? v "response")
+       (let [s (get v "state")]
+         (and (t/object? s) (t/digest? (get s "sha256")) (t/object? (get s "metrics"))))))
+(fn check-rows [rows i]
+  (if (= i (count rows)) true
+    (let [r (get rows i)]
+      (and (t/object? r) (= (get r "step") i) (nat? (get r "tick")) (nat? (get r "gameStep"))
+           (nonempty? (get r "phase")) (present? r "input")
+           (observation-side? (get r "A")) (observation-side? (get r "B"))
+           (check-rows rows (+ i 1))))))
+(fn observations? [v]
+  (let [rows (get v "rows")]
+    (and (= (get v "readOnly") true) (nonempty? (get v "title")) (t/object? (get v "provenance"))
+         (t/array? rows) (<= 1 (count rows) observation-max) (check-rows rows 0))))
+(fn materialize [doc]
+  (seq/map-indexed (lambda [i a]
+    {"step" i "input" (get a "request") "A" a "B" (get (get doc "B") i)}) (get doc "A")))
+(fn state [row side] (if row (get (get row side) "state") nil))
+(fn response [row side] (get (get row side) "response"))
+(fn movement? [r prev]
+  (or (not (= (state r "A") (state prev "A"))) (not (= (state r "B") (state prev "B")))))
+(fn markers [rows i prev seen out]
+  (if (= i (count rows)) (seq/reverse out)
+    (let [r (get rows i) rc (not (= (response r "A") (response r "B")))
+          sc (not (= (state r "A") (state r "B")))
+          key (or (and sc (not seen)) (and rc (movement? r prev)))]
+      (markers rows (+ i 1) r sc (if key (cons i out) out)))))
+(fn first-metric [rows i]
+  (cond (= i (count rows)) nil
+        (not (= (get (state (get rows i) "A") "metrics") (get (state (get rows i) "B") "metrics"))) i
+        :else (first-metric rows (+ i 1))))
+(fn make-data [doc digest pinned recorded]
+  (let [rows (if recorded (get doc "rows") (materialize doc))
+        delta (if recorded (t/differences (map (lambda [r] (get r "A")) rows)
+                                           (map (lambda [r] (get r "B")) rows)) (get doc "diff"))
+        ps (get doc "programs")]
+    {:schema (get doc "schema") :digest digest :pinned pinned :observed recorded
+     :title (if recorded (get doc "title") (str (get (get ps "A") "id") "   /   " (get (get ps "B") "id")))
+     :provenance (if recorded (get doc "provenance") ps)
+     :last (- (count rows) 1) :rows rows :diff delta :markers (markers rows 0 nil false ())
+     :firstMetric (if recorded (first-metric rows 0) nil)}))
+
+; The host extracts real function ranges using the 3.1 project reader.
+; Pair unique names within the two explicit closures. Ambiguous names are
+; addressable by file, never coupled by an arbitrary first hit.
+(fn definitions [file]
+  (let [path (first file) lines (split (replace (get file 1) "\r\n" "\n") "\n")]
+    (map (lambda [d]
+           (let [begin (get d 1) end (get d 2)]
+             {"name" (first d) "path" path "line" begin "end" end
+              "body" (slice lines (- begin 1) end)}))
+         (get file 2))))
+(fn side-defs [all files]
+  (let [paths (map first files)]
+    (filter (lambda [d] (seq/contains? paths (get d "path"))) all)))
+(fn count-names [defs]
+  (reduce (lambda [m d] (let [k (get d "name")] (assoc m k (+ 1 (get m k 0))))) {} defs))
+(fn id [d] (str (get d "path") "::" (get d "name")))
+(fn def-key [d a b]
+  (let [k (get d "name")]
+    (if (or (> (get a k 0) 1) (> (get b k 0) 1)) (id d) k)))
+(fn pair-defs [all left right]
+  (let [a (side-defs all left) b (side-defs all right) ca (count-names a) cb (count-names b)
+        key (lambda [d] (def-key d ca cb)) ma (seq/index-by key a) mb (seq/index-by key b)
+        names (seq/unique (map key (seq/concat [a b])))
+        pairs (map (lambda [k]
+                 (let [x (get ma k) y (get mb k)]
+                   {"name" k "A" x "B" y "changed" (not (and x y (= (get x "body") (get y "body"))))})) names)]
+    (seq/concat [(filter (lambda [p] (get p "changed")) pairs)
+                 (filter (lambda [p] (not (get p "changed"))) pairs)])))
+(fn sources [data project]
+  (cond (get data :observed) (assoc data :access "observations" :defs [])
+        (not (get data :pinned)) (assoc data :access "unpinned" :defs [])
+        (not project) (assoc data :access "no-project" :defs [])
+        :else
+          (let [ps (get data :provenance) a (get (get ps "A") "files") b (get (get ps "B") "files")
+                files (timeline-index (seq/concat [a b]))]
+            (if files
+              (assoc data :access "verified" :edges (get files 1)
+                          :defs (pair-defs (seq/flat-map definitions (first files)) a b))
+              (assoc data :access "stale" :defs [])))))
+(fn matches? [d name] (and d (= (id d) name)))
+(fn find-def [defs name i]
+  (cond (not name) 0
+        (= i (count defs)) -1
+        :else (let [d (get defs i)]
+                (if (or (= (get d "name") name) (matches? (get d "A") name) (matches? (get d "B") name))
+                  i (find-def defs name (+ i 1))))))
+(fn lower [s]
+  (reduce (lambda [v p] (replace v (first p) (get p 1))) s
+    [["A" "a"] ["B" "b"] ["C" "c"] ["D" "d"] ["E" "e"] ["F" "f"]]))
+(fn select [data token page name]
+  (let [last (get data :last) n (if token (parse token) last)
+        tab (match page "summary" 0 "response" 1 "before" 2 "after" 3 "source" 4 nil (if name 4 0) _ -1)
+        idx (find-def (get data :defs) name 0)]
+    (cond (not (and (nat? n) (<= n last) (or (not token) (= (str n) token)))) ["STEP_MISMATCH"]
+          (< tab 0) ["UNKNOWN_PAGE"]
+          (and (< idx 0) (= (get data :access) "verified")) ["UNKNOWN_DEFINITION"]
+          :else [nil data [n tab 0 (if (< idx 0) 0 idx)]])))
+(fn load-data [raw pin project step page name]
+  (let [digest (release-hash raw) result (timeline-json raw) doc (get result :value)]
+    (cond (and pin (or (not (= (count pin) 64)) (not (= digest (lower pin))))) ["PIN_MISMATCH"]
+          (t/json-limit result) [(t/describe-limit (t/json-limit result))]
+          (not (t/object? doc)) ["INVALID_JSON"]
+          (and (= (get doc "schema") observation) (t/array? (get doc "rows"))
+               (> (count (get doc "rows")) observation-max)) ["OBSERVATION_COUNT_LIMIT (8192 rows)"]
+          (= (get doc "schema") observation)
+            (if (observations? doc)
+              (select (sources (make-data doc digest (not (= pin nil)) true) false) step page name)
+              ["INVALID_OBSERVATIONS"])
+          :else
+            (let [error (t/record-error release-hash doc)]
+              (if error [error] (select (sources (make-data doc digest (not (= pin nil)) false) project)
+                                       step page name))))))
+
+(fn bound [x high] (cond (< x 0) 0 (> x high) high :else x))
+(fn nearby [items step dir]
+  (let [hits (filter (lambda [i] (if (< dir 0) (< i step) (> i step))) items)]
+    (if (< dir 0) (first (seq/reverse hits)) (first hits))))
+(fn same-input [rows i end input]
+  (cond (>= i end) nil
+        (= (get (get rows i) "input") input) i
+        :else (same-input rows (+ i 1) end input)))
+(fn definition [data nav]
+  (if (get nav 4) nil (get (get data :defs) (get nav 3))))
+(fn access [data nav] (if (get nav 4) "stale" (get data :access)))
+(fn current [data nav]
+  (let [i (first nav) rows (get data :rows) r (get rows i) prev (get rows (- i 1))
+        changes (get (get (get data :diff) "rows") i)]
+    {:row r :prev prev :changes changes
+     :same (if (and (get data :observed) (= (get r "input") nil)) nil
+             (same-input rows 1 i (get r "input")))
+     :prior (nearby (get data :markers) i -1) :next (nearby (get data :markers) i 1)}))
+(fn table [item page]
+  (let [r (get item :row) prev (get item :prev) a (state r "A") b (state r "B")
+        a0 (if prev (state prev "A") :absent) b0 (if prev (state prev "B") :absent)]
+    (match page
+      1 (fields/table :absent :absent (response r "A") (response r "B"))
+      2 (if prev (fields/table :absent :absent a0 b0) [])
+      3 (fields/table :absent :absent a b)
+      _ (fields/table a0 b0 a b))))
+(fn span [a b] (/ (- a (% a b)) b))
+(fn capacity [h kind]
+  (let [v (match kind 4 (span (- h 545) 28) 5 (span (- h 462) 27) _ (span (- h 492) 35))]
+    (if (< v 1) 1 v)))
+(fn edge-link [defs edge caller]
+  (let [path (get edge (if caller 0 3)) name (get edge (if caller 1 4))
+        index (find-def defs (str path "::" name) 0)]
+    {:path path :name name :line (get edge 2) :index index}))
+(fn edges [data nav caller]
+  (let [d (definition data nav) defs (get data :defs)
+        found (lambda [e]
+          (let [key (str (get e (if caller 3 0)) "::" (get e (if caller 4 1)))]
+            (or (matches? (get d "A") key) (matches? (get d "B") key))))]
+    (if d (map (lambda [e] (edge-link defs e caller)) (filter found (get data :edges []))) [])))
+; Detail pages use JSON spelling. Absence, null, false and "" stay distinct.
+; Wrap only visible lines so a long string does not allocate a line table.
+(fn blocks [data nav item]
+  (let [key (get nav 5 0) tab (get nav 1) row (get item :row)]
+    (cond (= key -1) [["input" (json (get row "input"))]]
+          (= key -2) [["A" (json (response row "A"))] ["B" (json (response row "B"))]]
+          (= key -3)
+            (let [d (definition data nav)]
+              (if d (map (lambda [s] [s (json (get d s))]) ["A" "B"]) []))
+          (= key -4) [["SHA-256" (get data :digest)] ["origin" (json (get data :provenance))]]
+          (> key 0)
+            (let [field (get (table item tab) (- key 1)) cells (get field :cells)
+                  labels ["A · before" "B · before" "A · after" "B · after"]]
+              (seq/concat [[["path" (get field :field)]]
+                (map (lambda [i] [(if (= tab 0) (get labels i) (if (= i 2) "A" "B"))
+                                  (fields/exact (get cells i))]) (if (= tab 0) [0 2 1 3] [2 3]))]))
+          :else [])))
+(def line-width 40)
+(fn line-count [text] (span (+ (count text) (- line-width 1)) line-width))
+(fn total-lines [parts] (reduce (lambda [n v] (+ n (line-count (get v 1)))) 0 parts))
+(fn line-at [parts i n]
+  (if (= i (count parts)) ["" ""]
+    (let [block (get parts i) text (get block 1) size (line-count text)]
+      (if (< n size)
+        [(if (= n 0) (first block) "") (slice text (* n line-width) (* (+ 1 n) line-width))]
+        (line-at parts (+ i 1) (- n size))))))
+(fn code-length [d]
+  (let [lines (lambda [x] (if x (count (get x "body")) 0))]
+    (if d (let [a (lines (get d "A")) b (lines (get d "B"))] (if (> a b) a b)) 0)))
+(fn length [data nav]
+  (cond (not (= (get nav 5 0) 0)) (total-lines (blocks data nav (current data nav)))
+        (= (get nav 1) 4) (code-length (definition data nav))
+        :else (count (table (current data nav) (get nav 1)))))
+(fn scroll [data nav amount]
+  (let [n (first nav) tab (get nav 1) index (get nav 2) symbol (get nav 3) detail (get nav 5)
+        expanded (not (= detail 0)) cap (capacity (get nav 7) (if expanded 5 tab))
+        end (bound (- (length data nav) cap) 4194304)
+        cursor (bound (+ (if expanded (get nav 6) index) amount) end)]
+    (if expanded [n tab index symbol false detail cursor] [n tab cursor symbol])))
+(fn update [data nav event arg]
+  (let [n (first nav) tab (get nav 1) offset (get nav 2) symbol (get nav 3) last (get data :last)
+        detail (get nav 5) expanded (not (= detail 0))
+        move (lambda [i] [(bound i last) tab 0 symbol])]
+    (match event
+      ":home" (move 0) ":end" (move last)
+      ":left" (move (- n 1)) ":right" (move (+ n 1))
+      ":up" (if expanded (scroll data nav -1) (move (- n 1)))
+      ":down" (if expanded (scroll data nav 1) (move (+ n 1)))
+      ":page-up" (if expanded (scroll data nav -8) (move (- n 10)))
+      ":page-down" (if expanded (scroll data nav 8) (move (+ n 10)))
+      ":escape" (if expanded [n tab offset symbol] [n 0 0 symbol])
+      "tl-move" (move (+ n arg)) "tl-go" (move arg) "tl-prior" (move arg)
+      "tl-page" [n arg 0 symbol]
+      "tl-open" [n tab offset symbol false arg 0]
+      "tl-back" [n tab offset symbol]
+      "tl-scroll" (scroll data nav arg)
+      "tl-symbol" [n 4 0 (bound arg (bound (- (count (get data :defs)) 1) 512))]
+      "tl-reference" [n 4 0 (if (get nav 4) 0 arg)]
+      _ nav)))
+(fn lookup-field [rows path i]
+  (cond (= i (count rows)) 0 (= (get (get rows i) :field) path) (+ i 1)
+        :else (lookup-field rows path (+ i 1))))
+(fn open [raw pin project step page name field]
+  (let [result (load-data raw pin project step page name)]
+    (if (or (first result) (not field)) result
+      (let [data (get result 1) nav (get result 2) tab (get nav 1)
+            i (if (= tab 4) 0 (lookup-field (table (current data nav) tab) field 0))]
+        (if (> i 0) [nil data (seq/concat [nav [false i 0]])] ["UNKNOWN_FIELD"])))))
+(fn values [r side]
+  (let [s (get r :row) prev (get r :prev)]
+    {:response (response s side) :hasBefore (not (= prev nil)) :before (state prev side)
+     :after (state s side)}))
+(fn inspect [data nav]
+  (let [item (current data nav) row (get item :row) diff (get data :diff) d (definition data nav)
+        fields (if (= (get nav 1) 4) [] (table item (get nav 1)))]
+    (json {:schema "evaview.timeline/v1" :recordSchema (get data :schema)
+      :readOnly true :mode (if (get data :observed) "observations" "recorded")
+      :pinned (get data :pinned) :sha256 (get data :digest) :title (get data :title)
+      :driverCalls 0 :branchTrace false :step (first nav) :last (get data :last)
+      :points (count (get data :rows)) :page (get pages (get nav 1))
+      :gameStep (get row "gameStep") :tick (get row "tick") :phase (get row "phase")
+      :input (get row "input") :A (values item "A") :B (values item "B")
+      :firstResponse (get diff "firstResponse") :firstState (get diff "firstState")
+       :firstMetric (get data :firstMetric) :diff (get item :changes)
+      :fieldCount (count fields) :topFields (map (lambda [f] (get f :field)) (slice fields 0 12))
+      :expanded (blocks data nav item)
+      :previousKeyStep (get item :prior) :nextKeyStep (get item :next) :sameInput (get item :same)
+      :source {:status (access data nav) :kind (if d "static-definition" nil) :definition d
+               :callers (edges data nav true) :calls (edges data nav false)
+               :available (if (get nav 4) [] (map (lambda [v] (get v "name")) (get data :defs)))}})))
+(export detect open update inspect current table access definition state response
+        capacity code-length blocks line-at total-lines edges)

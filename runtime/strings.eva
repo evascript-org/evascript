@@ -106,14 +106,23 @@
 (fn rt-quoted [s]
   (let [n (rt-size s) raw (rt-data s) out (rt-blob 1 (+ 2 (* n 6))) dst (rt-data out)
         end (rt-quoted-copy raw (+ raw n) (+ dst 1))]
-    (s8 dst 34) (s8 end 34) (s8 (+ end 1) 0) (s32 (+ out 4) (+ 1 (- end dst))) out))
+    (s8 dst 34) (s8 end 34) (s8 (+ end 1) 0) (s32 (+ out 4) (+ 1 (- end dst)))
+    ; The escape pass never allocates. Return its unused worst-case space.
+    (s32 RT-HEAP (band (+ end 9) -8)) out))
+; Only a completed UTF-8 string escapes an encoded subtree. All temporary
+; fragments are younger than the inputs. Move the flat result down before
+; encoding a sibling, keeping peak space bounded for large nested records.
+(fn rt-json-keep [mark value]
+  (let [size (+ (rt-size value) 9)]
+    (if (not (= value mark)) (mem-copy mark value size) 0)
+    (s32 RT-HEAP (+ mark (band (+ size 7) -8))) mark))
 (fn rt-json-key [v]
   (if (= (rt-kind v) RT-KEY) (rt-copy 1 (+ (rt-data v) 1) (- (rt-size v) 1)) v))
 (fn rt-json-field [m i]
-  (let [key (rt-nth m i) name (rt-json-key key)]
+  (let [mark (m32 RT-HEAP) key (rt-nth m i) name (rt-json-key key)]
     (if (and (= (rt-kind key) RT-KEY) (>= (rt-find m name 0) 0))
       (rt-fail (z "Duplicate JSON property name")) 0)
-    (rt-cat (rt-quoted name) (rt-cat (rt-str (z ":")) (rt-json (rt-nth m (+ i 1)))))))
+    (rt-json-keep mark (rt-cat (rt-quoted name) (rt-cat (rt-str (z ":")) (rt-json (rt-nth m (+ i 1))))))))
 (fn rt-json-elements [v is-map parts i]
   (if (>= i (rt-size parts))
     (rt-wrap (if is-map (z "{") (z "[")) (rt-join parts (z ",") false)
@@ -140,6 +149,8 @@
           (= k RT-RESULT)
             (rt-wrap (if (= (rt-a v) 6) (z "{\"ok\":true,\"value\":") (z "{\"ok\":false,\"error\":"))
                      (rt-json (rt-b v)) (z "}"))
-          (and (>= k 3) (<= k 5)) (rt-json-elements v (= k 5) (rt-new-seq 3 (rt-count v)) 0)
+          (and (>= k 3) (<= k 5))
+            (let [mark (m32 RT-HEAP)]
+              (rt-json-keep mark (rt-json-elements v (= k 5) (rt-new-seq 3 (rt-count v)) 0)))
           :else (rt-fail (z "Unsupported JSON value")))))
 (fn p-json [args] (rt-json (rt-a args)))

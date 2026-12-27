@@ -13,7 +13,11 @@ $app = 'examples/appointments'
 .\bin\check\EvaView.exe --folder $app --graph targets --case 4
 ```
 
-The [plan](../examples/appointments/targets.plan.json) includes both desired builds and desired rejections. The 3.1 sample reproduces 12 images in two independent trees and rejects 7 unsupported combinations before building. In the saved view row 4 shows the Linux HTTP server. Row 5 follows the same entry to the missing listener capability on WASM. A green byte comparison and a test observation answer different questions. An empty observation means that these hosts supplied no comparable behavior sample for this entry.
+The [plan](../examples/appointments/targets.plan.json) includes both desired builds and desired rejections. The 3.2.0 sample reproduces 12 images in two independent trees and rejects 7 unsupported combinations before building. In the saved view row 4 shows the Linux HTTP server. Row 5 follows the same entry to the missing listener capability on WASM. A green byte comparison and a test observation answer different questions. An empty observation means that these hosts supplied no comparable behavior sample for this entry.
+
+The [3.2 observations](../examples/appointments/targets.tests.json) contain 103 samples bound to eight image digests. Windows, Linux and Wasm each checked seven quote boundaries. Windows and Linux each served 29 loopback requests. Windows, a Wasm test host and Playwright Headless Shell each checked eight UI states. The Linux host ran in an isolated x86-64 QEMU guest with Alpine Linux and loopback only. It rebuilt the compiler and all 12 permitted images and reproduced the Windows compiler. These are functional checks. The [performance data](performance-v3.1.md) still describes the separately measured 3.1 builds.
+
+The [paired report](../examples/appointments/targets.json) identifies the 3.2.0 Windows compiler by its full digest `2adc8f209e418b7f21a2256d5a943e225fa3702e3d5f28065128cabb3416d6cd`. The Linux compiler for this verification has SHA-256 `05741e00201b0d0669c80ad8da51d34496045ea6e7d1ae270ec0d90833ed1f04`. Keep a matching compiler and sample together. After changing code generation, collect new observations before making a new comparison.
 
 For an independent build, make a second fresh copy of the locked input directory. No change to either source tree is required.
 
@@ -62,7 +66,7 @@ bin/eva-next.elf self --windows -o bin/eva-roundtrip.exe
 sha256sum bin/eva-linux.elf bin/eva-next.elf
 ```
 
-The ELF contains the full compiler source SDK, including both command drivers. From that point a trusted Linux compiler can rebuild successive versions on Linux without Windows. The initial trust path in this repository still starts from the pinned Windows binary. `sdk` requires a new directory. `run` needs an executable private directory under `/tmp`. The Linux CLI supports native checks, runs, SDK extraction and all four emitters. Project indexing, package and approval controllers, interactive debugging and EvaView currently run on Windows.
+The ELF contains the full compiler source SDK, including both command drivers. From that point a trusted Linux compiler can rebuild successive versions on Linux without Windows. The initial trust path in this repository still starts from the pinned Windows binary. `sdk` requires a new directory. `run` needs an executable private directory under `/tmp`. The Linux CLI supports native checks, runs, SDK extraction and all four emitters. Project indexing, package and approval controllers, [dual-version timelines](timeline.md), interactive debugging and EvaView currently run on Windows.
 
 [Linux host code](../compiler/src/linux-driver.eva) passes arguments directly to [execve](https://man7.org/linux/man-pages/man2/execve.2.html). [File operations](../runtime/linux-files.eva) use the [x86-64 syscall table](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl) and [stat layout](https://github.com/torvalds/linux/blob/master/arch/x86/include/uapi/asm/stat.h). Source reads check file type and size. Output uses a newly created sibling, a complete write, sync and rename. Failure does not truncate the prior image. The Linux process ABI here covers x86-64 only.
 
@@ -79,4 +83,4 @@ node tests/aot/preview-browser.cjs bin/proof --collect
 node tests/aot/target-record.cjs bin/proof
 ```
 
-Review the new `bin/proof/targets.tests.json` before supplying it to the comparison command. The sample checks seven cancellation boundaries on Windows, Linux and WASM, 29 HTTP status/body pairs on Windows and Linux, and eight UI states on Windows, an independent WASM host and the browser. A separate [component suite](evaui.md) exercises the full preview graph. A regression using the storage entry also compares relative and absolute entry paths. The SDK now emits the same source locations in both cases.
+Review the new `bin/proof/targets.tests.json` before supplying it to the comparison command. Replace the `--observed` argument with this newly collected file and choose a new output path. The sample checks seven cancellation boundaries on Windows, Linux and WASM, 29 HTTP status/body pairs on Windows and Linux, and eight UI states on Windows, an independent WASM host and the browser. A separate [component suite](evaui.md) exercises the full preview graph. A regression using the storage entry also compares relative and absolute entry paths. The SDK now emits the same source locations in both cases.

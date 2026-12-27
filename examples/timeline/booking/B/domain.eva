@@ -1,0 +1,54 @@
+; Pure scheduling rules shared by the HTTP adapter and the local preview.
+(import "./packages/booking/policy.eva" :as policy)
+(fn valid-id [data i]
+  (if (= i (count data)) true
+    (let [c (get data i)]
+      (and (or (<= 48 c 57) (<= 65 c 90) (<= 97 c 122) (= c 45) (= c 95))
+           (valid-id data (+ i 1))))))
+(fn id? [s] (and (= (type s) :string) (<= 1 (count s) 48) (valid-id (utf8 s) 0)))
+(fn decode [input]
+  (if (not (= (type input) :map)) (Err :invalid)
+    (let [action (get input "action") key (get input "key") id (get input "id")
+          slot (get input "slot") minutes (get input "minutes") member (get input "member")]
+      (cond (not (and (id? key) (id? id))) (Err :invalid)
+            (and (= (count input) 4) (or (= action "book") (= action "reschedule"))
+                 (or (= slot "A") (= slot "B")))
+              (Ok {"key" key "action" action "id" id "slot" slot})
+            (and (= (count input) 5) (= action "cancel")
+                 (= (type minutes) :number) (= (% minutes 1) 0) (<= 0 minutes 1000000)
+                 (= (type member) :bool))
+              (Ok {"key" key "action" action "id" id "minutes" minutes "member" member})
+            :else (Err :invalid)))))
+(fn initial [] {:seats {"A" 1 "B" 1} :records {} :receipts {} :events 0})
+(fn decision [request current seats]
+  (let [action (get request "action") key (get request "key") id (get request "id")
+        old (if current (get current "slot") nil) dest (get request "slot" old)
+        create (= action "book") cancel (= action "cancel")]
+    (cond (and create current) (Err :already-booked)
+          (and (not create) (not current)) (Err :not-found)
+          (and current (= (get current "status") "cancelled")) (Err :already-cancelled)
+          (and (= action "reschedule") (= old dest)) (Err :unchanged)
+          (and cancel (not (policy/free? (get request "minutes") (get request "member")))) (Err :fee-required)
+          (and (not cancel) (<= (get seats dest) 0)) (Err :full)
+          :else
+            (let [returned (if create seats (assoc seats old (+ 1 (get seats old))))
+                  after (if cancel returned (assoc returned dest (- (get returned dest) 1)))
+                  status (if cancel "cancelled" "confirmed")]
+              (if (or (not (<= 0 (get after "A") 1)) (not (<= 0 (get after "B") 1)))
+                (Err :capacity-invariant)
+                (Ok {"key" key "action" action "id" id "previous" old "slot" dest "status" status
+                     "before" seats "after" after}))))))
+(fn record [change] {"slot" (get change "slot") "status" (get change "status")})
+(fn answer [change replay] {"replayed" replay "record" change})
+(fn preview [state input]
+  (let-ok [request (decode input)]
+    (let [id (get request "id") key (get request "key") previous (get (get state :receipts) key)]
+      (if previous
+        (if (= (first previous) (json request)) (Ok [state (answer (get previous 1) true)]) (Err :key-conflict))
+        (let-ok [change (decision request (get (get state :records) id) (get state :seats))]
+          (Ok [(assoc state :seats (get change "after")
+                     :records (assoc (get state :records) id (record change))
+                     :receipts (assoc (get state :receipts) key [(json request) change])
+                     :events (+ (get state :events) 1))
+               (answer change false)]))))))
+(export id? decode initial decision record answer preview)

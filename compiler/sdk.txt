@@ -86,6 +86,8 @@ stdlib/dependencies.eva
 stdlib/package.eva
 stdlib/targets.eva
 stdlib/guard-cli.eva
+stdlib/timeline.eva
+stdlib/timeline-cli.eva
 stdlib/patch.eva
 stdlib/repair.eva
 stdlib/model.eva

@@ -1,0 +1,223 @@
+(import "../review/design.eva" :as d)
+(import "std/collections" :as seq)
+(import "./model.eva" :as m)
+(import "./fields.eva" :as f)
+(import "./zh-CN.eva" :as t)
+(def blue "#3156A4")
+(def amber "#AD5219")
+(def side 264)
+(def left 290)
+(fn label [key] (t/label key))
+(fn sign [i] (if (= i nil) (label :none) (str "#" i)))
+(fn button [event arg text x y w color]
+  (d/control event (if (= arg nil) 0 arg) text x y w 32 (if (= arg nil) "off" color)))
+(fn seek [i text x y w style] (button "tl-go" i text x y w style))
+(fn header [data w]
+  (d/box 0 0 w 70 0 d/navy)
+  (review-icon 24 15 39)
+  (d/strong "EvaView" 75 13 132 42 24 d/paper)
+  (d/text "3.2" 181 16 51 36 15 "#B4CECC")
+  (d/box side 21 1 28 0 "#416065")
+  (d/strong (label :title) left 12 153 44 21 d/paper)
+  (d/text (get data :title) 443 14 (- w 790) 42 17 "#C9E6E0")
+  (d/right (label (if (get data :observed) :obs :record)) (- w 365) 13 155 43 15 "#C3DCDF")
+  (if (get data :pinned)
+    (d/badge (label :pinned) (- w 190) 19 160 32 "#20544F" "#BBF5DC")
+    (d/badge (label :untrusted) (- w 190) 19 160 32 d/sand d/amber)))
+(fn flag [row key] (get row key))
+(fn phase [row]
+  (let [p (get row "phase")]
+    (match p "initial" (label :initial) "after-input" (label :after-input)
+           "after-step" (label :after-step) _ p)))
+(fn brief [item]
+  (cond (= item nil) (label :no-input)
+        (= (type item) :map)
+          (apply str (map (lambda [k] (str (f/display (get item k)) "  ")) (slice (timeline-keys item) 0 3)))
+        :else (f/display item)))
+(fn entry [data steps i selected y]
+  (let [row (get (get data :rows) i) marker (get steps i) on (= i selected)
+        hot (review-hit "tl-go" i 12 y 240 34)
+        desc (cond (= i 0) (label :initial)
+                   (get data :observed) (str (get row "tick") "  " (phase row))
+                   :else (brief (get row "input")))]
+    (if (or on hot) (d/box 12 y 240 34 8 (if on d/mint d/fog)) nil)
+    (d/strong (sign i) 23 y 53 34 14 (if on d/teal d/sub))
+    (d/text desc 75 y 119 34 13 (if on d/teal d/ink))
+    (if (get marker "responseChanged") (d/box 210 (+ y 12) 9 10 3 "#DB772E") nil)
+    (if (get marker "stateChanged") (d/box 230 (+ y 12) 9 10 3 "#5279CD") nil)))
+(fn sidebar [data n h]
+  (let [total (+ (get data :last) 1) size (d/min total (d/divide (- h 235) 36))
+        start (d/max 0 (d/min (- total size) (- n (d/half size)))) steps (get (get data :diff) "rows")]
+    (d/box 0 70 side (- h 70) 0 d/paper)
+    (d/box (- side 1) 70 1 (- h 70) 0 d/line)
+    (d/strong (label :timeline) 23 81 101 40 19 d/ink)
+    (d/right (str n " / " (- total 1)) 128 81 111 40 15 d/sub)
+    (seek 0 (label :start) 19 129 108 "soft")
+    (seek (- total 1) (label :last) 135 129 108 "soft")
+    (map (lambda [j] (entry data steps (+ j start) n (+ 174 (* j 36)))) (seq/indices size))
+    (d/divider 21 (- h 58) 222)
+    (d/box 25 (- h 33) 10 10 3 "#DB772E")
+    (d/text (label :response) 43 (- h 45) 74 33 14 d/sub)
+    (d/box 138 (- h 33) 10 10 3 "#5279CD")
+    (d/text (label :state) 156 (- h 45) 80 33 14 d/sub)))
+(fn jump [title i x width] (seek i (str (label title) "  " (sign i)) x 89 width "white"))
+(fn toolbar [data nav item w]
+  (let [diff (get data :diff) prior (get item :prior) same (get item :same)
+        obs (get data :observed) last (get data :last) n (first nav)]
+    (jump :first-response (get diff "firstResponse") left 143)
+    (jump :first-state (get diff "firstState") 441 144)
+    (if obs (jump :first-metric (get data :firstMetric) 593 144)
+      (seek same (str (label :same-input) (if same (str "  #" same) "")) 593 89 144 "white"))
+    (button "tl-prior" prior (str (label :prior) (if prior (str "  #" prior) "")) 745 89 146 "selected")
+    (button "tl-move" (if (> n 0) -1 nil) (str "‹   " (label :previous)) (- w 238) 89 101 "white")
+    (button "tl-move" (if (< n last) 1 nil) (str (label :forward) "   ›") (- w 128) 89 100 "primary")))
+(fn summary [data nav item w]
+  (let [r (get item :row) change (get item :changes)
+        rc (get change "responseChanged") sc (get change "stateChanged")
+        title (cond (and rc sc) :both rc :response-only sc :state-only :else :equal)
+        text (if (get data :observed)
+               (str (label :game) " " (get r "gameStep") "     ·     " (label :tick) " " (get r "tick")
+                    "     ·     " (phase r)) (label :input))]
+    (d/strong (str (label :step) "  " (sign (first nav))) left 137 185 42 24 d/ink)
+    (d/badge (label title) 480 142 158 31 (cond rc d/sand sc d/ice :else d/mint)
+                                         (cond rc amber sc blue :else d/teal))
+    (d/right text 650 135 (- w 686) 45 15 d/sub)
+    (review-hit "tl-open" -1 left 182 (- w 317) 32)
+    (d/text (if (= (get r "input") nil) (label :no-input) (json (get r "input"))) left 182 (- w 317) 32 15 d/sub)))
+(fn tabs [nav w]
+  (d/box left 225 (- w 318) 43 10 "#E4EBEB")
+  (let [width (d/divide (- w 326) 5)]
+    (map (lambda [i]
+           (d/control "tl-page" i (get (label :tabs) i) (+ left 4 (* i width)) 229 width 35
+                      (if (= (get nav 1) i) "white" "soft")))
+         [0 1 2 3 4])))
+(fn value [x y width text color]
+  (d/text text (+ x 8) y (- width 14) 34 14 color))
+(fn field-line [row id j y columns x size]
+  (let [all (= columns 4) diff (get row :different)
+        vals (get row :cells) moved (and all (get row :moved))
+        width (- (+ x (* size columns)) left 8)
+        hot (review-hit "tl-open" id (+ left 8) y width 34)]
+    (d/box (+ left 8) y width 34 5
+      (cond hot d/mint (and moved diff) "#FFEDD6" diff "#FFF6E7"
+            moved "#E9F6EF" (odd? j) "#F5F8F9" :else d/paper))
+    (d/text (get row :field) (+ left 18) y (- x left 30) 34 14 (if diff amber d/ink))
+    (map (lambda [k]
+           (let [index (if all (get [0 2 1 3] k) (+ 2 k)) v (get vals index)]
+             (value (+ x (* k size)) y size (f/exact v)
+                    (cond (= v :absent) d/muted (and diff (>= index 2)) amber
+                          (< index 2) d/muted :else d/ink))))
+      (seq/indices columns))))
+(fn scroll-bar [count start end w h]
+  (d/right (if (> count 0) (str (+ start 1) " – " end "   /   " count) "0") (- w 386) (- h 103) 166 34 14 d/sub)
+  (button "tl-scroll" (if (> start 0) -1 nil) (label :page-up) (- w 201) (- h 103) 74 "soft")
+  (button "tl-scroll" (if (< end count) 1 nil) (label :page-down) (- w 119) (- h 103) 74 "soft"))
+(fn short-reply [v other]
+  (cond (= v nil) (str (label :no-response) "  ·  null")
+        (not (= (type v) :map)) (f/exact v)
+        :else
+          (let [keys (timeline-keys v)
+                simple (filter (lambda [k] (not (seq/contains? [:map :vector] (type (get v k))))) keys)
+                equal (lambda [k] (and (= (type other) :map) (= (get v k) (get other k :absent))))
+                ranked (seq/concat [(filter (lambda [k] (not (equal k))) simple) (filter equal simple)])]
+            (if (empty? simple) (json v)
+              (apply str (map (lambda [k] (str k " = " (f/exact (get v k)) "    ")) (slice ranked 0 3)))))))
+(fn replies [item w]
+  (let [row (get item :row) width (d/half (- w 438))
+        hot (review-hit "tl-open" -2 (+ left 12) 292 (- w 342) 38)]
+    (d/box (+ left 12) 292 (- w 342) 38 7 (if hot d/mint "#F1F6F6"))
+    (d/strong (label :response) (+ left 23) 292 62 38 14 d/sub)
+    (d/strong (str "A    " (short-reply (m/response row "A") (m/response row "B"))) (+ left 90) 292 (- width 5) 38 14 d/teal)
+    (d/strong (str "B    " (short-reply (m/response row "B") (m/response row "A"))) (+ left 90 width) 292 (- width 5) 38 14 blue)))
+(fn report [data nav item w h]
+  (let [tab (get nav 1) rows (m/table item tab) n (count rows)
+        columns (if (= tab 0) 4 2) x (+ left (d/divide (- w 320) 3))
+        size (d/divide (- w x 46) columns)
+        count (m/capacity h tab) offset (d/min (get nav 2) (d/max 0 (- n count)))
+        end (d/min n (+ offset count))
+        titles (if (= columns 4)
+                 [(str "A   " (label :before)) (str "A   " (label :after))
+                  (str "B   " (label :before)) (str "B   " (label :after))]
+                 ["A" "B"])]
+    (replies item w)
+    (d/strong (label :path) (+ left 18) 337 (- x left 26) 36 15 d/sub)
+    (map (lambda [i] (d/strong (get titles i) (+ x 8 (* size i)) 337 (- size 12) 36 15
+                        (if (< i (d/half columns)) d/teal blue))) (seq/indices columns))
+    (d/divider (+ left 16) 375 (- w 352))
+    (if (empty? rows) (d/center (label :no-before) left 385 (- w 318) 80 16 d/muted)
+      (map (lambda [j] (field-line (get rows (+ offset j)) (+ offset j 1) j (+ 383 (* 35 j)) columns x size))
+           (seq/indices (- end offset))))
+    (d/text (label :expand) (+ left 18) (- h 103) (- w 695) 35 14 d/sub)
+    (scroll-bar n offset end w h)))
+(fn expanded [data nav item w h]
+  (let [blocks (m/blocks data nav item) n (m/total-lines blocks) cap (m/capacity h 5)
+        offset (d/min (get nav 6) (d/max 0 (- n cap))) end (d/min n (+ offset cap))]
+    (d/strong (label :full) (+ left 19) 294 300 38 18 d/ink)
+    (button "tl-back" 0 (label :back) (- w 198) 296 150 "selected")
+    (d/divider (+ left 18) 340 (- w 354))
+    (map (lambda [i]
+      (let [line (m/line-at blocks 0 (+ i offset)) y (+ 349 (* i 27))]
+        (d/strong (first line) (+ left 22) y 120 27 14 d/teal)
+        (d/text (get line 1) (+ left 148) y (- w 481) 27 14 d/ink)))
+      (seq/indices (- end offset)))
+    (d/text (label :raw-hint) (+ left 18) (- h 103) (- w 692) 34 14 d/sub)
+    (scroll-bar n offset end w h)))
+(fn code [d other side x width h offset]
+  (let [color (if (= side "A") d/teal blue)]
+    (d/strong (if d (str side "    " (get d "path") "  ·  " (get d "line")) (str side "    " (label :missing)))
+              (+ x 15) 392 (- width 24) 37 15 color)
+    (if d
+      (let [lines (get d "body") cap (m/capacity h 4)
+            size (d/max 0 (d/min cap (- (count lines) offset)))]
+        (map (lambda [j]
+          (let [i (+ j offset) y (+ 434 (* j 28)) text (get lines i)
+                same (and other (= text (get (get other "body") i)))]
+            (if (not same) (d/box (+ x 6) y (- width 12) 28 4 (if (= side "A") d/mint d/ice)) nil)
+            (d/right (str (+ i (get d "line"))) x y 42 28 13 d/muted)
+            (d/text text (+ x 55) y (- width 66) 28 15 (if same d/ink color)))) (seq/indices size))) nil)))
+(fn edge-list [data nav caller x y w]
+  (let [edges (m/edges data nav caller)
+        refs (seq/unique (map (lambda [e] (get e :index)) edges))
+        keys (slice (filter (lambda [i] (>= i 0)) refs) 0 2)]
+    (d/text (label (if caller :callers :calls)) x y 88 32 14 d/sub)
+    (if (empty? keys) (d/text "—" (+ x 90) y 60 32 14 d/sub)
+      (seq/map-indexed (lambda [i k]
+        (let [text (get (get (get data :defs) k) "name")]
+          (button "tl-reference" k text (+ x 88 (* i w)) y (- w 6) "selected"))) keys))))
+(fn source [data nav w h]
+  (let [defs (get data :defs) idx (get nav 3) d (m/definition data nav)
+        status (m/access data nav) width (d/half (- w 350))]
+    (if d
+      (let [n (m/code-length d) offset (d/min (get nav 2) (d/max 0 (- n (m/capacity h 4))))]
+        (d/strong (get d "name") (+ left 20) 291 230 41 20 d/ink)
+        (d/badge (label (if (get d "changed") :changed :unchanged)) (+ left 259) 297 108 30
+                 (if (get d "changed") d/sand d/fog) (if (get d "changed") amber d/sub))
+        (button "tl-open" -3 (label :full) (+ left 381) 296 104 "soft")
+        (d/right (str (+ idx 1) " / " (count defs)) (- w 361) 296 92 34 14 d/sub)
+        (button "tl-symbol" (if (> idx 0) (- idx 1) nil) (label :prev-def) (- w 255) 296 95 "soft")
+        (button "tl-symbol" (if (< (+ idx 1) (count defs)) (+ idx 1) nil) (label :next-def) (- w 151) 296 95 "soft")
+        (d/divider (+ left 18) 341 (- w 355))
+        (edge-list data nav true (+ left 24) 351 (d/half (- width 106)))
+        (edge-list data nav false (+ left 26 width) 351 (d/half (- width 106)))
+        (d/box (+ left 16 width) 353 1 (- h 481) 0 d/line)
+        (code (get d "A") (get d "B") "A" (+ left 16) width h offset)
+        (code (get d "B") (get d "A") "B" (+ left 16 width) width h offset)
+        (d/text (label :static) (+ left 24) (- h 104) (- w 692) 36 14 d/sub)
+        (scroll-bar n offset (d/min n (+ offset (m/capacity h 4))) w h))
+      (d/center (label (match status "stale" :stale "unpinned" :unpinned "observations" :observations
+                            "no-project" :no-project _ :empty)) left 385 (- w 318) 80 16 d/sub))))
+(fn draw [data nav w h]
+  (let [n (first nav) item (m/current data nav) status (m/access data nav)]
+    (d/box 0 0 w h 0 d/canvas)
+    (header data w) (sidebar data n h) (toolbar data nav item w)
+    (summary data nav item w) (tabs nav w)
+    (d/panel left 282 (- w 318) (- h 340))
+    (cond (and (not (= (get nav 5) 0)) (not (and (= (get nav 5) -3) (not (m/definition data nav)))))
+            (expanded data nav item w h)
+          (= (get nav 1) 4) (source data nav w h)
+          :else (report data nav item w h))
+    (review-hit "tl-open" -4 (- w 334) (- h 49) 302 40)
+    (d/text (label (cond (= status "stale") :stale (= status "verified") :verified-note
+                         :else :read)) left (- h 49) (- w 634) 40 14 (if (= status "stale") amber d/sub))
+    (d/right (str "SHA-256    " (slice (get data :digest) 0 18) "…") (- w 334) (- h 49) 302 40 13 d/muted)))
+(export draw)

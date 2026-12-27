@@ -209,4 +209,5 @@
     (jr-footer)
     (s32 RT-HEAP mark) (s32 FRAME-READY 1)))
 (fn render-frame []
-  (cond (m32 REVIEWING) (render-review) (graphing) (render-project) :else (render-document)))
+  (cond (tl CLI-TIMELINE) (tl-paint) (m32 REVIEWING) (render-review)
+        (graphing) (render-project) :else (render-document)))

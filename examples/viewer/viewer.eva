@@ -17,6 +17,8 @@
 (import "./review/view.eva" :as desk)
 (import "./release/session.eva" :as release)
 (import "./release/view.eva" :as rollout)
+(import "./timeline/model.eva" :as history-map)
+(import "./timeline/view.eva" :as playback)
 
 (document-window
   {:title text/title
@@ -49,6 +51,11 @@
    :palette syntax/palette
    :trials model/trials
    :key model/shortcut
+   :tl-detect history-map/detect
+   :tl-open history-map/open
+   :tl-update history-map/update
+   :tl-inspect history-map/inspect
+   :tl-draw playback/draw
    :release-draw rollout/draw
    :release-update release/update
    :release-inspect release/inspect

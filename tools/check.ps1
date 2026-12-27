@@ -88,13 +88,15 @@ try {
     if ($Full) {
         # Node runs independent test hosts. It is never part of an EvaScript application.
         $node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-        foreach ($test in 'suite', 'json', 'shapes', 'language', 'catalog', 'docs', 'http', 'workers', 'review', 'guard', 'repair') {
+        foreach ($test in 'suite', 'json', 'shapes', 'language', 'catalog', 'docs', 'http', 'workers', 'review', 'guard', 'repair', 'timeline') {
             Invoke-EvaCheck $node @("tests/aot/$test.cjs", $eva)
         }
         Invoke-EvaCheck $node @('tests/aot/review-ui.cjs', 'bin/check')
         Invoke-EvaCheck $node @('tests/aot/guard-ui.cjs', 'bin/check')
         Invoke-EvaCheck $node @('tests/aot/repair-ui.cjs', 'bin/check')
         Invoke-EvaCheck $node @('tests/aot/viewer.cjs', $eva, 'bin/check/EvaView.exe')
+        Invoke-EvaCheck $node @('tests/aot/timeline-view.cjs', $eva, 'bin/check/EvaView.exe')
+        Invoke-EvaCheck $node @('tests/aot/timeline-limits.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/booking.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/audit.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/packages.cjs', $eva, 'bin/check/EvaView.exe')

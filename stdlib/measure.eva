@@ -41,6 +41,22 @@
           (let [index (first item) answer (__review-probe run (get item 1) 100000)]
             (if (first answer) (measured-error index "proposal" (first answer))
               [nil [index (get item 1) (get answer 1)]])))))))
+; Run the transition once per input. The next callback sees exactly the
+; JSON data a later restoration would receive, including string map keys.
+(fn timeline-decode [text]
+  (let [r (__review-batch-json text)]
+    (if (get r :ok) (get r :value) (fail "Invalid timeline payload"))))
+(fn timeline-walk [step items i state rows]
+  (if (= i (count items)) {:rows rows}
+    (let [result (__review-probe step [state (get items i)] 100000)
+          pair (get result 1)]
+      (cond (first result) {:error (first result) :index i}
+            (not (and (= (type pair) :vector) (= (count pair) 2)))
+              {:error "expected_state_response_pair" :index i}
+            :else (timeline-walk step items (+ i 1) (timeline-decode (json (first pair))) (cons pair rows))))))
+(fn measure-timeline [definition packet]
+  (let [request (timeline-decode packet)]
+    [0 (json (timeline-walk definition (get request "requests") 0 (get request "state") ()))]))
 (fn measure [definition packet]
   (let [request (wire/decode packet)]
     [0 (json (if (= (get request "role") "oracle")

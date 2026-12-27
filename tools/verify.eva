@@ -15,7 +15,7 @@
             (require (or (= name "kernel32.dll") (= name "shell32.dll")
                          (= name "user32.dll") (= name "gdi32.dll")
                          ; Native SHA-256 for read-only project snapshots.
-                         (and (= app "eva.exe") (= name "bcrypt.dll"))
+                         (and (or (= app "eva.exe") (= app "OpenReplay.exe")) (= name "bcrypt.dll"))
                          (and (= app "EvaLocal.exe") (= name "ws2_32.dll"))
                          (and (= app "EvaClient.exe") (= name "winhttp.dll"))
                          (and (= app "AppointmentDesk.exe") (= name "winhttp.dll"))
@@ -88,7 +88,7 @@
                    [".exe" ".wasm" ".html"])]
     (require (= original (zip/archive files)) "ZIP differs from current artifacts")
     (print (str (path-name base) ".zip") (count original) "bytes, three matching entries")))
-(let [folder (get (args) 0 "bin/v3.1.0") name (get (args) 1 "FluxDrop")
+(let [folder (get (args) 0 "bin/v3.2.0") name (get (args) 1 "FluxDrop")
       base (path-join folder name)
       compiler (path-join folder "eva.exe")]
   (let [parent (path-join (path-dir folder) "eva.exe")]
@@ -96,6 +96,7 @@
   (let [console (or (= name "EvaLocal") (= name "EvaClient")
                     (= name "BookingService") (= name "ReadOnlyService"))]
     (inspect-pe (str base ".exe") (if console 3 2))
-    (cond (or console (= name "EvaView") (= name "AppointmentDesk") (= name "OpenAppointments")) true
+    (cond (or console (= name "EvaView") (= name "OpenReplay")
+              (= name "AppointmentDesk") (= name "OpenAppointments")) true
           (= name "Preview") (inspect-wasm base)
           :else (do (inspect-wasm base) (inspect-zip base)))))

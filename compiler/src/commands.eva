@@ -1,6 +1,6 @@
 ; Host-independent flags and code generation. Only the native runner and
 ; file operations differ between the Windows and Linux command lines.
-(fn version [] (say (z "EvaScript 3.1.0 (self-hosted, windows-x64 + linux-x64 + wasm32)\n")))
+(fn version [] (say (z "EvaScript 3.2.0 (self-hosted, windows-x64 + linux-x64 + wasm32)\n")))
 (fn option-value [i option]
   (if (>= (+ 1 i) (arg-count)) (die (z "Missing value for") option)
     (host-arg (+ 1 i))))

@@ -49,6 +49,10 @@
 (fn option-pair [name value]
   (cond
     (= value 0) false
+    (equal-z name (z "timeline")) (and (not (tl CLI-TIMELINE)) (tl! CLI-TIMELINE value))
+    (equal-z name (z "pin")) (and (not (tl CLI-TL-PIN)) (tl! CLI-TL-PIN value))
+    (equal-z name (z "project")) (and (not (tl CLI-TL-PROJECT)) (tl! CLI-TL-PROJECT value))
+    (equal-z name (z "definition")) (and (not (tl CLI-TL-DEF)) (tl! CLI-TL-DEF value))
     (equal-z name (z "release")) (and (not (m32 CLI-RELEASE)) (s32 CLI-RELEASE value))
     (equal-z name (z "decide")) (and (not (m32 CLI-DECIDE)) (s32 CLI-DECIDE value))
     (equal-z name (z "report")) (s32 CLI-REPORT value)
@@ -180,7 +184,9 @@
             (require-option (review-prop (z "replay")))) 0)
         true))))
 (fn viewer-usage []
-  (write-z (z "EvaView 3.1 | EvaScript project, source and behavior viewer\n"))
+  (write-z (z "EvaView 3.2 | EvaScript project, source and behavior viewer\n"))
+  (write-z (z "  EvaView --timeline record.json [--pin sha256] [--project directory] [--step 0..N]\n"))
+  (write-z (z "          [--page summary|response|before|after|source] [--definition [module.eva::]name | --field path] [--dump]\n"))
   (write-z (z "  EvaView --folder dir [--graph structure|dependencies|calls|issues] [--focus file.eva[::name]]\n"))
   (write-z (z "  EvaView --folder dir --graph fields [--case 1..N] [--field Record.name] [--page failures]\n"))
   (write-z (z "  EvaView --folder dir --graph changes [--case 0..N-1] [--page changed|failures|all]\n"))

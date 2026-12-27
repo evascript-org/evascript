@@ -1,0 +1,52 @@
+; Inspect a four-column window without guessing domain field names.
+; The private sentinel distinguishes absent keys from JSON null and false.
+(import "std/collections" :as seq)
+(fn children [v]
+  (cond (= (type v) :map) (timeline-keys v)
+        (= (type v) :vector) (seq/indices (count v))
+        :else []))
+(fn cell [v key]
+  (if (or (and (= (type v) :map) (= (type key) :string))
+          (and (= (type v) :vector) (= (type key) :number)))
+    (get v key :absent) :absent))
+(fn display [v]
+  (cond (= v :absent) "∅"
+        (and (= (type v) :string) (not (empty? v)) (not (seq/contains? ["null" "true" "false" "∅"] v))) v
+        :else (json v)))
+(fn exact [v] (if (= v :absent) "∅" (json v)))
+(fn segment [path key]
+  (if (= (type key) :number) (str path "[" key "]")
+    (let [plain (and (not (empty? key)) (not (= key "$")) (= (count (split key ".")) 1)
+                     (= (count (split key "[")) 1) (= (count (split key "]")) 1)
+                     (= (count (split key "\"")) 1) (= (count (split key "\\")) 1)
+                     (= (json key) (str "\"" key "\"")))]
+      (if plain (if (empty? path) key (str path "." key)) (str path "[" (json key) "]")))))
+(fn row [path depth values]
+  (let [a0 (first values) b0 (get values 1) a (get values 2) b (get values 3)]
+    {:field (if (empty? path) "$" path) :depth depth :cells values
+     :different (not (= a b)) :moved (or (not (= a0 a)) (not (= b0 b)))}))
+(fn walk [path values depth budget]
+  (let [active (filter (lambda [v] (not (= v :absent))) values)
+        kind (type (first active))]
+    (if (and (< depth 12) (or (= kind :map) (= kind :vector))
+             (seq/every? (lambda [v] (and (= (type v) kind) (<= (count v) 128))) active))
+      (let [keys (seq/unique (seq/flat-map children active))]
+        (if (or (empty? keys) (> (count keys) budget)) [(row path depth values)]
+          (seq/flat-map
+            (lambda [k] (walk (segment path k) (map (lambda [v] (cell v k)) values) (+ depth 1)
+                            (/ (- budget (% budget (count keys))) (count keys)))) keys)))
+      [(row path depth values)])))
+; Stable buckets. A fresh change comes before a carried difference.
+; Among simultaneous changes, show direct fields before deep descendants.
+(fn priority [r history]
+  (let [different (get r :different)]
+    (+ (cond (and history (get r :moved)) 0 different 26 :else 52)
+       (* 2 (get r :depth)) (if different 0 1))))
+(fn table [a0 b0 a b]
+  (let [rows (walk "" [a0 b0 a b] 0 1024) history (or (not (= a0 :absent)) (not (= b0 :absent)))
+        groups (seq/group-by (lambda [r] (str (priority r history))) rows)]
+    (seq/flat-map (lambda [i] (get groups (str i) [])) (seq/indices 78))))
+(fn dump [r]
+  {:field (get r :field) :different (get r :different) :moved (get r :moved)
+   :cells (map (lambda [v] (if (= v :absent) {:present false} {:present true :value v})) (get r :cells))})
+(export display exact table dump)

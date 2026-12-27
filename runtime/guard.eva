@@ -6,6 +6,7 @@
 ; Compile the evidence packet and capture exactly one bounded output file.
 ; The invoking compiler owns the temporary directory and also cleans up
 ; after a timeout. Compiler diagnostics never enter the public report.
+(fn guard-json [args] (p-timeline-json args))
 (fn guard-reject [code] (rt-two (rt-str code) 0))
 (fn guard-result [path]
   (let [n (file-length path)]
@@ -21,7 +22,7 @@
         (cond (= status -2) (guard-reject (z "timeout"))
               (not (= status 0)) (guard-reject (z "execution_error"))
               :else (guard-result output))))))
-(fn guard-build [data packet program output]
+(fn guard-compile [data packet program]
   (let [n (rt-size data) argv (rt-alloc 16) cmd (rt-alloc 131072)]
     (if (or (> n 4194304) (not (= (save-file packet (rt-data data) n) n)))
       (guard-reject (z "packet_error"))
@@ -32,7 +33,10 @@
             (let [status (win-launch-to (rt-data exe) argv 3 cmd 10000 0)]
               (cond (= status -2) (guard-reject (z "compiler_timeout"))
                     (not (= status 0)) (guard-reject (z "invalid_program"))
-                    :else (guard-execute program output cmd)))))))))
+                    :else 0))))))))
+(fn guard-build [data packet program output]
+  (let [err (guard-compile data packet program)]
+    (if err err (guard-execute program output (rt-alloc 131072)))))
 (fn guard-path [dir suffix] (rt-data (rt-cat dir (rt-str suffix))))
 (fn p-guard-run [args]
   (rt-effect)
@@ -42,6 +46,32 @@
         result (guard-build (rt-octets (rt-a args)) packet program output)]
     (WRemoveTemp (win-path packet)) (WRemoveTemp (win-path program))
     (WRemoveTemp (win-path output)) result))
+
+; Hash the actual executable before launch. A restoration can require that
+; exact image. A nil input checks the image without executing even its init.
+(fn timeline-image [program output requests input expected]
+  (let [image (guard-result program)]
+    (if (rt-a image) image
+      (let [hash (sha-value (rt-b image))]
+        (cond (and expected (not (rt-eq expected hash))) (guard-reject (z "build_mismatch"))
+              (not input) (rt-two 0 (rt-two hash 0))
+              (or (> (rt-size input) 4194304) (not (= 6 (fs-exclusive requests input))))
+                (guard-reject (z "request_error"))
+              :else
+                (let [r (guard-execute program output (rt-alloc 131072))]
+                  (cond (and (rt-a r) (rt-text-eq (rt-a r) (z "invalid_size"))
+                             (> (file-length output) 4194304)) (guard-reject (z "timeline_output_limit"))
+                        (rt-a r) r
+                        :else (rt-two 0 (rt-two hash (rt-b r))))))))))
+(fn p-guard-timeline [args]
+  (rt-effect)
+  (let [dir (rt-path-dir (rt-str (exe-path)))
+        packet (guard-path dir (z "/batch.bin")) program (guard-path dir (z "/probe.exe"))
+        output (guard-path dir (z "/result.json")) requests (guard-path dir (z "/requests.json"))
+        err (guard-compile (rt-octets (rt-a args)) packet program)
+        result (if err err (timeline-image program output requests (rt-b args) (rt-c args)))]
+    (WRemoveTemp (win-path packet)) (WRemoveTemp (win-path program))
+    (WRemoveTemp (win-path requests)) (WRemoveTemp (win-path output)) result))
 
 ; Each batch produces one immutable JSON string. Keep only those bytes so
 ; the next batch does not inherit the probe's transient vectors.
@@ -102,6 +132,9 @@
 (fn main []
   (rt-memory 0)
   (guard-call guard-entry 0)
+  (if (and (= (rt-zlen (arg-at 0)) 8) (rt-eq-bytes (arg-at 0) (z "timeline") 8))
+    (do (rt-say (z "{\"schema\":\"evascript.timeline-result/v1\",\"status\":\"incomplete\",\"error\":\"INVALID_DATA_OR_IO\",\"driverCalls\":null}\n"))
+        (stop 3)) 0)
   (rt-say (cond (and (= (rt-zlen (arg-at 0)) 6) (rt-eq-bytes (arg-at 0) (z "repair") 6))
             (z "{\"schema\":\"evascript.repair/v1\",\"operation\":\"")
             (and (= (rt-zlen (arg-at 0)) 5) (rt-eq-bytes (arg-at 0) (z "audit") 5))

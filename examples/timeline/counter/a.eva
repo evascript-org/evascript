@@ -1,0 +1,5 @@
+(fn step [state request]
+  (if (= request "read-and-clear")
+    [0 state]
+    [(+ state request) "accepted"]))
+(export step)

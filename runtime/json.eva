@@ -142,7 +142,7 @@
 (fn j-value [s depth]
   (let [p (m32 s) c (j-at s) n (+ 1 (m32 (+ s 16)))]
     (s32 (+ s 16) n)
-    (cond (> n JSON-MAX-NODES) (j-error s p (z "Too many JSON values"))
+    (cond (> n (m32 (+ s 20))) (j-error s p (z "Too many JSON values"))
           (= c 34) (j-string s)
           (= c 123) (j-container s depth 1)
           (= c 91) (j-container s depth 0)
@@ -160,9 +160,9 @@
   (let [m (rt-new-seq RT-MAP 4)]
     (rt-set m 0 (rt-key (z ":ok"))) (rt-set m 1 6)
     (rt-set m 2 (rt-key (z ":value"))) (rt-set m 3 v)))
-(fn j-parse [p end]
+(fn j-parse [p end max-nodes]
   (let [mark (m32 RT-HEAP) s (rt-alloc 24)]
-    (s32 (+ s 4) end) (s32 (+ s 16) 0) (j-move s p)
+    (s32 (+ s 4) end) (s32 (+ s 16) 0) (s32 (+ s 20) max-nodes) (j-move s p)
     (let [v (j-value s 0)]
       (cond (= v -1)
               (let [reason (m32 (+ s 8)) at (- (m32 (+ s 12)) p)]
@@ -184,4 +184,12 @@
         (let [p (rt-data v) end (+ p (rt-size v))]
           (if (and (= kind RT-BYTES) (not (rt-valid-utf8 p end)))
             (j-error-result (z "Invalid UTF-8") (- (j-utf8-error p end) p))
-            (j-parse p end))))))
+            (j-parse p end JSON-MAX-NODES))))))
+; This private entry accepts only validated text. It is absent from
+; std/json and linked only by the timeline controller, child and viewer.
+(def TIMELINE-BYTES 4194304)
+(def TIMELINE-NODES 262144)
+(fn p-timeline-json [args]
+  (let [v (rt-text (rt-a args)) p (rt-data v)]
+    (if (> (rt-size v) TIMELINE-BYTES) (j-error-result (z "Timeline exceeds 4 MiB") 0)
+      (j-parse p (+ p (rt-size v)) TIMELINE-NODES))))

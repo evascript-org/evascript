@@ -1,0 +1,25 @@
+; Build-time execution of the fixed trusted example only. OpenReplay embeds
+; the exact viewer and record digests and cannot invoke the compiler.
+(import "std/json" :as wire)
+(def root (first (args)))
+(fn invoke [options]
+  (if (not (= (compiler-step options) 0)) (fail "Replay example failed") true))
+(fn create [file content]
+  (if (not (create-text file content)) (fail (str "Cannot create " file)) true))
+(if (not (and (= (count (args)) 1) (dir? root) (file? (path-join root "EvaView.exe"))))
+  (fail "Expected a new SDK staging directory with EvaView.exe") nil)
+(let [base (path-join root "examples/timeline") doc (path-join base "719.record.json")
+      source (path-join base "open.eva") viewer (sha256 (read-bytes (path-join root "EvaView.exe")))]
+  (mkdir (path-dir base))
+  (if (not (create-directory base)) (fail "Replay example already exists") nil)
+  (invoke ["timeline" "run" "examples/timeline/booking/719.json" "-o" doc])
+  (let [pin (sha256 (read-bytes doc)) report (wire/decode (read-text doc))]
+    (invoke ["timeline" "verify" doc "--pin" pin])
+    (if (not (and (= (get report "count") 14) (= (get (get report "diff") "firstState") 4)
+                  (= (get (get report "diff") "firstResponse") 4)))
+      (fail "Unexpected replay example") nil)
+    (create (path-join base "719.sha256") (str pin "\n"))
+    (create (path-join base "719.A6.json") (str (json (get (get report "A") 6)) "\n"))
+    (create source (str "(open-replay " (json viewer) " " (json pin) ")\n"))
+    (invoke ["build" "--host" "tools/timeline/host.eva" source "-o" (path-join root "OpenReplay.exe")])
+    (print "Built offline replay" pin)))

@@ -1,0 +1,201 @@
+; A standalone read-only session. Keep the checked record in the persistent
+; arena, separate from the review editor and the transient drawing frame.
+(def TL-BASE 2608)
+(fn tl [off] (m32 (+ (m32 TL-BASE) off)))
+(fn tl! [off value] (s32 (+ (m32 TL-BASE) off) value))
+(fn tl-init [] (s32 TL-BASE (rt-alloc 64)) (mem-fill (m32 TL-BASE) 0 64))
+(def CLI-TIMELINE 0)
+(def CLI-TL-PIN 4)
+(def CLI-TL-PROJECT 8)
+(def CLI-TL-DEF 12)
+(def TL-DATA 16)
+(def TL-STEP 20)
+(def TL-PAGE 24)
+(def TL-OFFSET 28)
+(def TL-SYMBOL 32)
+(def TL-SOURCES 36)
+(def TL-DETAIL 40)
+(def TL-TOP 44)
+(fn tl-keys [m dst i]
+  (if (>= i (rt-size dst)) dst
+    (do (rt-set dst i (rt-nth m (* i 2))) (tl-keys m dst (+ i 1)))))
+(fn p-tl-keys [args]
+  (let [m (rt-require (rt-a args) RT-MAP (z "Expected a JSON object"))]
+    (tl-keys m (rt-new-seq RT-VEC (quot (rt-size m) 2)) 0)))
+(expose timeline-keys p-tl-keys 1)
+(fn tl-json [args] (p-timeline-json args))
+(expose timeline-json tl-json 1)
+; Index only manifest members. IX-REQUEST stays zero during parsing, so
+; imports can never add other files. No program entry or build is invoked.
+(fn tl-files [files i]
+  (if (= i (rt-size files)) true
+    (let [f (rt-nth files i) name (rt-data (rt-a f)) existing (ix-file-by-name name 0)]
+      (and (if existing (same name (m32 existing)) (ix-add-file name false))
+           (tl-files files (+ i 1))))))
+(fn tl-manifest [files i]
+  (if (= i (rt-size files)) true
+    (let [f (rt-nth files i) m (ix-file-by-name (rt-data (rt-a f)) 0)]
+      (and m (ig m 4) (rt-text-eq (rt-b f) (ig m 4)) (tl-manifest files (+ i 1))))))
+(fn tl-defs [dst i end j]
+  (if (>= i end) dst
+    (let [d (ix-def i)]
+      (if (= (ig d 8) IX-FUNCTION)
+        (let [v (rt-new-seq RT-VEC 3)]
+          (rt-set v 0 (rt-str (ig d 4))) (rt-set v 1 (rt-small (ig d 12)))
+          (rt-set v 2 (rt-small (ig d 20))) (rt-set dst j v)
+          (tl-defs dst (+ i 1) end (+ j 1)))
+        (tl-defs dst (+ i 1) end j)))))
+(fn tl-texts [out i]
+  (if (>= i (ix IX-FILES)) out
+    (let [m (ix-file i)]
+      (if (not (ix-same-source m)) 0
+        (let [row (rt-new-seq RT-VEC 3)]
+          (rt-set row 0 (rt-str (m32 m))) (rt-set row 1 (rt-str (ix-input)))
+          (rt-set row 2 (tl-defs (rt-new-seq RT-VEC (ig m 12)) (ig m 16) (ig m 20) 0))
+          (rt-set out i row) (tl-texts out (+ i 1)))))))
+; Keep only resolved direct calls between declared functions. The result
+; is a navigation hint. Nothing here asserts that a branch was executed.
+(fn tl-edges [out i j]
+  (if (= i (ix IX-USES)) (do (s32 (+ out 4) j) out)
+    (let [u (ix-use i) d (m32 u) target (ig u 4)]
+      (if (and target (= (ig u 20) IX-DIRECT) (= (ig d 8) IX-FUNCTION)
+               (= (ig target 8) IX-FUNCTION))
+        (let [row (rt-new-seq RT-VEC 5)]
+          (rt-set row 0 (rt-str (m32 (m32 d)))) (rt-set row 1 (rt-str (ig d 4)))
+          (rt-set row 2 (rt-small (ig u 12)))
+          (rt-set row 3 (rt-str (m32 (m32 target)))) (rt-set row 4 (rt-str (ig target 4)))
+          (rt-set out j row) (tl-edges out (+ i 1) (+ j 1)))
+        (tl-edges out (+ i 1) j)))))
+(fn tl-index [files root]
+  (ix-clear (m32 IX))
+  (ix! IX-ROOT (ix-store root))
+  (if (not (tl-files files 0)) 0
+    (do (ix! IX-FILE-APIS (ix-primitives IX-BINARY-TABLE (ix-primitives IX-CORE-TABLE 0)))
+        (ix-primitives IX-FILES-TABLE (ix IX-FILE-APIS))
+        (ix-read-units 0) (ix-entries 0) (ix-resolve 0)
+        (if (or (ix IX-LIMIT) (ix IX-ERRORS) (> (ix IX-FNS) 512)
+                (> (ix IX-SIZE) 2097152) (not (tl-manifest files 0))) 0
+          (let [texts (tl-texts (rt-new-seq RT-VEC (ix IX-FILES)) 0)]
+            (if (and texts (<= (ix IX-USES) 8192))
+              (rt-two texts (tl-edges (rt-new-seq RT-VEC (ix IX-USES)) 0 0)) 0))))))
+(fn p-tl-index [args]
+  (let [root (if (tl CLI-TL-PROJECT) (absolute-path (tl CLI-TL-PROJECT)) 0)]
+    (if (or (not root) (not (= (band (win-attributes root) 1040) 16))
+            (> (rt-zlen root) 30000)) 0
+      (let [rows (tl-index (rt-a args) (rt-data (rt-cat (rt-str root) (rt-str (z "/")))))]
+        (ix-close-hash) (tl! TL-SOURCES (if rows 1 0)) rows))))
+(expose timeline-index p-tl-index 1)
+(fn tl-recheck []
+  (if (tl TL-SOURCES) (ix-check-files 0) 0))
+(fn tl-value [p] (if p (rt-str p) 0))
+(fn tl-read [path]
+  (let [h (if (and path (= (band (win-attributes path) 1040) 0))
+             (WCreate (win-path path) -2147483648 7 0 3 2097152 0) -1)]
+    (if (= h -1) 0
+      (let [v (rt-blob RT-STRING (+ TIMELINE-BYTES 2)) n (ix-read-buffer h (rt-data v) TIMELINE-BYTES)]
+        (WClose h)
+        (cond (= n -2) (startup-failure (z "TIMELINE_TOO_LARGE (4 MiB)") 1)
+              (> n 0) (do (s32 (+ v 4) n) (s32 RT-HEAP (band (+ (+ v n) 15) -8)) v)
+              :else 0)))))
+(fn tl-state []
+  (let [v (rt-new-seq RT-VEC 8)]
+    (rt-set v 0 (rt-small (tl TL-STEP))) (rt-set v 1 (rt-small (tl TL-PAGE)))
+    (rt-set v 2 (rt-small (tl TL-OFFSET))) (rt-set v 3 (rt-small (tl TL-SYMBOL)))
+    (rt-set v 4 (rt-bool (ix IX-STALE)))
+    (rt-set v 5 (rt-small (tl TL-DETAIL))) (rt-set v 6 (rt-small (tl TL-TOP)))
+    (rt-set v 7 (rt-small (screen-h))) v))
+(fn tl-set [v]
+  (tl! TL-STEP (small-at v 0)) (tl! TL-PAGE (small-at v 1))
+  (tl! TL-OFFSET (small-at v 2)) (tl! TL-SYMBOL (small-at v 3))
+  (tl! TL-DETAIL (rt-integer (rt-item v 5 (rt-small 0))))
+  (tl! TL-TOP (rt-integer (rt-item v 6 (rt-small 0)))))
+(fn tl-action [cmd arg]
+  (tl-recheck)
+  (let [v (rt-new-seq RT-VEC 4)]
+    (rt-set v 0 (tl TL-DATA)) (rt-set v 1 (tl-state))
+    (rt-set v 2 (rt-str cmd)) (rt-set v 3 (rt-small arg))
+    (tl-set (rt-call (cfg (z ":tl-update")) v))))
+(fn tl-dump []
+  (tl-recheck)
+  (let [out (rt-call (cfg (z ":tl-inspect")) (rt-two (tl TL-DATA) (tl-state)))]
+    (write-z (rt-data out)) (write-z (z "\n"))))
+(fn tl-paint []
+  (let [mark (m32 RT-HEAP) v (rt-new-seq RT-VEC 4)]
+    (s32 BUTTON-COUNT 0)
+    (rt-set v 0 (tl TL-DATA)) (rt-set v 1 (tl-state))
+    (rt-set v 2 (rt-small (screen-w))) (rt-set v 3 (rt-small (screen-h)))
+    (rt-call (cfg (z ":tl-draw")) v)
+    (s32 RT-HEAP mark) (s32 FRAME-READY 1)))
+(fn tl-detect []
+  (let [path (m32 CLI-FILE) mark (m32 RT-HEAP)]
+    (if (and path (not (m32 CLI-FOLDER)) (not (tl CLI-TIMELINE)) (report-path path))
+      (let [raw (tl-read (absolute-path path))]
+        (if (and raw (rt-truth (rt-call (cfg (z ":tl-detect")) (rt-one raw))))
+          (do (tl! CLI-TIMELINE path) (s32 CLI-FILE 0)) 0)) 0)
+    (s32 RT-HEAP mark)
+    (require-option (or (tl CLI-TIMELINE) (not (or (tl CLI-TL-PIN) (tl CLI-TL-PROJECT) (tl CLI-TL-DEF)))))))
+(fn prepare-timeline []
+  (require-option (not (or (m32 CLI-REVIEW) (m32 CLI-RELEASE) (m32 CLI-DECIDE) (m32 CLI-REPORT)
+     (m32 CLI-FOLDER) (m32 CLI-FILE) (m32 CLI-DEMO) (m32 CLI-SELF) (m32 CLI-ROUND)
+     (m32 CLI-STAGE) (m32 CLI-ANSWER) (m32 CLI-REPLAY) (m32 CLI-FIND) (m32 CLI-LINE)
+     (m32 CLI-GRAPH) (m32 CLI-COMPARE) (m32 CLI-FOCUS) (m32 CLI-CASE)
+     (m32 CLI-INDEX) (m32 CLI-LIVE) (>= (m32 CLI-TRIAL) 0) (>= (m32 CLI-VIEW) 0))))
+  (let [raw (tl-read (absolute-path (tl CLI-TIMELINE))) args (rt-new-seq RT-VEC 7)]
+    (if (not raw) (startup-failure (z "TIMELINE_UNREADABLE") 1) 0)
+    (rt-set args 0 raw) (rt-set args 1 (tl-value (tl CLI-TL-PIN)))
+    (rt-set args 2 (rt-bool (tl CLI-TL-PROJECT)))
+    (rt-set args 3 (tl-value (m32 CLI-STEP))) (rt-set args 4 (tl-value (m32 CLI-PAGE)))
+    (rt-set args 5 (tl-value (tl CLI-TL-DEF)))
+    (rt-set args 6 (tl-value (m32 CLI-FIELD)))
+    (let [pair (rt-call (cfg (z ":tl-open")) args)]
+      (if (rt-a pair) (startup-failure (rt-data (rt-a pair)) 1) 0)
+      (tl! TL-DATA (rt-b pair)) (tl-set (rt-c pair))
+      (s32 MODE VISUAL) (s32 REVIEWING 1) (s32 REVIEW-LOCK 1)
+      (s32 SCRATCH-START (m32 RT-HEAP)) true)))
+(fn tl-first-button [name i]
+  (cond (>= i (m32 BUTTON-COUNT)) -1
+        (equal-z name (m32 (button-slot i))) (int-at (button-slot i) 1)
+        :else (tl-first-button name (+ i 1))))
+(fn tl-test-prior []
+  (let [prior (tl-first-button (z "tl-prior") 0) step (tl TL-STEP)]
+    (if (>= prior 0)
+      (do (test-press (z "tl-prior") prior)
+          (check-view (and (= (tl TL-STEP) prior) (< prior step)) (z "timeline key step"))
+          (print-number (z "previous-key-step") prior)) 0)))
+(fn tl-test []
+  (let [last (rt-integer (field (tl TL-DATA) (z ":last")))]
+    (route-key 36 false false false)
+    (check-view (= (tl TL-STEP) 0) (z "timeline home"))
+    (if last (do (test-press (z "tl-move") 1)
+                 (check-view (= (tl TL-STEP) 1) (z "timeline next"))
+                 (test-press (z "tl-move") -1)
+                 (check-view (= (tl TL-STEP) 0) (z "timeline previous"))) 0)
+    (route-key 35 false false false)
+    (check-view (= (tl TL-STEP) last) (z "timeline end"))
+    (tl-test-prior) (tl-test-prior)
+    (test-press (z "tl-page") 0)
+    (test-press (z "tl-open") 1)
+    (check-view (= (tl TL-DETAIL) 1) (z "timeline full value"))
+    (if (test-control (z "tl-scroll") 1 0)
+      (do (test-press (z "tl-scroll") 1)
+          (check-view (= (tl TL-TOP) 1) (z "timeline value scroll"))) 0)
+    (test-press (z "tl-back") 0)
+    (test-press (z "tl-open") -2)
+    (route-key 27 false false false)
+    (check-view (= (tl TL-DETAIL) 0) (z "timeline leave response"))
+    (test-press (z "tl-page") 1)
+    (test-press (z "tl-page") 2)
+    (test-press (z "tl-page") 3)
+    (test-press (z "tl-page") 4)
+    (let [next (tl-first-button (z "tl-reference") 0)]
+      (if (>= next 0)
+        (do (test-press (z "tl-reference") next)
+            (check-view (= (tl TL-SYMBOL) next) (z "timeline static call"))
+            (print-number (z "static-link") next)) 0))
+    (if (test-control (z "tl-open") -3 0)
+      (do (test-press (z "tl-open") -3)
+          (ix! IX-STALE 1) (refresh-frame)
+          (check-view (not (test-control (z "tl-open") -3 0)) (z "timeline stale definition"))) 0)
+    (test-press (z "tl-page") 0)
+    (layout-window 1160 720)
+    (s32 WINDOW-TESTED 1) (write-z (z "EvaView timeline window passed\n"))))

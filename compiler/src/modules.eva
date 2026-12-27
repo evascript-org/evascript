@@ -182,6 +182,9 @@
 (def PREVIEW-NS 2736)
 (def CLI-NS 2740)
 (fn standard-unit [name owner u]
+  (if (and (m32 EVIDENCE) (same (m32 EV-PROPOSAL) (z "@timeline/v1"))
+           (or (has-prefix name (z "std/http")) (has-prefix name (z "std/parallel"))))
+    (diag-problem owner (z "E_TARGET") (z "Timeline steps require local, sequential modules") name) 0)
   (put u 24 1)
   (let [file
     (cond

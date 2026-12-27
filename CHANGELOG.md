@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.2.0 · Dual-version timelines (unreleased)
+
+- Run a shared input sequence against two pure EvaScript entries on Windows x64. [Verify the record and restore a point](docs/timeline.md) with independently held evidence.
+- Open both histories in native EvaView. Compare response and state changes separately, follow verified static definitions and keep reading after sources change.
+- Import read-only observations without enabling recovery. Timeline JSON has its own limits. Ordinary application limits stay unchanged.
+- Open the packaged appointment example with **OpenReplay.exe**. The SDK also includes a counter, a full snapshot and [Chinese instructions](docs/timeline.zh-CN.md).
+
 ## 3.1.0 · Behavior maps and Windows services
 
 - Open the [behavior map](docs/evaview.md#behavior-map) from a project symbol. Inspect possible decisions, refusals, reads and writes. Follow matching recorded lines without executing the project. The [static index](docs/project-index.md#behavior-sites) distinguishes recognized kernel operations, explicit host calls and dynamic targets.

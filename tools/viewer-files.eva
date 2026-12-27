@@ -13,6 +13,9 @@
    "examples/viewer/native/release.eva" "examples/viewer/release/session.eva"
    "examples/viewer/release/profiles.eva"
    "examples/viewer/release/view.eva" "examples/viewer/release/zh-CN.eva"
+   "examples/viewer/native/timeline.eva"
+   "examples/viewer/timeline/model.eva" "examples/viewer/timeline/view.eva"
+   "examples/viewer/timeline/fields.eva" "examples/viewer/timeline/zh-CN.eva"
    "examples/viewer/native/launch.eva" "examples/viewer/native/chrome.eva"
    "examples/viewer/native/render.eva" "examples/viewer/native/actions.eva"
    "examples/viewer/project/zh-CN.eva" "examples/viewer/native/fields.eva"
@@ -54,7 +57,7 @@
    "examples/viewer/review/proposals/restored.eva" "examples/viewer/review/proposals/reversed.eva"])
 ; Already in the compiler manifest when distributing the complete SDK.
 (def shared
-  ["runtime/core.def" "runtime/binary.def" "runtime/files.def"
+  ["stdlib/timeline.eva" "runtime/core.def" "runtime/binary.def" "runtime/files.def"
    "compiler/src/syntax.eva"
    "compiler/src/index.eva"
    "compiler/src/index-files.eva"

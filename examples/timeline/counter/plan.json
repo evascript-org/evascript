@@ -1,0 +1,11 @@
+{
+  "schema": "evascript.timeline-plan/v1",
+  "count": 2,
+  "initial": 8,
+  "inputs": [
+    {"step": 1, "request": 3},
+    {"step": 2, "request": "read-and-clear"}
+  ],
+  "A": {"id": "unbounded", "entry": "a.eva", "files": ["a.eva"]},
+  "B": {"id": "limited", "entry": "b.eva", "files": ["b.eva"]}
+}

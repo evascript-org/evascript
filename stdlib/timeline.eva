@@ -1,0 +1,156 @@
+; The record reader is pure. It accepts a digest function and never loads
+; or launches an application. The CLI and the viewer share these checks.
+(import "std/collections" :as seq)
+(def plan-schema "evascript.timeline-plan/v1")
+(def schema "evascript.timeline/v1")
+(def maximum 512)
+; Public diagnostics are shared by both readers. Syntax errors are still
+; classified according to the document type by the caller.
+(fn json-limit [result]
+  (if result
+    (match (get result :error)
+      "Too many JSON values" "TIMELINE_NODE_LIMIT"
+      "Too many object keys" "TIMELINE_KEY_LIMIT"
+      "JSON nesting limit" "TIMELINE_DEPTH_LIMIT"
+      _ nil) nil))
+(fn describe-limit [code]
+  (match code
+    "TIMELINE_NODE_LIMIT" "TIMELINE_NODE_LIMIT (262144 values)"
+    "TIMELINE_KEY_LIMIT" "TIMELINE_KEY_LIMIT (4096 keys per object)"
+    "TIMELINE_DEPTH_LIMIT" "TIMELINE_DEPTH_LIMIT (64 levels)"
+    _ code))
+(fn object? [v] (= (type v) :map))
+(fn array? [v] (= (type v) :vector))
+(fn text? [v] (= (type v) :string))
+(fn index? [n] (and (= (type n) :number) (<= 0 n maximum) (= (% n 1) 0)))
+(fn has? [v key] (not (= (get v key :absent) :absent)))
+(fn byte-ok? [data i hex]
+  (if (= i (count data)) true
+    (let [b (get data i)]
+      (and (or (<= 48 b 57) (<= 97 b (if hex 102 122))
+               (and (not hex) (or (<= 65 b 90) (= b 45) (= b 46) (= b 95))))
+           (byte-ok? data (+ i 1) hex)))))
+(fn digest? [v] (and (text? v) (= (count v) 64) (byte-ok? (utf8 v) 0 true)))
+(fn segment? [s]
+  (and (not (empty? s)) (not (starts? s ".")) (not (ends? s "."))
+       (byte-ok? (utf8 s) 0 false)))
+(fn module? [s]
+  (and (text? s) (<= 5 (count s) 200) (ends? s ".eva")
+       (not (= s "timeline-root.eva")) (seq/every? segment? (split s "/"))))
+; Version labels never become paths. Allow Unicode names, reject control
+; characters and overrides that could reverse a side label on screen.
+(fn printable? [bytes i visible]
+  (if (= i (count bytes)) visible
+    (let [x (get bytes i) y (get bytes (+ i 1) 0) z (get bytes (+ i 2) 0)]
+      (and (>= x 32) (not (= x 127)) (not (and (= x 194) (< y 160)))
+           (not (and (= x 226) (or (and (= y 128) (<= 168 z 174))
+                                   (and (= y 129) (<= 166 z 169)))))
+           (printable? bytes (+ i 1) (or visible (not (= x 32))))))))
+(fn tag? [v] (and (text? v) (<= 1 (count v) 80) (printable? (utf8 v) 0 false)))
+(fn layout? [entry names]
+  (and (array? names) (<= 1 (count names) 32) (seq/contains? names entry)
+       (seq/every? module? names) (= (count (seq/unique names)) (count names))))
+(fn descriptor? [d]
+  (and (object? d) (= (count d) 3) (tag? (get d "id"))
+       (layout? (get d "entry") (get d "files"))))
+(fn ordered? [items i]
+  (if (= i (count items)) true
+    (let [item (get items i)]
+      (and (object? item) (= (count item) 2) (= (get item "step") (+ i 1))
+           (has? item "request") (ordered? items (+ i 1))))))
+(fn inputs-error [v]
+  (let [n (get v "count") items (get v "inputs")]
+    (cond (not (and (index? n) (array? items) (has? v "initial"))) "INVALID_INPUT"
+          (not (= n (count items))) "INPUT_COUNT_MISMATCH"
+          (not (ordered? items 0)) "INPUT_ORDER_MISMATCH"
+          :else nil)))
+(fn plan-error [v]
+  (cond (not (and (object? v) (= (get v "schema") plan-schema) (= (count v) 6))) "INVALID_PLAN"
+        (not (and (object? (get v "A")) (object? (get v "B")))) "INVALID_PROGRAM"
+        (not (and (tag? (get (get v "A") "id")) (tag? (get (get v "B") "id")))) "INVALID_VERSION_ID"
+        (not (and (descriptor? (get v "A")) (descriptor? (get v "B")))) "INVALID_PROGRAM"
+        :else (inputs-error v)))
+; A program commits to its entry and the complete ordered module manifest.
+; 'build' is the observed byte digest of the PE, independent of the input.
+(fn program [hash id entry files compiler]
+  {"id" id "entry" entry "files" files "compiler" compiler
+   "program" (hash (json ["eva-step/1" entry files]))})
+(fn file? [v] (and (array? v) (= (count v) 2) (module? (first v)) (digest? (get v 1))))
+(fn program? [hash p]
+  (and (object? p) (= (count p) 6) (tag? (get p "id"))
+       (digest? (get p "build")) (digest? (get p "compiler"))
+       (array? (get p "files")) (<= 1 (count (get p "files")) 32)
+       (seq/every? file? (get p "files")) (layout? (get p "entry") (map first (get p "files")))
+       (= p (assoc (program hash (get p "id") (get p "entry") (get p "files")
+                           (get p "compiler")) "build" (get p "build")))))
+(fn prefixes [hash items i last out]
+  (if (= i (count items)) (seq/reverse out)
+    (let [next (hash (json [last (get items i)]))]
+      (prefixes hash items (+ i 1) next (cons next out)))))
+(fn origin [hash v]
+  (let [items (get v "inputs") start (hash (json []))]
+    {"initial" (hash (json (get v "initial"))) "inputs" (hash (json items))
+     "prefixes" (prefixes hash items 0 start [start])}))
+(fn point [hash origin p side i request response state]
+  (let [source {"side" side "version" (get p "id") "program" (get p "program")
+                "compiler" (get p "compiler") "build" (get p "build")
+                "initial" (get origin "initial") "inputs" (get origin "inputs")
+                "step" i "prefix" (get (get origin "prefixes") i)
+                "snapshot" (hash (json [i request response state]))}]
+    {"step" i "request" request "response" response "state" state "source" source}))
+(fn initial [hash origin p side state]
+  (point hash origin p side 0 nil {"status" "initial"} state))
+(fn changed [a b i]
+  {"step" i "responseChanged" (not (= (get a "response") (get b "response")))
+   "stateChanged" (not (= (get a "state") (get b "state")))})
+(fn first-change [rows key]
+  (let [row (first (filter (lambda [r] (get r key)) rows))]
+    (if row (get row "step") nil)))
+(fn differences [a b]
+  (let [rows (map (lambda [i] (changed (get a i) (get b i) i)) (seq/indices (count a)))]
+    {"firstResponse" (first-change rows "responseChanged") "firstState" (first-change rows "stateChanged")
+     "rows" rows}))
+(fn record [v programs a b]
+  {"schema" schema "mode" "executed" "count" (get v "count")
+   "initial" (get v "initial") "inputs" (get v "inputs") "programs" programs
+   "A" a "B" b "diff" (differences a b)})
+(fn check-rows [hash origin p side inputs rows i]
+  (if (> i (count inputs)) true
+    (let [r (get rows i) request (get (get inputs (- i 1)) "request")]
+      (and (object? r) (= r (point hash origin p side i request (get r "response") (get r "state")))
+           (check-rows hash origin p side inputs rows (+ i 1))))))
+(fn side? [hash origin v side]
+  (let [p (get (get v "programs") side) rows (get v side)]
+    (and (array? rows) (= (count rows) (+ 1 (get v "count")))
+         (= (first rows) (initial hash origin p side (get v "initial")))
+         (check-rows hash origin p side (get v "inputs") rows 1))))
+(fn record-error [hash v]
+  (cond (not (and (object? v) (= (count v) 9) (= (get v "schema") schema)
+                  (= (get v "mode") "executed"))) "INVALID_RECORD"
+        (inputs-error v) (inputs-error v)
+        :else
+          (let [ps (get v "programs") start (origin hash v)]
+            (cond (not (and (object? ps) (= (count ps) 2) (program? hash (get ps "A"))
+                           (program? hash (get ps "B"))
+                           (= (get (get ps "A") "compiler") (get (get ps "B") "compiler"))))
+                    "INVALID_MANIFEST"
+                  (not (and (side? hash start v "A") (side? hash start v "B"))) "RECORD_POINT_MISMATCH"
+                  (not (= (get v "diff") (differences (get v "A") (get v "B")))) "DIFF_MISMATCH"
+                  :else nil))))
+; Compare to a row from an independently pinned and recomputed record.
+; Checking the candidate's own digest alone would allow a rewritten state.
+(fn point-error [candidate expected]
+  (cond (not (and (object? candidate) (object? (get candidate "source")))) "INVALID_SNAPSHOT"
+        (not (= (get candidate "step") (get expected "step"))) "STEP_MISMATCH"
+        :else
+          (let [a (get candidate "source") b (get expected "source")
+                same (lambda [key] (= (get a key) (get b key)))]
+            (cond (not (same "step")) "STEP_MISMATCH"
+                  (not (and (same "side") (same "version") (same "program"))) "VERSION_MISMATCH"
+                  (not (and (same "compiler") (same "build"))) "BUILD_MISMATCH"
+                  (not (same "initial")) "INITIAL_MISMATCH"
+                  (not (and (same "inputs") (same "prefix"))) "INPUT_MISMATCH"
+                  (not (= candidate expected)) "SNAPSHOT_MISMATCH"
+                  :else nil))))
+(export plan-error program origin point initial differences record record-error point-error
+        object? array? index? digest? maximum schema json-limit describe-limit)

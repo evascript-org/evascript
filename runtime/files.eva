@@ -185,6 +185,9 @@
                      (rt-text-eq (rt-a items) (z "build"))
                      (rt-text-eq (rt-a items) (z "trace"))
                      report
+                     (and (rt-text-eq (rt-a items) (z "timeline"))
+                          (or (rt-text-eq (rt-b items) (z "run"))
+                              (rt-text-eq (rt-b items) (z "verify"))))
                      (and (rt-text-eq (rt-a items) (z "run"))
                           (rt-text-eq (rt-b items) (z "--tools"))))))
       (rt-fail (z "Expected a compiler build step")) 0)

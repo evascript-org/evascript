@@ -1,0 +1,27 @@
+(def labels
+  {:title "双版本回放" :obs "只读观测" :record "执行记录" :pinned "文件摘要已核验" :untrusted "来源未核验"
+   :timeline "时间线" :input "输入" :initial "起点" :after-input "输入后" :after-step "步末"
+   :step "步骤" :prior "上一关键步" :next "下一关键步" :last "终点" :previous "上一笔" :forward "下一笔"
+   :response "响应" :state "状态" :metric "指标" :none "无差异" :same "相同" :different "不同"
+   :first-response "响应首异" :first-state "状态首异" :first-metric "指标首异" :same-input "首次同输入"
+   :tabs ["本步变化" "响应详情" "之前状态" "之后状态" "静态定义"]
+   :before "之前" :after "之后" :path "字段路径" :no-before "起点没有上一步状态"
+   :both "响应与状态不同" :response-only "仅响应不同" :state-only "仅状态不同" :equal "两版相同"
+   :fields "字段" :start "起点" :no-response "无回执" :no-input "无输入" :tick "时刻"
+   :game "游戏步" :key "关键步含首次状态分歧及有状态变化的响应分歧"
+   :source "源码" :static "静态定义来源于已核验的项目文件，记录没有采集分支轨迹"
+   :stale "项目文件缺失、已变更或索引不完整，已关闭定位。仍可浏览原始记录。"
+   :observations "外部观测只含回执和状态摘要，没有可核验的源码位置。"
+   :unpinned "未提供独立的记录摘要，已关闭源码定位。"
+   :no-project "使用 --project 指定计划所在目录，可核对文件后查看源码。"
+   :empty "没有可定位的函数定义" :verified "已核对源码" :missing "此版本无对应定义"
+   :changed "定义不同" :unchanged "定义相同" :page-up "上移" :page-down "下移"
+   :prev-def "上个定义" :next-def "下个定义" :callers "调用此处" :calls "调用目标"
+   :full "完整内容" :back "返回   Esc" :expand "点击字段查看完整值。∅ 表示字段不存在。"
+   :raw-hint "保留 JSON 原值，∅ 表示字段不存在。"
+   :legend "橙色为响应差异，蓝色为状态差异。左右键切换步骤，滚轮浏览字段。"
+   :read "本页仅查看记录，不执行项目" :summary "两个版本使用相同输入。各列为这一步前后的实际记录。"
+   :hint "观测来自外部记录。原始状态摘要与可读指标分别比较，空回执保留为 null。"
+   :verified-note "源码已核对，可查看两版定义" :goto "查看定义" :recorded "只读记录"})
+(fn label [key] (get labels key))
+(export label)

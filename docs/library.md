@@ -1,4 +1,4 @@
-# Standard library 3.1
+# Standard library 3.2
 
 [Machine-readable inventory](library-v3.json) · [Language](language.md) · [Local packages](packages.md) · [Portability](targets.md)
 
@@ -187,8 +187,9 @@ Little-endian operations work on byte sequences. See [byte-level examples](../te
 `--tools` grants file access and build operations. Only run trusted scripts.
 `compiler-step` takes a vector of compiler arguments and returns the exit code
 of a child command from the same compiler. It supports `self`, `package`,
-`check`, `build`, `run --tools`, `trace` and `audit check ... -o new-file`.
-Each argument is passed directly without a shell. The last form suppresses
+`check`, `build`, `run --tools`, `trace`, `timeline run`, `timeline verify`
+and `audit check ... -o new-file`. [Timeline execution](timeline.md) runs trusted project code.
+Each argument is passed directly without a shell. The audit command suppresses
 the duplicate console report. Check both its exit status and the new file.
 Tracing starts the specified program. Only use trusted sources.
 See [SDK construction](../tools/make-sdk.eva) and [the independent replay](../tools/recheck-appointments.eva).
