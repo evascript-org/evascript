@@ -89,10 +89,15 @@ HTTP, storage, other worker groups, custom hosts or live tracing is rejected.
 Do not include real customer data in fixtures, copied text or saved evidence.
 
 * `fixture app state` injects synthetic input. `replay app actions` returns a
-  mounted frame and one frame per action. Actions are control IDs,
-  `[:key "Tab"]` or `:tick`. A frame includes state, focus, ordered tree,
-  dirty indices, handled flag, binding and event count. A replay allows
-  256 events and at most 65,536 control observations.
+  mounted frame and one frame per action. Use a button ID to click, `[:key "Tab"]`
+  for a key, `:tick` for a timer, `[:input "draft" "Buy milk"]` for a complete
+  replacement or `[:restore savedText]` for an opted-in application.
+  A frame includes state, focus, ordered tree, dirty indices, handled flag,
+  binding and event count. An application may handle an edit without changing
+  its bound text. An edit to a disabled or hidden field is ignored.
+  The [edit and recovery example](../tests/aot/android-edit-preview.eva)
+  checks these cases. A replay allows 256 events and at most 65,536 control
+  observations.
 * `explore app paths cap` follows enabled buttons in breadth-first order.
   Supply seed paths and a state limit of 1 to 256. Use finite fixture data.
   Unbounded counters or generated IDs can exceed the cap and stop capture.
