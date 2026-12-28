@@ -47,6 +47,7 @@
       (if (< status 0) (die (z "Cannot launch program") 0) status))))
 (fn usage []
   (version)
+  (app-usage)
   (say (z "  eva self [--linux|--windows] [--sdk directory] -o eva.elf|eva.exe\n"))
   (say (z "  eva sdk -o new-directory\n"))
   (say (z "  eva run file.eva [-- arguments...]\n"))
@@ -61,4 +62,45 @@
   (cond
     (or (= (arg-count) 0) (same (arg-at 0) (z "--help"))) (usage)
     (same (arg-at 0) (z "--version")) (do (version) 0)
+    (app-operation (arg-at 0)) (app-command)
     :else (do (options 0) (finish-command))))
+
+; Linux host operations for the built-in app commands.
+(extern LxGetCwd "linux" "79" 2)
+(extern LxEntries "linux" "217" 3)
+(fn app-lx-path [dir p]
+  (let [end (app-until p 47) part (copy-text p (- end p))
+        next (cond (or (= p end) (same part (z "."))) dir
+                   (same part (z "..")) (app-parent dir)
+                   :else (app-join dir part))]
+    (if (m8 end) (app-lx-path next (+ end 1)) next)))
+(fn app-absolute [name]
+  (if (= (m8 name) 47) (app-lx-path (z "/") name)
+    (let [cwd (alloc 4096)]
+      (if (<= (LxGetCwd (ptr cwd) 4096) 0) (die (z "Cannot read current directory") 0)
+        (app-lx-path cwd name)))))
+(fn app-create [path] (= (LxMkdir (ptr path) 493) 0))
+(fn app-kind [path]
+  (let [info (alloc 144) rc (LxStatLink (ptr path) (ptr info))]
+    (cond (= rc -2) 0 (not (= rc 0)) -1 (lx-regular info) 1
+          (= (band (at info 24) 61440) 16384) 2 :else -1)))
+(fn app-list-next [head fd buf p end]
+  (if (= p end)
+    (let [n (LxEntries fd (ptr buf) 16384)]
+      (cond (= n 0) 0 (= n -4) (app-list-next head fd buf p end)
+            (< n 0) (die (z "Cannot enumerate tests") 0)
+            :else (app-list-next head fd buf buf (+ buf n))))
+    (let [len (band (m32 (+ p 16)) 65535)]
+      (if (or (< len 20) (> (+ p len) end)) (die (z "Invalid directory record") 0) 0)
+      (app-item head (+ p 19))
+      (app-list-next head fd buf (+ p len) end))))
+(fn app-list [head dir]
+  (let [fd (LxOpen (ptr dir) 196608 0)]
+    (if (< fd 0) (die (z "Cannot list tests") dir)
+      (do (app-list-next head fd (alloc 16384) 0 0) (LxClose fd)))))
+(fn app-run-test [path]
+  (let [image (z "/proc/self/exe") argv (alloc 32)]
+    (s64 argv (ptr image)) (s64 (+ argv 8) (ptr (z "run")))
+    (s64 (+ argv 16) (ptr path)) (s64 (+ argv 24) 0)
+    (lx-launch image argv)))
+(fn app-apk [stage] (die (z "Debug APK signing requires Windows. Use eva pack for the portable native kit.") 0))

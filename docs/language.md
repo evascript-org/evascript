@@ -1,4 +1,4 @@
-# EvaScript 3.4 language contract
+# EvaScript 3.5 language contract
 
 This document covers ordinary `.eva` programs. The compiler, EvaView and trusted
 platform adapters also use a restricted systems dialect with integer addresses,

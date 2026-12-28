@@ -1,0 +1,4 @@
+(import "./model.eva" :as model)
+
+(print "Hello from @NAME@!")
+(print "Count" (model/update 0 "increment"))

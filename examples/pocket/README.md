@@ -4,7 +4,7 @@
 
 ## 在 Android 上试用
 
-从包含 `eva.exe`、`android/`、`evaui/` 和 `examples/` 的 **EvaScript 3.4** 根目录打开 PowerShell 7.4 或更高版本。先按 [Android 原生编译](../../docs/android-native.zh-CN.md) 配置 JDK 17、Android SDK 和 NDK。
+从包含 `eva.exe`、`android/`、`evaui/` 和 `examples/` 的 **EvaScript 3.5** 根目录打开 PowerShell 7.4 或更高版本。先按 [Android 原生编译](../../docs/android-native.zh-CN.md) 配置 JDK 17、Android SDK 和 NDK。
 
 ```powershell
 .\eva.exe --version
@@ -25,7 +25,7 @@ $build.Apk
 & ./android/Build.ps1 @sample -GenerateOnly
 ```
 
-如果编译器在其他位置，给构建命令加 `-Compiler` 指定 3.4 可执行文件。工程根应覆盖 `evaui/ui.eva` 及两个应用文件。
+如果编译器在其他位置，给构建命令加 `-Compiler` 指定 3.5 可执行文件。工程根应覆盖 `evaui/ui.eva` 及两个应用文件。
 
 ## 操作
 

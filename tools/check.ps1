@@ -88,7 +88,7 @@ try {
     if ($Full) {
         # Node runs independent test hosts. It is never part of an EvaScript application.
         $node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-        foreach ($test in 'suite', 'json', 'shapes', 'language', 'catalog', 'docs', 'http', 'workers', 'review', 'guard', 'repair', 'timeline') {
+        foreach ($test in 'apps', 'suite', 'json', 'shapes', 'language', 'catalog', 'docs', 'http', 'workers', 'review', 'guard', 'repair', 'timeline') {
             Invoke-EvaCheck $node @("tests/aot/$test.cjs", $eva)
         }
         Invoke-EvaCheck $node @('tests/aot/android.cjs', $eva)

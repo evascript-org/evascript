@@ -34,7 +34,7 @@
   (let [fields (body line)]
     [(first fields) (wire/decode (get fields 2)) (wire/decode (get fields 3))]))
 (fn primitives [file] (map primitive (filter (lambda [s] (starts? s "(")) (lines file))))
-(def result {:schema "evascript.library/v1" :language "3.4"
+(def result {:schema "evascript.library/v1" :language "3.5"
              :core (primitives "runtime/core.def") :binary (primitives "runtime/binary.def")
              :tools (primitives "runtime/files.def") :intent (catalog "intent" "implicit" "stdlib/intent.eva")
              :modules (map describe modules)})

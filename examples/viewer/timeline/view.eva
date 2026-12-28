@@ -16,7 +16,7 @@
   (d/box 0 0 w 70 0 d/navy)
   (review-icon 24 15 39)
   (d/strong "EvaView" 75 13 132 42 24 d/paper)
-  (d/text "3.4" 181 16 51 36 15 "#B4CECC")
+  (d/text "3.5" 181 16 51 36 15 "#B4CECC")
   (d/box side 21 1 28 0 "#416065")
   (d/strong (label :title) left 12 153 44 21 d/paper)
   (d/text (get data :title) 443 14 (- w 790) 42 17 "#C9E6E0")

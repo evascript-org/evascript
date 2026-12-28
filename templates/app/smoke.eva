@@ -1,0 +1,7 @@
+; Run eva test from the @NAME@ project directory.
+(import "std/test" :as test)
+(import "../src/model.eva" :as model)
+
+(test/equal (model/update 0 "increment") 1 "Add one")
+(test/equal (model/update 5 "reset") 0 "Reset")
+(test/equal (model/update 3 "unknown") 3 "Ignore unknown actions")

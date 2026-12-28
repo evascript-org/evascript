@@ -4,7 +4,7 @@
 
 ## 本地工具
 
-- PowerShell 7.4 或更高版本、JDK 17、Windows x64 版 EvaScript 3.4 编译器，需支持 `eva inspect` 与 `eva build --android`。调试包的版本名为 `3.4-native-debug`。
+- PowerShell 7.4 或更高版本、JDK 17、Windows x64 版 EvaScript 3.5 编译器，需支持 `eva inspect` 与 `eva build --android`。调试包的版本名为 `3.5-native-debug`。
 - Android SDK Platform 36、Build Tools 36.0.0 和 NDK 27.0.12077973。目标 Android API 36，最低 API 26。构建不使用 Gradle、Node、模拟器或下载器。
 - JDK 路径来自 JAVA_HOME，Android SDK 来自 ANDROID_SDK_ROOT 或 ANDROID_HOME，NDK 来自 ANDROID_NDK_HOME 或 SDK 下的 ndk/27.0.12077973。可通过 `-Jdk`、`-Sdk`、`-Ndk` 传当前机器上的目录，无需改系统配置。
 - 建议把 android/ 与发行包内的 eva.exe、examples/、evaui/ 放在同一级。独立放置时加 `-Compiler` 指定可信的 eva.exe，`-ProjectRoot` 指定包含所有相对模块的根目录。可选 `-CompilerSha256` 在调用前校验编译器。

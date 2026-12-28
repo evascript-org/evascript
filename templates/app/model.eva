@@ -1,0 +1,7 @@
+; @NAME@ state transitions, shared by the app and its tests.
+(fn update [count event]
+  (cond (= event "increment") (+ count 1)
+        (= event "reset") 0
+        :else count))
+
+(export update)

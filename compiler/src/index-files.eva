@@ -31,7 +31,7 @@
 (fn ix-skip-dir [s]
   (or (= (m8 s) 46) (= (ix-order s (z "node_modules")) 0)
       (= (ix-order s (z "bin")) 0) (= (ix-order s (z "dist")) 0)
-      (= (ix-order s (z "target")) 0)))
+      (= (ix-order s (z "build")) 0) (= (ix-order s (z "target")) 0)))
 (fn ix-plain [s]
   (let [c (m8 s)]
     (cond (= c 0) true

@@ -148,6 +148,10 @@ async function main(){
     assert(rebuilt[0].equals(rebuilt[1]));
     if(target==="windows")assert(rebuilt[0].equals(bytes(compiler)));
     else save("eva-linux.elf",rebuilt[0]);
+    if(process.argv[5]!=="--collect"){
+      const guide=read(path.join(root,"docs/targets.md"));
+      assert(guide.includes(hash(rebuilt[0])), "Update the "+target+" compiler digest in docs/targets.md");
+    }
     save("host-"+target+".sha256",hash(rebuilt[0])+"\n");
   }
   // Keep source-target checks separate from the locked executable matrix.

@@ -2,17 +2,31 @@
 
 **AI 编写 EvaScript，人通过可视化理解程序。**
 
-[English](README.md) · [编译与运行](docs/native.md) · [并行任务](docs/parallel.md) · [HTTP 与 JSON](docs/http.md) · [MIT 许可](LICENSE)
+[English](README.md) · [应用工程](docs/projects.zh-CN.md) · [编译与运行](docs/native.md) · [并行任务](docs/parallel.md) · [HTTP 与 JSON](docs/http.md) · [MIT 许可](LICENSE)
 
 EvaScript 是一门采用 Lisp 风格语法的自举语言，能把 `.eva` 文件编译为 Windows x64、Linux x86-64 原生程序或 WebAssembly 模块。也能为 Android 生成交给 NDK Clang 编译的原生源码。用 EvaView 点开一次操作，就能沿着界面、判断、数据和验收记录，查清它为什么成功或失败。
+
+## 创建第一个应用
+
+从 [EvaScript 3.5.0 发布页](https://github.com/evascript-org/evascript/releases/tag/v3.5.0) 下载 Windows x64 或 Linux x86-64 版本，解压后把编译器所在目录加入 `PATH`。模板与标准库都在编译器里，断网也能开发。
+
+```text
+eva new Counter
+cd Counter
+eva build
+eva test
+eva pack
+```
+
+双击 `dist/web/Counter.html` 就能试用计数器。把 `dist/packages/Counter.zip` 发给别人即可分享应用。[应用工程指南](docs/projects.zh-CN.md)还介绍了控制台、Windows 原生界面、安卓模板、可选的 APK 工具链，以及不修改 `PATH` 的用法。
 
 ## 我们的愿景
 
 我们希望把 EvaScript 做成一门适合 AI 编写、方便人理解的高性能通用语言。你或你正在使用的编程助手直接编写 `.eva` 程序。EvaScript 负责原生编译和独立验收，EvaView 帮你核对程序行为。需求有歧义时如何取舍、哪些改动可以上线，最终由人决定。
 
-[v3.4.0 源码版](docs/migration.md)包含离线 SDK、可持久化的预约应用和独立的[设备借还示例](examples/loans/README.md)。日常开发与审查不需要另接模型。查看[开发计划与实测](docs/roadmap-v3.zh-CN.md)。独立团队的项目接入和 [5 人盲测](docs/study.md)仍待开展。
+[v3.5.0 源码版](docs/migration.md)包含离线 SDK、可持久化的预约应用和独立的[设备借还示例](examples/loans/README.md)。日常开发与审查不需要另接模型。查看[开发计划与实测](docs/roadmap-v3.zh-CN.md)。独立团队的项目接入和 [5 人盲测](docs/study.md)仍待开展。
 
-## v3.4 · 在 Android 上写一条清单
+## 在 Android 上写一条清单
 
 [随手清单](examples/pocket/page.eva)用 EvaScript 处理输入、勾选、删除和撤销。添加一条「买牛奶🥛」，勾选完成，关闭应用后再打开。已确认的内容会从本机恢复，没点添加的草稿留在本次会话。
 
@@ -74,7 +88,7 @@ NDK Clang 生成 arm64-v8a 和 x86_64 机器码。Android 原生输入框负责�
 
 ```powershell
 .\eva.exe run --tools tools/build-appointments.eva
-.\bin\v3.4.0\appointments\OpenAppointments.exe
+.\bin\v3.5.0\appointments\OpenAppointments.exe
 ```
 
 [语言规范](docs/language.md) · [标准库](docs/library.md) · [诊断和追踪格式](docs/contracts.md) · [查看器指南](examples/viewer/README.md) · [离线 SDK 与迁移](docs/migration.md)
@@ -152,7 +166,7 @@ Set-Location evascript
 
 编译器、运行时和打包工具都用 EvaScript 实现。构建应用不需要 Go、Python 或 Node.js。编译器修改后，用 `self --sdk .` 从当前源码重新构建。单独运行 `self` 会使用已有编译器内嵌的 SDK。
 
-要制作完整离线开发包，执行 `.\eva.exe run --tools tools/make-sdk.eva -- bin/portable`，输出目录需要是新目录。解压 `bin/portable/EvaScript-3.4.0-x64.zip`，在解压根目录执行 `.\eva.exe run --tools tools/verify-sdk.eva` 检查文件。只对可信代码使用 `--tools` 和 `--host`。
+要制作完整离线开发包，执行 `.\eva.exe run --tools tools/make-sdk.eva -- bin/portable`，输出目录需要是新目录。解压 `bin/portable/EvaScript-3.5.0-x64.zip`，在解压根目录执行 `.\eva.exe run --tools tools/verify-sdk.eva` 检查文件。只对可信代码使用 `--tools` 和 `--host`。
 
 ## 只看订单，能判断 AI 改对了吗？
 
@@ -179,7 +193,7 @@ Set-Location evascript
 
 ```powershell
 .\eva.exe run --tools examples/shipping-repair/build.eva
-.\bin\v3.4.0\EvaRepair.exe
+.\bin\v3.5.0\EvaRepair.exe
 .\eva.exe run --tools examples/shipping-repair/experiment.eva -- bin/recheck retry
 ```
 
@@ -191,10 +205,10 @@ Set-Location evascript
 
 ```powershell
 .\eva.exe run --tools examples/shipping-guard/build.eva
-.\bin\v3.4.0\EvaGuard.exe
+.\bin\v3.5.0\EvaGuard.exe
 ```
 
-点击上方五个场景比较两种验收结果，点击下方的普通用户、会员和修正版查看反例。桌面程序和 `bin/v3.4.0/EvaGuard.html` 都展示本次构建实际采集的记录。[按命令行逐步复现](examples/shipping-guard/README.md)时，单条重放正确仍需完成 404 条全量验收。实际使用时，审核人要把验证器和预期的批准摘要保存在提交者无权修改的地方。
+点击上方五个场景比较两种验收结果，点击下方的普通用户、会员和修正版查看反例。桌面程序和 `bin/v3.5.0/EvaGuard.html` 都展示本次构建实际采集的记录。[按命令行逐步复现](examples/shipping-guard/README.md)时，单条重放正确仍需完成 404 条全量验收。实际使用时，审核人要把验证器和预期的批准摘要保存在提交者无权修改的地方。
 
 ## 看 AI 改错和漏改的地方
 

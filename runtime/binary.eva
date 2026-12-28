@@ -67,17 +67,6 @@
   (let [bytes (rt-octets (rt-a args)) len (rt-size bytes)
         result (rt-blob RT-STRING (* 4 (quot (+ len 2) 3)))]
     (rt-base64 (rt-data bytes) len (rt-data result)) result))
-; IEEE CRC-32 for ZIP and gzip file records.
-(fn rt-crc-step [x i]
-  (if (= i 8) x
-    (rt-crc-step (bxor (shr x 1) (if (= (band x 1) 1) -306674912 0)) (+ i 1))))
-(fn rt-crc-init [i]
-  (if (>= i 256) 0
-    (do (s32 (+ 38912 (* 4 i)) (rt-crc-step i 0)) (rt-crc-init (+ 1 i)))))
-(fn rt-crc-data [p end crc]
-  (if (>= p end) (bxor crc -1)
-    (let [i (band (bxor crc (m8 p)) 255)]
-      (rt-crc-data (+ p 1) end (bxor (shr crc 8) (m32 (+ 38912 (* 4 i))))))))
 (fn rt-crc [bytes]
   (if (= (m32 38916) 0) (rt-crc-init 0) 0)
   (rt-crc-data (rt-data bytes) (+ (rt-data bytes) (rt-size bytes)) -1))

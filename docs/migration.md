@@ -1,7 +1,16 @@
-# Moving to the 3.4 SDK
+# Moving to the 3.5 SDK
 
-The 3.4.0 source tree builds an offline SDK. Independent onboarding and the
+The 3.5.0 source tree builds an offline SDK. Independent onboarding and the
 [human review study](study.md) remain open. No participant scores have been collected.
+
+## Moving from 3.4
+
+Replace the compiler or extract the 3.5 SDK into a fresh directory. Existing
+single-file build commands and source locks continue to work. To adopt
+[app projects](projects.md), start with `eva new`, move your sources into
+`src/`, update imports and `app.json`, then add executable tests under
+`tests/`. The compiler leaves existing directories untouched during creation.
+Keep custom scripts for platform steps outside the supported targets.
 
 ## Moving from 3.3
 
@@ -28,7 +37,7 @@ Android host that supplies the corresponding features. The compiler rejects
 Windows-only capabilities when you choose Android.
 
 Keep the 3.2 compiler with any private timeline you may need to resume.
-Use 3.4 to make fresh records and keep their independent digests separately.
+Use 3.5 to make fresh records and keep their independent digests separately.
 
 ## Changes in 3.2
 
@@ -44,7 +53,7 @@ Use the [timeline](timeline.md) on Windows x64 to compare two pure step function
 ## Start with separate copies
 
 Keep your previous compiler, executable, source, locks and previously approved
-artifacts together. Use a separate directory for 3.4. The repository starts
+artifacts together. Use a separate directory for 3.5. The repository starts
 with the pinned seed described in the
 [bootstrap notes](https://github.com/evascript-org/evascript/blob/main/bootstrap/README.md).
 Build the compiler, check one script and produce a complete SDK from the
@@ -56,7 +65,7 @@ repository root in Windows x64 PowerShell.
 .\eva.exe check --json examples/appointments/desktop.eva
 .\eva.exe run tests/aot/language.eva
 .\eva.exe run --tools tools/make-sdk.eva -- bin/portable
-Get-FileHash .\bin\portable\EvaScript-3.4.0-x64.zip
+Get-FileHash .\bin\portable\EvaScript-3.5.0-x64.zip
 ```
 
 The last build command requires a new directory one level below `bin`. It
@@ -77,7 +86,7 @@ who can replace the entire ZIP can also replace its manifest.
 ```powershell
 .\eva.exe run --tools tools/verify-sdk.eva
 .\eva.exe run --tools tools/make-sdk.eva -- bin/rebuilt
-Get-FileHash .\bin\rebuilt\EvaScript-3.4.0-x64.zip
+Get-FileHash .\bin\rebuilt\EvaScript-3.5.0-x64.zip
 .\EvaView.exe --folder examples/appointments
 ```
 
@@ -120,7 +129,7 @@ Keep the exact compiler digest for reproducing an artifact.
    For the [appointment project](../examples/appointments/README.md), the
    minute grid covers 2,882 decisions. The database and UI have their own
    tests. A passing grid does not establish the behavior of every request.
-3. Run `.\bin\v3.4.0\appointments\OpenAppointments.exe` in the extracted SDK.
+3. Run `.\bin\v3.5.0\appointments\OpenAppointments.exe` in the extracted SDK.
    Try booking, duplicate submission, moving, cancellation and read-only
    fallback in the [documented sequence](../examples/appointments/README.md#use-the-desktop-and-real-storage).
 4. Try [equipment loans](../examples/loans/README.md) with the same binaries.

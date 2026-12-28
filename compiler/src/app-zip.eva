@@ -1,0 +1,53 @@
+; Deterministic ZIP32 for the compiler profile. Store only the selected
+; outputs and declared resources. Use the runtime's IEEE CRC-32 routine.
+; List = first, last, count, total bytes. Each item holds an archive name,
+; a disk path or embedded text, byte count, mode, next item and header offset.
+(fn app-archive []
+  (let [list (alloc 16)] (mem-fill list 0 16) (put list 12 22) list))
+(fn app-add [list name src text executable]
+  (let [n (if src (file-length src) (z-len text))
+        length (z-len name) last (at list 4)
+        size (+ (+ 76 (* 2 length)) (+ (at list 12) n))]
+    (if (or (< n 0) (> n 67108864) (> size 67108864) (> length 65535)
+            (>= (at list 8) 65535))
+      (die (z "Cannot package file within the 64 MiB ZIP limit:") name) 0)
+    (let [p (alloc 28)]
+      (s32 p name) (put p 4 src) (put p 8 text) (put p 12 n)
+      (put p 16 executable) (put p 20 0)
+      (if last (put last 20 p) (s32 list p))
+      (put list 4 p) (inc (+ list 8)) (put list 12 size) 0)))
+(fn app-u16 [p n] (s8 p n) (s8 (+ p 1) (shr n 8)))
+(fn app-local [base dst item]
+  (if (not item) dst
+    (let [src (at item 4) n (at item 12) len (z-len (m32 item))
+          data (+ (+ dst 30) len) end (+ data n)]
+      (put item 24 (- dst base))
+      (if src
+        (do (if (or (not (= (app-kind src) 1)) (not (= n (load-file src data n))))
+              (die (z "File changed while packaging") src) 0))
+        (mem-copy data (at item 8) n))
+      (mem-fill dst 0 30)
+      (s32 dst 67324752) (app-u16 (+ dst 4) 20) (app-u16 (+ dst 6) 2048)
+      (app-u16 (+ dst 12) 33) (put dst 14 (rt-crc-data data end -1))
+      (put dst 18 n) (put dst 22 n) (app-u16 (+ dst 26) len)
+      (mem-copy (+ dst 30) (m32 item) len)
+      (app-local base end (at item 20)))))
+(fn app-central [base dst item]
+  (if (not item) dst
+    (let [off (at item 24) len (z-len (m32 item)) executable (at item 16)]
+      (mem-fill dst 0 46)
+      (s32 dst 33639248) (app-u16 (+ dst 4) (if executable 788 20))
+      (mem-copy (+ dst 6) (+ (+ base off) 4) 26)
+      ; Unix regular file with mode 0755, carried in the high 16 bits.
+      (if executable (app-u16 (+ dst 40) 33261) 0)
+      (put dst 42 off) (mem-copy (+ dst 46) (m32 item) len)
+      (app-central base (+ (+ dst 46) len) (at item 20)))))
+(fn app-zip [list file]
+  (rt-crc-init 0)
+  (let [n (at list 12) count (at list 8) base (alloc n)
+        dir (app-local base base (m32 list)) end (app-central base dir (m32 list))]
+    (if (not (= (+ (- end base) 22) n)) (die (z "Unexpected ZIP length") file) 0)
+    (mem-fill end 0 22) (s32 end 101010256)
+    (app-u16 (+ end 8) count) (app-u16 (+ end 10) count)
+    (put end 12 (- end dir)) (put end 16 (- dir base))
+    (app-save file base n)))

@@ -1,4 +1,4 @@
-# Standard library 3.4
+# Standard library 3.5
 
 [Machine-readable inventory](library-v3.json) · [Language](language.md) · [Local packages](packages.md) · [Portability](targets.md)
 

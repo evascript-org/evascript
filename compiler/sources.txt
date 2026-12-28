@@ -45,5 +45,11 @@ compiler/src/index-behavior.eva
 compiler/src/index-resolve.eva
 compiler/src/index-json.eva
 compiler/src/diagnostics.eva
+runtime/json-reader.eva
+runtime/crc32.eva
+compiler/src/app-data.eva
+compiler/src/app-zip.eva
+compiler/src/app-files.eva
+compiler/src/apps.eva
 compiler/src/commands.eva
 compiler/src/driver.eva

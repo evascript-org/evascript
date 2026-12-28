@@ -1,6 +1,18 @@
-# EvaScript 3.4.0 · Offline SDK
+# EvaScript 3.5.0 · Offline SDK
 
 [简体中文](README.zh-CN.md) · [Migration](docs/migration.md) · [Language](docs/language.md) · [Library](docs/library.md) · [MIT license](LICENSE)
+
+## Create an app
+
+```powershell
+.\eva.exe new Counter
+.\eva.exe build Counter
+.\eva.exe test Counter
+.\eva.exe pack Counter
+```
+
+Open `Counter/dist/web/Counter.html` and share `Counter/dist/packages/Counter.zip`.
+The compiler includes all four [project templates](docs/projects.md).
 
 This SDK includes a self-hosted compiler, native EvaView, applications
 and synthetic data. Compare your ZIP hash to a trusted source before running
@@ -42,7 +54,7 @@ Use the [behavior map](docs/evaview.md#behavior-map) to follow a possible path f
 
 ## Compare five appointment services (3.1 measurements)
 
-Open `bin/v3.4.0/EvaBench.exe` or the adjacent offline `EvaBench.html`.
+Open `bin/v3.5.0/EvaBench.exe` or the adjacent offline `EvaBench.html`.
 Press **1–5** to switch groups, then Left or Right to change workloads.
 Select a column to chart a metric. Page **3** counts real commits. Page
 **4** isolates SQLite reuse in the first two rows. The application displays
@@ -61,7 +73,7 @@ to reproduce seven reports, including the 59 incorrect waivers. Use a new
 output directory each time. See [reproduction steps](examples/appointments/README.md#reproduce-acceptance).
 
 To try the desktop application, open
-`bin/v3.4.0/appointments/OpenAppointments.exe`. Press **1**, **R**, **2**,
+`bin/v3.5.0/appointments/OpenAppointments.exe`. Press **1**, **R**, **2**,
 **Left**, **3** to book, retry, move and attempt a cancellation one minute too
 early. **Right**, **3** now frees the slot. Close the window and reopen it
 to check persistence. This example uses a private loopback service with no
@@ -82,7 +94,7 @@ Choose new output directories for the SDK and locked application builds.
 .\eva.exe check --json examples/appointments/desktop.eva
 .\eva.exe run tests/aot/language.eva
 .\eva.exe run --tools tools/make-sdk.eva -- bin/rebuilt
-Get-FileHash .\bin\rebuilt\EvaScript-3.4.0-x64.zip
+Get-FileHash .\bin\rebuilt\EvaScript-3.5.0-x64.zip
 ```
 
 Only enable `--tools`, `--storage` or `--host` for trusted sources.

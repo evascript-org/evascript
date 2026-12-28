@@ -184,7 +184,7 @@
             (require-option (review-prop (z "replay")))) 0)
         true))))
 (fn viewer-usage []
-  (write-z (z "EvaView 3.4 | EvaScript project, source and behavior viewer\n"))
+  (write-z (z "EvaView 3.5 | EvaScript project, source and behavior viewer\n"))
   (write-z (z "  EvaView --timeline record.json [--pin sha256] [--project directory] [--step 0..N]\n"))
   (write-z (z "          [--page summary|response|before|after|source] [--definition [module.eva::]name | --field path] [--dump]\n"))
   (write-z (z "  EvaView --folder dir [--graph structure|dependencies|calls|issues] [--focus file.eva[::name]]\n"))

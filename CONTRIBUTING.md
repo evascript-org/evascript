@@ -20,9 +20,23 @@ The full suite starts on Windows x64. Review [the bootstrap process](bootstrap/R
 
 The first command verifies the seed and compiles a fresh compiler under `bin/check`. It checks language examples, WebAssembly, Linux ELF output, the viewer, the calculator and the service. The full check additionally uses Node.js 22 or newer as an independent test host. It tests HTTP behavior on loopback and rebuilds programs in a temporary directory with an empty PATH. No npm install is required.
 
+Release maintainers can build the two small CLI downloads from a fresh
+offline SDK using PowerShell 7.4 or newer. Start in the repository root
+after the full check. The SDK directory must be new.
+
+```powershell
+.\bin\check\eva.exe run --tools tools/make-sdk.eva -- bin/release
+.\tools\make-cli.ps1 -Sdk bin/release/EvaScript-3.5.0-x64.zip
+```
+
+Extract each download on its matching system and run `tests/aot/apps.cjs`
+with Node and the extracted compiler path. The [project guide](docs/projects.md)
+also covers the four end-user commands and the optional Android toolchain.
+
 | Change | Useful focused checks after building |
 | --- | --- |
 | Language or compiler | `node tests/aot/suite.cjs bin/check/eva.exe` |
+| App projects and packaging | `node tests/aot/apps.cjs bin/check/eva.exe` |
 | Behavior review and shipping routes | `node tests/aot/review.cjs bin/check/eva.exe` |
 | Review UI and CLI evidence | `node tests/aot/review-ui.cjs bin/check` |
 | Protected acceptance, tampering and replay | `node tests/aot/guard.cjs bin/check/eva.exe` |

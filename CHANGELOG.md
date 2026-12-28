@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.5.0 · App projects in the compiler
+
+- Create a web, console, desktop or Android app with `eva new`. The [project commands](docs/projects.md) are built into the Windows and Linux compilers.
+- Build from any project subdirectory, check the entry and run tests with `eva test`. Existing single-file builds still accept `-o`.
+- Run `eva pack` to test, rebuild and package the current application and selected resources under `dist/packages/`. Linux ZIP entries retain execute permissions.
+- Package an Android source kit offline or build a signed debug APK on Windows with `eva pack --apk` and the Android toolchain. The native ABI is unchanged.
+
 ## 3.4.0 · Editable Android apps
 
 - Type with the system keyboard in an EvaUI single-line input. Applications receive the full text and decide which value appears after an edit.

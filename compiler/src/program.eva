@@ -308,6 +308,7 @@
   (sdk-include (z "runtime/strings.eva"))
   (primitive-file (z "runtime/core.def"))
   (sdk-include (z "runtime/utf8.eva"))
+  (sdk-include (z "runtime/crc32.eva"))
   (sdk-include (z "runtime/binary.eva"))
   (primitive-file (z "runtime/binary.def"))
   (if (= (m32 FILE-TOOLS) 1)

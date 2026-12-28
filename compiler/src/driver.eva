@@ -6,6 +6,7 @@
 (fn host-new-dir [path] (and (host-parents path) (not (= (WDir (win-path path) 0) 0))))
 (fn usage []
   (version)
+  (app-usage)
   (say (z "  eva self [--windows|--linux] -o eva.exe|eva.elf [--sdk directory]\n"))
   (say (z "  eva inspect <folder|entry.eva> [--json]\n"))
   (say (z "  eva timeline run plan.json -o new.json\n"))
@@ -59,6 +60,7 @@
     (same (arg-at 0) (z "--version")) (do (version) 0)
     (same (arg-at 0) (z "--view")) (open-viewer)
     (same (arg-at 0) (z "inspect")) (inspect-command)
+    (app-operation (arg-at 0)) (app-command)
     :else
       (do (cond (same (arg-at 0) (z "trace")) (dbg-options)
                 (same (arg-at 0) (z "debug")) (dbg-live-options)
@@ -67,3 +69,71 @@
                 (same (arg-at 0) (z "review")) (review-options)
                 :else (options 0))
           (finish-command))))
+
+; Project operations use the running compiler and argument vectors. Neither
+; PATH nor a project-supplied tool path selects the test runner.
+(fn app-absolute [name]
+  (let [p (alloc 131072)]
+    (if (or (= (win-absolute name 1638400) 0) (= (win-utf8 (ptr 1638400) p 131072) 0))
+      (die (z "Invalid path") name) 0)
+    (app-slashes p) (app-trim p (z-end p))))
+(fn app-create [path] (not (= (WDir (win-path path) 0) 0)))
+(fn app-kind [path]
+  (let [flags (win-attributes path)]
+    (cond (= flags -1) (let [code (IXLastError)] (if (or (= code 2) (= code 3)) 0 -1))
+          (band flags 1024) -1 (band flags 16) 2 :else 1)))
+(fn app-list-next [head h fd name]
+  (if (= (win-utf8 (ptr (+ fd 44)) name 1024) 0) (die (z "Invalid test filename") 0) 0)
+  (app-item head name)
+  (if (IXNext h (ptr fd)) (app-list-next head h fd name) (= (IXLastError) 18)))
+(fn app-list [head dir]
+  (let [fd (alloc 640) h (IXFirst (win-path (app-join dir (z "*"))) (ptr fd))]
+    (if (= h -1) (die (z "Cannot list tests") dir) 0)
+    (let [ok (app-list-next head h fd (alloc 1024))]
+      (IXClose h) (if ok 0 (die (z "Incomplete directory read") dir)))))
+(fn app-invoke [exe argv n]
+  (let [mark (m32 HEAP) status (win-launch exe argv n (alloc 131072))]
+    (if (= status -1)
+      (let [code (IXLastError)]
+        (say (z "Windows process error ")) (say (itoa code)) (nl)) 0)
+    (app-release mark) status))
+(fn app-compiler []
+  (let [p (exe-path)]
+    (if (= p 0) (die (z "Cannot locate running compiler") 0) (copy-text p (z-len p)))))
+(fn app-run-test [path]
+  (let [argv (array 2)]
+    (s32 argv (z "run")) (put argv 4 path)
+    (app-invoke (app-compiler) argv 2)))
+(fn app-env [name]
+  (let [k (win-wide name 1760 64) n (WEnvRead k (ptr 1572864) 32768)]
+    (if (= n 0) 0
+      (let [p (alloc 131072)]
+        (if (or (>= n 32768) (= (win-utf8 (ptr 1572864) p 131072) 0))
+          (die (z "Invalid environment value") name) p)))))
+(fn app-pwsh []
+  (let [override (app-env (z "EVASCRIPT_PWSH")) base (app-env (z "ProgramFiles"))
+        path (if override override (if base (cat base (z "/PowerShell/7/pwsh.exe")) 0))]
+    (if (or (= path 0) (< (z-len path) 12) (not (= (m8 (+ path 1)) 58))
+            (not (separator (m8 (+ path 2)))) (= (win-attributes path) -1))
+      (die (z "Set EVASCRIPT_PWSH to the full path to PowerShell 7.4+ (pwsh.exe).") 0) path)))
+; Only an explicit --apk can launch PowerShell. Verify the installed SDK
+; against our built-in sources. Never run a script from the project tree.
+(fn app-installed [dir node]
+  (if node
+    (do (if (has-prefix (m32 node) (z "android/"))
+          (let [file (app-resolve dir (m32 node) false)]
+            (if (not (same (load-text file) (at node 4)))
+              (die (z "Android SDK host file differs from the compiler") file) 0)) 0)
+        (app-installed dir (at node 8))) 0))
+(fn app-apk [stage]
+  (let [pwsh (app-pwsh) path (app-compiler) args (array 7)]
+    (app-slashes path)
+    (let [dir (app-parent path) script (app-join dir (z "android/Pack-Project.ps1"))]
+      (if (not (= (app-kind script) 1))
+        (die (z "Use the Windows release with the android/ folder next to eva.exe for --apk.") 0) 0)
+      (app-installed dir (m32 BUNDLE))
+      (s32 args (z "-NoLogo")) (put args 4 (z "-NoProfile"))
+      (put args 8 (z "-NonInteractive")) (put args 12 (z "-File")) (put args 16 script)
+      (put args 20 (z "-InputDirectory")) (put args 24 stage)
+      (if (not (= (app-invoke pwsh args 7) 0))
+        (die (z "Android packaging failed. Check PowerShell 7.4+, JAVA_HOME, ANDROID_SDK_ROOT and the NDK.") 0) 0))))

@@ -1,0 +1,77 @@
+; The compiler and std/json share one parser, including duplicate-key,
+; UTF-8 and depth checks. Project data lives in the compiler's arena and
+; needs only strings, arrays and objects. Values below HEAP-BASE are scalars.
+(def RT-STRING 1)
+(def RT-VEC 3)
+(def RT-MAP 5)
+(fn rt-alloc [n] (alloc n))
+(fn rt-digit [c] (digit c))
+(fn rt-blob [type n]
+  (let [p (alloc (+ n 9))]
+    (s32 p type) (put p 4 n) (s8 (+ (+ p 8) n) 0) p))
+(fn rt-kind [p] (if (< p HEAP-BASE) 0 (m32 p)))
+(fn rt-size [p] (at p 4))
+(fn rt-data [p] (+ p 8))
+(fn rt-new-seq [type n]
+  (let [p (rt-blob type (* n 4))] (put p 4 n) p))
+(fn rt-nth [p i] (nth (rt-data p) i))
+(fn rt-set [p i v] (update-slot (rt-data p) i v))
+(fn rt-eq-bytes [a b n]
+  (cond (= n 0) true (not (= (m8 a) (m8 b))) false
+        :else (rt-eq-bytes (+ a 1) (+ b 1) (- n 1))))
+(fn rt-eq [a b]
+  (and (= (rt-size a) (rt-size b)) (rt-eq-bytes (rt-data a) (rt-data b) (rt-size a))))
+(fn rt-find [obj key i]
+  (cond (>= i (rt-size obj)) -1
+        (rt-eq (rt-nth obj i) key) i
+        :else (rt-find obj key (+ i 2))))
+; Preserve the grammar for unconsumed numeric metadata. No project field
+; converts a number to a path or an identifier.
+(fn app-digits [p end]
+  (if (and (< p end) (digit (m8 p))) (app-digits (+ p 1) end) p))
+(fn app-required-digits [p end]
+  (if (and (< p end) (digit (m8 p))) (app-digits p end) 0))
+(fn jn-number [p end]
+  (let [start (if (= (m8 p) 45) (+ p 1) p)
+        whole (if (= (m8 start) 48) (+ start 1) (app-required-digits start end))
+        frac (if (and whole (= (m8 whole) 46)) (app-required-digits (+ whole 1) end) whole)
+        exp (if (and frac (or (= (m8 frac) 69) (= (m8 frac) 101)))
+              (let [q (+ frac 1)]
+                (app-required-digits (if (or (= (m8 q) 43) (= (m8 q) 45)) (+ q 1) q) end)) frac)]
+    (if (= exp end) 10 -1)))
+(fn app-json [path]
+  (if (> (file-length path) JSON-MAX-BYTES) (die (z "Project manifest is too large") path) 0)
+  (let [p (load-text path) end (z-end p) s (alloc 24)]
+    (put s 4 end) (put s 16 0) (put s 20 JSON-MAX-NODES) (j-move s p)
+    (let [doc (j-value s 0)]
+      (if (= doc -1) (die (at s 8) path) 0)
+      (if (or (not (= (j-skip (m32 s) end) end)) (not (= (rt-kind doc) RT-MAP)))
+        (die (z "Expected a JSON object in") path) doc))))
+(fn app-get-at [obj key i]
+  (if (>= i (rt-size obj)) -1
+    (let [k (rt-nth obj i)]
+      (if (and (= (rt-size k) (z-len key)) (same (rt-data k) key))
+        (rt-nth obj (+ i 1)) (app-get-at obj key (+ i 2))))))
+(fn app-get [obj key]
+  (if (= (rt-kind obj) RT-MAP) (app-get-at obj key 0) -1))
+(fn app-text [v key]
+  (if (or (not (= (rt-kind v) RT-STRING)) (= (rt-size v) 0)
+          (not (= (z-len (rt-data v)) (rt-size v))))
+    (die (z "Expected a nonempty string in app.json for") key) (rt-data v)))
+(fn app-field [obj key fallback]
+  (let [v (app-get obj key)]
+    (if (and fallback (= v -1)) fallback (app-text v key))))
+(fn app-array [obj key]
+  (let [v (app-get obj key)]
+    (cond (= v -1) (rt-new-seq RT-VEC 0)
+          (= (rt-kind v) RT-VEC) v
+          :else (die (z "Expected an array in app.json for") key))))
+(fn app-escape [p out]
+  (let [c (m8 p)]
+    (cond (= c 0) (s8 out 0)
+          (< c 32) (die (z "Invalid control character in Android title") 0)
+          (or (= c 34) (= c 92))
+            (do (s8 out 92) (s8 (+ out 1) c) (app-escape (+ p 1) (+ out 2)))
+          :else (do (s8 out c) (app-escape (+ p 1) (+ out 1))))))
+(fn app-escaped [p]
+  (let [out (alloc (+ 1 (* (z-len p) 2)))] (app-escape p out) out))

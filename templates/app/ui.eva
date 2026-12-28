@@ -1,0 +1,16 @@
+(import "std/ui" :as ui)
+(import "./model.eva" :as model)
+
+(fn view [count]
+  {:title "@NAME@" :width 396 :height 300
+   :keys {"+" "increment" "Escape" "reset"}
+   :body (ui/panel "#F2F5F9" 0 20
+     (ui/column [28 0 50] 12
+       [(ui/label "title" "@NAME@" 20 "#24334B" :center)
+        (assoc (ui/label "value" "" 62 "#075D57" :center) :bold true :name "Count")
+        (ui/row [100 0] 10
+          [(assoc (ui/button "reset" "Reset" "reset") :bg "#DFE7EF")
+           (assoc (ui/button "add" "Add one" "increment") :bg "#086B64" :fg "#FFFFFF")])]))})
+
+(fn bind [count] {:nodes {"value" {:text (str count)}} :copy (str count)})
+{:state 0 :view view :update model/update :bind bind}

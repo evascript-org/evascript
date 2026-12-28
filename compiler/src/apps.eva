@@ -1,0 +1,242 @@
+; Project mode runs directly in the host compiler. Existing single-file
+; commands keep their flags and their explicit -o output contract.
+(def APP-STAGE 920)
+(def APP-ROOT 924)
+(def APP-KIND 928)
+(def APP-TARGET 932)
+(def APP-APK 936)
+(def APP-HELP 940)
+(def APP-PRODUCT 944)
+(def APP-ID 948)
+(def APP-ASSETS 956)
+(def APP-ENTRY-PATH 960)
+(def APP-ANDROID-JSON 964)
+
+(fn app-build-options [i]
+  (if (>= i (arg-count)) true
+    (let [opt (arg-at i)]
+      (cond (or (same opt (z "-o")) (same opt (z "--sdk")) (same opt (z "--host"))
+                (same opt (z "--self")) (same opt (z "--tools")) (same opt (z "--storage"))
+                (same opt (z "--kernel")) (same opt (z "--stats")) (same opt (z "--ui"))) false
+            (or (same opt (z "--root")) (same opt (z "--target"))) (app-build-options (+ i 2))
+            (has-suffix opt (z ".eva")) false
+            :else (app-build-options (+ i 1))))))
+(fn app-operation [op]
+  (or (same op (z "new")) (same op (z "test")) (same op (z "pack"))
+      (and (same op (z "build")) (app-build-options 1))))
+(fn app-usage []
+  (say (z "  eva new <directory> [--template web|console|desktop|android]\n"))
+  (say (z "  eva build [directory] [--target windows|linux|web|wasm|android]\n"))
+  (say (z "  eva test [directory] [--target target]\n"))
+  (say (z "  eva pack [directory] [--target target] [--apk]\n")) 0)
+(fn app-option [slot name value]
+  (if (m32 slot) (die (z "Repeated argument") name) 0)
+  (s32 slot value))
+(fn app-target [v]
+  (cond (same v (z "windows")) 1 (same v (z "wasm")) 2
+        (same v (z "web")) 3 (same v (z "linux")) 4 (same v (z "android")) 5
+        :else (die (z "Unknown build target") v)))
+(fn app-platform [n]
+  (cond (= n 1) (z "windows") (= n 2) (z "wasm") (= n 3) (z "web")
+        (= n 4) (z "linux") :else (z "android")))
+(fn app-default [kind]
+  (cond (same kind (z "web")) 3 (same kind (z "console")) HOST-NATIVE
+        (same kind (z "desktop")) 1 (same kind (z "android")) 5
+        :else (die (z "Unknown template or project kind") kind)))
+(fn app-options [i new pack]
+  (if (>= i (arg-count)) 0
+    (let [x (host-arg i) j (+ i 1)]
+      (cond
+        (or (same x (z "--help")) (same x (z "-h"))) (s32 APP-HELP 1)
+        (and new (same x (z "--template")))
+          (do (app-option APP-KIND x (option-value i x)) (app-options (+ i 2) new pack))
+        (and (not new) (same x (z "--target")))
+          (do (app-option APP-TARGET x (app-target (option-value i x))) (app-options (+ i 2) new pack))
+        (and (not new) (same x (z "--root")))
+          (do (app-option APP-ROOT x (option-value i x)) (app-options (+ i 2) new pack))
+        (and pack (same x (z "--apk")))
+          (do (app-option APP-APK x 1) (app-options j new pack))
+        (and (not new) (or (same x (z "--windows")) (same x (z "--linux"))
+             (same x (z "--wasm")) (same x (z "--web")) (same x (z "--android"))))
+          (do (app-option APP-TARGET x (app-target (+ x 2))) (app-options j new pack))
+        (= (m8 x) 45) (die (z "Unknown option") x)
+        :else (do (app-option APP-ROOT x x) (app-options j new pack))))))
+
+; Templates are ordinary SDK files. The only substitution is a checked ID.
+(fn app-expand [p id len dst end]
+  (cond (>= dst end) (die (z "Oversized application template") 0)
+        (= (m8 p) 0) (s8 dst 0)
+        (and (= (m8 p) 64) (has-prefix p (z "@NAME@")))
+          (do (if (>= (+ dst len) end) (die (z "Oversized application template") 0) 0)
+              (mem-copy dst id len) (app-expand (+ p 6) id len (+ dst len) end))
+        :else (do (s8 dst (m8 p)) (app-expand (+ p 1) id len (+ dst 1) end))))
+(fn app-template [name id]
+  (let [src (sdk-source (cat (z "templates/app/") name)) n (+ (z-len src) 1024) out (alloc n)]
+    (app-expand src id (z-len id) out (+ out n)) out))
+(fn app-manifest [id kind]
+  (let [head (cat3 (z "{\n  \"format\": \"eva-app/1\",\n  \"id\": \"") id (z "\",\n  \"title\": \""))
+        title (cat3 head id (z "\",\n  \"product\": \""))
+        product (cat3 title id (z "\",\n  \"kind\": \""))
+        base (cat3 product kind (z "\",\n  \"entry\": \"src/main.eva\""))
+        settings (if (same kind (z "android"))
+          (cat3 (cat3 (z ",\n  \"android\": [{\"id\": \"") (app-lower id false) (z "\", \"title\": \""))
+                id (cat3 (z "\", \"applicationId\": \"org.evascript.app.") (app-lower id true) (z "\"}]")))
+          (z ""))]
+    (cat3 base settings (z "\n}\n"))))
+(fn app-new-dir [path]
+  (if (not (app-create path)) (die (z "Choose a new project directory. Cannot create") path) 0))
+(fn app-new []
+  (if (not (m32 APP-ROOT)) (die (z "Usage: eva new <directory> [--template web|console|desktop|android]") 0) 0)
+  (let [dir (app-absolute (m32 APP-ROOT)) id (dir-end dir dir)
+        kind (if (m32 APP-KIND) (m32 APP-KIND) (z "web")) target (app-default kind)]
+    (if (not (app-id id))
+      (die (z "Use an application name starting with a letter, followed by letters, digits, '-' or '_'.") 0) 0)
+    (app-dir (app-parent dir))
+    (app-new-dir dir)
+    (app-new-dir (app-join dir (z "src"))) (app-new-dir (app-join dir (z "tests")))
+    (app-new-dir (app-join dir (z "assets"))) (app-new-dir (app-join dir (z "scripts")))
+    (app-new-dir (app-join dir (z "platforms")))
+    (app-write dir (z "src/main.eva") (app-template (if (same kind (z "console")) (z "console.eva") (z "ui.eva")) id))
+    (app-write dir (z "src/model.eva") (app-template (z "model.eva") id))
+    (app-write dir (z "tests/smoke.eva") (app-template (z "smoke.eva") id))
+    (app-write dir (z "assets/.gitkeep") (z "")) (app-write dir (z "scripts/.gitkeep") (z ""))
+    (app-write dir (z "platforms/.gitkeep") (z ""))
+    (app-write dir (z "README.md") (cat (app-template (z "README.md") id)
+      (if (= target 5)
+        (z "\nOn Windows with the Android toolchain, run `eva pack --apk` in the project\nor `pwsh -File ./android/Pack-Project.ps1` in the extracted native ZIP.\n")
+        (z ""))))
+    (app-write dir (z ".gitignore") (z "/build/\n/dist/\n*.keystore\n*.jks\n*.p12\n"))
+    (app-write dir (z "app.json") (app-manifest id kind))
+    (say (z "Created ")) (say kind) (say (z " project ")) (say dir)
+    (say (z "\nNext: cd \"")) (say (m32 APP-ROOT))
+    (say (z "\"\n      eva build\n      eva test\n      eva pack\n")) 0))
+
+; app.json is data. It cannot select an executable, output root or script.
+(fn app-check-assets [assets i seen]
+  (if (>= i (rt-size assets)) 0
+    (let [rel (app-text (rt-nth assets i) (z "assets"))]
+      (if (or (> (z-len rel) 512) (not (has-prefix rel (z "assets/")))
+              (not (app-relative rel)) (lookup seen (app-lower rel false)))
+        (die (z "List each public asset once under assets/ in app.json:") rel) 0)
+      (bind-name seen (app-lower rel false) 1)
+      (app-resolve (m32 APP-ROOT) rel false)
+      (app-check-assets assets (+ i 1) seen))))
+(fn app-package-id [p dots]
+  (let [q (app-until p 46) part (copy-text p (- q p))]
+    (and (app-id part) (same part (app-lower part true))
+         (if (m8 q) (app-package-id (+ q 1) (+ dots 1)) (>= dots 2)))))
+(fn app-android-config [doc]
+  (let [items (app-array doc (z "android"))
+        config (if (rt-size items) (rt-nth items 0) (rt-new-seq RT-MAP 0))
+        title (app-field config (z "title") (app-field doc (z "title") (m32 APP-PRODUCT)))
+        base (cat (z "org.evascript.app.") (app-lower (m32 APP-ID) true))
+        id (app-field config (z "applicationId") base)]
+    (if (or (not (= (rt-kind config) RT-MAP)) (> (z-len id) 255)
+            (not (app-package-id id 0)) (> (z-len title) 360)
+            (= (m8 title) 64) (= (m8 title) 63))
+      (die (z "Expected a title and lowercase Android applicationId such as org.example.counter") 0) 0)
+    (cat3 (cat3 (z "{\"title\":\"") (app-escaped title) (z "\",\"applicationId\":\"")) id (z "\"}\n"))))
+(fn app-project [pack]
+  (let [root (if (m32 APP-ROOT) (app-dir (app-absolute (m32 APP-ROOT))) (app-find (app-absolute (z ".")) 0))
+        file (app-file (app-join root (z "app.json"))) doc (app-json file)]
+    (if (not (same (app-field doc (z "format") (z "")) (z "eva-app/1")))
+      (die (z "Expected an eva-app/1 manifest in") file) 0)
+    (let [id (app-field doc (z "id") 0) product (app-field doc (z "product") id)
+          kind (app-field doc (z "kind") 0) target (app-default kind)
+          entry (app-field doc (z "entry") 0) assets (app-array doc (z "assets"))]
+      (if (or (not (app-id id)) (not (app-id product))) (die (z "Invalid id or product in app.json") 0) 0)
+      (if (or (> (z-len entry) 512) (not (has-prefix entry (z "src/")))
+              (not (has-suffix entry (z ".eva"))) (not (app-relative entry)))
+        (die (z "Expected an entry under src/ ending in .eva") entry) 0)
+      (s32 APP-ROOT root) (s32 APP-ID id) (s32 APP-PRODUCT product)
+      (s32 APP-ASSETS assets) (s32 APP-ENTRY-PATH (app-resolve root entry false))
+      (app-check-assets assets 0 (table 257))
+      (if (not (m32 APP-TARGET)) (s32 APP-TARGET target) 0)
+      (if (and (m32 APP-APK) (not (= (m32 APP-TARGET) 5)))
+        (die (z "--apk needs an Android project or --target android") 0) 0)
+      (if (and (m32 APP-APK) (not (= HOST-NATIVE 1)))
+        (die (z "Debug APK signing requires Windows. Use eva pack for the portable native kit.") 0) 0)
+      (if (and pack (= (m32 APP-TARGET) 5)) (s32 APP-ANDROID-JSON (app-android-config doc)) 0))))
+(fn app-tests []
+  (let [dir (app-dir (app-join (m32 APP-ROOT) (z "tests"))) n (app-test-files dir 0)]
+    (if (= n 0) (die (z "No .eva test scripts in tests/") 0) 0)
+    (say (z "Passed ")) (say (itoa n)) (say (z " test file(s)\n")) 0))
+(fn app-build-dir [platform]
+  ; Never assign ownership of an existing directory to a cleanup tool.
+  (let [dir (app-join (m32 APP-ROOT) (z "build")) stamp (app-join dir (z ".eva-build"))]
+    (if (= (app-kind dir) 0)
+      (do (app-new-dir dir) (app-write dir (z ".eva-build") (m32 APP-ID)))
+      (do (app-dir dir)
+          (if (and (not (= (app-kind stamp) 0))
+                   (or (not (= (app-kind stamp) 1)) (not (same (load-text stamp) (m32 APP-ID)))))
+            (die (z "Build directory belongs to a different application:") dir) 0)))
+    (app-ensure (app-join dir platform))))
+(fn app-compile [out check]
+  ; The same backend as a single-file build. Keep the parsed manifest and
+  ; reclaim the compiler's working arena only after the output is on disk.
+  (let [mark (m32 HEAP)]
+    (choose-target (m32 APP-TARGET))
+    (s32 INPUT (m32 APP-ENTRY-PATH)) (s32 OUTPUT out) (s32 CHECK-ONLY check)
+    (let [status (finish-command)]
+      (if status (stop status) 0)
+      (app-release mark))))
+(fn app-assets [list dest items i]
+  (if (>= i (rt-size items)) 0
+    (let [name (rt-data (rt-nth items i)) src (app-resolve (m32 APP-ROOT) name false)]
+      (app-copy src (app-resolve dest name true))
+      (if list (app-add list name src 0 false) 0)
+      (app-assets list dest items (+ i 1)))))
+(fn app-android-host [list p]
+  (if p
+    (do (app-android-host list (at p 8))
+        (if (has-prefix (m32 p) (z "android/"))
+          (app-add list (m32 p) 0 (at p 4) false) 0)) 0))
+(fn app-result [list dest name]
+  (let [src (app-join (m32 APP-STAGE) name) target (m32 APP-TARGET)]
+    (app-copy src (app-join dest name))
+    (if list
+      (app-add list (if (= target 5) (cat (z "native/") name) name) src 0 (= target 4)) 0)))
+(fn app-output-name [target]
+  (cat (m32 APP-PRODUCT) (cond (= target 1) (z ".exe") (= target 2) (z ".wasm")
+                              (= target 3) (z ".html") :else (z ".elf"))))
+(fn app-bundle [list dist]
+  (let [dir (app-ensure (app-join dist (z "packages")))
+        doc (app-join (m32 APP-ROOT) (z "README.md"))
+        name (cat (m32 APP-PRODUCT) (z ".zip"))]
+    (if (= (m32 APP-TARGET) 5)
+      (do (app-android-host list (m32 BUNDLE))
+          (app-add list (z "android.json") 0 (m32 APP-ANDROID-JSON) false)) 0)
+    (if (= (app-kind doc) 1) (app-add list (z "README.md") doc 0 false) 0)
+    (app-zip list (app-join dir name))
+    (if (and (= (m32 APP-TARGET) 5) (not (m32 APP-APK)))
+      (say (z "Native source kit ready. On Windows use eva pack --apk for a signed debug APK.\n")) 0)))
+(fn app-build [pack]
+  (let [target (m32 APP-TARGET) platform (app-platform target) stage (app-build-dir platform)
+        name (if (= target 5) 0 (app-output-name target))]
+    (s32 APP-STAGE stage)
+    (if name (app-compile (app-output (app-join stage name)) 0)
+      (do (app-output (app-join stage (z "eva_native.c")))
+          (app-output (app-join stage (z "eva_native.h")))
+          (app-compile stage 0)))
+    (if (m32 APP-APK)
+      (do (app-output (app-join stage (z "app-debug.apk")))
+          (app-write stage (z "android.json") (m32 APP-ANDROID-JSON)) (app-apk stage)) 0)
+    (let [list (if pack (app-archive) 0) dist (app-ensure (app-join (m32 APP-ROOT) (z "dist")))
+          dest (app-ensure (app-join dist platform))]
+      (if name (app-result list dest name)
+        (do (app-result list dest (z "eva_native.c")) (app-result list dest (z "eva_native.h"))))
+      (app-assets list dest (m32 APP-ASSETS) 0)
+      (if (m32 APP-APK)
+        (app-copy (app-join stage (z "app-debug.apk"))
+                  (app-join dest (cat (m32 APP-PRODUCT) (z "-debug.apk")))) 0)
+      (if pack (app-bundle list dist) 0) 0)))
+(fn app-command []
+  (let [op (arg-at 0) new (same op (z "new")) pack (same op (z "pack"))]
+    (app-options 1 new pack)
+    (cond (m32 APP-HELP) (app-usage)
+          new (app-new)
+          :else
+            (do (app-project pack)
+                (if (same op (z "test"))
+                  (do (app-compile 0 1) (app-tests))
+                  (do (if pack (app-tests) 0) (app-build pack)))))))

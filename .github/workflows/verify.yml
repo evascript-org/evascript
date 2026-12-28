@@ -88,6 +88,11 @@ jobs:
       - name: Rebuild natively and compare the Windows job's images and HTTP responses
         working-directory: tests-source
         run: sh tests/aot/linux-host.sh ..
+      - name: Test standalone app projects without a compiler installation
+        shell: bash
+        run: |
+          chmod +x ./eva-linux.elf
+          node tests-source/tests/aot/apps.cjs ./eva-linux.elf
       - name: Compare Pocket edits and recovery across native C and WebAssembly
         shell: bash
         run: |

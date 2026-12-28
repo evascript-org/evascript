@@ -2,15 +2,29 @@
 
 **AI writes EvaScript. People explore how the program works.**
 
-[简体中文](README.zh-CN.md) · [Getting started](#build-on-windows-x64) · [Language tour](docs/tour.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
+[简体中文](README.zh-CN.md) · [Getting started](docs/projects.md) · [Language tour](docs/tour.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
 
 EvaScript is a self-hosted language with Lisp-style syntax. Write ordinary `.eva` files, compile them to Windows x64, Linux x86-64 or WebAssembly. Generate [Android native sources](docs/android-native.md) for NDK Clang. Then use the native EvaView workbench to follow an action from the UI to the decision and the data it changed.
+
+## Create your first app
+
+Download [EvaScript 3.5.0](https://github.com/evascript-org/evascript/releases/tag/v3.5.0) for Windows x64 or Linux x86-64. Extract the archive and add the directory containing `eva` to your PATH. The compiler includes the templates and standard library. You can work offline.
+
+```text
+eva new Counter
+cd Counter
+eva build
+eva test
+eva pack
+```
+
+Open `dist/web/Counter.html` and try the buttons. Share `dist/packages/Counter.zip`. The [project guide](docs/projects.md) covers console, native Windows and Android apps, the optional APK toolchain and running without changing PATH.
 
 ## Our vision
 
 Our goal is a high-performance, general-purpose language that coding assistants can write efficiently and people can understand by inspecting program behavior. You or your existing assistant edit `.eva` files directly. EvaScript compiles the program and checks it against independently defined rules. People use EvaView to review the results, resolve ambiguity and decide what may ship.
 
-The [3.4.0 source build](docs/migration.md) includes an offline SDK, a persistent appointment application and a second exercise for [equipment loans](examples/loans/README.md). Work on ordinary scripts and review their results without connecting a model. The [roadmap](docs/roadmap-v3.md) keeps independent onboarding and a [five-person usability study](docs/study.md) open.
+The [3.5.0 source build](docs/migration.md) includes an offline SDK, a persistent appointment application and a second exercise for [equipment loans](examples/loans/README.md). Work on ordinary scripts and review their results without connecting a model. The [roadmap](docs/roadmap-v3.md) keeps independent onboarding and a [five-person usability study](docs/study.md) open.
 
 ## Build a native Android checklist
 
@@ -35,7 +49,7 @@ also runs the [counter](examples/ui/counter.eva) and the
 
 ## Why do identical receipts hide different states?
 
-[Build and extract the 3.4 SDK](docs/migration.md) on Windows x64. Open **OpenReplay.exe**. At step 14 the same receipt accompanies five committed events on A and seven on B. Click **上一关键步** twice to find the extra booking at step 6 and the first disagreement at step 4. Compare the two notice thresholds in **静态定义**.
+[Build and extract the 3.5 SDK](docs/migration.md) on Windows x64. Open **OpenReplay.exe**. At step 14 the same receipt accompanies five committed events on A and seven on B. Click **上一关键步** twice to find the extra booking at step 6 and the first disagreement at step 4. Compare the two notice thresholds in **静态定义**.
 
 The [timeline guide](docs/timeline.md) covers read-only inspection, running both versions and continuing from a verified snapshot.
 
@@ -82,7 +96,7 @@ To try the real [desktop application and SQLite service](examples/appointments/R
 
 ```powershell
 .\eva.exe run --tools tools/build-appointments.eva
-.\bin\v3.4.0\appointments\OpenAppointments.exe
+.\bin\v3.5.0\appointments\OpenAppointments.exe
 ```
 
 [Language reference](docs/language.md) · [Standard library](docs/library.md) · [Diagnostics and trace formats](docs/contracts.md) · [Visual review guide](docs/evaview.md) · [Offline SDK and migration](docs/migration.md)
@@ -182,7 +196,7 @@ Set-Location evascript
 
 The compiler, runtime and application build tools are written in EvaScript. The compiler embeds the SDK. You can build and run these examples offline without Go, Python or Node.js.
 
-Use `.\eva.exe run --tools tools/make-sdk.eva -- bin/portable` to build the full developer kit in a **new** directory. Extract `bin/portable/EvaScript-3.4.0-x64.zip` and run `.\eva.exe run --tools tools/verify-sdk.eva` from the extracted root. Use `--tools` or `--host` only with trusted code.
+Use `.\eva.exe run --tools tools/make-sdk.eva -- bin/portable` to build the full developer kit in a **new** directory. Extract `bin/portable/EvaScript-3.5.0-x64.zip` and run `.\eva.exe run --tools tools/verify-sdk.eva` from the extracted root. Use `--tools` or `--host` only with trusted code.
 
 ## Review an AI change without reading code
 
@@ -209,7 +223,7 @@ EvaRepair opens with a [real two-attempt run](examples/shipping-repair/record/re
 
 ```powershell
 .\eva.exe run --tools examples/shipping-repair/build.eva
-.\bin\v3.4.0\EvaRepair.exe
+.\bin\v3.5.0\EvaRepair.exe
 .\eva.exe run --tools examples/shipping-repair/experiment.eva -- bin/recheck retry
 ```
 
@@ -221,10 +235,10 @@ In the [shipping demo](examples/shipping-guard/README.md), deleting the two fail
 
 ```powershell
 .\eva.exe run --tools examples/shipping-guard/build.eva
-.\bin\v3.4.0\EvaGuard.exe
+.\bin\v3.5.0\EvaGuard.exe
 ```
 
-The build records five comparisons and four single-case replays. EvaGuard displays the captured evidence on the desktop or in `bin/v3.4.0/EvaGuard.html`. [Run the verifier directly](docs/guard.md#try-the-shipping-check) to check another implementation. Keep the verifier and the expected approval digest outside the proposing agent's control. A single matching replay cannot pass the full check.
+The build records five comparisons and four single-case replays. EvaGuard displays the captured evidence on the desktop or in `bin/v3.5.0/EvaGuard.html`. [Run the verifier directly](docs/guard.md#try-the-shipping-check) to check another implementation. Keep the verifier and the expected approval digest outside the proposing agent's control. A single matching replay cannot pass the full check.
 
 ## Catch an incorrect change and a missing change
 

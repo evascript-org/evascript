@@ -1,6 +1,6 @@
 # Exploring an EvaScript project
 
-EvaView 3.4 and `eva inspect` use the same [read-only index](../compiler/src/index.eva) on Windows x64. Opening a project reads source locally. It never evaluates top-level forms, launches the application or loads its host extensions. There is no registration step or model service. The [debugger](debug.md) checks recorded locations against this index.
+EvaView 3.5 and `eva inspect` use the same [read-only index](../compiler/src/index.eva) on Windows x64. Opening a project reads source locally. It never evaluates top-level forms, launches the application or loads its host extensions. There is no registration step or model service. The [debugger](debug.md) checks recorded locations against this index.
 
 ## Two walks through the examples
 
@@ -34,7 +34,7 @@ If files change, the viewer checks for stale content on activation and before na
 .\EvaView.exe --folder examples/fluxdrop --project-json | Out-String
 ```
 
-A **folder** scan considers all eligible `.eva` sources, including independent entry points. An **entry** scan starts at one file and follows its local dependencies within the file's directory tree. Both modes leave standard modules and paths outside the root as boundary nodes. Folder discovery skips reparse points, dot directories and folders named `bin`, `dist`, `target` or `node_modules`.
+A **folder** scan considers all eligible `.eva` sources, including independent entry points. An **entry** scan starts at one file and follows its local dependencies within the file's directory tree. Both modes leave standard modules and paths outside the root as boundary nodes. Folder discovery skips reparse points, dot directories and folders named `bin`, `build`, `dist`, `target` or `node_modules`.
 
 The CLI writes an `evascript.project/v1` object. Check its status before drawing conclusions. A partial index is still useful for navigation. The CLI exits with status 1 for an incomplete scan. `complete` means the selected scope was indexed without scan diagnostics or truncation. It does not certify that the program builds or that every dynamic target can be determined. Use `eva check` for compilation checks.
 

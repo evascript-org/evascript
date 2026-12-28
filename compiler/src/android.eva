@@ -364,6 +364,7 @@
         header (sdk-source (cat3 (z "runtime") base (z ".h")))]
     (if (m32 CHECK-ONLY)
       (if (m32 CHECK-JSON) (diag-report 0 0 0 0) (do (say (z "Checked ")) (say src) (nl) 0))
-      (do (if (not (host-new-dir dst)) (die (z "Expected a new Android output directory") dst) 0)
+      (do (if (and (not (m32 APP-STAGE)) (not (host-new-dir dst)))
+            (die (z "Expected a new Android output directory") dst) 0)
           (save (cat3 dst base (z ".h")) header (z-len header))
           (save (cat3 dst base (z ".c")) IMAGE size)))))
