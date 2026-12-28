@@ -44,23 +44,30 @@ require_hash win.exe "$win"
 # without allowing paths from the incoming proof to select local files.
 counter="$base/examples/ui/counter.eva"
 kernel="$base/tests/aot/native-kernel.eva"
+pocket="$base/examples/pocket/page.eva"
 [ "$(./final.elf check --android --json "$counter")" = '{"schema":"evascript.check/v1","target":"android","ok":true,"diagnostics":[]}' ] || fail "Android check schema"
 ./final.elf build --android "$counter" -o "native Ω"
 ./final.elf build --kernel --android "$kernel" -o "kernel Ω"
 ./eva build --android "$counter" -o "another native"
 ./eva build --android --kernel "$kernel" -o "another kernel"
-for pair in native kernel; do
+./final.elf build --android "$pocket" -o "pocket Ω"
+./eva build --android "$pocket" -o "another pocket"
+for pair in native kernel pocket; do
+  case "$pair" in
+    pocket) stem=eva_native; prefix=pocket/ ;;
+    *) stem=eva_$pair; prefix="" ;;
+  esac
   for kind in c h; do
-    name="eva_$pair.$kind"
+    name="$stem.$kind"
     h=$(digest "$pair Ω/$name")
     require_hash "another $pair/$name" "$h"
-    printf '%s  %s\n' "$h" "$name" >> android.sha256
+    printf '%s  %s\n' "$h" "$prefix$name" >> android.sha256
   done
 done
 [ "$(cat android.sha256)" = "$(cat "$fixtures/host-android.sha256")" ] || fail "Android sources differ"
 if ./eva build --android "$counter" -o "native Ω"; then fail "overwrote native sources"; fi
 if ./eva check --android --linux "$counter"; then fail "mixed Android target"; fi
-echo "Android UI and kernel C and headers match Windows and the rebuilt Linux host."
+echo "Android counter, kernel and Pocket C and headers match Windows and the rebuilt Linux host."
 printf '(fail "intentional")\n' > 'exit status.eva'
 rc=0
 ./eva run 'exit status.eva' > failure.log || rc=$?

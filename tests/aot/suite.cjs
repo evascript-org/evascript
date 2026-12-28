@@ -16,8 +16,10 @@ function run(program,args,ok=true) {
   assert.equal(r.status,ok?0:1,program+" "+args.join(" ")+"\n"+text);
   return text;
 }
+// Windows can still hold the previous executable briefly after process exit.
+let buildNumber=0;
 function compile(name,target,flags=[]){
-  const dest=file("app."+(target==="--wasm"?"wasm":"exe"));
+  const dest=file("app-"+(++buildNumber)+(target==="--wasm"?".wasm":".exe"));
   run(exe,["build",...flags,target,name,"-o",dest]);
   return dest;
 }
@@ -47,7 +49,7 @@ function reject(code,message,opts=[],mode="check"){
 }
 try{
   const version=run(exe,["--version"]);
-  assert.match(version,/EvaScript (?:1\.(?:3\.[012]|[4-9]\.0)|2\.[0-9]\.0|3\.[0123]\.0)\b/);
+  assert.match(version,/EvaScript (?:1\.(?:3\.[012]|[4-9]\.0)|2\.[0-9]\.0|3\.[0-4]\.0)\b/);
   const [major,minor]=version.split(" ")[1].split(".").map(Number);
   if(major>=2){
     reject('(tool-env "SAMPLE")',/--tools/);
@@ -167,5 +169,5 @@ try{
   console.log("File I/O, command arguments, compression, diagnostics and effect guards passed");
 } finally {
   const actual=fs.realpathSync(tmp);
-  if(path.dirname(actual)===tempRoot && path.basename(actual).startsWith("eva-suite-"))fs.rmSync(actual,{recursive:true});
+  if(path.dirname(actual)===tempRoot && path.basename(actual).startsWith("eva-suite-"))fs.rmSync(actual,{recursive:true,maxRetries:5});
 }

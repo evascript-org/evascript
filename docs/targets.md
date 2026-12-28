@@ -13,13 +13,30 @@ $app = 'examples/appointments'
 .\bin\check\EvaView.exe --folder $app --graph targets --case 4
 ```
 
-The [plan](../examples/appointments/targets.plan.json) includes both desired builds and desired rejections. The 3.3.0 sample reproduces 12 images in two independent trees and rejects 7 unsupported combinations before building. In the saved view row 4 shows the Linux HTTP server. Row 5 follows the same entry to the missing listener capability on WASM. A green byte comparison and a test observation answer different questions. An empty observation means that these hosts supplied no comparable behavior sample for this entry.
+The [plan](../examples/appointments/targets.plan.json) includes both desired builds and desired rejections. The 3.4.0 sample reproduces 12 images in two independent trees and rejects 7 unsupported combinations before building. EvaView numbers cases from zero. Use `--case 4` to see the Linux HTTP server or `--case 5` to trace the same entry to the missing listener capability on Wasm. A green byte comparison and a test observation answer different questions. An empty observation means that these hosts supplied no comparable behavior sample for this entry.
 
-All 12 images match the 3.2.0 builds byte for byte. The [original 103 observations](../examples/appointments/targets.tests.json) remain bound to eight matching image digests. Windows, Linux and Wasm each checked seven quote boundaries. Windows and Linux each served 29 loopback requests. Windows, a Wasm test host and Playwright Headless Shell each checked eight UI states. The 3.3 Windows check repeated the quote, HTTP and native and Wasm UI cases. An isolated Linux x86-64 guest repeated the quote and 29 loopback cases, verified all 12 images, rebuilt the Windows host and matched both Android source pairs. The browser observations come from the unchanged 3.2 web image. The [performance data](performance-v3.1.md) still describes the separately measured 3.1 builds.
+We collected [103 observations](../examples/appointments/targets.tests.json) again for 3.4.0. All values matched the 3.3.0 sample. Each of the eight runs carries the full digest of the image that produced it.
 
-The [paired report](../examples/appointments/targets.json) identifies the 3.3.0 Windows compiler by its full digest `31f5ed5f81a651ebcbc920ee2bb8c92fd01019353747362ba1203f09cd653daf`. The corresponding Linux compiler has SHA-256 `5eee6d723806d1699d702e7eb91630a73bf9f6f8fc50e1ab75598b65dd27d905`. Keep a matching compiler and sample together. When image bytes change, collect new observations for the changed images.
+| Entry | Hosts | Samples per host | Total |
+| --- | --- | ---: | ---: |
+| `quote.eva` | Windows, Linux, Wasm | 7 cancellation boundaries | 21 |
+| `main.eva` | Windows, Linux | 29 loopback response pairs | 58 |
+| `preview.eva` | Windows, Wasm, browser | 8 UI states | 24 |
 
-The Linux host check also compares four Android source files against `host-android.sha256` from Windows. It generates both the counter UI and a kernel with explicit UTF-8 imports, using the incoming compiler and a fresh self-build. The [Android guide](android-native.md) covers native linking and APK verification separately.
+The browser check used one offline Playwright Headless Shell. Clicks and keyboard shortcuts produced the same eight states, counted once. An isolated Linux x86-64 guest with only a loopback interface rebuilt all 12 images, reproduced both host compilers and ran the Linux quote and HTTP tests.
+
+Eight of the 12 images are byte-identical to their 3.3.0 counterparts. These four changed even though the input lock and target plan stayed the same.
+
+| Entry | Target | 3.3.0 bytes | 3.4.0 bytes | Change in bytes |
+| --- | --- | ---: | ---: | ---: |
+| `preview.eva` | Windows | 187,904 | 187,904 | 0 |
+| `preview.eva` | Wasm | 58,402 | 59,532 | +1,130 |
+| `preview.eva` | Web | 82,748 | 84,252 | +1,504 |
+| `desktop.eva` | Windows | 225,280 | 225,280 | 0 |
+
+The [paired report](../examples/appointments/targets.json) identifies the 3.4.0 Windows compiler by its full SHA-256 digest `258f9d83c38ce4b670df4df12e280edb9324b68ac4276697909ddfd50970cba2`. The corresponding Linux compiler has SHA-256 `495bcf55791fcf9a2a8c6d39425b92729213bc34632a545828fe7158069951b2`. The controller rejected the original 3.3.0 observations with `invalid_observation` because the preview digests had changed. Keep a matching compiler and sample together. The [performance data](performance-v3.1.md) still describes the separately measured 3.1 builds.
+
+The Linux host check also compares six Android source files against `host-android.sha256` from Windows. Both the incoming compiler and a fresh self-build generate C and a header for the counter UI, a kernel with explicit UTF-8 imports and [Pocket](../examples/pocket/README.md). This comparison covers source generation. The [Android guide](android-native.md) covers native linking and APK verification separately.
 
 For an independent build, make a second fresh copy of the locked input directory. No change to either source tree is required.
 
@@ -78,7 +95,7 @@ The ELF contains the full compiler source SDK, including both command drivers. F
 
 [Windows tests](../tests/aot/targets.cjs) use two new source trees, direct and locked builds, separate SDK extractions, native and WASM execution, and 29 synthetic loopback responses. [Linux tests](../tests/aot/linux-host.sh) rebuild the compiler from the checkout and extracted SDK, return to the Windows host, rebuild every allowed artifact, and compare real Linux loopback replies. CI transfers a single test compiler, fixed digests and synthetic samples. It requires Node on Windows and a POSIX shell, core utilities and curl on Linux. These are independent test hosts.
 
-To record an updated sample, choose an empty proof directory and run these commands from the repository on the corresponding systems, sharing just that directory. The optional browser pass uses the default Playwright headless shell with isolated offline contexts. The test needs an installed matching shell. Never use a personal browser profile.
+To record an updated sample, choose an empty proof directory and run these commands from the repository on the corresponding systems, sharing just that directory. Run the first step on Windows, the second on Linux, and the remaining steps on Windows. A complete 103-observation sample requires the browser pass. It uses the default Playwright headless shell with isolated offline contexts. Install the matching shell before running the test. Never use a personal browser profile.
 
 ```text
 node tests/aot/targets.cjs bin/check/eva.exe bin/check/EvaView.exe bin/proof --collect

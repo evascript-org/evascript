@@ -326,6 +326,9 @@
   (ea-export (z "ev_click") (z "eva-click"))
   (ea-export (z "ev_tick") (z "eva-tick"))
   (ea-export (z "ev_key") (z "eva-key"))
+  (ea-export (z "ev_edit") (z "eva-edit"))
+  (ea-export (z "ev_restore") (z "eva-restore"))
+  (ea-export (z "ev_checkpoint") (z "eva-checkpoint"))
   (ea-export (z "ev_heap") (z "eva-heap"))
   (ea-export (z "ev_input") (z "eva-input")))
 (fn ea-source []

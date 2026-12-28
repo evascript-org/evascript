@@ -11,7 +11,7 @@
 在解压后的便携 SDK 根目录执行，也可以在已经编译出 `eva.exe` 的源码根目录执行。
 
 ```powershell
-pwsh -NoProfile -File ./android/Build.ps1 -Source examples/ui/counter.eva -ApplicationId org.evascript.demo.counter -Title 原生计数器
+pwsh -NoProfile -File ./android/Build.ps1 -Source examples/pocket/page.eva -ApplicationId org.evascript.demo.pocket -Title 随手清单
 ```
 
 计算器入口为 `examples/calculator/eva06.eva`，另选独立应用标识即可。[构建脚本](../android/Build.ps1)收集相对导入的模块，调用编译器，把原生实现与 [JNI 桥接](../android/native/bridge.c)链接起来。Android 的 View 和 Canvas 负责绘制。APK 最低支持 API 26，目标为 API 36，含 arm64-v8a 和 x86_64 两种架构，不申请 Android 权限。
@@ -61,6 +61,20 @@ foreach ($cpu in 'aarch64','x86_64') {
 2. 调用一次 `eva_native_start`。用 `open` 给出的逻辑尺寸布局。按索引保留每个 `EvaPaint` 的 15 个字段，并在回调返回前复制需要保存的字符串。后续一帧可能只更新几个控件，叠绘顺序按索引排列。
 3. 将按钮索引传给 `eva_native_click`。按键通过 `eva_native_key` 传入 1 至 1023 字节标准 UTF-8 和 0 或 1 的重复标志。传输非 BMP 字符时使用标准 UTF-8 字节数组，避免 JNI 修改版 UTF-8 改变字符编码。帧延迟为零时取消定时器，`keep` 为真时保留已有定时器，到期调用 `eva_native_tick`。
 4. 非负返回值包含忽略输入的情况。负值表示出错，用 `eva_native_error` 读取错误。参数错误可更正后重试。程序运行时出错后销毁并重建该实例，其他实例可继续运行。`eva_native_heap` 只统计事件结束后活动值区已使用的字节，图形、系统栈和未使用的虚拟页另计。
+
+### 3.4 的编辑与恢复
+
+打开[随手清单](../examples/pocket/README.md)，输入「买牛奶🥛」并添加，勾选完成。再输入一条草稿，直接关闭进程并重新打开同一安装包。已勾选的条目会恢复，尚未确认的草稿不会写入。卸载会移除本机数据。每次构建都使用新的临时调试密钥，无法直接更新用另一把密钥签名的应用。对照测试请使用独立的应用标识。
+
+升级时一起重建原生库和 JNI 宿主。ABI 1 保留 `EvaHost` 和 `EvaPaint` 的布局。`kind` 为 4 时，`id` 是输入框标识，`text` 是绑定值，`action` 是占位提示。`flags` 的位掩码 8 和 16 分别表示禁用和隐藏。
+
+1. 编辑时用 `eva_native_edit(app, index, text, bytes)` 传入完整新值，清空时也要提供非空指针。内容为 0 至 1023 字节标准 UTF-8，不含 NUL、回车或换行。`update` 收到 `[:input id text]`，界面以 `bind` 返回的文本为准。返回 1 表示事件已分发，0 表示已忽略，−1 表示出错。
+2. 首帧结束后调用 `eva_native_checkpoint(app, dst, 1024)` 判断应用是否选择保存。先读取原存档，避免首帧的空值清除已有数据。用 `eva_native_restore(app, text, bytes)` 将 `[:restore text]` 交给应用。应用负责识别版本并完整校验。存档允许换行，同样限制为 1023 字节且不能含 NUL。
+3. 后续事件结束后在回调外读取存档。返回的字节数不含尾零。正数表示有数据，内容变化时原子替换。零表示主动清除。`:checkpoint` 缺失或为 `nil` 时返回 −1，状态、内容或容量有误时返回 −2。两个负值均不会写入目标缓冲区，宿主应保留原文件。
+
+Android 宿主使用应用私有目录并关闭备份。存档与 `:copy` 剪贴板字段相互独立。其他宿主自行决定存储方式。Wasm 测试宿主通过 `eva-input()` 取得交换区，调用 `eva-edit(index, n)`、`eva-restore(n)` 和 `eva-checkpoint()`。可参考[对照测试](../tests/aot/android-edit.cjs)。
+
+在 Windows 上用 Node 22 或更高版本和 Visual Studio C++ Build Tools 执行 `node tests/aot/pocket.cjs ./eva.exe`，对照清单应用的 Wasm 与原生回调。加 `--portable` 可跳过 C 编译。装好上述开发工具后，执行 `pwsh -NoProfile -File ./android/Test-Host.ps1 -Native -Pocket`，用独立 JVM 进程检查 Java、JNI 和重启恢复，无需连接设备。
 
 ## 接入内核 ABI 1
 

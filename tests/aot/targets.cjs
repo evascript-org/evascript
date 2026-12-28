@@ -151,17 +151,18 @@ async function main(){
     save("host-"+target+".sha256",hash(rebuilt[0])+"\n");
   }
   // Keep source-target checks separate from the locked executable matrix.
-  // Transfer fixed digests only. The Linux job recompiles both entries.
+  // Transfer fixed digests only. The Linux job recompiles all three entries.
   const android=[];
-  for(const [name,entry,flags] of [
-    ["eva_native","examples/ui/counter.eva",[]],
-    ["eva_kernel","tests/aot/native-kernel.eva",["--kernel"]]
+  for(const [name,entry,flags,prefix] of [
+    ["eva_native","examples/ui/counter.eva",[],""],
+    ["eva_kernel","tests/aot/native-kernel.eva",["--kernel"],""],
+    ["eva_native","examples/pocket/page.eva",[],"pocket/"]
   ]){
-    const target=file("native "+name);
+    const target=file("native "+prefix.replace("/"," ")+name);
     exec(["build","--android",...flags,path.join(root,entry),"-o",target]);
     for(const suffix of [".c",".h"]){
       const label=name+suffix;
-      android.push(hash(bytes(path.join(target,label)))+"  "+label);
+      android.push(hash(bytes(path.join(target,label)))+"  "+prefix+label);
     }
   }
   save("host-android.sha256",android.join("\n")+"\n");

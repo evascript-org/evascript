@@ -31,17 +31,18 @@ $platform=(Get-Item -LiteralPath "$Ndk/toolchains/llvm/prebuilt/windows-x86_64")
 $tools=(Get-Item -LiteralPath "$Sdk/build-tools/36.0.0").FullName
 $androidJar=(Get-Item -LiteralPath "$Sdk/platforms/android-36/android.jar").FullName
 $native=(Get-Item -LiteralPath $NativeDir).FullName
-$header=FileDigest "$hostDir/native/eva_native.h"
-if($header -ne '3bb3f8272a90367f536a9a25e1e5a7d20d2befe2eb1a365d79f232cc9ae52c52'){throw 'Wrong host ABI header'}
+$hostHeader=FileDigest "$hostDir/native/eva_native.h"
 $inputs=[ordered]@{}
 foreach($file in (@('eva_native.c')+$AdditionalInputs)){
     if($inputs.Contains($file) -or $file -ieq 'eva_native.h'){throw "Duplicate input $file"}
     $inputs[$file]=FileDigest (SelectNativeInput $file)
 }
 if($ExpectedC -and $ExpectedC -ne $inputs['eva_native.c']){throw 'Compiler C SHA-256 mismatch'}
-if(Test-Path -LiteralPath "$native/eva_native.h"){
-    if((FileDigest (SelectNativeInput 'eva_native.h')) -ne $header){throw 'Compiler output ABI 1 header differs'}
-} elseif(!$Fixture){throw 'Missing eva_native.h in compiler output'}
+$headerPath=if(Test-Path -LiteralPath "$native/eva_native.h"){
+    SelectNativeInput 'eva_native.h'
+} elseif($Fixture){"$hostDir/native/eva_native.h"} else{throw 'Missing eva_native.h in compiler output'}
+$header=FileDigest $headerPath
+$profileVersion=Get-EvaAbiProfile $hostHeader $header
 if($Fixture -and $ApplicationId -notlike '*.fixture'){throw 'A synthetic build requires a .fixture package ID'}
 $base=[IO.Path]::GetFullPath($OutputRoot,(Get-Location).Path)
 $token=[guid]::NewGuid().ToString('N').Substring(0,12)
@@ -56,7 +57,7 @@ foreach($d in 'stage','stage/native','stage/tmp','logs'){[void][IO.Directory]::C
 $beforeTmp=$env:TMP;$beforeTemp=$env:TEMP
 $env:TMP=$env:TEMP="$scratch/tmp"
 $proof=[ordered]@{passed=$false;started=(Get-Date -Format o);runId=$token;fixture=[bool]$Fixture;title=$Title;appId=$ApplicationId
-    abiVersion=1;header=$header;input=$inputs;host=[ordered]@{};native=[ordered]@{};deviceStarted=$false}
+    abiVersion=1;profile=$profileVersion;header=$header;input=$inputs;host=[ordered]@{};native=[ordered]@{};deviceStarted=$false}
 try {
     $proof.phase='input'
     $cFiles=@()
@@ -67,7 +68,8 @@ try {
         if((FileDigest $f) -ne $inputs[$name]){throw "Source changed while copying $name"}
         if($name.EndsWith('.c')){$cFiles+=$f}
     }
-    [IO.File]::Copy("$hostDir/native/eva_native.h","$scratch/native/eva_native.h",$false)
+    [IO.File]::Copy($headerPath,"$scratch/native/eva_native.h",$false)
+    if((FileDigest "$scratch/native/eva_native.h") -ne $header){throw 'Header changed while copying'}
     $hostSources=@(Get-ChildItem -LiteralPath $hostDir -File)
     foreach($d in 'host','native','resources','tools'){$hostSources+=@(Get-ChildItem -LiteralPath "$hostDir/$d" -Recurse -File)}
     foreach($f in ($hostSources|Sort-Object FullName)){

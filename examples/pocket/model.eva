@@ -1,0 +1,117 @@
+; Only committed items cross the storage boundary. Slot numbers are positions,
+; not identities. A deletion remembers its position until the next save/delete.
+(def slots [0 1 2 3 4])
+(def initial {:items [] :draft "" :editing nil :undo nil :notice :ready :hold false})
+
+(fn size [s] (count (utf8 s)))
+(fn single-line? [s]
+  (and (= (type s) :string) (<= (size s) 1023)
+       (= 1 (count (split s "\n")) (count (split s "\r")) (count (split s "\u0000")))))
+(fn blank? [s]
+  (= "" (reduce (lambda [t space] (replace t space ""))
+          s [" " "\t" "\u3000" "\u00a0" "\u200b"])))
+
+; P1: + base64 of the little-endian CRC32 + LF. Each remaining line starts
+; with one flag byte. Text is never interpreted as an action or expression.
+(fn line [item] (str (if (get item :done) "1" "0") (get item :text)))
+(fn encode [items]
+  (if (empty? items) ""
+    (let [lines (map line items)
+          body (reduce (lambda [a b] (str a "\n" b)) (first lines) (rest lines))]
+      (str "P1:" (base64 (u32le (crc32 (utf8 body)))) "\n" body))))
+
+(fn parse-item [s]
+  (let [flag (get s 0) text (slice s 1)]
+    (if (and (or (= flag "0") (= flag "1")) (single-line? text) (not (blank? text)))
+      {:text text :done (= flag "1")} nil)))
+
+(fn decode [raw]
+  (if (and (= (type raw) :string) (<= (size raw) 1023) (starts? raw "P1:"))
+    (let [lines (split raw "\n")]
+      (if (and (<= 2 (count lines) (+ 1 (count slots))) (= 11 (count (first lines))))
+        (let [items (map parse-item (rest lines))]
+          (if (and (empty? (filter not items)) (= raw (encode items))) items nil))
+        nil))
+    nil))
+
+(fn checkpoint [s]
+  ; A failed cold restore must not turn the empty first frame into a deletion.
+  (if (get s :hold) nil (encode (get s :items))))
+(fn restore [s raw]
+  (let [items (decode raw)]
+    (if items (assoc initial :items items :notice :restored)
+      (assoc s :notice :damaged :hold (empty? (get s :items))))))
+
+(fn replace-at [items at item]
+  (map (lambda [i] (if (= i at) item (get items i))) (slice slots 0 (count items))))
+(fn insert-at [items at item]
+  (map (lambda [i] (cond (< i at) (get items i) (= i at) item :else (get items (- i 1))))
+       (slice slots 0 (+ 1 (count items)))))
+(fn remove-at [items at]
+  (map (lambda [i] (get items (if (< i at) i (+ i 1)))) (slice slots 0 (- (count items) 1))))
+
+(fn full? [s] (and (not (get s :editing)) (= (count (get s :items)) (count slots))))
+(fn available [s]
+  ; Header = 12 bytes. Each item has a flag and, after the first, one LF.
+  (let [items (get s :items) at (get s :editing)
+        used (size (encode items))]
+    (cond (full? s) 0
+          at (+ (- 1023 used) (size (get (get items at) :text)))
+          (>= used 1021) 0
+          :else (- 1023 used (if (empty? items) 13 2)))))
+(fn problem [s]
+  (let [text (get s :draft)]
+    (cond (full? s) :full
+          (= text "") :empty
+          (blank? text) :blank
+          (> (size text) (available s)) :long
+          :else nil)))
+
+(fn commit [s]
+  (let [issue (problem s) items (get s :items) at (get s :editing) text (get s :draft)]
+    (if issue (assoc s :notice issue)
+      (let [next (if at (replace-at items at (assoc (get items at) :text text))
+                   (insert-at items (count items) {:text text :done false}))]
+        (assoc initial :items next :notice (if at :saved :added))))))
+
+(fn undo [s]
+  (let [last (get s :undo)]
+    (if (and last (not (get s :editing)))
+      (assoc s :items (insert-at (get s :items) (get last :at) (get last :item))
+        :undo nil :notice :undone :hold false)
+      s)))
+
+(def actions
+  (reduce (lambda [m i]
+            (let [n (+ i 1)]
+              (assoc m (str "task" n) [:edit i] (str "check" n) [:toggle i]
+                       (str "delete" n) [:remove i])))
+          {} slots))
+(fn row [s action]
+  (let [items (get s :items) i (get action 1) item (get items i)]
+    (if (or (not item) (get s :editing)) s
+      (match (first action)
+        :edit (if (empty? (get s :draft))
+                (assoc s :draft (get item :text) :editing i :notice :edit) s)
+        :toggle (assoc s :items (replace-at items i (assoc item :done (not (get item :done))))
+                  :notice (if (get item :done) :reopened :done))
+        :remove (assoc s :items (remove-at items i) :undo {:item item :at i} :notice :deleted)
+        _ s))))
+
+(fn update [s event]
+  (cond
+    (= (type event) :vector)
+      (cond
+        (and (= (count event) 3) (= (first event) :input) (= (get event 1) "draft"))
+          (let [text (get event 2)]
+            (if (single-line? text) (assoc s :draft text :notice :typing)
+              (assoc s :notice :invalid)))
+        (and (= (count event) 2) (= (first event) :restore)) (restore s (get event 1))
+        :else s)
+    (= event "add") (commit s)
+    (= event "cancel") (assoc s :draft "" :editing nil :notice :cancelled)
+    (= event "undo") (undo s)
+    (and (= (type event) :string) (get actions event)) (row s (get actions event))
+    :else s))
+
+(export slots initial update checkpoint problem available size)

@@ -1,7 +1,9 @@
 package org.evascript.nativeui;
 
 import android.app.Activity;
+import android.content.Context;
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -16,8 +18,13 @@ import android.widget.TextView;
 /** The application, its input handlers and its display tree are native Eva output. */
 public final class EvaActivity extends Activity {
     private static final class Session {
-        final Engine engine=new Engine();
+        final Engine engine;
         final EventClock timer=new EventClock();
+        Session(Context app) {
+            engine=new Engine(new Checkpoints(new Checkpoints.Directory(){
+                @Override public java.io.File get() { return app.getNoBackupFilesDir(); }
+            }));
+        }
     }
     private Session session;
     private boolean transferred;
@@ -26,11 +33,31 @@ public final class EvaActivity extends Activity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         FrameLayout root=new FrameLayout(this);
-        if (Build.VERSION.SDK_INT>=35) {
+        root.setFocusableInTouchMode(true);
+        root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        root.requestFocus();
+        if (Build.VERSION.SDK_INT>=30) {
             root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener(){
+                private boolean keyboard;
                 @Override public WindowInsets onApplyWindowInsets(View view,WindowInsets insets) {
-                    Insets safe=insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                    view.setPadding(safe.left,safe.top,safe.right,safe.bottom);
+                    boolean now=insets.isVisible(WindowInsets.Type.ime());
+                    if (Build.VERSION.SDK_INT>=35) {
+                        Insets safe=insets.getInsets(WindowInsets.Type.systemBars() |
+                            WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                        view.setPadding(safe.left,safe.top,safe.right,safe.bottom);
+                    }
+                    if (keyboard!=now) {
+                        keyboard=now;
+                        view.post(new Runnable() {
+                            @Override public void run() {
+                                View focus=getCurrentFocus();
+                                if (!(focus instanceof EditorView) || surface==null || !surface.running) return;
+                                if (keyboard) {
+                                    focus.requestRectangleOnScreen(new Rect(0,0,focus.getWidth(),focus.getHeight()),true);
+                                } else if (hasWindowFocus()) ((EditorView)focus).finishEditing();
+                            }
+                        });
+                    }
                     return insets;
                 }
             });
@@ -45,7 +72,7 @@ public final class EvaActivity extends Activity {
         notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         try {
             Object saved=getLastNonConfigurationInstance();
-            session=saved instanceof Session?(Session)saved:new Session();
+            session=saved instanceof Session?(Session)saved:new Session(getApplicationContext());
             surface=new EvaSurface(this,session.engine,session.timer);
             ScrollView scroll=new ScrollView(this);
             scroll.setFillViewport(true);
@@ -75,6 +102,11 @@ public final class EvaActivity extends Activity {
         return session;
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        View focus=getCurrentFocus();
+        if (focus instanceof EditorView && event.getKeyCode()==KeyEvent.KEYCODE_ESCAPE) {
+            if (event.getAction()==KeyEvent.ACTION_UP && !event.isCanceled()) ((EditorView)focus).finishEditing();
+            return true;
+        }
         if (surface!=null && event.getAction()==KeyEvent.ACTION_DOWN && surface.key(event)) return true;
         return super.dispatchKeyEvent(event);
     }

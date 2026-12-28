@@ -74,13 +74,17 @@ function Copy-EvaClosure([string]$Entry) {
         if(!$index.Contains($file)){throw "Entry missing from eva inspect output $file"}
         foreach($edge in $scan.imports){
             if($edge.kind -ceq 'local'){continue}
+            # std/ui is embedded in the self-hosted compiler. No external
+            # source or package lookup is necessary for this import.
+            if($edge.kind -ceq 'standard' -and $edge.path -ceq 'std/ui'){continue}
             $sourceFile=Resolve-EvaModule $baseDir $edge.from $file
             $loc=$sourceFile+'('+$edge.line+','+$edge.column+')'
             if($edge.kind -cne 'external' -or [IO.Path]::IsPathRooted($edge.path) -or $edge.path -notmatch '^\.{1,2}[/\\]'){
                 throw "Only project-relative .eva modules are supported. Check $loc -> $($edge.path) ($($edge.kind))"
             }
-            $sibling=[IO.Path]::GetDirectoryName([IO.Path]::Combine($project,$sourceFile))
-            $pending.Enqueue((Resolve-EvaModule $sibling $edge.path $loc))
+            # inspect has already resolved the import against the declaring
+            # module. Both path and from are relative to this scan's entry.
+            $pending.Enqueue((Resolve-EvaModule $baseDir $edge.path $loc))
         }
         if(!$scan.complete){throw "Incomplete dependency scan for $file. Verify every import with eva inspect $file --json"}
     }

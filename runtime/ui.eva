@@ -1,4 +1,4 @@
-; One retained control tree and reducer for the desktop and web hosts.
+; One retained control tree and reducer for desktop, web and native hosts.
 (fn ui-style [node key]
   (ui-fallback (ui-field (rt-nth node 6) key) (ui-field (rt-a node) key)))
 (fn ui-flag [node key bit]
@@ -32,7 +32,7 @@
     (ui-cmd 44 (ui-limit (ui-int (ui-style node (z ":radius")) 0) 0 256))
     (ui-cmd 48 (+ (+ (ui-flags node kind) (if (= (rt-nth node 8) 6) 128 0))
                   (if (= (rt-nth node 9) 6) 256 0)))
-    (ui-cmd 52 (ui-string (ui-style node (z ":action"))))
+    (ui-cmd 52 (ui-string (ui-style node (if (= kind 4) (z ":name") (z ":action")))))
     (ui-cmd 56 (ui-limit (ui-int (ui-style node (z ":inset")) 0) 0 1024))
     UI-COMMAND))
 (fn ui-verify [patches i]
@@ -87,12 +87,52 @@
       (ui-string (ui-field result (z ":copy"))))
     (if (m32 UI-CAPTURE) 0 (rt-collect-if-needed))
     1))
+(fn ui-apply-event [event timer]
+  (let [update (ui-field (m32 UI-APP) (z ":update"))]
+    (s32 UI-STATE (rt-call update (rt-two (m32 UI-STATE) event)))
+    (s32 UI-EVENTS (+ (m32 UI-EVENTS) 1))
+    (ui-render false timer)))
 (fn ui-dispatch [action timer]
-  (if (or (= action 0) (= (rt-size (rt-text action)) 0)) 0
-    (let [update (ui-field (m32 UI-APP) (z ":update"))]
-      (s32 UI-STATE (rt-call update (rt-two (m32 UI-STATE) action)))
-      (s32 UI-EVENTS (+ (m32 UI-EVENTS) 1))
-      (ui-render false timer))))
+  (if (or (= action 0) (= (rt-size (rt-text action)) 0)) 0 (ui-apply-event action timer)))
+; UI-INPUT is a 1024-byte exchange buffer outside the moving heap.
+; Validate before allocating or dispatching. Only bind decides the rendered
+; text and whether there is a checkpoint. Never retain pointers across GC.
+(fn ui-allowed-bytes [p end single]
+  (if (>= p end) true
+    (let [b (m8 p)]
+      (if (or (= b 0) (and single (or (= b 10) (= b 13)))) false
+        (ui-allowed-bytes (+ p 1) end single)))))
+(fn ui-valid-text [p n single]
+  (and (>= n 0) (<= n 1023) (ui-allowed-bytes p (+ p n) single)
+       (rt-valid-utf8 p (+ p n))))
+(fn ui-edit [i p n]
+  (cond (or (not (m32 UI-BINDING)) (not (ui-valid-text p n true))) -1
+        (or (< i 0) (>= i (m32 UI-LENGTH))) 0
+        :else
+          (let [node (ui-node i)]
+            (if (and (= (ui-coordinate node 5) 4) (ui-available node (rt-nth node 6)))
+              (let [event (rt-new-seq RT-VEC 3)]
+                (rt-set event 0 (rt-key (z ":input"))) (rt-set event 1 (rt-nth node 7))
+                (rt-set event 2 (rt-copy RT-STRING p n))
+                (ui-apply-event event false)) 0))))
+(fn ui-checkpoint-size [v]
+  (cond (not (m32 UI-BINDING)) -2
+        (= v 0) -1
+        (not (= (rt-kind v) RT-STRING)) -2
+        (ui-valid-text (rt-data v) (rt-size v) false) (rt-size v)
+        :else -2))
+(fn ui-restore [p n]
+  (let [size (ui-checkpoint-size (ui-field (m32 UI-BINDING) (z ":checkpoint")))]
+    (cond (or (= size -2) (not (ui-valid-text p n false))) -1
+          (= size -1) 0
+          :else (ui-apply-event (rt-two (rt-key (z ":restore")) (rt-copy RT-STRING p n)) false))))
+(fn eva-edit [i n] (ui-edit i UI-INPUT n))
+(fn eva-restore [n] (ui-restore UI-INPUT n))
+(fn eva-checkpoint []
+  (let [v (ui-field (m32 UI-BINDING) (z ":checkpoint")) n (ui-checkpoint-size v)]
+    (if (>= n 0)
+      (do (mem-copy UI-INPUT (rt-data v) n) (s8 (+ UI-INPUT n) 0)) 0)
+    n))
 (fn eva-tick []
   (if (> (m32 UI-DELAY) 0) (ui-dispatch (m32 UI-TIMER) true) 0))
 (fn eva-click [i]

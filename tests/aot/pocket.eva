@@ -1,0 +1,76 @@
+; Pure reducer contract. No device, file APIs or native UI extensions needed.
+(import "std/test" :as test)
+(import "../../examples/pocket/model.eva" :as app)
+
+(fn edit [text] [:input "draft" text])
+(fn run [s events] (reduce app/update s events))
+(fn restore [s raw] (app/update s [:restore raw]))
+(fn repeated [s n acc]
+  (if (= n 0) acc (repeated s (- n 1) (str acc s))))
+(fn saved [s] (app/checkpoint s))
+
+(def start app/initial)
+(def draft (app/update start (edit "买牛奶🥛")))
+(def one (app/update draft "add"))
+(def two (run one [(edit "delete1") "add" "check1"]))
+(def wire "P1:Iix/cQ==\n1买牛奶🥛\n0delete1")
+(def deleted (app/update two "delete1"))
+(def modified (run two ["task1" (edit "午饭🍚") "add"]))
+(def special "  0|✓😀 \"\\\t[:restore 2] e\u0301  ")
+(def odd-list (run start [(edit special) "add"]))
+(def five (run two [(edit "C") "add" (edit "D") "add" (edit "E") "add"]))
+(def extra (run five [(edit "F") "add"]))
+(def long (repeated "中" 341 ""))
+(def exact (repeated "🥛" 252 "ab"))
+(def limit (run start [(edit exact) "add"]))
+(def cold (restore start "P1:broken"))
+(def corrupt
+  ["P9:Iix/cQ==\n1买牛奶🥛\n0delete1" "P1:Iix/cQ==\n1买牛奶🥛\n0delete2"
+   ; Valid CRCs, invalid records: empty task, unknown flag, blank, six items, CR.
+   "P1:t+/cgw==\n1" "P1:3w8MBg==\n2bad" "P1:N2XIRw==\n0   "
+   "P1:K9Nqlw==\n0A\n0B\n0C\n0D\n0E\n0F" "P1:k/hojg==\n0a\rb"
+   (slice wire 0 13) (str wire "\n") "" nil [] 12 long (str "P1:" long)])
+(fn rejected? [raw]
+  (let [s (restore two raw)]
+    (and (= (get s :notice) :damaged) (= wire (saved s)) (= (get s :items) (get two :items)))))
+(fn invalid? [text]
+  (let [s (app/update draft (edit text))]
+    (and (= (get s :notice) :invalid) (= (get s :draft) "买牛奶🥛"))))
+
+(def checks
+  [(test/expect "empty clears storage" (saved start) "")
+   (test/expect "unconfirmed input" (saved draft) "")
+   (test/expect "clear input" (get (app/update draft (edit "")) :draft) "")
+   (test/expect "exact snapshot" (saved two) wire)
+   (test/expect "round trip" (get (restore start wire) :items) (get two :items))
+   (test/expect "command is text" (get (get (get two :items) 1) :text) "delete1")
+   (test/expect "special input" (get (first (get (restore start (saved odd-list)) :items)) :text) special)
+   (test/expect "no draft in snapshot" (saved (app/update two (edit "X"))) wire)
+   (test/expect "toggle" (saved (run two ["check1" "check1"])) wire)
+   (test/expect "edit and keep flag" (first (get modified :items)) {:text "午饭🍚" :done true})
+   (test/expect "editing locks rows" (saved (run two ["task1" "delete1" "check2" (edit "X") "cancel"])) wire)
+   (test/expect "delete shifts" (get deleted :items) [{:text "delete1" :done false}])
+   (test/expect "undo position" (saved (run deleted ["undo" "undo"])) wire)
+   (test/expect "undo does not undo a toggle"
+     (get (get (get (run deleted ["check1" "undo"]) :items) 1) :done) true)
+   (test/expect "no undo on restart" (get (restore start (saved deleted)) :undo) nil)
+   (test/expect "last deletion clears" (saved (app/update deleted "delete1")) "")
+   (test/expect "capacity" [(saved extra) (get extra :draft) (app/problem extra)] [(saved five) "F" :full])
+   (test/expect "delete frees a slot" (get (get (get (run extra ["delete4" "add"]) :items) 4) :text) "F")
+   (test/expect "space only" (app/problem (app/update start (edit " \t\u3000"))) :blank)
+   (test/expect "invalid edits" (filter (lambda [x] (not (invalid? x)))
+     ["x\u0000y" "x\ny" "x\ry" (str long "x") nil [] 0]) [])
+   (test/expect "ignore wrong target and shape" (run two [[:input "task1" "add"] [:input "draft"]
+     [:restore wire "bad"] [] "unknown" "check9" 1 nil]) two)
+   (test/expect "1023 byte edit" (get (app/update start (edit long)) :draft) long)
+   (test/expect "oversize never truncates" (saved (run two [(edit long) "add"])) wire)
+   (test/expect "exact checkpoint length" (app/size (saved limit)) 1023)
+   (test/expect "exact full restore" (saved (restore start (saved limit))) (saved limit))
+   (test/expect "zero remaining" (app/available limit) 0)
+   (test/expect "smaller edit frees storage" (saved (run limit ["task1" (edit "a") "add"])) "P1:wnUqpA==\n0a")
+   (test/expect "corrupt restore does not replace" (filter (lambda [x] (not (rejected? x))) corrupt) [])
+   (test/expect "cold corruption holds writes" [(saved cold) (saved (app/update cold (edit "draft")))] [nil nil])
+   (test/expect "explicit undo after a rejected restore"
+     (saved (run one ["delete1" [:restore "broken"] "undo"])) (saved one))
+   (test/expect "commit after corruption" (saved (run cold [(edit "买牛奶🥛") "add"])) (saved one))])
+(print (json (test/run checks)))

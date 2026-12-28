@@ -1,0 +1,41 @@
+; The reducer, not the host, owns the visible text and the saved value.
+(import "std/ui" :as ui)
+
+(def initial {:entry "" :note "" :saved "" :mode "on"})
+(fn view [state]
+  {:title "Edit" :width 280 :height 192
+   :keys {"d" "disabled" "h" "hidden" "o" "on" "n" "nil" "m" "missing"
+          "b" "wrong-type" "z" "nul" "l" "long"}
+   :body (ui/column [0 0 0] 4
+           [(ui/input "entry" "Name 🐬" 16) (ui/input "note" "Note" 14)
+            (ui/button "reset" "Clear" "clear")])})
+
+(fn update [state event]
+  (cond (= event "clear") initial
+        (= (type event) :string) (assoc state :mode event)
+        (and (= (first event) :restore) (= (count event) 2))
+          (assoc state :saved (get event 1) :entry "restored")
+        (and (= (first event) :input) (= (count event) 3))
+          (let [id (get event 1) text (get event 2)]
+            (cond (= id "note") (assoc state :note text)
+                  (not (= id "entry")) (fail "Wrong input ID")
+                  (= text "ignore") state
+                  :else (assoc state :entry (if (= text "normalize") "NORMALIZED" text) :saved text)))
+        :else (fail "Wrong edit event")))
+
+(fn bind [state]
+  (let [mode (get state :mode) saved (get state :saved)
+        frame {:nodes {"entry" {:text (get state :entry) :disabled (= mode "disabled")
+                                :hidden (= mode "hidden")}
+                       "note" {:text (get state :note)}}
+               :copy "copy only"}]
+    (if (= mode "missing") frame
+      (assoc frame :checkpoint
+        (match mode
+          "nil" nil
+          "wrong-type" false
+          "nul" (decode-utf8 (bytes 97 0 98))
+          "long" (str saved "!")
+          _ saved)))))
+(export initial view update bind)
+{:state initial :view view :update update :bind bind}

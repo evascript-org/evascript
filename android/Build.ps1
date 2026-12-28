@@ -49,7 +49,7 @@ try {
     }
     $meta.c=FileDigest "$generated/eva_native.c"
     $meta.header=FileDigest "$generated/eva_native.h"
-    if($meta.header -ne (FileDigest "$PSScriptRoot/native/eva_native.h")){throw 'Android ABI header differs from this host'}
+    $meta.profile=Get-EvaAbiProfile (FileDigest "$PSScriptRoot/native/eva_native.h") $meta.header
     if($ExpectedC -and $ExpectedC -ne $meta.c){throw 'Generated C SHA-256 mismatch'}
     if((FileDigest $isolated) -ne $pin){throw 'Compiler changed during build'}
     foreach($f in $meta.files.Keys){

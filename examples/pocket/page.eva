@@ -1,0 +1,108 @@
+(import "../../evaui/ui.eva" :as ui)
+(import "./model.eva" :as model)
+
+(def ink "#183C3C")
+(def muted "#506967")
+(def teal "#006B5C")
+(def mint "#D9F1E8")
+(def paper "#FFFFFF")
+(def canvas "#F2F6F4")
+(def clay "#A13D32")
+(fn button [id title fg bg]
+  (assoc (ui/button id title id) :fg fg :bg bg :size 15 :radius 12))
+(fn slot [i]
+  (let [n (+ i 1)]
+    (assoc (ui/row [48 0 48] 4
+      [(assoc (button (str "check" n) "完成" teal mint) :size 14 :bold true)
+       (assoc (button (str "task" n) "" ink paper) :align :left :inset 5 :size 16)
+       (assoc (button (str "delete" n) "删除" clay paper) :size 14)])
+      :id (str "row" n) :radius 12)))
+
+(fn view [s]
+  {:title "随手清单" :width 320 :height 550
+   :body (ui/panel canvas 0 14
+     (ui/column [42 6 50 44 0 48] 8
+       [(ui/row [0 110] 6
+          [(assoc (ui/label "title" "随手清单" 26 ink :left) :bold true)
+           (assoc (ui/label "summary" "" 14 teal :center) :bold true :bg mint :radius 20)])
+        (ui/row [0 0 0 0 0] 5
+          (map (lambda [i] (assoc (ui/label (str "bar" (+ i 1)) "" 6 muted :center) :radius 3))
+            model/slots))
+        (ui/row [0 76] 8
+          [(assoc (ui/input "draft" "写下一件小事" 17) :inset 12 :radius 12 :fg ink :bg paper)
+           (assoc (button "add" "添加" paper teal) :size 17 :bold true)])
+        (ui/row [0 62] 4
+          [(ui/label "status" "" 14 muted :left)
+           (assoc (button "cancel" "清空" teal mint) :size 14)])
+        (ui/column [0 0 0 0 0] 8 (map slot model/slots))
+        (ui/row [0 100] 6
+          [(ui/label "capacity" "" 14 muted :left)
+           (button "undo" "撤销删除" teal mint)])]))})
+
+; The row is a short preview. Editing always loads the exact saved string.
+(fn preview [text]
+  (let [limit (if (= (count text) (model/size text)) 11 8)]
+    (if (> (count text) limit) (str (slice text 0 (- limit 1)) "…") text)))
+(fn empty-line [n]
+  (let [caption (match n 2 "✓" 3 "还没有待办" 4 "从上面添加第一件事" _ "")]
+    {:text caption :disabled true :dim false :hidden (= caption "") :action ""
+     :size (match n 2 30 3 19 _ 14) :align :center :bold (not (= n 4))
+     :fg (match n 2 teal 3 ink _ muted) :bg (if (= n 2) mint canvas)}))
+
+(fn bind-slot [s nodes i]
+  (let [items (get s :items) item (get items i) n (+ i 1) edit (get s :editing)
+        locked (not (= edit nil)) done (and item (get item :done))
+        bg (cond (= edit i) "#FFF0D6" done "#E3EFEA" :else paper)]
+    (assoc nodes
+      (str "bar" n) {:bg (cond done teal item "#E1A24D" :else "#D6E3DE")}
+      (str "row" n) {:hidden (not item) :bg bg}
+      (str "check" n) {:hidden (not item) :disabled (or locked (not item))
+        :text (if done "✓ 已做" "完成") :size (if done 13 14)
+        :fg (if done paper teal) :bg (if done teal mint)}
+      (str "task" n)
+        (cond (empty? items) (empty-line n)
+              (not item) {:hidden true :disabled true}
+              :else {:text (preview (get item :text)) :fg (if done muted ink) :bg bg
+                     :disabled (or locked (not (empty? (get s :draft)))) :dim false})
+      (str "delete" n) {:hidden (not item) :disabled (or locked (not item)) :bg bg})))
+
+(fn message [s issue]
+  (let [notice (get s :notice) edit (get s :editing)]
+    (cond
+      (= notice :damaged) "存档异常，未载入"
+      (= notice :invalid) "请输入单行文字"
+      (= issue :full) (if (empty? (get s :draft)) "已满 5 项，点文字可修改" "已满 5 项，请先删除一项")
+      (= issue :blank) "不能只输入空格"
+      (= issue :long) "空间不足，请缩短文字"
+      (get s :hold) (if (= issue :empty) "存档异常，未载入" "添加将替换异常存档")
+      edit (str "正在修改第 " (+ edit 1) " 项")
+      (not (empty? (get s :draft))) "点添加后才会保存"
+      (= notice :deleted) "已删除，可撤销"
+      (= 0 (model/available s)) "空间已满，请缩短或删除"
+      (= notice :restored) "已恢复上次的清单"
+      (= notice :saved) "已保存修改"
+      (= notice :undone) "已撤销删除"
+      (= notice :done) "已完成，再点一次可撤回"
+      (= notice :reopened) "已恢复为待办"
+      (empty? (get s :items)) "添加后保存在本机"
+      :else "点文字修改，点完成打勾")))
+
+(fn bind [s]
+  (let [items (get s :items) draft (get s :draft) edit (get s :editing)
+        done (count (filter (lambda [item] (get item :done)) items))
+        issue (model/problem s) notice (get s :notice)
+        warn (or (and (= issue :full) (not (empty? draft)))
+                 (= issue :blank) (= issue :long) (= notice :damaged) (= notice :invalid) (get s :hold))
+        nodes {"summary" {:text (if (empty? items) "已完成 0 项" (str "已完成 " done " / " (count items)))}
+               "draft" {:text draft}
+               "add" {:text (if edit "保存" "添加") :disabled (not (= issue nil))}
+               "status" {:text (message s issue) :fg (if warn clay muted)}
+               "cancel" {:text (if edit "取消" "清空") :hidden (and (not edit) (empty? draft))}
+               "capacity" {:text (if (and (not (= issue :full)) (or edit (not (empty? draft))))
+                                  (str (model/size draft) " / " (model/available s) " 字节")
+                                  (str "清单容量   " (count items) " / 5"))}
+               "undo" {:hidden (not (get s :undo)) :disabled (not (= edit nil))}}]
+    {:nodes (reduce (lambda [out i] (bind-slot s out i)) nodes model/slots)
+     :checkpoint (model/checkpoint s)}))
+
+{:state model/initial :view view :bind bind :update model/update}

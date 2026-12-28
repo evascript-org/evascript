@@ -78,6 +78,7 @@
         (ui-is name (z ":text")) 1
         (ui-is name (z ":button")) 2
         (ui-is name (z ":box")) 3
+        (ui-is name (z ":input")) 4
         :else (rt-fail (z "Unsupported EvaUI control"))))
 (fn ui-node [i] (rt-nth (m32 UI-NODES) i))
 (fn ui-coordinate [node i] (rt-unpack (rt-nth node i)))

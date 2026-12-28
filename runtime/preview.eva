@@ -33,7 +33,12 @@
         (= (rt-kind event) RT-STRING) (eva-click (ui-by-id event))
         (and (= (rt-kind event) RT-VEC) (= (rt-size event) 2) (ui-is (rt-a event) (z ":key")))
           (ui-key (rt-text (rt-b event)) false)
-        :else (rt-fail (z "Expected a control ID, [:key text] or :tick"))))
+        (and (= (rt-kind event) RT-VEC) (= (rt-size event) 3) (ui-is (rt-a event) (z ":input")))
+          (let [v (rt-text (rt-c event)) i (ui-by-id (rt-text (rt-b event)))]
+            (> (ui-edit i (rt-data v) (rt-size v)) 0))
+        (and (= (rt-kind event) RT-VEC) (= (rt-size event) 2) (ui-is (rt-a event) (z ":restore")))
+          (let [v (rt-text (rt-b event))] (> (ui-restore (rt-data v) (rt-size v)) 0))
+        :else (rt-fail (z "Expected a control ID, [:key text], [:input id text], [:restore text] or :tick"))))
 (fn pv-steps [actions out i]
   (if (>= i (rt-size actions)) out
     (do (pv-clear)

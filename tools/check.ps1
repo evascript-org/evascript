@@ -92,6 +92,16 @@ try {
             Invoke-EvaCheck $node @("tests/aot/$test.cjs", $eva)
         }
         Invoke-EvaCheck $node @('tests/aot/android.cjs', $eva)
+        Invoke-EvaCheck $node @('tests/aot/pocket.cjs', $eva)
+        # Pure Java file tests need a JDK but neither a device nor an NDK.
+        $jdk = if ($env:JAVA_HOME_17_X64) { $env:JAVA_HOME_17_X64 } else { $env:JAVA_HOME }
+        if ($jdk -and $PSVersionTable.PSVersion -ge [version]'7.4') {
+            $hostTest = & .\android\Test-Host.ps1 -Jdk $jdk -OutputRoot 'bin/check/android-host'
+            if (-not $hostTest.Passed -or -not $hostTest.Checks.files.passed) { throw 'Android checkpoint tests failed' }
+            Write-Output "Android file checks passed ($($hostTest.Checks.files.checks))."
+        } else {
+            Write-Output 'Android file checks require JDK 17 and PowerShell 7.4.'
+        }
         Invoke-EvaCheck $node @('tests/aot/review-ui.cjs', 'bin/check')
         Invoke-EvaCheck $node @('tests/aot/guard-ui.cjs', 'bin/check')
         Invoke-EvaCheck $node @('tests/aot/repair-ui.cjs', 'bin/check')

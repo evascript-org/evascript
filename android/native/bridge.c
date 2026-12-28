@@ -112,12 +112,12 @@ JNIEXPORT jbyteArray JNICALL Java_org_evascript_nativeui_Engine_dispatch(
     if (!b || b->busy) { error(env,"Closed or busy Eva native instance"); return NULL; }
     char data[1024];
     jsize size=0;
-    if (op==3) {
+    if (op==3 || op==4 || op==5) {
         size=key ? (*env)->GetArrayLength(env,key) : 0;
-        if (size<1 || size>1023 || (argument!=0 && argument!=1)) {
-            error(env,"Invalid UTF-8 key length or repeat"); return NULL;
+        if (!key || size>1023 || (op==3 && (!size || (argument!=0 && argument!=1)))) {
+            error(env,"Invalid native text length or key repeat"); return NULL;
         }
-        (*env)->GetByteArrayRegion(env,key,0,size,(jbyte *)data);
+        if (size) (*env)->GetByteArrayRegion(env,key,0,size,(jbyte *)data);
         if ((*env)->ExceptionCheck(env)) return NULL;
         data[size]=0;
     }
@@ -129,6 +129,12 @@ JNIEXPORT jbyteArray JNICALL Java_org_evascript_nativeui_Engine_dispatch(
         case 1: status=eva_native_click(b->app,argument); break;
         case 2: status=eva_native_tick(b->app); break;
         case 3: status=eva_native_key(b->app,data,(uint32_t)size,argument); break;
+#ifdef EVA_ANDROID_ABI33
+        case 4: case 5: status=0; break;
+#else
+        case 4: status=eva_native_edit(b->app,argument,data,(uint32_t)size); break;
+        case 5: status=eva_native_restore(b->app,data,(uint32_t)size); break;
+#endif
         default: b->busy=0; error(env,"Unknown Eva operation"); return NULL;
     }
     number(b,0); string(b,eva_native_error(b->app));
@@ -139,6 +145,28 @@ JNIEXPORT jbyteArray JNICALL Java_org_evascript_nativeui_Engine_dispatch(
     jbyteArray out=(*env)->NewByteArray(env,(jsize)b->length);
     if (out) (*env)->SetByteArrayRegion(env,out,0,(jsize)b->length,(const jbyte *)b->bytes);
     return out;
+}
+
+/* Pull after dispatch has finished. The frame's copy string is unrelated.
+ * Use ordinary UTF-8 bytes even for supplementary characters and empty text. */
+JNIEXPORT jint JNICALL Java_org_evascript_nativeui_Engine_snapshot(
+        JNIEnv *env,jclass type,jlong handle,jbyteArray dst) {
+    (void)type;
+    Bridge *b=(Bridge *)(intptr_t)handle;
+    if (!b || b->busy || !dst || (*env)->GetArrayLength(env,dst)!=1024) return -2;
+#ifdef EVA_ANDROID_ABI33
+    return -1;
+#else
+    char data[1024];
+    memset(data,0xff,sizeof(data));
+    b->busy=1;
+    int32_t n=eva_native_checkpoint(b->app,data,sizeof(data));
+    b->busy=0;
+    if (n==-1) return -1;
+    if (n<0 || n>=1024 || data[n]!=0 || memchr(data,0,(size_t)n)) return -2;
+    (*env)->SetByteArrayRegion(env,dst,0,n+1,(const jbyte *)data);
+    return n;
+#endif
 }
 
 JNIEXPORT void JNICALL Java_org_evascript_nativeui_Engine_dispose(

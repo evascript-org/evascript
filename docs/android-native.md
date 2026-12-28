@@ -18,11 +18,17 @@ From the extracted SDK root, or a checkout with a freshly built `eva.exe`,
 run the following command.
 
 ```powershell
-pwsh -NoProfile -File ./android/Build.ps1 -Source examples/ui/counter.eva -ApplicationId org.evascript.demo.counter -Title Counter
+pwsh -NoProfile -File ./android/Build.ps1 -Source examples/pocket/page.eva -ApplicationId org.evascript.demo.pocket -Title Pocket
 ```
 
-For the calculator, use `-Source examples/calculator/eva06.eva` and give it
-a separate application ID. The [build script](../android/Build.ps1) copies
+Open [Pocket](../examples/pocket/README.md), add a task, mark it complete
+and reopen the same installation. The completed item returns. Text left
+in the editor stays out of the save. A new debug key cannot update a
+previous installation signed with a different key. Uninstalling removes
+local data. Use separate application IDs when comparing builds.
+
+For the counter or calculator use `-Source examples/ui/counter.eva` or
+`-Source examples/calculator/eva06.eva`. The [build script](../android/Build.ps1) copies
 the project-relative imports, calls the compiler and links the UI with the
 [JNI bridge](../android/native/bridge.c). The [Android host](../android/host/EvaActivity.java)
 draws through View and Canvas. The APK targets API 36 and runs on API 26+
@@ -113,6 +119,42 @@ platform C library, virtual memory and a protected error boundary.
    Destroy and recreate a trapped instance. Other instances keep their state.
    `eva_native_heap` reports bytes in use in the active value space after
    dispatch. It excludes host graphics, native stacks and unused virtual pages.
+
+### Input and recovery in 3.4
+
+Rebuild the generated library and JNI host together. ABI 1 keeps the
+`EvaHost` and `EvaPaint` layouts. An input uses kind 4. Its `id` identifies
+the field, `text` contains the current value and `action` contains the hint.
+Bits 8 and 16 in `flags` mean disabled and hidden respectively.
+
+1. Call `eva_native_edit(app, index, text, bytes)` with the complete new
+   value. Use a non-null pointer even to clear the field. Supply 0–1023 bytes
+   of standard UTF-8 without NUL, CR or LF. The reducer receives
+   `[:input id text]`. Display the bound value after the event. A return of
+   1 means dispatched, 0 means ignored and −1 indicates an error.
+2. After the first frame has returned, read
+   `eva_native_checkpoint(app, dst, 1024)` to determine participation.
+   Restore existing data **before** writing the initial value. Call
+   `eva_native_restore(app, text, bytes)` once to deliver `[:restore text]`.
+   The application owns the data format and validation. Checkpoints may
+   contain line breaks. The same byte limit and NUL restriction apply.
+3. After subsequent events, read the checkpoint outside callbacks.
+   The count excludes the trailing NUL. Write a changed positive-length
+   result atomically. Zero requests deletion. A missing or `nil` checkpoint
+   returns −1. An invalid state, value or capacity returns −2. Both negative
+   results leave the destination untouched. Preserve the previous file.
+
+The Android host uses app-private local storage with backup disabled.
+The checkpoint is separate from `:copy`. Store only what the user has
+confirmed. Other hosts decide whether to implement a store. A Wasm harness
+can exchange bytes at `eva-input()` using `eva-edit(index, n)`,
+`eva-restore(n)` and `eva-checkpoint()`. See the [portable tests](../tests/aot/android-edit.cjs).
+
+To compare Pocket's Wasm and native callbacks on Windows, run
+`node tests/aot/pocket.cjs ./eva.exe` with Node 22 or later and Visual Studio
+C++ Build Tools. Use `--portable` to skip the C build. With the Android
+tools installed, `pwsh -NoProfile -File ./android/Test-Host.ps1 -Native -Pocket`
+also tests Java, JNI and cold restarts in separate JVMs without a device.
 
 ## Kernel ABI 1
 

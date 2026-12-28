@@ -54,6 +54,27 @@ a project or submitting a request.
   the backing canvas. A metric or a previous focus target can require an
   extra paint even when the business value is unchanged.
 
+## Single-line input and recovery
+
+Place `(ui/input "draft" "Write a task" 17)` in a layout. The arguments
+are the control ID, hint and font size. On Android, the system editor
+sends `[:input "draft" "Buy milk"]` to `update`. Return the current value
+in `:nodes`, for example `{"draft" {:text "Buy milk"}}`. The editor
+follows this value even if the reducer normalizes or rejects an edit.
+Check for a vector event before indexing it if the app also uses string actions.
+
+To recover confirmed data, add a top-level `:checkpoint` to the result
+of `bind`. Keep draft text separate. Use an empty string for an empty
+store and a versioned string for saved content. The application handles
+`[:restore savedText]` and validates the complete record before replacing
+its state. Omitting the field or returning `nil` leaves storage alone.
+The [Pocket model](../examples/pocket/model.eva) shows the two event paths.
+
+Android supplies the interactive editor and file store. A headless
+preview or custom Wasm host can replay these events explicitly. The
+stock Windows window and exported HTML page do not provide this editor
+or a checkpoint store. See the [ABI and limits](android-native.md).
+
 ## Explicit capture
 
 ```powershell

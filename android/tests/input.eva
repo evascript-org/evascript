@@ -1,0 +1,38 @@
+(import "std/ui" :as ui)
+
+; Android host fixture. The model deliberately refuses one edit, normalizes
+; another and emits invalid checkpoints on request. No test code enters apps.
+(def blank {:input "" :save ""})
+(fn view [s]
+  {:title "Input test" :width 300 :height 380
+   :body (ui/column [48 48 48 42 42 42 42] 6
+     [(ui/input "name" "名字" 16)
+      (assoc (ui/input "locked" "Locked" 16) :disabled true)
+      (assoc (ui/input "hidden" "Hidden" 16) :hidden true)
+      (ui/button "lines" "Lines" "lines")
+      (ui/button "invalid" "Invalid" "invalid")
+      (ui/button "off" "Off" "off")
+      (ui/button "clear" "Clear" "clear")])})
+(fn update [s e]
+  (cond
+    (= (type e) :vector)
+      (cond
+        (= (first e) :restore)
+          (let [saved (get e 1)]
+            (cond (= saved "erase") blank
+                  (= saved "old-v1") {:input "migrated" :save "new-v2"}
+                  :else {:input "restored" :save saved}))
+        (and (= (first e) :input) (= (get e 1) "name"))
+          (let [t (get e 2)]
+            (cond (= t "reject") s
+                  (= t "normalize") {:input "已纠正" :save "corrected"}
+                  :else {:input t :save t}))
+        :else s)
+    (= e "invalid") (assoc s :save "bad\u0000value")
+    (= e "lines") (assoc s :save "甲\n乙🥛")
+    (= e "off") (assoc s :save nil)
+    (= e "clear") blank
+    :else s))
+(fn bind [s]
+  {:nodes {"name" {:text (get s :input)}} :copy "do not save this" :checkpoint (get s :save)})
+{:state blank :view view :bind bind :update update}

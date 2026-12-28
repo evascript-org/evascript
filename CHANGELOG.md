@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.4.0 · Editable Android apps
+
+- Type with the system keyboard in an EvaUI single-line input. Applications receive the full text and decide which value appears after an edit.
+- Opt in to local recovery with an explicit checkpoint. The Android host keeps a private file, restores it after startup and protects an existing save if a write fails or another window has changed it.
+- Try [Pocket](examples/pocket/README.md), a five-item checklist. Check off a task, rename it, undo a deletion and reopen the app. Unconfirmed edits stay out of the saved list.
+- Replay edits and restores in the preview and Wasm test hosts. The [native ABI](docs/android-native.md) keeps the existing host and paint layouts. Rebuild both the library and host for the new entry points.
+- Build Android projects with nested relative imports. The packager now resolves dependency paths against the root reported by the compiler.
+
 ## 3.3.0 · Native Android compilation
 
 - Build a dual-ABI debug APK from an EvaUI project with [one command](docs/android-native.md). The offline SDK includes the Android View and Canvas host, JNI adapter, local signing and package checks. Minimum Android API level is 26.

@@ -1,0 +1,26 @@
+(import "std/ui/preview" :as preview)
+(import "std/test" :as test)
+(import "./android-edit.eva" :as edit)
+
+(def app {:state edit/initial :view edit/view :update edit/update :bind edit/bind})
+(def frames
+  (preview/replay app
+    [[:input "entry" "normalize"] [:input "entry" "ignore"] [:input "note" "水🐬"]
+     [:key "d"] [:input "entry" "disabled"] [:key "h"] [:input "entry" "hidden"]
+     [:key "m"] [:restore "opted out"] [:key "n"] [:restore "still out"]
+     [:key "o"] [:input "entry" "two\nlines"] [:restore "line 1\nline 2"]
+     [:input "entry" ""] [:input "reset" "not an input"]]))
+(fn field [i key] (get (get frames i) key))
+(fn node [i] (get (field i :tree) 1))
+(test/equal [(get (node 0) 1) (get (node 0) 13)] [4 "Name 🐬"] "kind and hint")
+(test/equal [(get (node 1) 7) (get (field 1 :binding) :checkpoint)]
+            ["NORMALIZED" "normalize"] "bound and stored values are independent")
+(test/equal (field 2 :dirty) [] "ignored text is not echoed")
+(test/equal (field 3 :dirty) [2] "only the second input changed")
+(test/equal (get (field 3 :state) :note) "水🐬" "UTF-8 input")
+(test/equal (map (lambda [i] (field i :handled)) [5 7 9 11 13 16])
+            [false false false false false false] "ignored and rejected events")
+(test/equal (get (field 14 :binding) :checkpoint) "line 1\nline 2" "multiline restore")
+(test/equal (get (field 15 :binding) :checkpoint) "" "explicit clear")
+(test/equal (field 16 :events) 10 "only handled events count")
+(print "Edit preview passed")

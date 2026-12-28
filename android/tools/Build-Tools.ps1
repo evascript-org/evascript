@@ -1,5 +1,15 @@
 # Loaded into a per-invocation scope by Build-Native.ps1.
 function FileDigest([string]$Name) { (Get-FileHash -LiteralPath $Name -Algorithm SHA256).Hash.ToLowerInvariant() }
+function Get-EvaAbiProfile([string]$HostHeader,[string]$GeneratedHeader) {
+    # The 3.4 additions are functions only. Reject unknown headers, and do
+    # not link edit/restore/checkpoint against a verified 3.3 source file.
+    if($HostHeader -cne '81d972d89f19ef7796daa6d4a1bd751817b108c20f856e46da05caf24987afb8'){
+        throw 'Wrong Android host ABI 1 header'
+    }
+    if($GeneratedHeader -ceq $HostHeader){return '3.4'}
+    if($GeneratedHeader -ceq '3bb3f8272a90367f536a9a25e1e5a7d20d2befe2eb1a365d79f232cc9ae52c52'){return '3.3'}
+    throw 'Compiler output ABI 1 header differs from known Android interfaces'
+}
 function SaveNativeJson([string]$Name,$Value){
     [IO.File]::WriteAllText($Name,(ConvertTo-Json -InputObject $Value -Depth 40)+[Environment]::NewLine,[Text.UTF8Encoding]::new($false))
 }
@@ -30,6 +40,7 @@ function NewNativeLib([string]$Abi){
         '-ffunction-sections','-fdata-sections','-fno-ident','-shared',"-I$scratch/native","-I$hostDir/native",
         '-Wl,--no-undefined,--build-id=sha1,--gc-sections,-z,relro,-z,now,-z,noexecstack,-z,max-page-size=16384,-soname,libeva_ui.so',
         "$hostDir/native/bridge.c")+$cFiles+@('-lm','-o',$so)
+    if($profileVersion -ceq '3.3'){$flags+='-DEVA_ANDROID_ABI33=1'}
     RunTool "$platform/bin/clang.exe" $flags
     RunTool "$platform/bin/llvm-strip.exe" @('--strip-unneeded',$so)
     RunTool "$platform/bin/llvm-readelf.exe" @('-h','-l','-d','-W','--dyn-syms',$so) "$run/logs/$Abi.elf.txt"
@@ -40,7 +51,7 @@ function NewNativeLib([string]$Abi){
     if(!$segments.Count -or @($segments|Where-Object {$_ -notmatch '\s0x4000\s*$' -or $_ -match 'RWE'}).Count -or
         !($elf -match "Machine:\s+$machine") -or ($elf -match '\(TEXTREL\)') -or !($elf -match 'GNU_RELRO') -or
         @($needed|Where-Object {$_ -notin 'libc.so','libm.so','libdl.so'}).Count){throw "ELF verification failed $Abi"}
-    foreach($symbol in 'machine','create','dispatch','dispose'){
+    foreach($symbol in 'machine','create','dispatch','snapshot','dispose'){
         if(!($elf -cmatch "GLOBAL\s+DEFAULT\s+\d+\s+Java_org_evascript_nativeui_Engine_$symbol$")){throw "Missing JNI export $symbol"}
     }
     [ordered]@{architecture=$cpu;api=26;sha256=FileDigest $so;bytes=(Get-Item -LiteralPath $so).Length;loadSegments=$segments.Count;alignment=16384;needed=$needed}
