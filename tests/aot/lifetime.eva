@@ -1,0 +1,15 @@
+(import "std/memory" :as mem)
+(fn norm [i]
+  (let [q [i (+ i 1) false]
+        left (get q 0)
+        r {:a (get q 1) "a" left :b (get q 2)}]
+    (if (and (= (count q) 3) (not (empty? r)) (= (get q -1) nil)
+             (= (get r :b) false) (= (get q 4) nil) (= (get r :missing) nil))
+      (- (get r :a) (get r "a"))
+      (fail "Local field mismatch"))))
+(fn touch [n total] (if (= n 0) total (touch (- n 1) (+ total (norm n)))))
+(fn measure [n]
+  (let [before (mem/used) cols (mem/collections) value (touch n 0)
+        after (mem/used) end (mem/collections)]
+    (print (json [value (- after before) (- end cols)]))))
+(measure 100000)

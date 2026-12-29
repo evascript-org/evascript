@@ -1,0 +1,40 @@
+; Optional console instrumentation. Entry precedes the loop restart label.
+; One optimized tail loop therefore remains one measured native activation.
+(def PF-PATH 2916)
+(def PF-SITES 2920)
+(def PF-CURRENT 2924)
+(fn pf-label [s]
+  (let [n (z-len s)]
+    (if (> n 120) (static-text 1 (z "...") 3) (static-text 1 s n))))
+(fn pf-config []
+  (let [path (m32 PF-PATH)]
+    (c-int (static-text 1 path (z-len path)))
+    (c-int (pf-label (ix-basename (m32 INPUT))))
+    (call-name (z "prof-begin")) (discard)))
+(fn pf-enter [f]
+  (s32 PF-CURRENT 0)
+  (if (and (m32 PF-PATH) (= (at f 32) BODY-USER))
+    (let [n (at f 8) unit (node-module n) named (form-is n (z "fn"))
+          name (if named (token (second n)) (z "lambda"))]
+      (cond
+        ; Capture the coordinator's actual rows before the SDK projects
+        ; them to public result maps. No worker payload or error is copied.
+        (and (m32 PARALLEL-NS) (= unit (m32 PARALLEL-NS)) named (same name (z "report")))
+          (do (load-local 0) (call-name (z "prof-tasks")) (discard))
+        (or (not unit) (at unit 24) (= unit (m32 INTENT-NS))) 0
+        :else
+          (do (if (>= (m32 PF-SITES) 512)
+                (diag-target (z "A profile accepts up to 512 linked application functions") 0) 0)
+              (s32 PF-CURRENT 1)
+              (c-int (m32 PF-SITES)) (inc PF-SITES)
+              (c-int (pf-label name))
+              (c-int (pf-label (ix-basename (node-src n))))
+              (c-int (node-line n)) (call-name (z "prof-enter")) (discard)))) 0))
+(fn pf-return []
+  (if (m32 PF-CURRENT) (call-name (z "prof-leave")) 0))
+(fn pf-install []
+  (if (or (m32 GUI) (m32 HTTP-NS) (m32 HTTP-CLIENT-NS) (m32 DBG-OUT)
+          (m32 PREVIEW-NS) (m32 GUARD-CLI) (m32 REVIEW-MODE))
+    (diag-target (z "--profile requires a local native console application") 0) 0)
+  (sdk-include (if (linux) (z "runtime/profile-linux.eva") (z "runtime/profile-windows.eva")))
+  (sdk-include (z "runtime/profile.eva")))

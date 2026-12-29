@@ -1,5 +1,30 @@
 # Changelog
 
+## 4.0.0 · Libraries, profiling and replay
+
+* Build a two-argument EvaScript handler with `eva build --library` for a C99 host or add `--wasm`. [ABI 1](docs/extensions.md) uses borrowed UTF-8 and byte slices, explicit instance lifetimes and optional host callbacks.
+* Bundle locked transitive sources and licenses on Windows. Import them into a fresh dependency directory with an independently supplied digest. See [offline packages](docs/packages.md).
+* Capture coordinator CPU, elapsed time, memory counters and joined tasks with [`eva run --profile`](docs/profile.md). Inspect Windows and Linux records in EvaView.
+* Use [`timeline compare`](docs/timeline.md#compare-records-from-different-builds) to verify two pinned records and identify the first response and state differences per side. Restore still requires the original compiler and build.
+
+## 3.9.0 · Numerical workloads
+
+* Add x64 SIMD for eligible reductions and dense byte columns, with a [scalar reference mode](docs/compute.md).
+* Inline bounded numeric helpers and opt into ordered batches for independent maps with `--auto-parallel`. Respect lexical bindings when identifying intent queries.
+
+## 3.8.0 · Lifetimes
+
+* Replace eligible local vectors and maps with compiler-managed slots. Preserve evaluation order and retain heap objects on uncertain escapes.
+* Add [`std/buffer`](docs/ownership.md) for scoped ownership, checked read borrows and immutable freezing.
+
+## 3.7.0 · Structured tasks
+
+* Schedule groups on a bounded pool with ordered results, FIFO channels, cooperative cancellation, timeouts and error propagation. See [`std/task`](docs/tasks.md).
+
+## 3.6.0 · Expression macros
+
+* Stabilize expression macros with exported templates, expansion reports and a native viewer. See [the inventory example](examples/macros/README.md).
+
 ## 3.6.0-preview.1 · User-defined expression macros
 
 * Expand module-local and exported `defmacro` declarations before ordinary type checking and code generation. Templates support quotation, splicing, rest parameters, fresh symbols and lexical scope protection. Compile-time operations are restricted and bounded.

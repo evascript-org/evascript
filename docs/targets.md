@@ -13,9 +13,9 @@ $app = 'examples/appointments'
 .\bin\check\EvaView.exe --folder $app --graph targets --case 4
 ```
 
-The [plan](../examples/appointments/targets.plan.json) includes both desired builds and desired rejections. The 3.6.0-preview.1 sample reproduces 12 images in two independent trees and rejects 7 unsupported combinations before building. EvaView numbers cases from zero. Use `--case 4` to see the Linux HTTP server or `--case 5` to trace the same entry to the missing listener capability on Wasm. A green byte comparison and a test observation answer different questions. An empty observation means that these hosts supplied no comparable behavior sample for this entry.
+The [plan](../examples/appointments/targets.plan.json) includes both desired builds and desired rejections. The 4.0.0 sample reproduces 12 images in two independent trees and rejects 7 unsupported combinations before building. EvaView numbers cases from zero. Use `--case 4` to see the Linux HTTP server or `--case 5` to trace the same entry to the missing listener capability on Wasm. A green byte comparison and a test observation answer different questions. An empty observation means that these hosts supplied no comparable behavior sample for this entry.
 
-We collected [103 observations](../examples/appointments/targets.tests.json) for 3.6.0-preview.1. All values matched the 3.5.0 sample. Each of the eight runs carries the full digest of its own image.
+We collected [103 observations](../examples/appointments/targets.tests.json) with 4.0.0. All values matched 3.6.0-preview.1. Each of the eight runs includes the digest of the tested image.
 
 | Entry | Hosts | Samples per host | Total |
 | --- | --- | ---: | ---: |
@@ -25,21 +25,16 @@ We collected [103 observations](../examples/appointments/targets.tests.json) for
 
 One offline Playwright Headless Shell reproduced the eight UI states using clicks and keyboard shortcuts. Each state counts once. A Linux x86-64 guest rebuilt all 12 images, reproduced both host compilers and ran the Linux quote and loopback HTTP tests. The same guest compared Android sources against the Windows builds.
 
-With the same lock and plan, 3 of the 12 images match the 3.5.0 builds byte for byte. These are the changed images.
+With the same lock and plan, 8 of the 12 images match the 3.6.0-preview.1 builds byte for byte. The remaining images changed in content. File length alone cannot establish equality.
 
-| Entry | Target | 3.5.0 bytes | 3.6.0-preview.1 bytes | Change in bytes |
+| Entry | Target | 3.6.0-preview.1 bytes | 4.0.0 bytes | Change in bytes |
 | --- | --- | ---: | ---: | ---: |
-| `quote.eva` | windows | 94,720 | 91,136 | -3,584 |
-| `quote.eva` | linux | 100,264 | 96,168 | -4,096 |
-| `main.eva` | windows | 171,008 | 160,768 | -10,240 |
-| `main.eva` | linux | 166,711 | 154,423 | -12,288 |
-| `preview.eva` | windows | 187,904 | 182,784 | -5,120 |
-| `service.eva` | storage | 237,056 | 226,816 | -10,240 |
-| `quote.eva` | tools | 95,744 | 92,160 | -3,584 |
-| `desktop.eva` | windows | 225,280 | 218,112 | -7,168 |
-| `previous.eva` | storage | 210,944 | 201,728 | -9,216 |
+| `main.eva` | windows | 160,768 | 160,768 | +0 |
+| `main.eva` | linux | 154,423 | 154,423 | +0 |
+| `service.eva` | storage | 226,816 | 227,328 | +512 |
+| `previous.eva` | storage | 201,728 | 201,728 | +0 |
 
-The [paired report](../examples/appointments/targets.json) identifies the 3.6.0-preview.1 Windows compiler by its SHA-256 digest `123fe1efcd654fe4dce7f73cef62c32a69b0797fa08449f783af19815f2b43c5`. The Linux compiler has SHA-256 `6c11de16c67be5ba3225e1cdd8c508d8faddb4f27cea357be312e24bf1e7f5ba`. The 3.5.0 receipts fail with `invalid_observation` because their image hashes differ. Keep each compiler with the samples it produced. The [performance data](performance-v3.1.md) covers the earlier 3.1 builds.
+The [paired report](../examples/appointments/targets.json) identifies the 4.0.0 Windows compiler by its SHA-256 digest `a8276a9f87dacc92ea8ac5f03f36fbdd8bfd32d74af874c11c26bcf5fc492864`. The Linux compiler has SHA-256 `45af5e5c93c6f6022f94a6c5c4a9133327323512abae8902e840a04af403d669`. Supplying the preview receipts failed with `invalid_observation`. Keep each compiler with the samples it produced. The [performance data](performance-v3.1.md) covers the earlier 3.1 builds.
 
 The Linux host check also compares six Android source files against `host-android.sha256` from Windows. Both the incoming compiler and a fresh self-build generate C and a header for the counter UI, a kernel with explicit UTF-8 imports and [Pocket](../examples/pocket/README.md). This comparison covers source generation. The [Android guide](android-native.md) covers native linking and APK verification separately.
 

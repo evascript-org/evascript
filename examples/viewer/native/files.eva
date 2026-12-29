@@ -7,6 +7,8 @@
 (def SELECTED-FILE 2372)
 (def SHORT-LIST 2376)
 (def CLI-EXPANSION 2388)
+(def CLI-PROFILE 2392)
+(def SHOW-PROFILE 2396)
 
 (fn file-name [p last]
   (cond (= (m8 p) 0) last
@@ -50,6 +52,7 @@
     (do (set-int (m32 FILES) (m32 FILE-COUNT) (m32 NAME))
         (s32 SELECTED-FILE (m32 FILE-COUNT)) (increase FILE-COUNT)) 0))
 (fn source-ready [path src n builtin keep-tree]
+  (s32 SHOW-PROFILE 0)
   (if (not keep-tree) (s8 (m32 TREE-ROOT) 0) 0)
   (s32 TREE-HOME 0)
   (s32 DOC-FREE RT-SECOND)
@@ -78,22 +81,51 @@
       (> (m32 1040) MAX-SOURCE) -2
       (not (= (m32 1040) (m64 1048))) -1
       :else (do (s8 (+ src (m32 1040)) 0) (m32 1040)))))
-; An expansion document is a projection of the selected JSON file only.
+; The body is deliberately a comment-only document, so names in an
+; untrusted profile cannot be parsed as declarations. Add appearance to
+; the projection only, without changing the read-only text or offsets.
+(fn profile-ink [p end colors normal]
+  (if (< p end)
+    (let [c (m8 p)
+          block (and (= c 226) (<= (+ p 3) end) (= (m8 (+ p 1)) 150) (= (m8 (+ p 2)) 136))
+          width (if block 3 1)
+          style (cond block S-STRING (and (>= c 48) (<= c 57)) S-NUMBER
+                      (= c 59) S-PUNCT :else normal)]
+      (mem-fill colors style width)
+      (profile-ink (+ p width) end (+ colors width) normal)) 0))
+(fn profile-styles [d i]
+  (if (< i (lines d))
+    (let [p (line-at d i) end (line-end d i)
+          start (or (= i 0) (and (> i 0) (= (line-at d (- i 1)) (- p 1))))]
+      (profile-ink p end (+ (style-buffer d) (- p (doc-text d)))
+        (cond start S-SYMBOL (= i 1) S-COMMENT :else S-BODY))
+      (profile-styles d (+ 1 i))) 0))
+; Expansions and profiles are projections of the selected JSON file only.
 ; Keep the verified, bounded text and never open a path named in the data.
 (fn read-expansion [path]
   (let [absolute (absolute-path path) mark (m32 RT-HEAP)
         raw (if absolute (read-report-file absolute) 0)
         step (if (m32 CLI-STEP) (number-argument (m32 CLI-STEP)) 0)
+        page (m32 CLI-PROFILE)
         display (if (and raw (within step 0 4096))
-                  (rt-call (cfg (z ":expansion-open")) (rt-two raw (rt-small step))) 0)
+                  (if page (rt-call (cfg (z ":profile-open")) (rt-two raw (rt-small page)))
+                    (rt-call (cfg (z ":expansion-open")) (rt-two raw (rt-small step)))) 0)
         n (if display (rt-size display) 0) staging (m32 INCOMING)]
     (if (and n (<= n MAX-SOURCE))
       (do (text-copy staging (rt-data display) n) (s8 (+ staging n) 0)) 0)
     (s32 RT-HEAP mark)
     (cond (not raw) (report-error (z ":unreadable"))
-          (not n) (report-error (z ":bad-expansion"))
+          (not n) (report-error (if page (z ":bad-profile") (z ":bad-expansion")))
           (> n MAX-SOURCE) (report-error (z ":large"))
-          :else (source-ready absolute staging n 0 false))))
+          :else (let [ok (source-ready absolute staging n 0 false)]
+                  (if (and ok page)
+                    (do (s32 SHOW-PROFILE page) (profile-styles (m32 DOC-RAW) 0)) 0) ok))))
+(fn profile-switch [page]
+  (let [previous (m32 SHOW-PROFILE)]
+    (if (and previous (within page 1 6) (not (= previous page)))
+      (do (s32 CLI-PROFILE page)
+          (if (read-expansion (current-file)) true
+            (do (s32 CLI-PROFILE previous) false))) 0)))
 (fn read-disk [path keep-tree]
   (let [absolute (absolute-path path) src (m32 INCOMING)]
     (cond

@@ -38,6 +38,7 @@
    "tasks" "任务性能"
    "data" "数据事务"
    "storage" "本地存储"
+   "extension" "宿主扩展" "library" "原生库" "library-wasm" "WebAssembly 库"
    "arguments" "命令行参数"
    "users" "使用方" "exports" "公开接口" "declared" "声明需要" "static" "静态发现"
    "observed" "运行时发生" "unobserved" "暂无记录" "newAccess" "新增访问" "declaredAccess" "声明"

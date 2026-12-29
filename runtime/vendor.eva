@@ -1,0 +1,57 @@
+; Linked only into the embedded package controller. No extraction over
+; existing files. Keep handles through validation. Windows requires all
+; descendant handles closed before renaming their parent directory.
+(extern VFileInfo "kernel32.dll" "SetFileInformationByHandle" 4)
+(fn vendor-discard [h]
+  (s32 1040 1) (VFileInfo h 4 (ptr 1040) 4))
+(fn vendor-finish [table count committed]
+  (if (> count 0)
+    (let [last (- count 1) h (m64 (+ table (* 64 last)))]
+      (if committed 0 (vendor-discard h))
+      (WClose h)
+      (vendor-finish table last committed)) 0))
+(fn vendor-same [old info]
+  (and (not (band (m32 info) 1040))
+       (= (m32 (+ info 44)) 1)
+       (= (m32 (+ old 28)) (m32 (+ info 28)))
+       (= (m64 (+ old 48)) (m64 (+ info 48)))
+       (= (m64 (+ old 4)) (m64 (+ info 4)))))
+; A rename can lose a race with another creator. Only discard an original
+; file on the same volume, via the handle whose identity we just checked.
+(fn vendor-rollback [table rows i info]
+  (if (< i (rt-size rows))
+    (let [old (+ (+ table (* 64 i)) 8) file (fs-path (rt-a (rt-nth rows i)))
+          h (WCreate (win-path file) 65664 0 0 3 2097152 0)]
+      (if (= h -1) 0
+        (do (if (and (GFileInfo h (ptr info)) (vendor-same old info)) (vendor-discard h) 0)
+            (WClose h)))
+      (vendor-rollback table rows (+ i 1) info)) 0))
+(fn vendor-write [table rows i]
+  (if (= i (rt-size rows)) true
+    (let [item (rt-nth rows i) p (fs-path (rt-a item)) data (rt-text (rt-b item))
+          n (rt-size data) h (WCreate (win-path p) 1073807360 5 0 1 128 0)]
+      (if (= h -1) (do (vendor-finish table i false) false)
+        (let [entry (+ table (* 64 i))]
+            (s64 entry h)
+            (if (and (= (rt-zlen (rt-data data)) n)
+                     (WWrite h (ptr (rt-data data)) n (ptr 1040) 0) (= n (m32 1040))
+                     (GFileInfo h (ptr (+ entry 8))))
+              (vendor-write table rows (+ i 1))
+              (do (vendor-finish table (+ i 1) false) false)))))))
+(fn vendor-commit [table rows from to]
+  (vendor-finish table (rt-size rows) true)
+  (let [src (win-path (fs-path from)) dst (win-wide (fs-path to) 1638400 32768)]
+    ; MOVEFILE_WRITE_THROUGH only. Never set MOVEFILE_REPLACE_EXISTING.
+    (if (and src dst (WReplace src dst 8)) 6
+      (let [code (WLastError)]
+        (vendor-rollback table rows 0 (rt-alloc 56))
+        (rt-small code)))))
+(fn p-vendor-publish [args]
+  (rt-effect)
+  (let [rows (rt-a args) n (rt-size rows) table (rt-alloc (* 64 n))]
+    (if (not (vendor-write table rows 0)) (rt-small -1)
+      (let [issue (rt-call (rt-b args) (rt-new-seq RT-VEC 0))]
+        (if issue (do (vendor-finish table n false) issue)
+          (vendor-commit table rows (rt-c args) (rt-nth args 3)))))))
+(fn p-vendor-empty [args]
+  (rt-bool (WRemoveDir (win-path (fs-path (rt-a args))))))

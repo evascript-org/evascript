@@ -1,5 +1,12 @@
 # EvaView
 
+## Inspect CPU, memory and concurrency
+
+Run `eva run --profile sample.json examples/profile.eva`, then open
+`EvaView.exe --profile sample.json`. The [profiling guide](profile.md)
+explains self time, memory changes and worker counters. Linux and Windows
+produce the same record format with different CPU units.
+
 ## Inspect an expression macro
 
 `EvaView.exe --expansion examples/macros/expanded.json --step 3` opens a

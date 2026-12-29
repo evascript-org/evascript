@@ -13,7 +13,7 @@
                   (= (file-size path) (get row 1)) (= (sha256 (read-bytes path)) (get row 2))))
       (fail (str "SDK mismatch " path)) (assoc seen path true))))
 (let [rows (get record-set "files")]
-  (if (not (and (= (get record-set "schema") "evascript.sdk/v1") (= (get record-set "release") "3.6.0-preview.1")
+  (if (not (and (= (get record-set "schema") "evascript.sdk/v1") (= (get record-set "release") "4.0.0")
                 (= (type rows) :vector) (= (count rows) (count sdk/catalog))
                 (= (map path-of rows) sdk/catalog)))
     (fail "Incomplete or mismatched SDK inventory") nil)

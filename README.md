@@ -24,23 +24,32 @@ eva pack
 
 Open `dist/web/Counter.html` and try the buttons. Share `dist/packages/Counter.zip`. The [project guide](docs/projects.md) covers console, native Windows and Android apps, the optional APK toolchain and running without changing PATH.
 
-## Try expression macros in the 3.6 preview
+## Try the 4.0 source build
 
-Build the 3.6.0-preview.1 sources or extract the matching offline SDK for this example. The 3.5 series predates `defmacro`.
+Build from [source](docs/migration.md) or extract the 4.0.0 offline SDK.
+Use the compiler in that directory if you have 3.5.1 on PATH.
+The examples below require the newer compiler.
 
 ```text
-eva run examples/macros/main.eva
-eva expand examples/macros/main.eva
-EvaView.exe --expansion examples/macros/expanded.json --step 3
+.\eva.exe run examples/macros/main.eva
+.\eva.exe expand examples/macros/main.eva
+.\EvaView.exe --expansion examples/macros/expanded.json --step 3
+.\eva.exe run --profile sample.json examples/profile.eva
+.\EvaView.exe --profile sample.json
 ```
 
-The [inventory example](examples/macros/README.md) shows how a template evaluates an argument once and how a repeated argument can expand twice. The [macro guide](docs/macros.md) explains scope marks, the restricted template language and inspection. The final command uses the Windows viewer.
+The [inventory example](examples/macros/README.md) shows when a macro
+evaluates an expression twice. The [profiling example](docs/profile.md)
+separates a function's own work from calls and time waiting for tasks.
+Choose a new report name for each run. The [4.0 guide](docs/v4.md)
+lists the supported targets, optional optimizations, library interface and
+cross-build comparison tools.
 
 ## Our vision
 
 Our goal is a high-performance, general-purpose language that coding assistants can write efficiently and people can understand by inspecting program behavior. You or your existing assistant edit `.eva` files directly. EvaScript compiles the program and checks it against independently defined rules. People use EvaView to review the results, resolve ambiguity and decide what may ship.
 
-The [3.6.0-preview.1 source build](docs/migration.md) includes an offline SDK, a persistent appointment application and a second exercise for [equipment loans](examples/loans/README.md). Work on ordinary scripts and review their results without connecting a model. The [roadmap](docs/roadmap-v3.md) keeps independent onboarding and a [five-person usability study](docs/study.md) open.
+The [4.0.0 source build](docs/migration.md) includes an offline SDK, a persistent appointment application and a second exercise for [equipment loans](examples/loans/README.md). Work on ordinary scripts and review their results without connecting a model. The [roadmap](docs/roadmap-v3.md) keeps independent onboarding and a [five-person usability study](docs/study.md) open.
 
 ## Build a native Android checklist
 
@@ -112,7 +121,7 @@ To try the real [desktop application and SQLite service](examples/appointments/R
 
 ```powershell
 .\eva.exe run --tools tools/build-appointments.eva
-.\bin\v3.6.0-preview.1\appointments\OpenAppointments.exe
+.\bin\v4.0.0\appointments\OpenAppointments.exe
 ```
 
 [Language reference](docs/language.md) · [Standard library](docs/library.md) · [Diagnostics and trace formats](docs/contracts.md) · [Visual review guide](docs/evaview.md) · [Offline SDK and migration](docs/migration.md)
@@ -212,7 +221,7 @@ Set-Location evascript
 
 The compiler, runtime and application build tools are written in EvaScript. The compiler embeds the SDK. You can build and run these examples offline without Go, Python or Node.js.
 
-Use `.\eva.exe run --tools tools/make-sdk.eva -- bin/portable` to build the full developer kit in a **new** directory. Extract `bin/portable/EvaScript-3.6.0-preview.1-x64.zip` and run `.\eva.exe run --tools tools/verify-sdk.eva` from the extracted root. Use `--tools` or `--host` only with trusted code.
+Use `.\eva.exe run --tools tools/make-sdk.eva -- bin/portable` to build the full developer kit in a **new** directory. Extract `bin/portable/EvaScript-4.0.0-x64.zip` and run `.\eva.exe run --tools tools/verify-sdk.eva` from the extracted root. Use `--tools` or `--host` only with trusted code.
 
 ## Review an AI change without reading code
 
@@ -239,7 +248,7 @@ EvaRepair opens with a [real two-attempt run](examples/shipping-repair/record/re
 
 ```powershell
 .\eva.exe run --tools examples/shipping-repair/build.eva
-.\bin\v3.6.0-preview.1\EvaRepair.exe
+.\bin\v4.0.0\EvaRepair.exe
 .\eva.exe run --tools examples/shipping-repair/experiment.eva -- bin/recheck retry
 ```
 
@@ -251,10 +260,10 @@ In the [shipping demo](examples/shipping-guard/README.md), deleting the two fail
 
 ```powershell
 .\eva.exe run --tools examples/shipping-guard/build.eva
-.\bin\v3.6.0-preview.1\EvaGuard.exe
+.\bin\v4.0.0\EvaGuard.exe
 ```
 
-The build records five comparisons and four single-case replays. EvaGuard displays the captured evidence on the desktop or in `bin/v3.6.0-preview.1/EvaGuard.html`. [Run the verifier directly](docs/guard.md#try-the-shipping-check) to check another implementation. Keep the verifier and the expected approval digest outside the proposing agent's control. A single matching replay cannot pass the full check.
+The build records five comparisons and four single-case replays. EvaGuard displays the captured evidence on the desktop or in `bin/v4.0.0/EvaGuard.html`. [Run the verifier directly](docs/guard.md#try-the-shipping-check) to check another implementation. Keep the verifier and the expected approval digest outside the proposing agent's control. A single matching replay cannot pass the full check.
 
 ## Catch an incorrect change and a missing change
 

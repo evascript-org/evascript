@@ -1,0 +1,28 @@
+; An owner has exactly the layout of immutable bytes. The compiler proves
+; exclusive access during construction. Freezing publishes the same value.
+(fn p-buffer-new [args]
+  (let [n (rt-integer (rt-a args))]
+    (if (or (< n 0) (> n 4194304)) (rt-fail (z "Expected a buffer size of 0..4194304")) 0)
+    (let [v (rt-blob RT-BYTES n)] (mem-fill (rt-data v) 0 n) v)))
+(fn rt-buffer-check [args]
+  (let [v (rt-a args)]
+    (if (= (rt-kind v) RT-BYTES) v (rt-fail (z "Expected owned bytes")))))
+(fn p-buffer-alias [args] (rt-buffer-check args))
+(fn p-buffer-size [args] (rt-small (rt-size (rt-buffer-check args))))
+(fn rt-buffer-address [args]
+  (let [v (rt-buffer-check args) i (rt-integer (rt-b args))]
+    (if (or (< i 0) (>= i (rt-size v))) (rt-fail (z "Buffer index out of range")) 0)
+    (+ (rt-data v) i)))
+(fn p-buffer-read [args] (rt-small (m8 (rt-buffer-address args))))
+(fn p-buffer-write [args]
+  (let [p (rt-buffer-address args) v (rt-integer (rt-c args))]
+    (if (or (< v 0) (> v 255)) (rt-fail (z "Expected byte in 0..255")) 0)
+    (s8 p v) (rt-small v)))
+; A small scalar or a value that predates the owner cannot reach any
+; allocation in its scope. Keep newer results, including frozen buffers,
+; intact. Do not rewind a live evidence log.
+(fn rt-buffer-leave [value owner]
+  (if (and (not (m32 2660)) (or (band value 3) (< value owner)))
+    (let [delta (- (m32 RT-HEAP) owner)]
+      (if (> delta 0) (do (gc-reclaimed delta) (s32 RT-HEAP owner)) 0)) 0)
+  value)

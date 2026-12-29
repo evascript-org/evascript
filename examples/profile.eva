@@ -1,0 +1,17 @@
+; eva run --profile run.json examples/profile.eva
+; EvaView --profile run.json
+(import "std/task" :as task)
+(import "std/collections" :as seq)
+
+(fn weight [n total]
+  (if (= n 0) total (weight (- n 1) (+ n total))))
+(fn survey [turn score]
+  (if (= turn 0) (get score :total)
+    (survey (- turn 1) {:total (+ (get score :total) (% turn 7)) :last turn})))
+(fn region [population] (weight population 0))
+(fn census []
+  (let [trend (survey 60000 {:total 0 :last 0})
+        sum (weight 2000000 0)
+        group (task/run 2 region [800 1200 2400 600] {})]
+    [trend sum (task/checked group)]))
+(print (json (census)))

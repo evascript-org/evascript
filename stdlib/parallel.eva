@@ -30,13 +30,29 @@
      :waitUs (get row 4) :runUs (get row 5) :started (= (get row 10) 0)
      :allocatedBytes (+ scratch kept) :reclaimedBytes scratch :retainedBytes kept
      :collections (get row 9)}))
-(fn run [workers f items options]
-  (let [rows (__parallel-run workers f items (get options :timeoutMs 0)
-                             (get options :failFast false) (get options :cancelled false))
-        results (seq/map-indexed (lambda [i row] (detail row)) rows)
+(fn report [rows]
+  (let [results (seq/map-indexed (lambda [i row] (detail row)) rows)
         errors (filter (lambda [r] (= :error (get r :status))) results)
         stops (filter (lambda [r] (= :cancelled (get r :status))) results)
         timeouts (filter (lambda [r] (= :timeout (get r :status))) results)]
     {:ok (= (+ (count errors) (count stops) (count timeouts)) 0)
      :results results :errors errors :cancelled (count stops) :timedOut (count timeouts)}))
+(fn run [workers f items options]
+  (report (__parallel-run workers f items (get options :timeoutMs 0)
+                          (get options :failFast false) (get options :cancelled false))))
+(fn schedule [workers f items options]
+  (let [caps (get options :channels [])]
+    (report (__parallel-schedule workers f items (get options :timeoutMs (if (empty? caps) 0 5000))
+                                 (get options :failFast false) (get options :cancelled false) caps))))
+(fn job-id [] (__parallel-job))
+(fn transmit [id value wait] (get [:sent :full :closed] (__parallel-send id value wait)))
+(fn take-message [id wait]
+  (let [packet (__parallel-receive id wait) state (first packet)]
+    {:ok (= state 0) :status (get [:received :empty :closed] state) :value (get packet 1)}))
+(fn close-channel [id] (__parallel-close id))
+(fn auto-stats []
+  (let [m (__parallel-auto-stats)]
+    {:groups (first m) :items (get m 1) :fallbacks (get m 2) :workers (get m 3)}))
+(export auto-stats)
+(export schedule job-id transmit take-message close-channel)
 (export run checkpoint cancel micros elapsed-us)

@@ -56,6 +56,7 @@
   (s32 STATUS 0) (s32 ERROR-TEXT 0)
   (if (and (pg-ready) (pg DV-PLAY) (not (same cmd (z ":dv-play")))) (dv-pause) 0)
   (cond
+    (equal-z cmd (z ":profile")) (profile-switch arg)
     (and (m32 CLI-LIVE)
          (or (equal-z cmd (z ":open")) (equal-z cmd (z ":open-folder"))
              (equal-z cmd (z ":demo")) (equal-z cmd (z ":self")) (equal-z cmd (z ":review"))))

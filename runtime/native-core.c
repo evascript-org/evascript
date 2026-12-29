@@ -9,6 +9,12 @@
 #if EVA_KERNEL_ABI != 1 || EVA_KERNEL_MEMORY_BYTES != 134217728u
 #error Incompatible EvaKernel header
 #endif
+#elif defined(EV_LIBRARY)
+#include "eva_library.h"
+#define EV_CONTEXT EvaLibrary
+#if EVA_LIBRARY_ABI != 1 || EVA_LIBRARY_MAX_BYTES != 1048576u
+#error Incompatible EvaScript library header
+#endif
 #else
 #include "eva_native.h"
 #define EV_CONTEXT EvaNative
@@ -42,6 +48,8 @@ struct EV_CONTEXT {
     EvaKernelInvoke *imports;
     int bad_range;
     uint32_t last_export;
+#elif defined(EV_LIBRARY)
+    EvaLibraryHost host;
 #else
     EvaHost host;
     uint32_t heap;

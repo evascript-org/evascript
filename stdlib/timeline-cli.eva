@@ -1,5 +1,5 @@
 ; Embedded Windows controller. Only run and a fully checked resume may
-; reach the native driver. Verify needs no compiler, plan or application.
+; reach the native driver. Neither verify nor compare loads application code.
 (import "std/json" :as wire)
 (import "std/collections" :as seq)
 (import "./timeline.eva" :as t)
@@ -52,6 +52,7 @@
 (fn options [args]
   (let [op (get args 1) path (get args 2)
         keys (match op "run" ["-o"] "verify" ["--pin"]
+                   "compare" ["--pin" "--against" "--against-pin"]
                    "resume" ["--record" "--pin" "--side" "--step" "--snapshot" "-o"] _ nil)
         opts (if (and keys path (not (empty? path))) (collect args 3 keys {}) nil)]
     (if opts (assoc opts :op op :path path) (bad "INVALID_ARGUMENTS"))))
@@ -166,6 +167,55 @@
           :else (let [r (parsed raw) doc (value-of r) issue (limit-issue r "record")
                       err (t/record-error sha256 doc)]
                   (cond issue issue err (invalid doc err) :else {:record doc :pin pin})))))
+; Compare independently verified records. Keep JSON types and distinguish
+; absent entries from null. A path consists of keys and numeric indices.
+(fn first-index [a b i]
+  (cond (or (>= i (count a)) (>= i (count b))) i
+        (= (get a i) (get b i)) (first-index a b (+ 1 i))
+        :else i))
+(fn observed [v]
+  (if (= v :absent) {:present false}
+    (let [s (json v) n (count (utf8 s))]
+      (if (<= n 256) {:present true :value v}
+        {:present true :omitted true :bytes n :sha256 (sha256 s)}))))
+(fn path-part [k]
+  (if (or (= (type k) :number) (<= (count (utf8 k)) 120)) k
+    {:keySha256 (sha256 k)}))
+(fn first-leaf [a b path]
+  (let [key (cond (and (t/object? a) (t/object? b)) (__guard-change-key a b)
+                  (and (t/array? a) (t/array? b)) (first-index a b 0)
+                  :else nil)]
+    (if (= key nil)
+      {:path path :left (observed a) :right (observed b)}
+      (first-leaf (get a key :absent) (get b key :absent) (seq/append path (path-part key))))))
+(fn first-field [a b step key]
+  (if (= step nil) nil
+    (assoc (first-leaf (get (get a step) key) (get (get b step) key) []) :step step)))
+(fn compare-side [left right side]
+  (let [a (get left side) b (get right side) delta (t/differences a b)
+        rows (get delta "rows") last (get rows (get left "count"))
+        p (get (get left "programs") side) q (get (get right "programs") side)
+        same (lambda [key] (= (get p key) (get q key)))
+        changes (lambda [key] (count (filter (lambda [row] (get row key)) rows)))
+        answers (changes "responseChanged") states (changes "stateChanged")]
+    {:equal (and (= answers 0) (= states 0))
+     :sameProgram (same "program") :sameCompiler (same "compiler")
+     :sameBuild (same "build") :sameId (same "id")
+     :terminalStateEqual (not (get last "stateChanged"))
+     :terminalResponseEqual (not (get last "responseChanged"))
+     :responseChanges answers :stateChanges states
+     :firstResponse (first-field a b (get delta "firstResponse") "response")
+     :firstState (first-field a b (get delta "firstState") "state")}))
+(fn comparison [x y]
+  (let [a (get x :record) b (get y :record)]
+    (cond (get y :error) (assoc y :record "right")
+          (not (= (json (get a "initial")) (json (get b "initial")))) (bad "INITIAL_MISMATCH")
+          (not (= (json (get a "inputs")) (json (get b "inputs")))) (request-location b a 0)
+          :else
+            (let [left (compare-side a b "A") right (compare-side a b "B")]
+              {:status "compared" :mode "recorded" :driverCalls 0 :count (get a "count")
+               :leftSha256 (get x :pin) :rightSha256 (get y :pin)
+               :equal (and (get left :equal) (get right :equal)) :A left :B right}))))
 (fn compare-program [p original]
   (cond (not (= (get p "compiler") (get original "compiler"))) "BUILD_MISMATCH"
         (not (= (assoc p "build" (get original "build")) original)) "VERSION_MISMATCH"
@@ -208,6 +258,10 @@
     (cond (get opts :error) opts
           (and dst (exists? dst)) (bad "OUTPUT_EXISTS")
           (and dst (too-large? path)) (over-limit "plan")
+          (= op "compare")
+            (let [left (verified path (get opts "--pin"))]
+              (if (get left :error) (assoc left :record "left")
+                (comparison left (verified (get opts "--against") (get opts "--against-pin")))))
           (= op "verify")
             (let [ref (verified path (get opts "--pin"))]
               (if (get ref :error) ref

@@ -1,0 +1,38 @@
+(import "std/buffer" :as b)
+(import "std/memory" :as mem)
+(fn eq [a b] (if (= a b) nil (fail (str "Mismatch " a " vs " b))))
+(fn make [x]
+  (b/with row 4
+    (eq 4 (b/size row))
+    (eq 0 (b/read row 1))
+    (b/write! row 2 x)
+    (b/borrow loan row
+      (b/borrow inner loan
+        (eq 4 (b/size inner))
+        (eq x (b/read inner 2))))
+    (b/write! row 0 42)
+    (if (= x 1) (b/freeze row)
+      (do (b/write! row 3 255) (b/freeze row)))))
+(eq (bytes 42 0 1 0) (make 1))
+(eq (bytes 42 0 73 255) (make 73))
+(eq (bytes) (b/with empty 0 (b/freeze empty)))
+(eq 4194304 (b/with large 4194304 (b/size large)))
+; A frozen array survives a new owner with a different value.
+(def earlier (make 17))
+(eq 31 (b/with p 4 (b/write! p 2 31) (b/read p 2)))
+(eq 17 (get earlier 2))
+; Each temporary is large enough to exhaust the entire arena in 40 calls
+; without region reuse. The loop retains only immediate values.
+(fn scratch [x]
+  (b/with a 262144
+    (b/write! a 262143 x)
+    (b/with tmp 1024 (b/write! tmp 0 (b/read a 262143)) (b/read tmp 0))))
+(fn loop [n sum1]
+  (if (= n 0) sum1 (loop (- n 1) (+ sum1 (scratch 1)))))
+(let [before (mem/used) total (loop 1024 0) after (mem/used)]
+  (eq 1024 total)
+  (eq true (< (- after before) 4096)))
+(def nested (b/with item 4 (b/write! item 1 76) {:value (b/read item 1) :tag (str "v" (b/size item))}))
+(eq nested {:value 76 :tag "v4"})
+(let [published (make 21) reader (lambda [] (get published 2))] (eq 21 (reader)))
+(print "Ownership checks passed")

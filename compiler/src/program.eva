@@ -47,7 +47,9 @@
             key (if (and (not (m32 DBG-ON)) (= rest 0) (not (= (projectable expr) 0)))
                   (projection-use name after) 0)]
         (if (dbg-bindable n expr) (dbg-open) 0)
-        (save-binding name expr key)
+        (if (and (not key) (local-literal n expr rest after))
+          (place-literal name expr)
+          (save-binding name expr key))
         (if (dbg-bindable n expr) (dbg-bind n) 0)
         (high-bind rest after)))))
 (fn high-let [args tail]
@@ -56,6 +58,8 @@
       (problem args (z "Expected bindings and a body") 0) 0)
     (high-bind (child args) (next args))
     (let [kind (high-seq (next args) tail)]
+      (if (owned-scope args)
+        (do (load-local (at (get-local (token (child args))) 4)) (call-name (z "rt-buffer-leave"))) 0)
       (if (dbg-source args) (dbg-unscope args) 0)
       (s32 LOCALS locals) (s32 LOCAL-TOP top) kind)))
 (fn high-if [args tail]
@@ -158,8 +162,11 @@
         (if (or (< argc (at b 12)) (and (>= (at b 16) 0) (> argc (at b 16))))
           (diag-problem n (z "E_ARITY") (z "Wrong argument count for") (token op)) 0)
         (cond
+          (and (< piped 0) (literal-plan args)) (read-literal op-id args)
           (and (= (m32 b) USER) (or (= argc 1) (= argc 2)) (> (callback-op b argc) 0))
             (inline-scalar (callback-op b argc) args piped argc)
+          (and (= argc 1) (= (m32 b) USER) (< (m32 NUMERIC-DEPTH) 4) (numeric-helper b 6))
+            (inline-numeric b args piped)
           (and (= argc 2) (foldable-pair op-id args piped)) (fold-pair op-id args)
           (and (>= op-id OP-ADD) (<= op-id OP-DIV) (>= argc 3) (<= argc 8))
             (numeric-many op-id args piped argc)
@@ -171,6 +178,8 @@
             (do (inc RECORD-UPDATES) (high-arguments args piped)
                 (c-int (static (* 2 (- argc 1)))) (call-name (z "rt-assoc-cached")) T-MAP)
           (and (= op-id OP-REDUCE) (additive-callback args)) (high-sum-reduce args piped)
+          (and (= op-id OP-MAP) (m32 AUTO-PARALLEL) (numeric-helper (known-binding args) 64))
+            (automatic-map args piped)
           (and (>= op-id OP-MAP) (<= op-id OP-REDUCE))
             (let [callback (callback-binding args)]
               (high-each op-id args piped
@@ -238,7 +247,8 @@
     (optimized-loop (at f 12))
     (if (dbg-source n) (dbg-enter n params f) 0)
     (let [kind (high-seq (next params) true)]
-      (if (dbg-source n) (dbg-exit n) 0) kind)))
+      (if (dbg-source n) (dbg-exit n) 0)
+      (pf-return) kind)))
 (fn high-init-form [n]
   (cond
     (or (form-is n (z "export")) (form-is n (z "fn")) (ty-record-form n)) (c-int 0)
@@ -274,9 +284,12 @@
   (cond
     (= (at f 32) BODY-USER) (high-body f)
     (= (at f 32) BODY-SUM) (emit-sum)
+    (= (at f 32) BODY-U8-FOLD) (x-column-fold)
+    (= (at f 32) BODY-U8-ZIP) (x-column-zip)
     (= (at f 32) BODY-FP) (x-fp-body (at f 36))
     (= (at f 32) BODY-INIT)
       (do (if (m32 DBG-OUT) (dbg-start) 0)
+          (if (m32 PF-PATH) (pf-config) 0)
           (high-init (m32 INIT-FIRST))
           (if (m32 DBG-OUT) (dbg-save) 0)
           (cond (m32 EVIDENCE) (emit-measure)
@@ -294,6 +307,10 @@
 (fn program-ui [n]
   (and (= (tag n) MAP) (program-key (child n) (z ":view"))
        (program-key (child n) (z ":bind")) (program-key (child n) (z ":update"))))
+(fn program-library [n]
+  (let [b (if (and (= (tag n) SYMBOL) (not (scalar-pattern n))) (resolve-binding n) 0)]
+    (if (or (not b) (not (= (m32 b) USER)) (not (= (at b 12) 2)))
+      (diag-problem n (z "E_TARGET") (z "End a library with a named two-argument handler") 0) 0)))
 (fn setup-program [src]
   (s32 INBOUND (array 33))
   (s32 MODULES (table 256)) (s32 PRIMITIVES (table 256))
@@ -327,6 +344,9 @@
   (if (m32 GUARD-CLI)
     (do (sdk-include (z "runtime/guard.eva"))
         (primitive-file (z "runtime/guard.def"))) 0)
+  (if (= (m32 GUARD-CLI) 4)
+    (do (sdk-include (z "runtime/vendor.eva"))
+        (primitive-file (z "runtime/vendor.def"))) 0)
   (if (> (m32 DESKTOP-HOST) 0) (load-desktop-host) 0)
   (if (m32 DBG-OUT) (do (ty-include) (dbg-enable) (dbg-install)) 0)
   (if (m32 REVIEW-MODE) (load-unit (z "std/review") 0) 0)
@@ -335,7 +355,12 @@
   ; Link the optional bridge after resolving every import, in either order.
   (if (and (m32 HTTP-NS) (not (linux)))
     (sdk-include (if (m32 SQL-NS) (z "runtime/http-sqlite.eva") (z "runtime/http-no-storage.eva"))) 0)
-  (if (program-ui (last-node (at (m32 APP-ENTRY) 12))) (s32 GUI 1) 0)
+  (let [last (last-node (at (m32 APP-ENTRY) 12))]
+    (cond (m32 LIBRARY-MODE) (program-library last)
+          (program-ui last) (s32 GUI 1) :else 0))
+  (if (m32 PF-PATH) (pf-install) 0)
+  (if (and (m32 AUTO-PARALLEL) (not (m32 PARALLEL-NS)))
+    (diag-target (z "--auto-parallel requires an explicit std/task or std/parallel import") 0) 0)
   (if (and (m32 PREVIEW-NS)
            (or (m32 GUI) (m32 WORKER-RT) (m32 HTTP-CLIENT-NS) (m32 CLI-NS) (m32 DBG-OUT)
                (m32 REVIEW-MODE) (m32 STORE-FLAG) (m32 DESKTOP-HOST)))
@@ -344,7 +369,7 @@
     (die (z "trace requires a single-threaded console program") 0) 0)
   (if (and (m32 REVIEW-MODE) (m32 GUI)) (die (z "review requires a console suite") 0) 0)
   (if (and (linux) (m32 GUI)) (diag-target (z "Linux target supports console programs only") 0) 0)
-  (if (and (m32 PARALLEL-NS) (m32 GUI)) (diag-target (z "std/parallel requires a Windows console application") 0) 0)
+  (if (and (m32 PARALLEL-NS) (m32 GUI)) (diag-target (z "std/parallel requires a Windows or Linux console application") 0) 0)
   (if (and (m32 HTTP-NS) (m32 GUI)) (diag-target (z "std/http requires a console application") 0) 0)
   (if (and (> (m32 GUI) 0) (> (m32 DESKTOP-HOST) 0))
     (diag-target (z "Choose either a desktop host or the standard UI entry") 0) 0)
@@ -356,5 +381,6 @@
         (if (wasm) (sdk-include (z "runtime/ui-wasm.eva"))
           (do (sdk-include (z "runtime/win-api.eva"))
               (sdk-include (z "runtime/gdi.eva")) (sdk-include (z "runtime/ui-windows.eva")))))
-    (if (m32 GUARD-CLI) 0
-      (sdk-include (if (m32 REVIEW-MODE) (z "runtime/review-console.eva") (z "runtime/console.eva"))))))
+    (cond (or (m32 GUARD-CLI) (m32 PF-PATH)) 0
+          (m32 LIBRARY-MODE) (sdk-include (z "runtime/library.eva"))
+          :else (sdk-include (if (m32 REVIEW-MODE) (z "runtime/review-console.eva") (z "runtime/console.eva"))))))

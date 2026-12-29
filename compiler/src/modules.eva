@@ -164,6 +164,7 @@
 (fn finish-unit [u parsed]
   (let [forms (mx-unit u parsed)]
     (validate-tree forms false)
+    (if (m32 BUFFER-NS) (own-seq forms 0 0) 0)
     (if (and (m32 MX-VIEW) (= (m32 MODULE-DEPTH) 0) (not (at u 24)))
       (mx-show u forms) 0)
     (finish-expanded u forms)))
@@ -178,7 +179,7 @@
 ; Only the matching SDK module can access its private runtime primitives.
 (fn worker-runtime [owner]
   (if (or (wasm) (m32 GUI) (m32 DESKTOP-HOST))
-    (diag-problem owner (z "E_TARGET") (z "std/parallel requires a Windows console application") 0) 0)
+    (diag-problem owner (z "E_TARGET") (z "std/parallel requires a Windows or Linux console application") 0) 0)
   (if (m32 WORKER-RT) 0 (do (s32 WORKER-RT 1) (sdk-include (z "runtime/workers-windows.eva")))))
 (fn http-runtime [owner client]
   (if (or (wasm) (and (m32 GUI) (not client)) (m32 DESKTOP-HOST))
@@ -193,7 +194,8 @@
 (def CLI-NS 2740)
 (fn standard-unit [name owner u]
   (if (and (m32 EVIDENCE) (same (m32 EV-PROPOSAL) (z "@timeline/v1"))
-           (or (has-prefix name (z "std/http")) (has-prefix name (z "std/parallel"))))
+           (or (has-prefix name (z "std/http")) (has-prefix name (z "std/parallel"))
+               (has-prefix name (z "std/task"))))
     (diag-problem owner (z "E_TARGET") (z "Timeline steps require local, sequential modules") name) 0)
   (put u 24 1)
   (let [file
@@ -220,6 +222,18 @@
       (same name (z "std/store")) (z "stdlib/store.eva")
       (same name (z "std/memory"))
         (do (s32 MEMORY-NS u) (primitive-file (z "runtime/regions.def")) (z "stdlib/memory.eva"))
+      (same name (z "std/buffer"))
+        (do (s32 BUFFER-NS u) (sdk-include (z "runtime/buffer.eva"))
+            (primitive-file (z "runtime/buffer.def")) (z "stdlib/buffer.eva"))
+      (same name (z "std/compute"))
+        (do (s32 COMPUTE-NS u) (sdk-include (z "runtime/compute.eva"))
+            (install-columns) (primitive-file (z "runtime/compute.def")) (z "stdlib/compute.eva"))
+      (same name (z "std/extension"))
+        (do (if (not (m32 LIBRARY-MODE))
+              (diag-problem owner (z "E_TARGET") (z "std/extension requires --library") 0) 0)
+            (s32 EXTENSION-NS u)
+            (sdk-include (z "runtime/extension.eva"))
+            (primitive-file (z "runtime/extension.def")) (z "stdlib/extension.eva"))
       (same name (z "std/sqlite"))
         (do
           (if (or (wasm) (linux) (not (m32 STORE-FLAG)) (m32 REVIEW-MODE) (m32 GUARD-CLI))
@@ -250,10 +264,15 @@
         (do (s32 ROUTER-NS u)
             (sdk-include (z "runtime/url.eva")) (primitive-file (z "runtime/url.def"))
             (z "stdlib/router.eva"))
+      (same name (z "std/task")) (z "stdlib/task.eva")
       (same name (z "std/parallel"))
-        (do (if (linux) (diag-problem owner (z "E_TARGET") (z "std/parallel requires a Windows console application") 0) 0)
-            (worker-runtime owner) (s32 PARALLEL-NS u)
+        (do (if (linux)
+              (do (s32 WORKER-RT 1) (sdk-include (z "runtime/workers-linux.eva")))
+              (worker-runtime owner))
+            (s32 PARALLEL-NS u)
             (sdk-include (z "runtime/parallel.eva")) (sdk-include (z "runtime/tasks.eva"))
+            (sdk-include (z "runtime/scheduler.eva"))
+            (sdk-include (z "runtime/automatic.eva"))
             (primitive-file (z "runtime/parallel.def"))
             (z "stdlib/parallel.eva"))
       (same name (z "std/http"))
@@ -319,6 +338,9 @@
                     (and (has-prefix name (z "__sequence-")) (not (= scope (m32 SEQUENCE-NS))))
                     (and (has-prefix name (z "__sqlite-")) (not (= scope (m32 SQL-NS))))
                     (and (has-prefix name (z "__memory-")) (not (= scope (m32 MEMORY-NS))))
+                    (and (has-prefix name (z "__buffer-")) (not (= scope (m32 BUFFER-NS))))
+                    (and (has-prefix name (z "__compute-")) (not (= scope (m32 COMPUTE-NS))))
+                    (and (has-prefix name (z "__extension-")) (not (= scope (m32 EXTENSION-NS))))
                     (and (has-prefix name (z "__preview-")) (not (= scope (m32 PREVIEW-NS))))
                     (and (has-prefix name (z "__intent-")) (not (= scope (m32 INTENT-NS))))
                     (and (has-prefix name (z "__review-")) (not (= scope (m32 REVIEW-NS))))

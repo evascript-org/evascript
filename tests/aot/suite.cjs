@@ -49,7 +49,7 @@ function reject(code,message,opts=[],mode="check"){
 }
 try{
   const version=run(exe,["--version"]);
-  assert.match(version,/EvaScript (?:1\.(?:3\.[012]|[4-9]\.0)|2\.[0-9]\.0|3\.(?:[0-4]\.0|5\.[01]|6\.0(?:-preview\.\d+)?))\b/);
+  assert.match(version,/EvaScript (?:1\.(?:3\.[012]|[4-9]\.0)|2\.[0-9]\.0|3\.(?:[0-4]\.0|5\.[01]|6\.0(?:-preview\.\d+)?|[7-9]\.0)|4\.0\.0)\b/);
   const [major,minor]=version.split(" ")[1].split(".").map(Number);
   if(major>=2){
     reject('(tool-env "SAMPLE")',/--tools/);
@@ -73,8 +73,8 @@ try{
   if(major>=2||minor>=5){
     assert.match(run(compile("tests/aot/parallel.eva","--windows"),[]),/Parallel checks passed/);
     reject('(import "std/parallel" :as p) (__parallel-index)',/Unknown name/);
-    reject('(import "std/parallel" :as p)',/requires a Windows console application/,["--wasm"]);
-    reject('(import "std/parallel" :as p) {:view 1 :bind 2 :update 3}',/requires a Windows console application/);
+    reject('(import "std/parallel" :as p)',/requires a Windows or Linux console application/,["--wasm"]);
+    reject('(import "std/parallel" :as p) {:view 1 :bind 2 :update 3}',/requires a Windows or Linux console application/);
     reject('(import "std/parallel" :as p) (p/map -1 (lambda [n] n) [])',/Expected 0..32 workers/,[],"run");
     reject('(import "std/parallel" :as p) (p/map 2 (lambda [] 1) [42])',/Wrong argument count/,[],"run");
     reject('(import "std/parallel" :as p) (p/map 33 (lambda [n] n) [1])',/Expected 0..32 workers/,[],"run");

@@ -1,0 +1,132 @@
+; Native console profile. All samples live outside the Eva value arena.
+; No worker writes to this memory. The coordinator consumes joined task
+; reports before the standard library converts them into result maps.
+(def PROF-DATA 3712)
+(def PROF-FILE 3720)
+(def PROF-TIME 3728)
+(def PROF-RATE 3744)
+(def PROF-WALL 3752)
+(def PROF-CPU 3760)
+(def PROF-SOURCE 3768)
+(def PROF-DEPTH 3772)
+(def PROF-COUNT 3776)
+(def PROF-GROUPS 3780)
+(def PROF-JOBS 3784)
+(def PROF-PEAK 3788)
+(def PROF-SPACE 270336)
+(def PROF-WIDTH 2308)
+(fn prof-site [i] (+ (offset (m64 PROF-DATA)) (* i 80)))
+(fn prof-frame [i] (+ (+ (offset (m64 PROF-DATA)) 40960) (* i 64)))
+(fn prof-job [i] (+ (+ (offset (m64 PROF-DATA)) 172032) (* i 48)))
+(fn prof-begin [path entry]
+  (let [h (prof-open (rt-data path))]
+    (if (= h -1) (rt-fail (z "Expected a new profile output file")) 0)
+    (s64 PROF-FILE h) (s32 PROF-SOURCE entry)
+    (s64 PROF-DATA (prof-new PROF-SPACE))
+    (if (not (m64 PROF-DATA)) (rt-fail (z "Cannot allocate profile table")) 0)
+    (s64 PROF-WALL (prof-wall)) (s64 PROF-CPU (prof-cpu)) 0))
+(fn prof-used []
+  (let [n (- (m32 RT-HEAP) (m32 RT-BASE))]
+    (if (> n (m32 PROF-PEAK)) (s32 PROF-PEAK n) 0) n))
+(fn prof-enter [id name source line]
+  (if (m32 PROF-WIDTH) 0
+    (let [depth (m32 PROF-DEPTH) row (prof-site id) frame (prof-frame depth)]
+      (if (>= depth 2048) (rt-fail (z "Profile call stack limit exceeded")) 0)
+      (if (not (m32 row))
+        (do (s32 row name) (s32 (+ row 4) source) (s32 (+ row 8) line)
+            (s32 PROF-COUNT (+ 1 (m32 PROF-COUNT)))) 0)
+      (s32 PROF-DEPTH (+ depth 1))
+      (s32 frame id) (s32 (+ frame 4) (prof-used)) (s32 (+ frame 8) (m32 GC-COUNT))
+      (s64 (+ frame 16) 0) (s64 (+ frame 24) 0)
+      (s64 (+ frame 32) (prof-wall)) (s64 (+ frame 40) (prof-cpu)) 0)))
+(fn prof-add [p n] (s64 p (+ (m64 p) n)))
+(fn prof-leave [result]
+  (if (m32 PROF-WIDTH) result
+    (let [cpu (prof-cpu) wall (prof-wall) depth (- (m32 PROF-DEPTH) 1)]
+      (if (< depth 0) (rt-fail (z "Unbalanced profile frames")) 0)
+      (let [f (prof-frame depth) r (prof-site (m32 f))
+            elapsed (- wall (m64 (+ f 32))) active (- cpu (m64 (+ f 40)))]
+        (s32 PROF-DEPTH depth)
+        (if depth (let [parent (prof-frame (- depth 1))]
+                    (prof-add (+ parent 16) elapsed) (prof-add (+ parent 24) active)) 0)
+        (prof-add (+ r 16) 1)
+        (prof-add (+ r 24) elapsed) (prof-add (+ r 32) (- elapsed (m64 (+ f 16))))
+        (prof-add (+ r 40) active) (prof-add (+ r 48) (- active (m64 (+ f 24))))
+        (prof-add (+ r 56) (- (prof-used) (m32 (+ f 4))))
+        (prof-add (+ r 64) (- (m32 GC-COUNT) (m32 (+ f 8))))
+        (if (> elapsed (m64 (+ r 72))) (s64 (+ r 72) elapsed) 0)
+        result))))
+(fn prof-copy-jobs [items i base]
+  (if (and (< i (rt-size items)) (< (+ i base) 2048))
+    (let [r (rt-nth items i) dst (prof-job (+ i base))]
+      (s32 dst (rt-small (m32 PROF-GROUPS)))
+      ; Preserve ten integer fields. Skip the value or error at index 2.
+      (mem-copy (+ dst 4) (rt-addr r 0) 8)
+      (mem-copy (+ dst 12) (rt-addr r 3) 32)
+      (prof-copy-jobs items (+ i 1) base)) 0))
+(fn prof-tasks [items]
+  (if (m32 PROF-WIDTH) 0
+    (do (s32 PROF-GROUPS (+ (m32 PROF-GROUPS) 1))
+        (prof-copy-jobs items 0 (m32 PROF-JOBS))
+        (s32 PROF-JOBS (+ (m32 PROF-JOBS) (rt-size items))) 0)))
+(fn prof-number [n] (d-from 672 n) (rt-pack 672))
+(fn prof-field [m i key v] (rt-set (rt-set m i (rt-str key)) (+ i 1) v))
+(fn prof-num [m i key n] (prof-field m i key (prof-number n)))
+(fn prof-function [row id]
+  (let [m (rt-new-seq RT-MAP 24)]
+    (prof-num m 0 (z "id") id)
+    (prof-field m 2 (z "name") (m32 row))
+    (prof-field m 4 (z "file") (m32 (+ row 4)))
+    (prof-num m 6 (z "line") (m32 (+ row 8)))
+    (prof-num m 8 (z "calls") (m64 (+ row 16)))
+    (prof-num m 10 (z "elapsedNs") (m64 (+ row 24)))
+    (prof-num m 12 (z "selfNs") (m64 (+ row 32)))
+    (prof-num m 14 (z "cpu") (m64 (+ row 40)))
+    (prof-num m 16 (z "selfCpu") (m64 (+ row 48)))
+    (prof-num m 18 (z "netBytes") (m64 (+ row 56)))
+    (prof-num m 20 (z "collections") (m64 (+ row 64)))
+    (prof-num m 22 (z "maxNs") (m64 (+ row 72)))))
+(fn prof-functions [v i used]
+  (if (>= i 512) v
+    (let [row (prof-site i)]
+      (if (m32 row)
+        (do (rt-set v used (prof-function row i)) (prof-functions v (+ i 1) (+ used 1)))
+        (prof-functions v (+ i 1) used)))))
+(fn prof-jobs [v i]
+  (if (= i (rt-size v)) v
+    (let [row (rt-new-seq RT-VEC 11)]
+      (mem-copy (rt-data row) (prof-job i) 44)
+      (rt-set v i row) (prof-jobs v (+ i 1)))))
+(fn prof-memory [used]
+  (let [m (rt-new-seq RT-MAP 12)]
+    (prof-num m 0 (z "usedBytes") used)
+    (prof-num m 2 (z "peakAtBoundary") (m32 PROF-PEAK))
+    (prof-num m 4 (z "collections") (m32 GC-COUNT))
+    (prof-num m 6 (z "reclaimedBytes") (+ (* (m32 GC-KIB) 1024) (m32 GC-REM)))
+    (prof-num m 8 (z "peakAtCollection") (m32 GC-PEAK))
+    (prof-num m 10 (z "deferred") (m32 GC-DEFER))))
+(fn prof-report [ns cpu used]
+  (let [m (rt-new-seq RT-MAP 24) n (m32 PROF-JOBS)]
+    (prof-field m 0 (z "schema") (rt-str (z "evascript.profile/v1")))
+    (prof-field m 2 (z "entry") (m32 PROF-SOURCE))
+    (prof-field m 4 (z "cpuUnit") (rt-str (prof-unit)))
+    (prof-num m 6 (z "elapsedNs") ns) (prof-num m 8 (z "cpu") cpu)
+    (prof-field m 10 (z "memory") (prof-memory used))
+    (prof-num m 12 (z "groups") (m32 PROF-GROUPS))
+    (prof-num m 14 (z "jobs") n)
+    (prof-field m 16 (z "functions") (prof-functions (rt-new-seq RT-VEC (m32 PROF-COUNT)) 0 0))
+    (prof-field m 18 (z "tasks") (prof-jobs (rt-new-seq RT-VEC (if (> n 2048) 2048 n)) 0))
+    (prof-num m 20 (z "autoGroups") (m32 3660))
+    (prof-num m 22 (z "autoItems") (m32 3664))))
+(fn prof-finish []
+  (let [cpu (- (prof-cpu) (m64 PROF-CPU)) wall (- (prof-wall) (m64 PROF-WALL))
+        used (prof-used) h (m64 PROF-FILE)]
+    (if (m32 PROF-DEPTH) (rt-fail (z "Profile did not unwind")) 0)
+    ; The program has returned. Labels are static and task rows contain
+    ; only immediate integers. Reuse the expired value arena for encoding.
+    (s32 RT-HEAP (m32 RT-BASE))
+    (let [report (prof-report wall cpu used) text (rt-json report)
+          written (prof-write h (rt-data text) (rt-size text)) closed (prof-close h)]
+      (prof-free (m64 PROF-DATA) PROF-SPACE)
+      (if (and written closed) 0 (rt-fail (z "Profile output failed"))))))
+(fn main [] (rt-memory 0) (rt-init) (prof-finish))

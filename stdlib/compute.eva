@@ -1,0 +1,8 @@
+; Dense byte columns. The same functions accept immutable bytes on every
+; target. Each zip returns a new column and preserves both input values.
+(fn column-u8 [data stride offset] (__compute-column data stride offset))
+(fn sum-u8 [data] (__compute-sum data))
+(fn count-u8 [data byte] (__compute-count data byte))
+(fn add-u8 [left right] (__compute-add left right))
+(fn xor-u8 [left right] (__compute-xor left right))
+(export column-u8 sum-u8 count-u8 add-u8 xor-u8)

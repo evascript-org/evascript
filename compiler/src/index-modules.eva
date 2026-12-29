@@ -57,6 +57,10 @@
           :else (do (s8 dst c) (ix-decode-path (+ p 1) end (+ dst 1))))))
 (fn ix-standard [s]
   (or (same s (z "std/review")) (same s (z "std/http")) (same s (z "std/parallel"))
+      (same s (z "std/task"))
+      (same s (z "std/buffer"))
+      (same s (z "std/compute"))
+      (same s (z "std/extension"))
       (same s (z "std/path")) (same s (z "std/date")) (same s (z "std/time"))
       (same s (z "std/test")) (same s (z "std/collections"))
       (same s (z "std/ui")) (same s (z "std/ui/preview")) (same s (z "std/insight"))

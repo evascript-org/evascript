@@ -1,6 +1,6 @@
-# Standard library 3.5
+# Standard library 4.0
 
-[Machine-readable inventory](library-v3.json) · [Language](language.md) · [Local packages](packages.md) · [Portability](targets.md)
+[Machine-readable inventory](library-v4.json) · [Language](language.md) · [Local packages](packages.md) · [Portability](targets.md)
 
 Import a module with `(import "std/collections" :as seq)` and call
 `(seq/find even? [1 2 3])` to obtain `(Some 2)`. Each function below shows
@@ -92,6 +92,30 @@ Report allocation, compaction and reclaimed bytes for the current execution. The
 
 [Source](../stdlib/memory.eva)
 
+## std/buffer
+
+Construct bytes in a lexical scope. Borrowers can read them. Freezing as the final result produces ordinary immutable bytes without copying. See [ownership and lifetimes](ownership.md).
+
+`(with name size body & more)`, `(borrow name source body & more)`, `(size name)`, `(read name index)`, `(write! name index value)`, `(freeze name)` are macros.
+
+[Source](../stdlib/buffer.eva)
+
+## std/compute
+
+Extract byte columns, measure them or combine two immutable byte strings. See [SIMD and independent maps](compute.md).
+
+`(column-u8 data stride offset)`, `(sum-u8 data)`, `(count-u8 data byte)`, `(add-u8 left right)`, `(xor-u8 left right)`
+
+[Source](../stdlib/compute.eva)
+
+## std/extension
+
+Call an operation supplied by the embedding host. Requires [library ABI 1](extensions.md).
+
+`(call method payload)` accepts a UTF-8 method and either text or bytes. The result has the same kind as the payload. A declined operation returns `nil`.
+
+[Source](../stdlib/extension.eva)
+
 ## std/sqlite
 
 Open scoped database handles on Windows with `--storage`. Statements use bound parameters. Return a `Result` from a transaction callback to select commit or rollback. See [transactions and migrations](storage.md).
@@ -132,9 +156,19 @@ Build a route handler from method, pattern and handler triples. Response helpers
 
 [Source](../stdlib/router.eva)
 
+## std/task
+
+Run a group of jobs with dynamic scheduling and scoped FIFO channels on Windows or Linux x64. `spawn` is a macro. `await-all` starts a group and joins it. See [tasks and channels](tasks.md) for capacity, timeouts and error handling.
+
+`(spawn expression)`, `(run workers f items options)`, `(await-all workers jobs options)`, `(checked group)`, `(map-ordered workers f items)`, `(send id value)`, `(try-send id value)`, `(receive id)`, `(try-receive id)`, `(close id)`, `(id)`, `(worker)`, `(width)`, `(thread-id)`, `(cancel)`, `(checkpoint)`
+
+[Source](../stdlib/task.eva)
+
 ## std/parallel
 
-Run independent work on Windows console threads. `run` preserves input order with individual status and accounting. Cancellation is cooperative. See [tasks](runtime.md) and [isolation](parallel.md).
+Run independent work in a Windows or Linux x64 console program. `run` preserves input order with individual status and accounting. Cancellation is cooperative. See [tasks](runtime.md) and [isolation](parallel.md).
+
+`(auto-stats)` reports automatically batched maps. `(schedule workers f items options)`, `(job-id)`, `(transmit id value wait)`, `(take-message id wait)` and `(close-channel id)` implement the lower-level operations used by `std/task`.
 
 `(clock-ms)`, `(elapsed-ms start)`, `(sleep-ms ms)`, `(map workers f items)`, `(try-map workers f items)`, `(all workers tasks)`, `(try-all workers tasks)`, `(cpu-count)`, `(worker-id)`, `(worker-count)`, `(thread-id)`, `(run workers f items options)`, `(checkpoint)`, `(cancel)`, `(micros)`, `(elapsed-us start)`
 

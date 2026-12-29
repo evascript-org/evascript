@@ -6,9 +6,12 @@
 (import "./manifest.eva" :as m)
 (import "./dependencies.eva" :as dep)
 (import "./targets.eva" :as targets)
+(import "./vendor.eva" :as vend)
 (def schema "evascript.package/v1")
-(def flags {"windows" "--windows" "linux" "--linux" "wasm" "--wasm" "web" "--web" "tools" "--tools" "storage" "--storage"})
-(def suffixes {"windows" ".exe" "linux" ".elf" "wasm" ".wasm" "web" ".html" "tools" ".exe" "storage" ".exe"})
+(def flags {"windows" "--windows" "linux" "--linux" "wasm" "--wasm" "web" "--web" "tools" "--tools" "storage" "--storage"
+            "library" "--library" "library-wasm" "library-wasm"})
+(def suffixes {"windows" ".exe" "linux" ".elf" "wasm" ".wasm" "web" ".html" "tools" ".exe" "storage" ".exe"
+               "library" ".c" "library-wasm" ".wasm"})
 (fn collect [xs i allowed out]
   (if (= i (count xs)) out
     (let [key (get xs i) value (get xs (+ i 1))]
@@ -18,10 +21,11 @@
   (let [op (get argv 1) seal (= op "lock")
         allowed (match op "lock" ["--root" "-o"] "check" ["--root" "--target" "--entry"]
                    "build" ["--root" "--target" "--entry" "-o"]
+                   "bundle" ["--root" "-o"] "vendor" ["--root" "--sha256"]
                    "targets" ["--root" "--plan" "--against" "--observed" "-o"]
                    "report" ["--root" "--previous" "--observed" "-o"] _ nil)
         i (if seal 2 3) a (if (and allowed (>= (count argv) i)) (collect argv i allowed {}) nil)]
-    (if (and a (or (= op "check") (get a "-o"))
+    (if (and a (or (= op "check") (get a "-o") (and (= op "vendor") (get a "--sha256") (get a "--root")))
              (if (or (= op "build") (get a "--target") (get a "--entry"))
                (and (m/module? (get a "--entry")) (get flags (get a "--target"))) true))
       (assoc a :op op :path (if seal nil (get argv 2)) :root (absolute (get a "--root" ".")))
@@ -114,12 +118,14 @@
           (and (= op "build") (not (ends? (get a "-o") (get suffixes (get a "--target")))))
             (m/issue "output_extension" [entry (get a "--target")])
           (= op "report") (write-report a o)
+          (= op "bundle") (vend/bundle a o)
           (= op "targets") (targets/compare a o flags)
           (= op "build") (build a o)
           :else {:status "verified"})))
 (fn run [a]
-  (if (m/invalid a) a
-    (let [o (dep/make (get a :root))]
+  (cond (m/invalid a) a
+    (= (get a :op) "vendor") (vend/install a)
+    :else (let [o (dep/make (get a :root))]
       (if (m/invalid o) o
         (let [r (execute a o)]
           (assoc r :lock (sha256 (get o :text)) :modules (count (get (get o :lock) :sources))

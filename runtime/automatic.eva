@@ -1,0 +1,60 @@
+; Contiguous static batches for compiler-proven numeric callbacks. A worker
+; publishes only immediate values. On a boxed result or language error the
+; coordinator uses the ordered implementation, preserving the first error.
+(def AUTO-ACTIVE 3648)
+(def AUTO-OUT 3652)
+(def AUTO-OK 3656)
+(def AUTO-GROUPS 3660)
+(def AUTO-ITEMS 3664)
+(def AUTO-FALLBACK 3668)
+(def AUTO-WIDTH 3672)
+(fn auto-start [i n width] (quot (* i n) width))
+(fn auto-each [xs i end output p f args id]
+  (if (< i end)
+    (let [value (rt-dispatch f (rt-set args 0 (rt-nth xs i)) id)]
+      (if (or (= value 0) (band value 3))
+        (do (rt-set output p value) (auto-each xs (+ i 1) end output (+ p 1) f args id))
+        (s32 PAR-OUTPUT 0))) 0))
+(fn auto-calc [ignored]
+  (let [xs (m32 PAR-INPUT) n (rt-size xs) id (m32 W-ID) width (m32 W-WIDTH)
+        first (auto-start id n width) end (auto-start (+ 1 id) n width)
+        output (rt-new-seq RT-VEC (- end first)) f (m32 PAR-FN)]
+    (s32 PAR-OUTPUT output)
+    (auto-each xs first end output 0 f (rt-one 0) (rt-call-id f 1))))
+(fn auto-worker []
+  (s32 RT-PURE 1)
+  (s32 RT-LIMIT (+ (m32 W-CUTOFF) (quot PAR-BUDGET 2)))
+  (if (guard-call auto-calc 0) (s32 PAR-OUTPUT 0) 0))
+(fn auto-collect [pool output i width]
+  (if (= i width) true
+    (let [base (w-base pool i) src (m32 (+ base PAR-OUTPUT)) len (rt-size output)
+          first (auto-start i len width) end (auto-start (+ i 1) len width)]
+      (if src
+        (do (mem-copy (rt-addr output first) (rt-data (+ base src)) (* 4 (- end first)))
+            (auto-collect pool output (+ i 1) width)) false))))
+(fn auto-execute [width]
+  (let [pool (w-pool width PAR-BUDGET) gate (w-launch pool width (w-entry 0))]
+    (w-join pool width gate)
+    (s32 AUTO-OK (auto-collect pool (m32 AUTO-OUT) 0 width))
+    (w-release pool width)))
+(fn auto-count [p delta]
+  (let [next (+ (m32 p) delta)] (s32 p (if (> next 536870911) 536870911 next))))
+(fn auto-map [f input]
+  (let [xs (rt-seq input) n (rt-size xs)]
+    (if (or (< n 32768) (> n 262144) (m32 RT-PURE) (m32 RT-PROBE) (m32 W-WIDTH)
+            (m64 2520) (<= (w-cpus) 1) (> (m32 RT-HEAP) 33554432))
+      (p-map (rt-two f xs))
+      (let [width (w-width 0) mark (m32 RT-HEAP) output (rt-new-seq RT-VEC n)]
+        (s32 AUTO-OK 0) (s32 AUTO-ACTIVE 1) (s32 AUTO-OUT output)
+        (s32 PAR-FN f) (s32 PAR-INPUT xs)
+        (let [failed (guard-call auto-execute width)]
+          (s32 AUTO-ACTIVE 0)
+          (if (and (not failed) (m32 AUTO-OK))
+            (do (auto-count AUTO-GROUPS 1) (auto-count AUTO-ITEMS n)
+                (s32 AUTO-WIDTH width) output)
+            (do (auto-count AUTO-FALLBACK 1) (s32 RT-HEAP mark) (p-map (rt-two f xs)))))))))
+(fn p-auto-stats [args]
+  (rt-observe)
+  (let [out (rt-new-seq RT-VEC 4)]
+    (rt-set out 0 (rt-small (m32 AUTO-GROUPS))) (rt-set out 1 (rt-small (m32 AUTO-ITEMS)))
+    (rt-set out 2 (rt-small (m32 AUTO-FALLBACK))) (rt-set out 3 (rt-small (m32 AUTO-WIDTH)))))

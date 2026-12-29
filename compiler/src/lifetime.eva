@@ -1,0 +1,80 @@
+; Escape analysis for eager, immutable literals. An entry in the lexical
+; environment denotes a set of independently typed machine locals. No fake
+; collection pointer reaches the generated program. Keys and arity must be
+; statically known at every use, including uses in later let initializers.
+(def LOCAL-OBJECTS 2840)
+(def LOCAL-FIELDS 2844)
+(def LOCAL-READS 2848)
+(def ESCAPE-SITES 2852)
+(def FRAME-PLAN 43971)
+(fn local-plan [binding]
+  (if binding
+    (let [p (at binding 16)] (if (and p (= (m32 p) FRAME-PLAN)) p 0)) 0))
+(fn frame-operator [op]
+  (or (word-is op (z "get")) (word-is op (z "count"))
+      (word-is op (z "empty?")) (word-is op (z "first"))))
+(fn frame-access [n name record]
+  (if (and (= (tag n) LIST) (frame-operator (child n)) (mx-ref (second n) name))
+    (let [op (intrinsic (known-binding (child n))) key (third n)]
+      (cond (= op OP-GET)
+              (and key (not (next key))
+                   (if record (field-key key)
+                     (and (= (tag key) SYMBOL) (small-literal (token key) (at key 28)))))
+            key false
+            :else (or (= op OP-COUNT) (= op OP-EMPTY) (and (= op OP-FIRST) (not record))))) false))
+(fn frame-safe [n name record]
+  (cond (not n) true
+        (mx-ref n name) false
+        (frame-access n name record) (frame-safe (next n) name record)
+        (or (form-is n (z "lambda")) (form-is n (z "let"))
+            (form-is n (z "quote")) (form-is n (z "->")))
+          (and (not (mentions (child n) name)) (frame-safe (next n) name record))
+        (and (child n) (not (frame-safe (child n) name record))) false
+        :else (frame-safe (next n) name record)))
+(fn frame-names [rest name]
+  (if rest
+    (and (next rest) (not (mx-ref rest name)) (not (frame-operator rest))
+         (frame-names (next (next rest)) name)) true))
+(fn local-literal [binder expr rest after]
+  (if (and (or (= (tag expr) VECTOR) (= (tag expr) MAP))
+           (not (m32 DBG-ON)) (not (m32 INTENT-NS)) (not (m32 INLINE-DEPTH))
+           (not (frame-operator binder)) (< (m32 LOCAL-TOP) 128)
+           (<= (length (child expr)) 24) (not (constant-items (child expr) false)))
+    (let [name (token binder) record (= (tag expr) MAP)]
+      (if (and (frame-names rest name) (frame-safe rest name record) (frame-safe after name record))
+        true (do (inc ESCAPE-SITES) false))) false))
+; The caller has not bound the new name yet. A field expression may refer to
+; the previous binding of the same name. Emit even unused expressions once.
+(fn place-fields [n record slot]
+  (if n
+    (let [expr (if record (next n) n) dest (take-local) kind (high-expr expr false)]
+      (save-local dest)
+      (s32 slot (if record (literal-key n) 0)) (put slot 4 dest) (put slot 8 kind)
+      (inc LOCAL-FIELDS)
+      (place-fields (next expr) record (+ slot 12))) 0))
+(fn place-literal [name expr]
+  (let [record (= (tag expr) MAP) n (length (child expr))
+        size (if record (quot n 2) n) plan (alloc (+ 12 (* size 12))) base (m32 LOCAL-TOP)]
+    (s32 plan FRAME-PLAN) (put plan 4 size) (put plan 8 record)
+    (place-fields (child expr) record (+ plan 12))
+    (enter-local name base) (put (m32 LOCALS) 16 plan)
+    (inc LOCAL-OBJECTS)))
+(fn find-field [key slot remaining]
+  (cond (not remaining) 0 (same key (m32 slot)) slot
+        :else (find-field key (+ slot 12) (- remaining 1))))
+(fn field-slot [plan key]
+  (let [len (at plan 4) first (+ plan 12)]
+    (if (at plan 8) (find-field (literal-key key) first len)
+      (let [i (if key (atoi (token key)) 0)]
+        (if (and (>= i 0) (< i len)) (+ first (* i 12)) 0)))))
+(fn literal-plan [arg]
+  (if (= (tag arg) SYMBOL) (local-plan (get-local (token arg))) 0))
+(fn read-literal [op args]
+  (let [plan (literal-plan args) len (at plan 4)]
+    (inc LOCAL-READS)
+    (cond (= op OP-COUNT) (do (c-int (+ 1 (* 4 len))) T-SMALL)
+          (= op OP-EMPTY) (do (c-int (if len 2 6)) T-BOOL)
+          (or (= op OP-GET) (= op OP-FIRST))
+            (let [slot (field-slot plan (next args))]
+              (if slot (do (load-local (at slot 4)) (at slot 8)) (do (c-int 0) T-NIL)))
+          :else (problem args (z "Unexpected aggregate use") (token args)))))

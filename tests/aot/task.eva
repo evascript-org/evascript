@@ -1,0 +1,58 @@
+(import "std/task" :as task)
+(import "std/parallel" :as par)
+(fn eq [a b] (if (= a b) true (fail (str "Expected " a ", got " b))))
+(fn values [g] (task/checked g))
+(fn states [g] (map (lambda [r] (get r :status)) (get g :results)))
+(fn local []
+  (let [e (task/try-receive 0) a (task/try-send 0 nil)
+        b (task/try-send 0 false) c (task/try-send 0 :extra)
+        closed (task/close 0)]
+    [e a b c closed (task/close 0) (task/send 0 4) (task/receive 0)
+     (task/receive 0) (task/receive 0)]))
+(eq [[{:ok false :status :empty :value nil} :sent :sent :full true false :closed
+      {:ok true :status :received :value nil} {:ok true :status :received :value false}
+      {:ok false :status :closed :value nil}]]
+    (values (task/await-all 1 [local] {:channels [2]})))
+(fn exchange [i]
+  (let [peer (- 1 i) s (task/send peer {:name (str "队列" i "🌱")
+                                         :values [false nil i -536870912 536870911 (bytes 0 255) 1.125]
+                                         :pair (list i :tag)})]
+    [s (get (task/receive i) :value) (task/id) (task/width) (task/thread-id)]))
+(let [r (values (task/run 2 exchange [0 1] {:channels [1 1] :timeoutMs 10000}))]
+  (eq (slice (first r) 0 4)
+      [:sent {:name "队列1🌱" :values [false nil 1 -536870912 536870911 (bytes 0 255) 1.125]
+              :pair (list 1 :tag)} 0 2])
+  (eq (get (get (get r 1) 1) :name) "队列0🌱")
+  (eq false (= (get (first r) 4) (get (get r 1) 4))))
+; The next free worker can run job 2 while job 0 waits. Static lanes would stall.
+(fn route [i]
+  (cond (= i 0) (get (task/receive 0) :value)
+        (= i 2) (task/send 0 73) :else i))
+(eq [73 1 :sent 3] (values (task/run 2 route [0 1 2 3] {:channels [1] :timeoutMs 10000})))
+(fn producer [n]
+  (if (= n 0) (task/close 0)
+    (do (eq :sent (task/send 0 [n (- 0 n)])) (producer (- n 1)))))
+(fn drain [n total]
+  (let [m (task/receive 0)]
+    (if (get m :ok)
+      (do (eq (get m :value) [n (- 0 n)]) (drain (- n 1) (+ total n)))
+      (do (eq 0 n) (eq :closed (get m :status)) total))))
+(eq [true 500500] (values (task/await-all 2 [(task/spawn (producer 1000))
+                                             (task/spawn (drain 1000 0))]
+                                         {:channels [31] :timeoutMs 20000})))
+(eq [:ok :error :ok] (states (task/run 2 (lambda [i] (/ 10 i)) [1 0 5] {})))
+(eq [:error :cancelled] (states (task/await-all 1 [(task/spawn (fail "bad")) (task/spawn 4)]
+                                               {:failFast true})))
+(eq [:cancelled :cancelled] (states (task/run 2 exchange [0 1] {:cancelled true})))
+(eq [:cancelled :cancelled] (states (task/await-all 1 [task/cancel (task/spawn 1)] {})))
+(eq [:timeout] (states (task/await-all 1 [(task/spawn (task/receive 0))]
+                                       {:channels [1] :timeoutMs 15})))
+(eq [:error :error :ok] (states (task/await-all 1 [(task/spawn (task/send 0 [route]))
+                                                    (task/spawn (task/close 2))
+                                                    (task/spawn (task/try-send 0 4))]
+                                               {:channels [1]})))
+(eq [:error] (states (task/await-all 1 [(task/spawn (task/await-all 1 [] {}))] {})))
+(eq [0 1 0 1] (par/map 2 (lambda [i] (par/worker-id)) [9 9 9 9]))
+(eq [] (task/map-ordered 0 route []))
+(eq [1 false nil] (values (task/await-all 1 [(task/spawn 1) (task/spawn false) (task/spawn nil)] {})))
+(print "Scheduled tasks passed")

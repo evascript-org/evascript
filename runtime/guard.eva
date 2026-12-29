@@ -1,5 +1,17 @@
 ; Windows controller boundary. These primitives are present only in the
 ; SDK controller. Neither probe links disk tools or process creation.
+; The caller has already established that two JSON objects differ. Prefer
+; the first changed or removed field from the left, then a new right key.
+(fn guard-change-key [a b i]
+  (if (>= i (rt-size a)) 0
+    (let [k (rt-nth a i) pos (rt-find b k 0)]
+      (if (or (< pos 0) (not (rt-eq (rt-nth a (+ 1 i)) (rt-nth b (+ 1 pos))))) k
+        (guard-change-key a b (+ 2 i))))))
+(fn p-guard-change-key [args]
+  (let [a (rt-require (rt-a args) RT-MAP (z "Expected a JSON object"))
+        b (rt-require (rt-b args) RT-MAP (z "Expected a JSON object"))
+        k (guard-change-key a b 0)]
+    (if k k (guard-change-key b a 0))))
 (extern GClock "kernel32.dll" "GetTickCount64" 0)
 (fn p-guard-time [args] (rt-effect) (rt-small (band (GClock) 536870911)))
 
@@ -113,17 +125,25 @@
                             (= (m64 (+ a 44)) (m64 (+ b 44)))))))))
 (fn p-guard-image [args]
   (let [dir (rt-path-dir (rt-str (exe-path))) opt (rt-b args)
-        out (guard-path dir (cond (rt-text-eq opt (z "--wasm")) (z "/probe.wasm")
+        lib (rt-text-eq opt (z "--library")) port (rt-text-eq opt (z "library-wasm"))
+        out (guard-path dir (cond lib (z "/library")
+                                 (or port (rt-text-eq opt (z "--wasm"))) (z "/probe.wasm")
                                  (rt-text-eq opt (z "--web")) (z "/probe.html")
                                  (rt-text-eq opt (z "--linux")) (z "/probe.elf")
                                  :else (z "/probe.exe")))
         argv (rt-alloc 24) cmd (rt-alloc 131072) path (win-compiler-path)
-        source (fs-path (rt-a args)) option (fs-path (rt-b args))]
-    (s32 argv (z "build")) (s32 (+ argv 4) option) (s32 (+ argv 8) source)
-    (s32 (+ argv 12) (z "-o")) (s32 (+ argv 16) out)
-    (let [ok (and path (= (win-launch-to path argv 5 cmd 60000 0) 0))
-          image (if ok (rt-b (guard-result out)) 0)]
-      (WRemoveTemp (win-path out)) image)))
+        source (fs-path (rt-a args)) option (fs-path (rt-b args))
+        offset (if port 12 8) dest (if lib (guard-path dir (z "/library/eva_library.c")) out)]
+    (s32 argv (z "build")) (s32 (+ argv 4) (if port (z "--library") option))
+    (if port (s32 (+ argv 8) (z "--wasm")) 0)
+    (s32 (+ argv offset) source) (s32 (+ (+ argv offset) 4) (z "-o")) (s32 (+ (+ argv offset) 8) out)
+    (let [ok (and path (= (win-launch-to path argv (if port 6 5) cmd 60000 0) 0))
+          image (if ok (rt-b (guard-result dest)) 0)]
+      (if lib
+        (do (WRemoveTemp (win-path (guard-path dir (z "/library/eva_library.h"))))
+            (WRemoveTemp (win-path dest)) (WRemoveDir (win-path out)))
+        (WRemoveTemp (win-path out)))
+      image)))
 (fn p-guard-output [args] (fs-exclusive (fs-path (rt-a args)) (rt-octets (rt-b args))))
 (fn guard-entry [unused]
   (let [result (rt-init) message (rt-text (rt-b result))]

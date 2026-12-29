@@ -39,6 +39,9 @@ try {
     Invoke-EvaCheck $eva @('run', 'tests/aot/store.eva')
     Invoke-EvaCheck $eva @('run', '--storage', 'tests/aot/sqlite.eva')
     Invoke-EvaCheck $eva @('run', 'tests/aot/tasks.eva')
+    Invoke-EvaCheck $eva @('run', 'tests/aot/task.eva')
+    Invoke-EvaCheck $eva @('run', 'tests/aot/buffer.eva')
+    Invoke-EvaCheck $eva @('run', 'tests/aot/compute.eva')
     Invoke-EvaCheck $eva @('run', '--tools', 'tests/aot/preview.eva')
     $readme = Get-Content -Raw -Encoding UTF8 -LiteralPath README.md
     $sample = Get-Content -Raw -Encoding UTF8 -LiteralPath examples/shipping-rule.eva
@@ -92,6 +95,10 @@ try {
             Invoke-EvaCheck $node @("tests/aot/$test.cjs", $eva)
         }
         Invoke-EvaCheck $node @('tests/aot/android.cjs', $eva)
+        Invoke-EvaCheck $node @('tests/aot/scheduler.cjs', $eva)
+        Invoke-EvaCheck $node @('tests/aot/lifetime.cjs', $eva)
+        Invoke-EvaCheck $node @('tests/aot/compute.cjs', $eva)
+        Invoke-EvaCheck $node @('tests/aot/extension.cjs', $eva)
         Invoke-EvaCheck $node @('tests/aot/pocket.cjs', $eva)
         # Pure Java file tests need a JDK but neither a device nor an NDK.
         $jdk = if ($env:JAVA_HOME_17_X64) { $env:JAVA_HOME_17_X64 } else { $env:JAVA_HOME }
@@ -107,11 +114,14 @@ try {
         Invoke-EvaCheck $node @('tests/aot/repair-ui.cjs', 'bin/check')
         Invoke-EvaCheck $node @('tests/aot/viewer.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/macros.cjs', $eva, 'bin/check/EvaView.exe')
+        Invoke-EvaCheck $node @('tests/aot/profile.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/timeline-view.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/timeline-limits.cjs', $eva, 'bin/check/EvaView.exe')
+        Invoke-EvaCheck $node @('tests/aot/version-replay.cjs', $eva)
         Invoke-EvaCheck $node @('tests/aot/booking.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/audit.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/packages.cjs', $eva, 'bin/check/EvaView.exe')
+        Invoke-EvaCheck $node @('tests/aot/vendor.cjs', $eva)
         Invoke-EvaCheck $node @('tests/aot/appointments.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/appointment-stability.cjs', $eva)
         Invoke-EvaCheck $node @('tests/aot/worker-storage.cjs', $eva)

@@ -1,0 +1,8 @@
+; Keep contiguous data for columns that are read together. Each of these
+; tiny records stores a score and an occupation code.
+(import "std/compute" :as c)
+(def records (bytes 83 1 72 2 89 1 92 3))
+(def scores (c/column-u8 records 2 0))
+(def jobs (c/column-u8 records 2 1))
+(print (json [(c/sum-u8 scores) (c/count-u8 jobs 1) (sum [83 72 89 92])]))
+(print (base64 (c/add-u8 scores (bytes 10 10 10 10))))

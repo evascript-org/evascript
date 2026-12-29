@@ -1,0 +1,10 @@
+; Compare with and without --auto-parallel. The checksum is independent
+; of worker count and scheduling. No random generator is shared.
+(import "std/collections" :as seq)
+(import "std/parallel" :as p)
+(fn orbit [seed] (% (+ (* 61 seed) 17) 65521))
+(fn evolve [seed] (orbit (orbit (orbit (orbit seed)))))
+(def starts (seq/indices 65536))
+(def next (map evolve starts))
+(print (json [(first next) (get next 65535) (sum next)]))
+(print (json (p/auto-stats)))

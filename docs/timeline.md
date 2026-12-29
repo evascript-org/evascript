@@ -27,6 +27,41 @@ $pin = (Get-Content "$base/719.sha256" -Raw).Trim()
 
 A viewer can read an unpinned record without source links. A supplied pin that fails to match blocks opening. Pass the plan directory with `--project` to match the source files. Missing, changed or unindexable files disable source navigation while the original data remains available. Use `--page summary|response|before|after|source`, `--step 0..N` and optionally `--definition name` or `--field path`. The default step is the last one. A positional `.json` path can be detected automatically. Use `--timeline` explicitly for other extensions. `--dump` describes one selection as `evaview.timeline/v1`. The viewer never runs an entry point.
 
+## Compare records from different builds
+
+On Windows, use trusted pins for **both** complete execution records. Save the
+SHA-256 values at the time of each run and keep them separately. For example,
+if the old SDK and the new one each produced a 719-minute record, run this
+command with the 4.0 compiler.
+
+```powershell
+.\eva.exe timeline compare old.json --pin $oldDigest --against new.json --against-pin $newDigest
+```
+
+The command rechecks both records, the initial state and the ordered input
+stream. It compares old A with new A and old B with new B. A successful
+comparison exits with 0 even when behavior changed. Check `equal` in the JSON
+to gate a build. Errors such as `PIN_MISMATCH` or `INPUT_MISMATCH` exit with
+3. All comparisons are read-only with `driverCalls: 0`.
+
+Each side reports independent response and state counts, first differences
+and equality at the last step. An equal final state can follow different
+earlier states. `sameId`, `sameProgram`, `sameCompiler` and `sameBuild` track
+provenance separately. A path lists literal keys and numeric array indices.
+The first differing leaf follows left key order, then right-only keys.
+An empty path refers to the whole value. `present: false` means missing,
+distinct from a present JSON null. Values over 256 encoded JSON bytes and
+keys over 120 UTF-8 bytes are shown by digest. The output can contain
+application data. These are observed differences, without causal inference.
+
+For an end-to-end check, `node tests/aot/version-replay.cjs ./eva.exe` runs
+local examples including reconvergence. Add `--previous <trusted-exe>
+--previous-sha256 <digest> --evidence <fresh-directory>` to **execute** the
+same three booking plans with both Windows compilers and check every
+snapshot. Use an earlier trusted compiler supporting timeline v1. The
+old compiler must differ from the new one. A read-only comparison never
+authorizes restoring a snapshot under another compiler.
+
 ## Run and resume
 
 These operations compile trusted code. Use a fresh output name each time. A checkout contains the input plans and sources. Building the [offline SDK](migration.md) generates the record, its digest, the full A6 snapshot and the launcher.

@@ -79,14 +79,47 @@
         (if (and (> (child n) 0) (not (form-is n (z "quote"))))
           (expand-intents (child n) false) 0)
         (expand-intents (next n) top))))
-(fn intent-usage [n]
+(fn query-name [n]
+  (or (word-is n (z "solve")) (word-is n (z "ask"))
+      (word-is n (z "observe")) (word-is n (z "counterexample")) (word-is n (z "verify"))
+      (word-is n (z "predict")) (word-is n (z "diff"))))
+; Only free query names require the solver. A local verify function, a
+; parameter called diff, or a quoted example should not change optimizer
+; decisions in an otherwise unrelated application. Keep the common case
+; allocation-free by recording only possible shadows of query names.
+(fn query-bind [n scope]
+  (if (query-name n) (let [entry (alloc 8)] (s32 entry n) (put entry 4 scope) entry) scope))
+(fn query-bound [n scope]
+  (and scope
+    (or (and (= (node-module (m32 scope)) (node-module n))
+             (same (token (m32 scope)) (token n)))
+        (query-bound n (at scope 4)))))
+(fn query-defs [n scope]
+  (cond (not n) scope
+        (or (form-is n (z "fn")) (form-is n (z "def")))
+          (query-defs (next n) (query-bind (second n) scope))
+        :else (query-defs (next n) scope)))
+(fn query-params [n scope]
+  (if n (query-params (next n) (query-bind n scope)) scope))
+(fn query-let [bindings body scope]
+  (cond (not bindings) (query-uses body scope)
+        (query-use (next bindings) scope) true
+        :else (query-let (next (next bindings)) body (query-bind bindings scope))))
+(fn query-use [n scope]
   (cond
     (= n 0) false
-    (or (word-is n (z "intent")) (word-is n (z "solve")) (word-is n (z "ask"))
-        (word-is n (z "observe")) (word-is n (z "counterexample")) (word-is n (z "verify"))
-        (word-is n (z "predict")) (word-is n (z "diff"))) true
-    (and (> (child n) 0) (intent-usage (child n))) true
-    :else (intent-usage (next n))))
+    (form-is n (z "intent")) true
+    (or (form-is n (z "quote")) (form-is n (z "export"))) false
+    (form-is n (z "let")) (query-let (child (second n)) (third n) scope)
+    (form-is n (z "def")) (query-use (third n) scope)
+    (or (form-is n (z "fn")) (form-is n (z "lambda")))
+      (let [params (if (form-is n (z "fn")) (third n) (second n))]
+        (query-uses (next params) (query-params (child params) scope)))
+    (query-name n) (not (query-bound n scope))
+    :else (query-uses (child n) scope)))
+(fn query-uses [n scope]
+  (and n (or (query-use n scope) (query-uses (next n) scope))))
+(fn intent-usage [n] (query-uses n (query-defs n 0)))
 (fn include-intent []
   (let [name (z "stdlib/intent.eva") u (new-unit name)]
     (s32 INTENT-NS u)

@@ -1,4 +1,4 @@
-# EvaScript 3.6.0-preview.1
+# EvaScript 4.0.0
 
 Write `(defmacro twice [x] (list '+ x x))` and `(print (twice 21))` on two lines in `demo.eva`. Use `eva expand demo.eva` to see the expansion and `eva run demo.eva` to print `42`.
 

@@ -103,6 +103,7 @@
               (and (= (m32 GUARD-CLI) 3) (same path (z "stdlib/audit.eva")))
               (and (= (m32 GUARD-CLI) 4)
                    (or (same path (z "stdlib/package.eva")) (same path (z "stdlib/manifest.eva"))
+                       (same path (z "stdlib/vendor.eva"))
                        (same path (z "stdlib/dependencies.eva")) (same path (z "stdlib/targets.eva"))))
               (and (= (m32 GUARD-CLI) 2)
                 (or (same path (z "stdlib/repair.eva")) (same path (z "stdlib/patch.eva"))

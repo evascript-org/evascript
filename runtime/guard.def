@@ -3,6 +3,7 @@
 (__guard-run p-guard-run 1 1)
 (__guard-timeline p-guard-timeline 3 3)
 (__guard-read-json guard-json 1 1)
+(__guard-change-key p-guard-change-key 2 2)
 (__guard-safe-file? p-guard-safe 1 1)
 (__guard-read p-guard-read 2 2)
 (__guard-time p-guard-time 0 0)

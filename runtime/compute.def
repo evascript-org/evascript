@@ -1,0 +1,5 @@
+(__compute-column p-u8-column 3 3)
+(__compute-sum p-u8-sum 1 1)
+(__compute-count p-u8-count 2 2)
+(__compute-add p-u8-add 2 2)
+(__compute-xor p-u8-xor 2 2)

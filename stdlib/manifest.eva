@@ -4,8 +4,8 @@
 (import "std/collections" :as seq)
 (import "./guard.eva" :as guard)
 (def schema "evascript.package/v1")
-(def targets ["windows" "linux" "wasm" "web" "tools" "storage"])
-(def capabilities ["tools" "network.listen" "network.client" "ui" "native-host" "workers" "storage" "arguments"])
+(def targets ["windows" "linux" "wasm" "web" "tools" "storage" "library" "library-wasm"])
+(def capabilities ["tools" "network.listen" "network.client" "ui" "native-host" "workers" "storage" "arguments" "extension"])
 (fn issue [code path] {:status "blocked" :error code :path path})
 (fn invalid [v] (and (= (type v) :map) (get v :error)))
 (fn array [v] (= (type v) :vector))
@@ -58,9 +58,9 @@
        (allowed (get m "targets") targets) (> (count (get m "targets")) 0)
        (allowed (get m "capabilities") capabilities)))
 (fn prefix [id] (if id (str "packages/" id "/") ""))
-(fn read-unit [root id]
+(fn parse-unit [src id]
   (let [path (str (prefix id) (if id "package.json" "eva.json"))
-        src (guard/read-source root path) obj (if src (get (wire/parse src) :value) nil)]
+        obj (if src (get (wire/parse src) :value) nil)]
     (cond (not src) (issue "missing_manifest" [path])
           (not (correct obj (not id))) (issue "invalid_manifest" [path])
           (and id (not (= id (get obj "name")))) (issue "wrong_package" [path id (get obj "name")])
@@ -69,15 +69,14 @@
                  :capabilities (get obj "capabilities") :exports (get obj "exports")
                  :packages (get obj "packages" [])
                  :modules (map (lambda [x] (str (prefix id) x)) (get obj "modules"))})))
-(fn read-all [root]
-  (let [app (read-unit root nil)]
-    (if (invalid app) app
-      (let [units (cons app (map (lambda [id] (read-unit root id)) (get app :packages)))
-            err (first (filter invalid units))]
+(fn read-unit [root id]
+  (parse-unit (guard/read-source root (str (prefix id) (if id "package.json" "eva.json"))) id))
+(fn assemble [app deps]
+  (let [units (cons app deps) err (first (filter invalid units))]
         (cond err err
               (not (unique (map (lambda [u] (get u :name)) units))) (issue "duplicate_package" ["eva.json"])
               (not (unique (seq/flat-map (lambda [u] (get u :modules)) units))) (issue "duplicate_module" ["eva.json"])
-              :else {:app app :units units :lookup (seq/index-by (lambda [u] (get u :name)) units)})))))
+              :else {:app app :units units :lookup (seq/index-by (lambda [u] (get u :name)) units)})))
 (fn visit [lookup id path done]
   (let [u (get lookup id) trace (seq/append path id)]
     (cond (not u) (issue "missing_dependency" trace)
@@ -91,11 +90,16 @@
                               (issue "version_conflict" (seq/concat [trace [dep constraint (get v :version)]]))
                               (visit lookup dep trace out))))) done (get u :requires))]
               (if (invalid next) next (assoc next id true))))))
-(fn resolve [root]
-  (let [all (read-all root)]
+(fn validate-graph [app deps]
+  (let [all (assemble app deps)]
     (if (invalid all) all
       (let [done (visit (get all :lookup) (get (get all :app) :name) [] {})]
         (cond (invalid done) done
               (not (= (count done) (count (get all :units)))) (issue "unreachable_package" ["eva.json"])
               :else all)))))
+(fn resolve [root]
+  (let [app (read-unit root nil)]
+    (if (invalid app) app
+      (validate-graph app (map (lambda [id] (read-unit root id)) (get app :packages))))))
 (export schema targets capabilities issue invalid array object unique tags portable module? version satisfies resolve)
+(export read-unit parse-unit validate-graph)

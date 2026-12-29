@@ -42,6 +42,17 @@
   (report-count (z " indirect-sites=") INDIRECT-SITES)
   (report-count (z " omitted-captures=") OMITTED-CAPTURES)
   (report-count (z " record-updates=") RECORD-UPDATES)
+  (report-count (z " local-objects=") LOCAL-OBJECTS)
+  (report-count (z " local-fields=") LOCAL-FIELDS)
+  (report-count (z " local-reads=") LOCAL-READS)
+  (report-count (z " escaping-objects=") ESCAPE-SITES)
+  (report-count (z " unique-buffers=") OWNERS)
+  (report-count (z " read-borrows=") BORROWS)
+  (report-count (z " frozen-buffers=") FREEZES)
+  (report-count (z " simd-folds=") SIMD-FOLDS)
+  (report-count (z " simd-columns=") SIMD-COLUMNS)
+  (report-count (z " numeric-inlines=") NUMERIC-INLINES)
+  (report-count (z " independent-maps=") AUTO-SITES)
   (nl))
 (fn numeric-type [kind] (or (= kind T-SMALL) (= kind T-NUMBER)))
 (fn type-join [a b]
@@ -59,7 +70,8 @@
 (fn load-binding [n]
   (let [local (get-local (token n))]
     (if (> local 0)
-      (do (load-local (at local 4))
+      (do (if (local-plan local) (problem n (z "Unexpected aggregate escape") (token n)) 0)
+          (load-local (at local 4))
           (if (dbg-source n) (dbg-reference (at local 4)) 0) (at local 12))
       (let [b (resolve-binding n)]
         (if (= (m32 b) SLOT)

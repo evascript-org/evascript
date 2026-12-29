@@ -2,7 +2,7 @@
 // A committed public surface and real compilation are independent checks.
 const {area,assert,read,run,compiler}=require("./workspace.cjs");
 const {write,src,clean}=area("catalog");
-const contract=read("docs/library-v3.json");
+const contract=read("docs/library-v4.json");
 const description=JSON.parse(contract);
 const check=(target,ok,flags=[])=>{
   const report=JSON.parse(run(compiler,["check","--json","--"+target,...flags,src("entry.eva")],ok?0:1));
@@ -14,17 +14,29 @@ try{
   const expected=[...read("compiler/src/modules.eva").matchAll(/\(same name \(z "(std\/[^"]+)"\)\)/g)].map(m=>m[1]);
   assert.deepEqual(description.modules.map(m=>m.module),expected);
   let symbols=0;
-  for(const {profile,source,module,exports} of description.modules){
+  for(const {profile,source,module,exports,macros=[]} of description.modules){
     const names=[...read(source).matchAll(/^\(export ([^)]+)\)/gm)].flatMap(m=>m[1].trim().split(/\s+/));
     assert.deepEqual(exports.map(e=>e[0]),names);
     assert.equal(new Set(names).size,names.length);
-    const content=exports.map(([name,args])=>args===null?"lib/"+name:
+    const macroNames=[...read(source).matchAll(/^\(defmacro (\S+) /gm)].map(m=>m[1]);
+    assert.deepEqual(macros,names.filter(name=>macroNames.includes(name)));
+    const content=module==="std/buffer"?
+      "(lib/with b 3 (lib/write! b 0 3) (lib/borrow v b (lib/read v 0) (lib/size v)) (lib/freeze b))":
+      exports.map(([name,args])=>args===null?"lib/"+name:
       "(lib/"+name+args.map(()=>" nil").join("")+")").join("\n");
     write("entry.eva",'(import "'+module+'" :as lib)\n'+content+"\n");
+    if(profile==="library"){
+      write("entry.eva",'(import "'+module+'" :as lib)\n(fn check [op data] '+content+')\ncheck\n');
+      check("library",true);
+      check("library",true,["--wasm"]);
+      for(const target of ["windows","linux","wasm"])check(target,false);
+      symbols+=names.length;
+      continue;
+    }
     const flags=profile==="storage"?["--storage"]:profile==="preview"?["--tools"]:[];
     check("windows",true,flags);
     if(flags.length)check("windows",false);
-    check("linux",["portable","ui","native","server"].includes(profile));
+    check("linux",["portable","ui","native","server","workers"].includes(profile));
     check("wasm",["portable","ui"].includes(profile));
     symbols+=names.length;
   }

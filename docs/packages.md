@@ -15,6 +15,39 @@ $dir = "examples/appointments"
 
 Every output must be new. Keep the previous reviewed lock, inspect changes and select the reviewed replacement explicitly. The viewer reads `packages.json` at the folder root. Use `--previous older.lock` with report to compare versions, interfaces and declared capabilities. Replacing both a lock and its sources is possible. A lock is a reproducibility input, not an authorization.
 
+## Bring dependencies to another project
+
+The Windows CLI can transfer the complete dependency set of a checked project. Start with a reviewed lock. For an existing consumer, keep its own `eva.json`, its application sources and a fresh destination with no `packages` directory.
+
+```powershell
+$dir = "examples/appointments"
+.\eva.exe package bundle "$dir/eva.lock" --root $dir -o deps.evapkg
+```
+
+Share the artifact and communicate the reported `sha256` through a trusted channel. A digest computed from an untrusted download alone cannot authenticate it. To try this locally, create a fresh test folder with the original app's declared modules. The following example reads the digest from the producer's original output file.
+
+```powershell
+$sha = (Get-FileHash -Algorithm SHA256 -LiteralPath deps.evapkg).Hash.ToLowerInvariant()
+$copy = "booking-copy"
+New-Item -ItemType Directory -Path $copy -ErrorAction Stop
+Copy-Item "$dir/eva.json" $copy
+foreach ($file in (Get-Content "$dir/eva.json" -Raw | ConvertFrom-Json).modules) {
+    Copy-Item -LiteralPath (Join-Path $dir $file) -Destination $copy
+}
+.\eva.exe package vendor deps.evapkg --root $copy --sha256 $sha
+.\eva.exe package check "$dir/eva.lock" --root $copy
+```
+
+For a different application, declare the same package set, including transitive requirements, in its own manifest. Run `package lock` there and review the resulting lock. This command never edits the consumer's manifest. `package check` validates the application imports. Vendoring verifies the dependency set independently of the application sources.
+
+- A bundle contains only each package's `package.json`, listed UTF-8 modules and optional sibling `LICENSE`. It preserves source bytes, including line endings. The application and miscellaneous files stay local. The bundle digest includes the licenses, which are outside the source lock. Check any additional redistribution requirements separately.
+- A transport is UTF-8 JSON (`evascript.bundle/v1`) limited to 1 MiB, 48 dependencies, 576 files and 512 directories. A package row holds its ID, manifest text, license text or `null` and an array of source texts in manifest order. No executable installer or arbitrary destination paths are accepted.
+- The importer checks the exact digest before decoding, validates package identities, dependency ranges and cycles, and indexes imports, permissions and exports in a fresh staging directory. Publication renames the validated directory without replacing any existing destination. It never runs the third-party application. Use a stable local workspace without concurrent writers. An interruption can leave a `.eva-vendor-*` staging directory. Review before removal.
+
+## Library targets
+
+Use `library` for a C implementation and `library-wasm` for a WebAssembly library. Declare the `extension` capability for `std/extension` imports. `package build` produces one locked `.c` or `.wasm` file. Compile the C output with the matching SDK's `runtime/eva_library.h` on the include path. For example, use `-Iruntime` from the SDK root. The ordinary [library command](extensions.md) emits both C and header in a new directory. Package builds and two-root comparisons use the same compiler settings.
+
 ## Manifest
 
 `evascript.package/v1` has eight shared keys. The application additionally lists its local `packages`. One solver selects exactly one version per name. All packages must be reachable through `requires`. Cycles, missing dependencies, undeclared imports, duplicate ownership and conflicting requirements are errors. Successful lock output contains only project-relative paths and digests.

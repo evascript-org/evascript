@@ -1,0 +1,83 @@
+; All x86-64 hosts have SSE2. Wasm and the C backend use the portable
+; evaluator. --scalar keeps a reference path in the same compiler.
+(def NO-SIMD 2872)
+(def SIMD-FOLDS 2876)
+(def SIMD-COLUMNS 2880)
+(fn use-simd [] (and (not (wasm)) (not (m32 NO-SIMD))))
+; RDX points to the original sequence, R8D counts elements. Check all four
+; tag bits before updating either signed 64-bit accumulator. At a mixed
+; block ECX still points at the first unconsumed element. The scalar tail
+; handles the prefix before the first non-integer in source order.
+(fn x-fold-lanes []
+  (inc SIMD-FOLDS)
+  (hex (z "4589c2 4183e2fc"))
+  (let [short (x-branch 132)]
+    (hex (z "660fefdb 660fefe4"))
+    (let [start (pos)]
+      ; MOVDQU, PSLLD, MOVMSKPS
+      (hex (z "f30f6f448a08 660f6fc8 660f72f11f 440f50c9 4183f90f"))
+      (let [mixed (x-branch 133)]
+        ; PSRAD then sign extend both halves with PUNPCKLDQ/PUNPCKHDQ.
+        (hex (z "660f72e002 660f6fc8 660f72e11f 660f6fd0 660f62c1 660f6ad1"))
+        (hex (z "660fd4d8 660fd4e2 83c104 4439d1"))
+        (relative (x-branch 130) start)
+        (x-here mixed)))
+    (hex (z "660fd4dc 660f6fe3 660f73dc08 660fd4dc 66490f7ed9 4c01c8"))
+    (x-here short) (hex (z "4439c1"))))
+
+(def COMPUTE-NS 2884)
+(def BODY-U8-FOLD 8)
+(def BODY-U8-ZIP 9)
+(fn install-columns []
+  (if (use-simd)
+    (do (put (find-symbol (z "u8-fold-block")) 32 BODY-U8-FOLD)
+        (put (find-symbol (z "u8-zip-block")) 32 BODY-U8-ZIP)) 0))
+; Sum sixteen bytes with PSADBW. In count mode PCMPEQB and PAND
+; first turn each lane into a zero or one. XMM2 holds the two sums.
+(fn x-u8-loop [count]
+  (hex (z "83f910"))
+  (let [short (x-branch 130) start (pos)]
+    (hex (z "f30f6f08"))
+    (if count (hex (z "660f74cb 660fdbcc")) 0)
+    (hex (z "660ff6c8 660fd4d1 4883c010 83e910 83f910"))
+    (relative (x-branch 131) start) (x-here short)))
+(fn x-column-fold []
+  (inc SIMD-COLUMNS)
+  (load-local 0) (load-local 1) (load-local 2)
+  (hex (z "5a 59 58 4c01f8 660fefc0 660fefd2 85d2"))
+  (let [count (x-branch 137)]
+    (x-u8-loop false)
+    (let [tail (x-jump)]
+      (x-here count)
+      (hex (z "4469ca01010101 66410f6ed9 660f70db00 41b901010101 66410f6ee1 660f70e400"))
+      (x-u8-loop true) (x-here tail)))
+  (hex (z "660f6fca 660f73d908 660fd4d1 66410f7ed0 85c9"))
+  (let [done (x-branch 132) start (pos)]
+    (hex (z "440fb608 85d2"))
+    (let [add (x-branch 136)]
+      (hex (z "4139d1 410f94c1")) (x-here add))
+    (hex (z "4501c8 48ffc0 ffc9"))
+    (relative (x-branch 133) start) (x-here done) (hex (z "4150"))))
+; RAX is the output, R8 and RDX are read-only. Branch once per column,
+; including a scalar remainder that never reads past the last byte.
+(fn x-zip-loop [xor]
+  (hex (z "83f910"))
+  (let [short (x-branch 130) start (pos)]
+    (hex (z "f3410f6f00 f30f6f0a"))
+    (hex (if xor (z "660fefc1") (z "660ffcc1")))
+    (hex (z "f30f7f00 4983c010 4883c210 4883c010 83e910 83f910"))
+    (relative (x-branch 131) start) (x-here short))
+  (hex (z "85c9"))
+  (let [done (x-branch 132) start (pos)]
+    (hex (z "458a08")) (hex (if xor (z "44320a") (z "44020a")))
+    (hex (z "448808 49ffc0 48ffc2 48ffc0 ffc9"))
+    (relative (x-branch 133) start) (x-here done)))
+(fn x-column-zip []
+  (inc SIMD-COLUMNS)
+  (load-local 0) (load-local 1) (load-local 2) (load-local 3) (load-local 4)
+  (hex (z "415a 59 5a 4158 58 4c01f8 4d01f8 4c01fa 4585d2"))
+  (let [xor (x-branch 133)]
+    (x-zip-loop false)
+    (let [done (x-jump)]
+      (x-here xor) (x-zip-loop true) (x-here done)))
+  (c-int 0))

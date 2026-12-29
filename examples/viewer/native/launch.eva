@@ -50,6 +50,8 @@
   (cond
     (= value 0) false
     (equal-z name (z "expansion")) (and (not (m32 CLI-EXPANSION)) (s32 CLI-EXPANSION value))
+    (equal-z name (z "profile"))
+      (and (not (m32 CLI-EXPANSION)) (s32 CLI-EXPANSION value) (s32 CLI-PROFILE 1))
     (equal-z name (z "timeline")) (and (not (tl CLI-TIMELINE)) (tl! CLI-TIMELINE value))
     (equal-z name (z "pin")) (and (not (tl CLI-TL-PIN)) (tl! CLI-TL-PIN value))
     (equal-z name (z "project")) (and (not (tl CLI-TL-PROJECT)) (tl! CLI-TL-PROJECT value))
@@ -148,7 +150,15 @@
                         (and (not requested) (= (m32 CLI-GRAPH) PG-WORK)
                              (or (= (m32 CLI-WORK) WB-SCENE) (= (m32 CLI-WORK) WB-JOURNEY)) (not (m32 CLI-COMPARE)))
                         (not (or (m32 CLI-STEP) (m32 CLI-COMPARE)))))
-    (cond (and (not requested) (= (m32 CLI-GRAPH) PG-BEHAVIOR))
+    (cond (m32 CLI-PROFILE)
+      (do (require-option (not (or stage id answer replay (m32 CLI-ROUND)
+                                    (m32 CLI-STEP) (m32 CLI-COMPARE) (>= (m32 CLI-VIEW) 0))))
+          (s32 CLI-PROFILE
+            (cond (or (not page) (equal-z page (z "summary"))) 1
+                  (equal-z page (z "cpu")) 2 (equal-z page (z "elapsed")) 3
+                  (equal-z page (z "memory")) 4 (equal-z page (z "tasks")) 5 :else 0))
+          (require-option (m32 CLI-PROFILE)) (prepare-view))
+    (and (not requested) (= (m32 CLI-GRAPH) PG-BEHAVIOR))
       (do (require-option (not (or stage answer replay (m32 CLI-ROUND))))
           (if (prepare-view) (do (require-option (bh-active)) (bh-options id page) true) false))
     (and (not requested) (= (m32 CLI-GRAPH) PG-WORK))
@@ -192,8 +202,9 @@
             (require-option (review-prop (z "replay")))) 0)
         true))))
 (fn viewer-usage []
-  (write-z (z "EvaView 3.6 preview | EvaScript project, source and behavior viewer\n"))
+  (write-z (z "EvaView 4.0 | EvaScript project, source and behavior viewer\n"))
   (write-z (z "  EvaView --expansion report.json [--step 1..N] [--find text] [--inspect | --dump]\n"))
+  (write-z (z "  EvaView --profile run.json [--page summary|cpu|elapsed|memory|tasks] [--find text] [--inspect | --dump]\n"))
   (write-z (z "  EvaView --timeline record.json [--pin sha256] [--project directory] [--step 0..N]\n"))
   (write-z (z "          [--page summary|response|before|after|source] [--definition [module.eva::]name | --field path] [--dump]\n"))
   (write-z (z "  EvaView --folder dir [--graph structure|dependencies|calls|issues] [--focus file.eva[::name]]\n"))

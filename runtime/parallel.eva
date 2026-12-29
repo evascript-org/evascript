@@ -7,8 +7,6 @@
 (def PAR-SCRATCH 2360)
 (def PAR-DEFAULT-ERROR 2364)
 (def PAR-BUDGET 16777216)
-(extern ParClock "kernel32.dll" "GetTickCount64" 0)
-(extern ParPause "kernel32.dll" "Sleep" 1)
 (fn par-ms [] (band (ParClock) 536870911))
 (fn p-parallel-clock [a] (rt-observe) (rt-small (par-ms)))
 (fn p-parallel-sleep [a]
@@ -37,12 +35,12 @@
     (if (m32 TASK-ACTIVE) (do (s32 TASK-FINAL (m32 RT-HEAP)) (task-check)) 0)
     (s32 RT-HEAP (m32 PAR-KEEP)) (s32 RT-LIMIT (m32 PAR-SCRATCH))
     (let [result (par-copy 0 v (m32 PAR-SCRATCH))
-          i (* 2 (quot index (m32 W-WIDTH)))]
+          i (* 2 (job-position index))]
       (rt-set (m32 PAR-OUTPUT) i 6)
       (rt-set (m32 PAR-OUTPUT) (+ i 1) result))))
 (fn par-error [error index]
   (s32 RT-HEAP (m32 PAR-KEEP)) (s32 RT-LIMIT (m32 PAR-SCRATCH))
-  (let [result (m32 PAR-OUTPUT) i (* 2 (quot index (m32 W-WIDTH)))
+  (let [result (m32 PAR-OUTPUT) i (* 2 (job-position index))
         message (if (< (+ (m32 RT-HEAP) (+ (rt-zlen error) 16)) (m32 RT-LIMIT))
                   (rt-str error) (m32 PAR-DEFAULT-ERROR))]
     (rt-set result i 2) (rt-set result (+ i 1) message)))
@@ -57,16 +55,18 @@
       (par-items (+ i (m32 W-WIDTH)) n limit))))
 (fn par-work []
   (if (w-ready)
+    (if (m32 AUTO-ACTIVE) (auto-worker)
     (let [width (m32 W-WIDTH) n (rt-size (m32 PAR-INPUT))
-          per (quot (+ n (- width 1)) width)]
+          per (if (m64 JOB-QUEUE) n (quot (+ n (- width 1)) width))]
       (s32 RT-PURE 1)
       (s32 PAR-SCRATCH (+ (m32 W-CUTOFF) (quot PAR-BUDGET 2)))
       (s32 PAR-OUTPUT (rt-new-seq RT-VEC (* 2 per)))
       (s32 PAR-DEFAULT-ERROR (rt-str (z "Worker result storage exhausted")))
       (if (m32 TASK-ACTIVE)
         (do (s32 TASK-ROWS (rt-alloc (* per TASK-SIZE)))
-            (task-items (m32 W-ID) n (m32 RT-LIMIT)))
-        (par-items (m32 W-ID) n (m32 RT-LIMIT)))) 0))
+            (if (m64 JOB-QUEUE) (s32 JOB-LOCAL (rt-alloc JOB-PACKET)) 0)
+            (task-items (job-next (m32 W-ID)) n (m32 RT-LIMIT)))
+        (par-items (m32 W-ID) n (m32 RT-LIMIT))))) 0))
 (thread-entry ParEntry par-work)
 (fn par-outcome [ok value]
   (let [m (rt-new-seq RT-MAP 4)]

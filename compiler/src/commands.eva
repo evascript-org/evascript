@@ -1,10 +1,12 @@
 ; Host-independent flags and code generation. Only the native runner and
 ; file operations differ between the Windows and Linux command lines.
-(fn version [] (say (z "EvaScript 3.6.0-preview.1 (self-hosted, windows-x64 + linux-x64 + wasm32 + android-c)\n")))
+(fn version [] (say (z "EvaScript 4.0.0 (self-hosted, windows-x64 + linux-x64 + wasm32 + android-c)\n")))
 (fn option-value [i option]
   (if (>= (+ 1 i) (arg-count)) (die (z "Missing value for") option)
     (host-arg (+ 1 i))))
 (def CHOSEN-TARGET 504)
+(def LIBRARY-MODE 2908)
+(def EXTENSION-NS 2912)
 (fn choose-target [target]
   (if (and (> (m32 CHOSEN-TARGET) 0) (not (= target (m32 CHOSEN-TARGET))))
     (diag-target (z "Select one build target") 0) 0)
@@ -27,9 +29,15 @@
         (same opt (z "-o")) (do (s32 OUTPUT (option-value i opt)) (options (+ i 2)))
         (same opt (z "--sdk")) (do (s32 SDK-ROOT (option-value i opt)) (options (+ i 2)))
         (same opt (z "--stats")) (do (s32 STATS 1) (options (+ i 1)))
+        (same opt (z "--profile"))
+          (do (if (m32 PF-PATH) (die (z "Use one profile destination") 0) 0)
+              (s32 PF-PATH (option-value i opt)) (options (+ i 2)))
+        (same opt (z "--scalar")) (do (s32 NO-SIMD 1) (options (+ i 1)))
+        (same opt (z "--auto-parallel")) (do (s32 AUTO-PARALLEL 1) (options (+ i 1)))
         (and (m32 CHECK-ONLY) (same opt (z "--json")))
           (do (s32 CHECK-JSON 1) (options (+ i 1)))
         (same opt (z "--kernel")) (do (s32 SYSTEMS 1) (options (+ i 1)))
+        (same opt (z "--library")) (do (s32 LIBRARY-MODE 1) (options (+ i 1)))
         (same opt (z "--tools")) (do (s32 FILE-TOOLS 1) (options (+ i 1)))
         (same opt (z "--storage")) (do (s32 STORE-FLAG 1) (options (+ i 1)))
         (same opt (z "--host"))
@@ -96,6 +104,22 @@
     (wasm) (save dst CODE (wasm-module))
     :else (save dst IMAGE (pe-module))))
 (fn finish-command []
+  (if (and (m32 PF-PATH)
+           (or (not (m32 RUN)) (m32 SYSTEMS) (m32 GUI) (m32 CHECK-ONLY) (m32 FILE-TOOLS)
+               (m32 SDK-EXPORT) (m32 STORE-FLAG) (m32 DESKTOP-HOST) (m32 LIBRARY-MODE)
+               (not (has-suffix (m32 PF-PATH) (z ".json")))))
+    (die (z "Usage: eva run --profile new.json file.eva") 0) 0)
+  ; A library uses the same portable value representation on C and Wasm.
+  ; Do this after parsing options so that --library --wasm is order independent.
+  (if (m32 LIBRARY-MODE)
+    (do (if (not (m32 CHOSEN-TARGET)) (choose-target 5) 0)
+        (if (or (not (or (android) (= (m32 CHOSEN-TARGET) 2)))
+                (m32 GUI) (m32 SELF) (m32 RUN) (m32 SYSTEMS) (m32 FILE-TOOLS)
+                (m32 STORE-FLAG) (m32 DESKTOP-HOST) (m32 MX-VIEW) (m32 SDK-EXPORT))
+          (diag-target (z "Use build or check --library [--wasm] with an ordinary module") 0) 0)) 0)
+  (if (and (or (m32 AUTO-PARALLEL) (m32 NO-SIMD))
+           (or (m32 MX-VIEW) (m32 SELF) (m32 SYSTEMS) (m32 SDK-EXPORT)))
+    (die (z "Use optimization flags with ordinary scripts") 0) 0)
   (if (and (m32 MX-VIEW) (or (m32 RUN) (m32 OUTPUT) (m32 SYSTEMS) (m32 DESKTOP-HOST)
                              (m32 STATS) (m32 SDK-ROOT) (m32 SELF) (not (m32 INPUT))))
     (die (z "Usage: eva expand [--json] file.eva") 0) 0)

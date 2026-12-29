@@ -2,6 +2,20 @@
 
 [English](timeline.md) · [EvaView](evaview.md) · [迁移说明](migration.md)
 
+## 跨编译器核对两份记录
+
+在两版程序运行时分别保管好原始文件的 SHA-256。用 Windows 版 EvaScript 4.0 在本机读取两份完整的执行记录。
+
+```powershell
+.\eva.exe timeline compare old.json --pin $oldDigest --against new.json --against-pin $newDigest
+```
+
+命令先核验两份记录、初态和有序输入，再将旧 A 与新 A、旧 B 与新 B 逐步对照。只读检查的 `driverCalls` 为 0。校验失败时退出码为 3。对照成功时退出码为 0，自动验收还应检查顶层 `equal` 是否为真。
+
+每一侧分别给出响应和状态有差异的时点数、首次差异和终点是否一致。`sameId`、`sameProgram`、`sameCompiler` 和 `sameBuild` 另行核对来源。终点重新相同也会保留中途的差异。`path` 按原键名和数字下标记录位置，空数组指整个值。对象先按左侧的键顺序查找，再检查右侧独有的键。`present: false` 表示字段缺失，和存在但值为 `null` 有别。超过 256 字节的 JSON 值或超过 120 字节的 UTF-8 键只显示摘要。输出可能含有业务数据。记录能说明哪一步发生变化，判断原因还要结合代码与输入。
+
+运行 `node tests/aot/version-replay.cjs ./eva.exe` 可以实测计数器清零后终点重新相同的例子。追加 `--previous <可信旧编译器> --previous-sha256 <独立摘要> --evidence <新目录>` 会实际执行两版 718、719、720 的预约案例，逐一核对 180 个恢复位置。旧版需支持时间线 v1。跨版本可以只读对照，恢复时仍要使用对应编译器、源文件和输入。
+
 ## 先看结果，约一分钟
 
 在 Windows x64 上核对离线包的独立 SHA-256，完整解压后双击根目录的 **OpenReplay.exe**。它会校验随包的 EvaView 和预约记录，直接打开第 14 笔。查看器不启动编译器、预约服务或项目入口。没有网络、数据库或模型依赖。

@@ -5,6 +5,7 @@
 (import "./manifest.eva" :as m)
 (import "std/insight" :as card)
 (def system {"std/http" "network.listen" "std/http/client" "network.client" "std/parallel" "workers"
+             "std/task" "workers" "std/extension" "extension"
              "std/sqlite" "storage" "std/ui/preview" "tools" "std/cli" "arguments"})
 (def grants card/grants)
 (fn index [root]
@@ -107,4 +108,4 @@
         (cond (and (= target "web") (not ui)) (m/issue "ui_entry_required" [path target])
               (and ui conflict) (m/issue "incompatible_capabilities" [path (first conflict) (get conflict 2) target])
               :else nil)))))
-(export index make mismatch ready ids by where grants)
+(export index inventory make mismatch ready ids by where grants)

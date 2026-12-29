@@ -1,0 +1,55 @@
+; A positive proof is deliberately narrow. No callbacks, global reads,
+; function values, captures, effects or recursion can enter a batch. Walk
+; only short, directly resolved integer expressions and their named helpers.
+(def AUTO-PARALLEL 2888)
+(def AUTO-SITES 2892)
+(def NUMERIC-INLINES 2896)
+(def NUMERIC-BUDGET 2900)
+(def NUMERIC-DEPTH 2904)
+(fn numeric-decl [b]
+  (if (and b (= (m32 b) USER) (= (at b 24) ABI-DIRECT) (= (at b 12) 1))
+    (let [n (at (at b 4) 8) params (third n)]
+      (if (and (form-is n (z "fn")) (next params) (not (next (next params)))) params 0))
+    0))
+(fn numeric-expression [n arg]
+  (cond (not n) false
+        (mx-ref n arg) true
+        (= (tag n) SYMBOL) (small-literal (token n) (at n 28))
+        (or (not (= (tag n) LIST)) (not (= (tag (child n)) SYMBOL))
+            (mx-ref (child n) arg) (<= (m32 NUMERIC-BUDGET) 0)) false
+        :else
+          (let [op (child n) x (second n) y (third n)
+                local (lookup (m32 (node-module op)) (token op))]
+            (dec NUMERIC-BUDGET)
+            (cond
+              local
+                (let [params (numeric-decl local)]
+                  (and params x (not y) (numeric-expression x arg)
+                       (numeric-expression (next params) (token (child params)))))
+              (and x y (not (next y))
+                   (or (word-is op (z "+")) (word-is op (z "-")) (word-is op (z "*"))
+                       (word-is op (z "%"))))
+                (let [code (intrinsic (resolve-binding op))]
+                  (and (or (= code OP-ADD) (= code OP-SUB) (= code OP-MUL) (= code OP-MOD))
+                       (numeric-expression x arg) (numeric-expression y arg)))
+              :else false))))
+(fn numeric-helper [b limit]
+  (if (or (m32 DBG-ON) (m32 INTENT-NS) (m32 EVIDENCE) (m32 REVIEW-MODE)) false
+    (let [params (numeric-decl b)]
+      (s32 NUMERIC-BUDGET limit)
+      (and params (numeric-expression (next params) (token (child params)))))))
+; Save the argument before entering the callee environment. It might have
+; effects or occur more than once in the body. Restore the outer lexical
+; environment before resuming code generation at the call site.
+(fn inline-numeric [b args piped]
+  (let [params (numeric-decl b) saved (m32 LOCALS) top (m32 LOCAL-TOP)
+        kind (argument-value args piped)]
+    (s32 LOCALS 0)
+    (save-local (bind-typed (token (child params)) kind))
+    (inc NUMERIC-INLINES) (inc NUMERIC-DEPTH)
+    (let [result (high-expr (next params) false)]
+      (dec NUMERIC-DEPTH) (s32 LOCALS saved) (s32 LOCAL-TOP top) result)))
+(fn automatic-map [args piped]
+  (inc AUTO-SITES) (inc COLLECTION-LOOPS)
+  (high-expr args false) (argument-value (next args) piped)
+  (call-name (z "auto-map")) T-VECTOR)

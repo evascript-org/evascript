@@ -16,6 +16,8 @@ try {
 
     foreach ($case in 'examples/hello', 'examples/server/check', 'tests/aot/json',
              'tests/aot/optimizer', 'tests/aot/router', 'tests/aot/intents',
+             'tests/aot/parallel', 'tests/aot/tasks', 'tests/aot/task',
+             'tests/aot/buffer', 'tests/aot/lifetime', 'tests/aot/compute',
              'tests/aot/serialization', 'tests/aot/sequence', 'tests/aot/binary',
              'tests/aot/review', 'tests/aot/review-api', 'tests/aot/guard-protocol', 'tests/aot/repair-core') {
         $file = $case.Split('/')[-1] + '.elf'
@@ -29,9 +31,9 @@ try {
         Write-Host "$case matches"
     }
 
-    foreach ($case in 'examples/server/client.eva', 'examples/parallel.eva') {
+    foreach ($case in 'examples/server/client.eva') {
         $diagnostic = & $compiler check --linux $case
-        if ($LASTEXITCODE -eq 0 -or "$diagnostic" -notmatch 'requires a Windows console application') {
+        if ($LASTEXITCODE -eq 0 -or "$diagnostic" -notmatch 'requires a Windows (?:console )?application') {
             throw "Expected a Windows-only module diagnostic for $case"
         }
     }

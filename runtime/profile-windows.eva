@@ -1,0 +1,23 @@
+; QPC supplies elapsed time. CPU work is measured in actual coordinator
+; thread cycles, not estimated from the advertised processor frequency.
+(extern ProfTime "kernel32.dll" "QueryPerformanceCounter" 1)
+(extern ProfRate "kernel32.dll" "QueryPerformanceFrequency" 1)
+(extern ProfCycles "kernel32.dll" "QueryThreadCycleTime" 2)
+(extern ProfAlloc "kernel32.dll" "VirtualAlloc" 4)
+(extern ProfFree "kernel32.dll" "VirtualFree" 3)
+(fn prof-unit [] (z "cycles"))
+(fn prof-new [n] (ProfAlloc 0 n 12288 4))
+(fn prof-free [p n] (ProfFree p 0 32768))
+(fn prof-open [path]
+  (if (not (ProfRate (ptr PROF-RATE))) (rt-fail (z "Clock unavailable")) 0)
+  (WCreate (win-path path) 1073741824 0 0 1 128 0))
+(fn prof-write [h p n]
+  (and (WWrite h (ptr p) n (ptr 1040) 0) (= (m32 1040) n)))
+(fn prof-close [h] (WClose h))
+(fn prof-wall []
+  (if (not (ProfTime (ptr PROF-TIME))) (rt-fail (z "Clock unavailable")) 0)
+  (let [t (m64 PROF-TIME) rate (m64 PROF-RATE)]
+    (+ (* 1000000000 (quot t rate)) (quot (* (% t rate) 1000000000) rate))))
+(fn prof-cpu []
+  (if (not (ProfCycles -2 (ptr PROF-TIME))) (rt-fail (z "Thread clock unavailable")) 0)
+  (m64 PROF-TIME))

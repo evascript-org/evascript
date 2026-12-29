@@ -1,4 +1,4 @@
-# Expression macros in EvaScript 3.6 preview
+# Expression macros
 
 A function receives evaluated values. A macro receives the unevaluated forms at a direct call and returns **one expression**. The compiler expands calls before type checking, closure discovery and ordinary target lowering. Choose a function for ordinary computation. Choose a macro when the caller needs to control which expressions execute, in what order or how many times.
 
@@ -81,7 +81,7 @@ The [JSON format](schemas/expand-v1.json) has schema `evascript.expand/v1`. See 
 
 ## Limits and verification
 
-The preview accepts at most 64 fixed parameters and one rest parameter. Expansion has a maximum of 64 nested calls, 4096 invocations, 65,536 generated or copied nodes, 262,144 evaluator operations and 256 levels of form depth. Each generated identifier is limited to 1024 UTF-8 bytes. Introduced identifier storage is bounded at 8 MiB, cumulative copied token bytes at 16 MiB and the aggregate plain display strings at 8 MiB. The compiler's regular source and output limits also apply.
+The compiler accepts at most 64 fixed parameters and one rest parameter. Expansion has a maximum of 64 nested calls, 4096 invocations, 65,536 generated or copied nodes, 262,144 evaluator operations and 256 levels of form depth. Each generated identifier is limited to 1024 UTF-8 bytes. Introduced identifier storage is bounded at 8 MiB, cumulative copied token bytes at 16 MiB and the aggregate plain display strings at 8 MiB. The compiler's regular source and output limits also apply.
 
 Errors use [structured compiler diagnostics](contracts.md). `E_MACRO` covers transformer and use errors. `E_MACRO_LIMIT` indicates a budget violation. Ordinary name, import, parsing and type failures retain their existing codes. `expand --json` emits a failed check object on a source error, never a successful partial report.
 

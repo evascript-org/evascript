@@ -16,6 +16,7 @@
         :else (loop-mentions (next nodes) name)))
 (fn loop-head [] (c-int 256) (memory-load 40))
 (fn loop-scope [f]
+  (pf-enter f)
   (s32 LOOP-MARK 0)
   (if (and (= (at f 32) BODY-USER) (not (m32 DBG-OUT)) (not (m32 DESKTOP-HOST))
            (form-is (at f 8) (z "fn"))
@@ -164,7 +165,7 @@
         (x-loop-commit count)
         (relative (x-jump) start)
         (x-here done)
-        (x-loop-load (at info 12)) (x-loop-pack) (hex (z "58 c9 c3"))))
+        (x-loop-load (at info 12)) (x-loop-pack) (pf-return) (hex (z "58 c9 c3"))))
     ; On overflow resume the original loop with the pre-step values.
     (x-loop-unwind (+ failures (* (- count 1) 8)) (- count 1))
     (x-loop-save count) (x-loop-restore 0 count)

@@ -1,0 +1,101 @@
+; Linux x86-64: fork once per lane, never per item. Child heaps use the
+; kernel's copy-on-write snapshot. Only the result suffix, an admission word,
+; stop word and channel packets cross the process boundary.
+(extern PoolMap "linux" "9" 6)
+(extern PoolFree "linux" "11" 2)
+(extern PoolYield "linux" "24" 0)
+(extern PoolSleep "linux" "35" 2)
+(extern PoolFork "linux" "57" 0)
+(extern PoolWait "linux" "61" 4)
+(extern WorkerThreadId "linux" "186" 0)
+(extern PoolAffinity "linux" "204" 3)
+(extern PoolClock "linux" "228" 2)
+(def W-ID 2304)
+(def W-WIDTH 2308)
+(def W-PARENT 2312)
+(def W-CUTOFF 2332)
+(def W-MAX 32)
+(def POOL-TIME 3072)
+(def POOL-MASK 3104)
+(fn job-allocate [size]
+  (let [p (PoolMap 0 size 3 33 -1 0)] (if (< p 0) 0 p)))
+(fn job-free [native size] (PoolFree native size))
+(fn task-root [] (offset (m64 W-PARENT)))
+(fn TaskFrequency [p] (s64 (offset p) 1000000))
+(fn pool-us []
+  (if (PoolClock 1 (ptr POOL-TIME)) (rt-fail (z "Cannot read monotonic clock")) 0)
+  (+ (* 1000000 (m64 POOL-TIME)) (quot (m64 (+ POOL-TIME 8)) 1000)))
+(fn TaskCounter [p] (s64 (offset p) (pool-us)))
+(fn ParClock [] (quot (pool-us) 1000))
+(fn pool-pause []
+  (if (= -4 (PoolSleep (ptr POOL-TIME) (ptr POOL-TIME))) (pool-pause) 0))
+(fn ParPause [ms]
+  (if ms (do (s64 POOL-TIME (quot ms 1000)) (s64 (+ POOL-TIME 8) (* (% ms 1000) 1000000))
+             (pool-pause)) (PoolYield)))
+(fn pool-popcount [bits n]
+  (if bits (pool-popcount (band bits (- bits 1)) (+ n 1)) n))
+(fn pool-count [i n total]
+  (if (>= i n) (if (> total 0) total 1)
+    (pool-count (+ i 1) n (pool-popcount (m8 (+ POOL-MASK i)) total))))
+(fn w-cpus [] (pool-count 0 (PoolAffinity 0 512 (ptr POOL-MASK)) 0))
+(fn w-width [n]
+  (if (or (< n 0) (> n W-MAX)) (rt-fail (z "Expected 0..32 workers")) 0)
+  (if n n (let [cpus (w-cpus)] (if (> cpus 8) 8 cpus))))
+(fn w-check-main []
+  (rt-effect)
+  ; 2520 is the Linux HTTP server's active root. Never fork a request handler.
+  (if (or (m32 W-WIDTH) (m64 2520)) (rt-fail (z "Nested worker groups are not supported")) 0))
+(fn w-ready []
+  (let [gate (m32 (task-root))]
+    (if gate (= gate 1) (do (PoolYield) (w-ready)))))
+(fn w-entry [mode] mode)
+(fn w-base [pool i] (+ (offset (m64 pool)) (+ 4096 (* i (m32 (+ pool 16))))))
+(fn w-release [pool count] (job-free (m64 pool) (m64 (+ pool 8))))
+(fn w-pool [count extra]
+  (let [pool (rt-alloc (+ 40 (* count 4))) mark (m32 RT-HEAP) limit (+ mark extra)
+        stride (band (+ 4095 (+ mark (quot extra 2))) -4096) bytes (+ 4096 (* count stride))]
+    (if (or (< count 1) (> count W-MAX) (> limit RT-END))
+      (rt-fail (z "Invalid worker count or insufficient arena space")) 0)
+    (let [shared (job-allocate bytes)]
+      (if (not shared) (rt-fail (z "Worker allocation failed")) 0)
+      (s64 pool shared) (s64 (+ pool 8) bytes) (s32 (+ pool 16) stride)
+      (s32 (+ pool 20) mark) (s32 (+ pool 24) limit)
+      (s32 (+ (offset shared) TASK-STOP) (m32 TASK-STOP))
+      pool)))
+(fn pool-child [pool count mode id]
+  (let [start (m32 (+ pool 20)) base (w-base pool id)]
+    (s32 W-ID id) (s32 W-WIDTH count) (s64 W-PARENT (m64 pool))
+    (s32 W-CUTOFF start) (s32 RT-LIMIT (m32 (+ pool 24)))
+    ; A child must not return through the parent's guard frame on failure.
+    (s64 RT-GUARD 0)
+    (if (= mode 2) (task-work) (par-work))
+    (if (> (m32 RT-HEAP) (m32 (+ pool 16))) (stop 1) 0)
+    (s32 (+ base W-CUTOFF) start)
+    (s32 (+ base PAR-OUTPUT) (m32 PAR-OUTPUT))
+    (s32 (+ base TASK-ROWS) (m32 TASK-ROWS))
+    (mem-copy (+ base start) start (- (m32 RT-HEAP) start))
+    (stop 0)))
+(fn pool-pid [pool i] (+ (+ pool 40) (* i 4)))
+(fn pool-start [pool count mode i]
+  (if (>= i count) count
+    (let [pid (PoolFork)]
+      (cond (= pid 0) (pool-child pool count mode i)
+            (< pid 0) i
+            :else (do (s32 (pool-pid pool i) pid) (pool-start pool count mode (+ i 1)))))))
+(fn pool-wait [pid status]
+  (let [result (PoolWait pid (ptr status) 0 0)]
+    (if (= result -4) (pool-wait pid status)
+      (and (= result pid) (= (m32 status) 0)))))
+(fn pool-reap [pool n failed]
+  (if (= n 0) failed
+    (let [ok (pool-wait (m32 (pool-pid pool (- n 1))) (+ pool 28))]
+      (pool-reap pool (- n 1) (or failed (not ok))))))
+(fn w-launch [pool count mode]
+  (let [started (pool-start pool count mode 0) gate (offset (m64 pool))]
+    (atomic-cas32 gate 0 (if (= started count) 1 2))
+    (if (< started count)
+      (do (pool-reap pool started false) (w-release pool count)
+          (rt-fail (z "Cannot create worker processes"))) gate)))
+(fn w-join [pool count gate]
+  (if (pool-reap pool count false)
+      (do (w-release pool count) (rt-fail (z "Worker process failed"))) 0))

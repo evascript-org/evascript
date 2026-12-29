@@ -30,9 +30,14 @@ compiler/src/fast.eva
 compiler/src/dispatch.eva
 compiler/src/callbacks.eva
 compiler/src/native.eva
+compiler/src/profile.eva
 compiler/src/loops.eva
+compiler/src/simd.eva
 compiler/src/folds.eva
 compiler/src/project.eva
+compiler/src/lifetime.eva
+compiler/src/ownership.eva
+compiler/src/independent.eva
 compiler/src/program.eva
 compiler/src/link.eva
 compiler/src/web.eva

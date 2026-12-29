@@ -5,9 +5,10 @@
 (def modules
   [["date" "portable"] ["time" "portable"] ["path" "portable"] ["test" "portable"]
    ["ui" "ui"] ["ui/preview" "preview"] ["insight" "portable"] ["cli" "native"]
-   ["store" "portable"] ["memory" "portable"] ["sqlite" "storage"]
+   ["store" "portable"] ["memory" "portable"] ["buffer" "portable"] ["compute" "portable"]
+   ["extension" "library"] ["sqlite" "storage"]
    ["collections" "portable"] ["review" "portable"] ["json" "portable"]
-   ["router" "portable"] ["parallel" "workers"] ["http" "server"] ["http/client" "client"]])
+   ["router" "portable"] ["task" "workers"] ["parallel" "workers"] ["http" "server"] ["http/client" "client"]])
 (fn words [text] (filter (lambda [s] (not (empty? s))) (split text " ")))
 (fn lines [path] (split (replace (read-text path) "\r" "") "\n"))
 (fn between [s left right]
@@ -19,6 +20,7 @@
   (match name "ui" "evaui/ui.eva" "ui/preview" "stdlib/preview.eva" _ (str "stdlib/" name ".eva")))
 (fn signature [src name]
   (let [rows (filter (lambda [l] (or (starts? l (str "(fn " name " "))
+                                     (starts? l (str "(defmacro " name " "))
                                      (starts? l (str "(def " name " ")))) src)]
     (if (not (= 1 (count rows))) (fail (str "Cannot identify declaration " name)) nil)
     [name (if (starts? (first rows) "(def ") nil (words (between (first rows) "[" "]")))]))
@@ -27,14 +29,16 @@
         clauses (filter (lambda [l] (starts? l "(export ")) src)
         names (seq/flat-map (lambda [l] (slice (body l) 1)) clauses)]
     (if (or (empty? names) (not (= names (seq/unique names)))) (fail (str "Invalid exports in " file)) nil)
-    {:module name :profile profile :source file :exports (map (lambda [s] (signature src s)) names)}))
+    (let [base {:module name :profile profile :source file :exports (map (lambda [s] (signature src s)) names)}
+          macros (filter (lambda [s] (seq/any? (lambda [l] (starts? l (str "(defmacro " s " "))) src)) names)]
+      (if (empty? macros) base (assoc base :macros macros)))))
 (fn describe [row]
   (let [name (first row)] (catalog (str "std/" name) (get row 1) (physical name))))
 (fn primitive [line]
   (let [fields (body line)]
     [(first fields) (wire/decode (get fields 2)) (wire/decode (get fields 3))]))
 (fn primitives [file] (map primitive (filter (lambda [s] (starts? s "(")) (lines file))))
-(def result {:schema "evascript.library/v1" :language "3.5"
+(def result {:schema "evascript.library/v1" :language "4.0"
              :core (primitives "runtime/core.def") :binary (primitives "runtime/binary.def")
              :tools (primitives "runtime/files.def") :intent (catalog "intent" "implicit" "stdlib/intent.eva")
              :modules (map describe modules)})

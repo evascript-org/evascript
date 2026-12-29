@@ -1,0 +1,45 @@
+; Portable application ABI. These slots are disjoint from console and UI
+; state. The active handler and its imported modules precede every call mark.
+(def LIB-HANDLER 288)
+(def LIB-START 292)
+(def LIB-MARK 296)
+(def LIB-OUT 300)
+(def LIB-BUSY 304)
+(def LIB-REPLY 308)
+(def LIB-MAX 1048576)
+(fn lib-mode [kind] (if (= kind 0) RT-STRING RT-BYTES))
+(fn lib-valid [mode p n]
+  (and (>= n 0) (<= n LIB-MAX)
+       (or (= mode 1) (and (= mode 0) (rt-valid-utf8 p (+ p n))))))
+(fn lib-key [p n]
+  (and (> n 0) (< n 256) (rt-valid-utf8 p (+ p n)) (= (rt-zlen p) n)))
+(fn main []
+  (if (or (m32 LIB-START) (m32 LIB-BUSY)) -1
+    (do (s32 LIB-BUSY 1)
+        (rt-memory 0)
+        ; Allocate a dedicated reply buffer before module initializers,
+        ; which may themselves use an extension.
+        (s32 LIB-REPLY (rt-alloc (+ LIB-MAX 8)))
+        (s32 LIB-HANDLER (rt-init))
+        (rt-call-id (m32 LIB-HANDLER) 2)
+        (s32 LIB-START (rt-alloc (+ LIB-MAX 264)))
+        (s32 LIB-MARK (m32 RT-HEAP))
+        (s32 LIB-BUSY 0) 1)))
+(fn eva-input [] (if (m32 LIB-BUSY) 0 (m32 LIB-START)))
+(fn eva-output [] (if (m32 LIB-BUSY) 0 (m32 LIB-OUT)))
+(fn lib-run [mode p k n]
+  (s8 (+ p k) 0)
+  (let [src (+ p 256)]
+    (if (or (not (lib-key p k)) (not (lib-valid mode src n))) -1
+      (let [kind (lib-mode mode)
+            args (rt-two (rt-copy RT-STRING p k) (rt-copy kind src n))
+            result (rt-call (m32 LIB-HANDLER) args)]
+        (cond (not (= (rt-kind result) kind)) -2
+              (not (lib-valid mode (rt-data result) (rt-size result))) -2
+              :else (do (s32 LIB-OUT (rt-data result)) (rt-size result)))))))
+(fn eva-call [mode k n]
+  (if (or (m32 LIB-BUSY) (not (m32 LIB-START))) -1
+    (do (s32 LIB-BUSY 1) (s32 LIB-OUT 0)
+        (s32 RT-HEAP (m32 LIB-MARK))
+        (let [answer (if (and (> k 0) (< k 256)) (lib-run mode (m32 LIB-START) k n) -1)]
+          (s32 LIB-BUSY 0) answer))))

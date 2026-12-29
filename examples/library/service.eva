@@ -1,0 +1,18 @@
+; A callable library. The last expression selects the public two-argument
+; handler. Only the embedder decides how to implement "label".
+(import "std/extension" :as host)
+(import "std/compute" :as compute)
+(import "std/buffer" :as buf)
+(fn mask [values] (compute/xor-u8 values values))
+(fn sample [n]
+  (buf/with data 2
+    (buf/write! data 0 (% n 256))
+    (buf/freeze data)))
+(fn request [method value]
+  (match method
+    "label" (or (host/call "label" value) value)
+    "total" (str (compute/sum-u8 (utf8 value)))
+    "zeros" (mask value)
+    "size" (sample (count value))
+    _ value))
+request

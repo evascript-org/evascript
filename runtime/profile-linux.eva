@@ -1,0 +1,22 @@
+; Linux x86-64. CLOCK_MONOTONIC and CLOCK_THREAD_CPUTIME_ID.
+(extern ProfClock "linux" "228" 2)
+(extern ProfMap "linux" "9" 6)
+(extern ProfUnmap "linux" "11" 2)
+(extern ProfOpen "linux" "2" 3)
+(extern ProfClose "linux" "3" 1)
+(fn prof-unit [] (z "ns"))
+(fn prof-new [n] (let [p (ProfMap 0 n 3 34 -1 0)] (if (< p 0) 0 p)))
+(fn prof-free [p n] (ProfUnmap p n))
+(fn prof-open [path]
+  (let [fd (ProfOpen (ptr path) 193 384)] (if (< fd 0) -1 fd)))
+(fn prof-write [h p n]
+  (let [k (LxWrite h (ptr p) n)]
+    (cond (= k -4) (prof-write h p n)
+          (and (> k 0) (< k n)) (prof-write h (+ p k) (- n k))
+          :else (= k n))))
+(fn prof-close [h] (= (ProfClose h) 0))
+(fn prof-clock [kind]
+  (if (ProfClock kind (ptr PROF-TIME)) (rt-fail (z "Clock unavailable")) 0)
+  (+ (* 1000000000 (m64 PROF-TIME)) (m64 (+ PROF-TIME 8))))
+(fn prof-wall [] (prof-clock 1))
+(fn prof-cpu [] (prof-clock 3))

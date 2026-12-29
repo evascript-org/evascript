@@ -57,6 +57,7 @@
 (def replay-files
   ["tools/build-timeline.eva" "tools/timeline/host.eva" "docs/timeline.md" "docs/timeline.zh-CN.md"
    "tests/aot/timeline.cjs" "tests/aot/timeline-view.cjs" "tests/aot/timeline-limits.cjs"
+   "tests/aot/version-replay.cjs"
    "examples/timeline/counter/plan.json" "examples/timeline/counter/a.eva" "examples/timeline/counter/b.eva"
    "examples/timeline/booking/718.json" "examples/timeline/booking/719.json" "examples/timeline/booking/720.json"
    "examples/timeline/booking/A/adapter.eva" "examples/timeline/booking/A/domain.eva"
@@ -72,7 +73,11 @@
   ["LICENSE" "eva.exe" "EvaView.exe" "eva-linux.elf" "docs/native.md" "tools/distribute.eva" "tools/sdk-files.eva" "tools/portable.md"
    "tools/make-sdk.eva" "tools/verify-sdk.eva" "tests/aot/language.eva"
    "tests/aot/language.expected" "tests/aot/language.cjs" "docs/measurements/endurance-v2.7.json"
-   "tools/library.eva" "tests/aot/catalog.cjs" "docs/library-v3.json"
+   "tools/library.eva" "tests/aot/catalog.cjs" "docs/library-v4.json"
+   "runtime/eva-library.mjs" "examples/library/service.eva" "examples/library/host.c" "docs/extensions.md"
+   "tests/aot/library-host.c" "tests/aot/extension.cjs"
+   "tests/aot/vendor.cjs"
+   "examples/profile.eva" "tests/aot/profile.cjs" "docs/profile.md" "docs/v4.md"
    "docs/language.md" "docs/library.md" "docs/contracts.md" "docs/schemas/check-v1.json"
    "docs/macros.md" "docs/schemas/expand-v1.json"
    "docs/schemas/trace-v1.json" "docs/migration.md" "CHANGELOG.md" "tests/aot/docs.cjs"
@@ -82,10 +87,10 @@
    "docs/study.md" "tools/study/session.eva" "tools/study/present.ps1"
    "tools/study/cards.eva" "tools/study/zh-CN.eva" "tools/study/extra.eva"
    "tools/study/missed.eva" "tests/aot/study.cjs"
-   "bin/v3.6.0-preview.1/appointments/BookingService.exe" "bin/v3.6.0-preview.1/appointments/ReadOnlyService.exe"
-   "bin/v3.6.0-preview.1/appointments/AppointmentDesk.exe" "bin/v3.6.0-preview.1/appointments/images.json"
-   "bin/v3.6.0-preview.1/appointments/OpenAppointments.exe"
-   "bin/v3.6.0-preview.1/appointments/Preview.exe" "bin/v3.6.0-preview.1/appointments/Preview.wasm" "bin/v3.6.0-preview.1/appointments/Preview.html"
+   "bin/v4.0.0/appointments/BookingService.exe" "bin/v4.0.0/appointments/ReadOnlyService.exe"
+   "bin/v4.0.0/appointments/AppointmentDesk.exe" "bin/v4.0.0/appointments/images.json"
+   "bin/v4.0.0/appointments/OpenAppointments.exe"
+   "bin/v4.0.0/appointments/Preview.exe" "bin/v4.0.0/appointments/Preview.wasm" "bin/v4.0.0/appointments/Preview.html"
    "compiler/sources.txt" "compiler/sdk.txt"
    "docs/android-native.md" "docs/android-native.zh-CN.md"
    "tests/aot/android.cjs" "tests/aot/native-host.cjs" "tests/aot/native-scene.cjs" "tests/aot/native-ui.eva" "tests/aot/native-ui.c"
@@ -103,6 +108,11 @@
    "tests/aot/json.eva" "tests/aot/json.cjs" "tests/aot/router.eva"
    "tests/aot/http.eva" "tests/aot/http-client.eva" "tests/aot/http.cjs"
    "tests/aot/parallel.eva" "tests/aot/workers.eva" "tests/aot/workers.cjs" "docs/parallel.md"
+   "tests/aot/task.eva" "tests/aot/scheduler.cjs" "examples/tasks.eva" "docs/tasks.md"
+   "tests/aot/portable.cjs" "tests/aot/lifetime.eva" "tests/aot/lifetime.cjs"
+   "tests/aot/buffer.eva" "examples/buffer.eva" "docs/ownership.md"
+   "tests/aot/compute.eva" "tests/aot/compute.cjs" "tests/aot/independent.eva"
+   "examples/compute.eva" "examples/independent.eva" "docs/compute.md"
    "tests/aot/server.cjs" "tests/aot/server-memory.ps1" "docs/http.md"
    "tests/aot/review.eva" "tests/aot/review-api.eva" "tests/aot/review-server.eva"
    "tests/aot/review.cjs" "tests/aot/review-ui.cjs" "docs/review.md" "docs/roadmap.zh-CN.md"
@@ -112,10 +122,10 @@
    "examples/server/docker/README.md" "examples/server/docker/compose.yaml" "examples/server/docker/Dockerfile"
    "examples/server/docker/start.ps1" "examples/server/docker/verify.eva"
    "tests/aot/project.cjs" "tests/aot/project-files.ps1"
-   "bin/v3.6.0-preview.1/EvaLocal.exe" "bin/v3.6.0-preview.1/EvaClient.exe" "bin/v3.6.0-preview.1/server-check.wasm"
+   "bin/v4.0.0/EvaLocal.exe" "bin/v4.0.0/EvaClient.exe" "bin/v4.0.0/server-check.wasm"
    "tests/aot/viewer-dialog.ps1"])
 (fn outputs [name]
-  (map (lambda [ext] (str "bin/v3.6.0-preview.1/" name "." ext)) ["exe" "html" "wasm" "zip"]))
+  (map (lambda [ext] (str "bin/v4.0.0/" name "." ext)) ["exe" "html" "wasm" "zip"]))
 (fn prepend [out file] (cons file out))
 (fn files [groups]
   (reduce (lambda [out group] (reduce prepend out group)) () groups))

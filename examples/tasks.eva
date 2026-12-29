@@ -1,0 +1,14 @@
+; The receiver can start first. The second job sends three immutable values
+; through one bounded FIFO, then closes it. Results keep submission order.
+(import "std/task" :as task)
+(fn consumer [sum]
+  (let [msg (task/receive 0)]
+    (if (get msg :ok) (consumer (+ sum (get (get msg :value) :amount))) sum)))
+(fn producer []
+  (task/send 0 {:city "绯樱" :amount 21})
+  (task/send 0 {:city "铁岭" :amount 13})
+  (task/send 0 {:city "青岚" :amount 8})
+  (task/close 0))
+(def group (task/await-all 2 [(task/spawn (consumer 0)) (task/spawn (producer))]
+                          {:channels [1] :timeoutMs 3000 :failFast true}))
+(print (json (task/checked group)))

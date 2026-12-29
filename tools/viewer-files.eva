@@ -3,7 +3,7 @@
   ["evaui/native/base.eva" "evaui/native/canvas.eva" "evaui/native/input.eva"
    "evaui/native/folder.eva" "examples/viewer/assets/EvaView.ico"
    "examples/viewer/README.md" "examples/viewer/viewer.eva"
-   "examples/viewer/expansion.eva"
+   "examples/viewer/expansion.eva" "examples/viewer/profile.eva"
    "examples/viewer/layout.eva" "examples/viewer/model.eva"
    "examples/viewer/zh-CN.eva" "examples/viewer/syntax.eva"
    "examples/viewer/desktop.eva" "examples/viewer/native/state.eva"

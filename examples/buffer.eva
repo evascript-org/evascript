@@ -1,0 +1,10 @@
+(import "std/buffer" :as buf)
+(fn point [x y]
+  (buf/with data 4
+    (buf/write! data 0 x)
+    (buf/write! data 1 y)
+    (buf/borrow sample data
+      (if (= (buf/read sample 0) x) nil (fail "Unexpected byte")))
+    (buf/write! data 3 255)
+    (buf/freeze data)))
+(print (base64 (point 1 2)))

@@ -1,0 +1,138 @@
+; A scope owns its native queue from before launch until after every join.
+; A ticket is claimed once, then written to that worker's private result table.
+; Legacy maps still use static lanes. Neither mode exposes a worker address.
+(def JOB-QUEUE 3056)
+(def JOB-ID 3064)
+(def JOB-LOCAL 3068)
+(def JOB-HEADER 544)
+(def JOB-PACKET 4104)
+(fn job-root [] (offset (m64 JOB-QUEUE)))
+(fn job-position [i] (if (m64 JOB-QUEUE) i (quot i (m32 W-WIDTH))))
+(fn job-slot [i] (+ (+ (job-root) JOB-HEADER) (* i 4)))
+(fn job-owner [i width] (if (m64 JOB-QUEUE) (m32 (job-slot i)) (% i width)))
+(fn job-next [lane]
+  (if (not (m64 JOB-QUEUE)) lane
+    (let [i (atomic-add32 (job-root) 1)]
+      (if (< i (rt-size (m32 PAR-INPUT)))
+        (do (s32 (job-slot i) (m32 W-ID)) (s32 JOB-ID i)) 0)
+      i)))
+(fn job-require []
+  (rt-observe)
+  (if (or (not (m64 JOB-QUEUE)) (not (m32 TASK-ACTIVE)))
+    (rt-fail (z "Channel operation requires a scheduled task")) 0)
+  (task-check))
+(fn p-scheduled-id [a] (job-require) (rt-small (m32 JOB-ID)))
+(fn job-capacity [caps i total]
+  (cond (> total 4096) (rt-fail (z "Channel group exceeds 4096 slots"))
+        (>= i (rt-size caps)) total
+        :else
+          (let [n (rt-integer (rt-nth caps i))]
+            (if (or (< n 1) (> n 4096)) (rt-fail (z "Expected channel capacity 1..4096")) 0)
+            (job-capacity caps (+ i 1) (+ total n)))))
+; Header: ticket, number of channels, result, reserved. 16 channel descriptors:
+; spin lock, closed, first, count, capacity, relative offset to inline packets.
+(fn channel-row [id] (+ (+ (job-root) 32) (* id 32)))
+(fn channel-init [caps i relative]
+  (if (< i (rt-size caps))
+    (let [row (channel-row i) n (rt-unpack (rt-nth caps i))]
+      (s32 (+ row 16) n) (s32 (+ row 20) relative)
+      (channel-init caps (+ i 1) (+ relative (* n JOB-PACKET)))) 0))
+(fn job-scope [a] (s32 (+ (job-root) 8) (p-task-run a)))
+(fn p-schedule [a]
+  (w-check-main)
+  (let [items (rt-seq (rt-c a)) n (rt-size items) caps (rt-seq (rt-nth a 6))]
+    (if (> n 16384) (rt-fail (z "Managed group exceeds 16384 elements")) 0)
+    (if (> (rt-size caps) 16) (rt-fail (z "Expected at most 16 channels")) 0)
+    (if (and (rt-size caps) (<= (rt-integer (rt-nth a 3)) 0))
+      (rt-fail (z "Channels require a positive timeoutMs")) 0)
+    (let [slots (job-capacity caps 0 0) start (+ JOB-HEADER (* n 4))
+          size (+ start (* slots JOB-PACKET)) native (job-allocate size)]
+      (if (not native) (rt-fail (z "Cannot allocate task queue")) 0)
+      (s64 JOB-QUEUE native) (s32 (+ (job-root) 4) (rt-size caps))
+      (channel-init caps 0 start)
+      (let [err (guard-call job-scope a) result (m32 (+ (job-root) 8))]
+        (s64 JOB-QUEUE 0) (job-free native size)
+        (if err (rt-fail err) result)))))
+
+; Each message is a bounded tree, not an offset into a short-lived arena.
+; Serialize before acquiring the lock and deserialize after releasing it.
+; A failed write cannot publish a partial value or strand a lock.
+(fn message-room [p n]
+  (if (> (+ p n) (+ (m32 JOB-LOCAL) JOB-PACKET))
+    (rt-fail (z "Channel message exceeds 4096 encoded bytes")) 0))
+(fn message-items [v i p depth]
+  (if (>= i (rt-size v)) p
+    (message-items v (+ i 1) (message-write (rt-nth v i) p depth) depth)))
+(fn message-write [v p depth]
+  (if (> depth 32) (rt-fail (z "Channel message nesting exceeds 32")) 0)
+  (message-room p 8)
+  (let [k (rt-kind v) next (+ p 8)]
+    (s32 p k)
+    (cond (or (= k 0) (= k RT-SMALL) (= k RT-BOOL)) (do (s32 (+ p 4) v) next)
+          (or (= k RT-FN) (= k RT-INTENT))
+            (rt-fail (z "Channels cannot transfer closures or intents"))
+          (rt-stored-items k)
+            (do (s32 (+ p 4) (rt-size v)) (message-items v 0 next (+ depth 1)))
+          :else
+            (let [len (if (= k RT-DOUBLE) 8 (rt-size v))]
+              (message-room next len) (s32 (+ p 4) len)
+              (mem-copy next (rt-data v) len) (+ next len)))))
+(fn message-fields [v i]
+  (if (>= i (rt-size v)) v
+    (do (rt-set v i (message-read)) (message-fields v (+ i 1)))))
+(fn message-read []
+  (let [cursor (m32 JOB-LOCAL) p (m32 cursor) k (m32 p) n (m32 (+ p 4)) next (+ p 8)]
+    (s32 cursor next)
+    (cond (or (= k 0) (= k RT-SMALL) (= k RT-BOOL)) n
+          (rt-stored-items k) (message-fields (rt-new-seq k n) 0)
+          :else (do (s32 cursor (+ next n))
+                    (if (= k RT-DOUBLE)
+                      (let [v (rt-object k 8 8)] (mem-copy (rt-data v) next 8) v)
+                      (rt-copy k next n))))))
+(fn channel-by-id [v]
+  (job-require)
+  (let [id (rt-integer v)]
+    (if (or (< id 0) (>= id (m32 (+ (job-root) 4))))
+        (rt-fail (z "Unknown channel in this task group")) (channel-row id))))
+(fn channel-packet [row i]
+  (+ (+ (job-root) (m32 (+ row 20))) (* i JOB-PACKET)))
+(fn channel-copy [dst src]
+  (let [n (m32 (+ src 4))]
+    (s32 (+ dst 4) n) (mem-copy (+ dst 8) (+ src 8) n)))
+; All transitions under the lock are non-allocating, non-calling user code.
+; Result 0 is success, 1 means no capacity/value yet, 2 means closed.
+(fn channel-step [row op]
+  (let [closed (m32 (+ row 4)) first (m32 (+ row 8))
+        count (m32 (+ row 12)) capacity (m32 (+ row 16))]
+    (cond
+      (= op 2) (if closed 2 (do (s32 (+ row 4) 1) 0))
+      (= op 1)
+        (cond closed 2 (>= count capacity) 1
+              :else (do (channel-copy (channel-packet row (% (+ first count) capacity)) (m32 JOB-LOCAL))
+                        (s32 (+ row 12) (+ count 1)) 0))
+      count
+        (do (channel-copy (m32 JOB-LOCAL) (channel-packet row first))
+            (s32 (+ row 8) (% (+ first 1) capacity)) (s32 (+ row 12) (- count 1)) 0)
+      closed 2 :else 1)))
+(fn channel-try [row op]
+  (if (atomic-cas32 row 0 1) -1
+    (let [status (channel-step row op)]
+      (atomic-cas32 row 1 0) status)))
+(fn channel-transfer [row op wait attempts]
+  (task-check)
+  (let [status (channel-try row op)]
+    (if (or (< status 0) (and (= status 1) wait))
+      (do (ParPause (if (> attempts 16) 1 0))
+          (channel-transfer row op wait (+ attempts 1)))
+      status)))
+(fn p-channel-send [a]
+  (let [row (channel-by-id (rt-a a)) local (m32 JOB-LOCAL) start (+ local 8)]
+    (s32 (+ local 4) (- (message-write (rt-b a) start 0) start))
+    (rt-small (channel-transfer row 1 (rt-truth (rt-c a)) 0))))
+(fn p-channel-receive [a]
+  (let [row (channel-by-id (rt-a a)) local (m32 JOB-LOCAL)
+        status (channel-transfer row 0 (rt-truth (rt-b a)) 0)]
+    (s32 local (+ local 8))
+    (rt-two (rt-small status) (if status 0 (message-read)))))
+(fn p-channel-close [a]
+  (rt-bool (= 0 (channel-transfer (channel-by-id (rt-a a)) 2 false 0))))

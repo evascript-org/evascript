@@ -16,7 +16,8 @@
 (def grants {"windows" ["network.listen" "network.client" "workers" "ui" "arguments"]
              "storage" ["network.listen" "network.client" "workers" "ui" "storage" "arguments"]
              "tools" ["network.listen" "network.client" "workers" "tools" "ui" "arguments"]
-             "linux" ["network.listen" "arguments"] "wasm" ["ui"] "web" ["ui"]})
+             "linux" ["network.listen" "workers" "arguments"] "wasm" ["ui"] "web" ["ui"]
+             "library" ["extension"] "library-wasm" ["extension"]})
 (fn array? [x] (= (type x) :vector))
 (fn samples [runs path] (filter (lambda [x] (= path (first x))) runs))
 (fn valid-series [r runs artifacts]

@@ -1,0 +1,80 @@
+; Validate the fully expanded tree. Ordinary immutable values never require
+; annotations. A live mutable name is usable only in operand one of an SDK
+; buffer operation. An environment entry holds name, owning entry, next.
+(def BUFFER-NS 2856)
+(def OWNERS 2860)
+(def BORROWS 2864)
+(def FREEZES 2868)
+(fn own-error [n message]
+  (diag-problem n (z "E_OWNERSHIP") message (if (= (tag n) SYMBOL) (token n) 0)))
+(fn own-op [n]
+  (let [op (child n)]
+    (and (= (tag n) LIST) (= (tag op) SYMBOL) (m32 BUFFER-NS)
+         (= (node-module op) (m32 BUFFER-NS)) (has-prefix (token op) (z "__buffer-")))))
+(fn own-lookup [env n]
+  (cond (not env) 0 (mx-ref n (m32 env)) env
+        :else (own-lookup (at env 8) n)))
+(fn own-require [env n]
+  (let [b (own-lookup env n)]
+    (if b b (own-error n (z "Expected a live buffer name")))))
+(fn own-loaned [env owner]
+  (cond (or (not env) (= env owner)) false
+        (= (at env 4) owner) true
+        :else (own-loaned (at env 8) owner)))
+(fn own-edit [env b n]
+  (cond (not (= (at b 4) b)) (own-error n (z "A borrowed buffer is read-only"))
+        (own-loaned env b) (own-error n (z "Cannot mutate or freeze a borrowed owner"))
+        :else 0))
+(fn own-call [n env terminal]
+  (let [ref (second n) b (own-require env ref)]
+    (cond (form-is n (z "__buffer-write")) (own-edit env b ref)
+          (form-is n (z "__buffer-freeze"))
+            (do (own-edit env b ref)
+                (if (= terminal b) (inc FREEZES)
+                  (own-error ref (z "Freeze must be the final result of its owning scope"))))
+          (or (form-is n (z "__buffer-read")) (form-is n (z "__buffer-size"))) 0
+          :else (own-error n (z "Expected a direct buffer binding")))
+    (own-seq (next ref) env 0)))
+(fn own-binding [n env terminal name expr]
+  (if (or (not (= (tag name) SYMBOL)) (next expr) (not (third n)))
+    (own-error n (z "Expected one buffer name and a body")) 0)
+  (if (own-lookup env name) (own-error name (z "Cannot shadow a live buffer")) 0)
+  (let [entry (alloc 12) source (second expr) unique (form-is expr (z "__buffer-new"))]
+    (s32 entry (check-name name)) (put entry 8 env)
+    (if unique
+      (do (own-node source env 0) (put entry 4 entry) (inc OWNERS))
+      (do (put entry 4 (at (own-require env source) 4)) (inc BORROWS)))
+    (own-seq (third n) entry (if unique entry terminal))))
+(fn own-let [n env terminal]
+  (let [name (child (second n)) expr (next name)]
+    (if (and (own-op expr)
+             (or (form-is expr (z "__buffer-new")) (form-is expr (z "__buffer-borrow"))))
+      (own-binding n env terminal name expr)
+      (do (own-seq name env 0) (own-seq (third n) env terminal)))))
+; A task thunk is an ordinary lambda. Even an immediately invoked lambda
+; cannot extend an owner's lifetime. Closures can capture a frozen result.
+(fn own-captured [n env]
+  (cond (or (not env) (not n)) 0
+        (own-lookup env n) (own-error n (z "A closure or worker cannot capture a live buffer"))
+        :else (do (if (not (form-is n (z "quote"))) (own-captured (child n) env) 0)
+                  (own-captured (next n) env))))
+(fn own-node [n env terminal]
+  (cond (not n) 0
+        (own-lookup env n) (own-error n (z "A live buffer cannot be copied, returned or passed"))
+        (not (child n)) 0
+        (form-is n (z "quote")) 0
+        (own-op n) (own-call n env terminal)
+        (form-is n (z "let")) (own-let n env terminal)
+        (form-is n (z "lambda"))
+          (do (own-captured (second n) env) (own-seq (second n) 0 0))
+        (form-is n (z "do")) (own-seq (second n) env terminal)
+        (form-is n (z "if"))
+          (do (own-node (second n) env 0) (own-node (third n) env terminal)
+              (own-seq (next (third n)) env terminal))
+        :else (own-seq (child n) env 0)))
+(fn own-seq [n env terminal]
+  (if n
+    (do (own-node n env (if (next n) 0 terminal)) (own-seq (next n) env terminal)) 0))
+(fn owned-scope [bindings]
+  (let [expr (next (child bindings))]
+    (and (not (m32 DBG-ON)) (own-op expr) (form-is expr (z "__buffer-new")))))

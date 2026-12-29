@@ -1,0 +1,124 @@
+; A bounded, read-only projection of a completed native profile.
+; File names are display labels. There is no file or process API here.
+(import "std/json" :as wire)
+(import "std/collections" :as seq)
+(fn int? [v] (and (= (type v) :number) (<= -9007199254740991 v 9007199254740991) (= (% v 1) 0)))
+(fn nat? [v] (and (int? v) (>= v 0)))
+(fn field-nats [row fields]
+  (seq/every? (lambda [field] (nat? (get row field))) fields))
+(fn printable? [bytes i]
+  (or (= i (count bytes))
+      (and (>= (get bytes i) 32) (not (= (get bytes i) 127)) (printable? bytes (+ i 1)))))
+(fn label? [s]
+  (and (= (type s) :string) (let [b (utf8 s)] (and (<= 1 (count b) 120) (printable? b 0)))))
+(fn file? [s]
+  (and (label? s) (= (count (split s "/")) 1) (= (count (split s "\\")) 1)))
+(fn fn-row? [r]
+  (and (= (type r) :map) (= (count r) 12) (file? (get r "file")) (label? (get r "name"))
+       (field-nats r ["id" "line" "calls" "elapsedNs" "selfNs" "cpu" "selfCpu" "collections" "maxNs"])
+       (int? (get r "netBytes")) (< (get r "id") 512)
+       (> (get r "line") 0) (> (get r "calls") 0)
+       (>= (get r "elapsedNs") (get r "selfNs")) (>= (get r "elapsedNs") (get r "maxNs"))
+       (>= (get r "cpu") (get r "selfCpu"))))
+(fn functions? [rs i last cpu wall]
+  (if (>= i (count rs)) true
+    (let [r (get rs i)]
+      (and (fn-row? r) (> (get r "id") last)
+           (<= (get r "selfCpu") cpu) (<= (get r "selfNs") wall)
+           (functions? rs (+ i 1) (get r "id") (- cpu (get r "selfCpu")) (- wall (get r "selfNs")))))))
+(fn tasks? [rows groups i last index]
+  (if (= i (count rows)) true
+    (let [r (get rows i)]
+      (and (= (type r) :vector) (= (count r) 11)
+           (seq/every? (lambda [n] (and (nat? n) (<= n 536870911))) r)
+           (<= 1 (first r) groups) (>= (first r) last)
+           (= (get r 1) (if (= (first r) last) (+ index 1) 0))
+           (< (get r 2) 32) (< (get r 3) 4) (< (get r 7) 1024)
+           (or (= (get r 10) 0)
+               (and (>= (get r 3) 2) (= (get r 10) (get r 3)) (= (get r 5) 0)))
+           (tasks? rows groups (+ i 1) (first r) (get r 1))))))
+(fn valid? [p]
+  (and (= (type p) :map) (= (count p) 12) (= (get p "schema") "evascript.profile/v1")
+       (file? (get p "entry")) (seq/contains? ["cycles" "ns"] (get p "cpuUnit"))
+       (field-nats p ["elapsedNs" "cpu" "groups" "jobs" "autoGroups" "autoItems"])
+       (let [f (get p "functions") tasks (get p "tasks") jobs (get p "jobs") m (get p "memory")]
+         (and (= (type f) :vector) (<= (count f) 512) (functions? f 0 -1 (get p "cpu") (get p "elapsedNs"))
+              (= (type m) :map) (= (count m) 6)
+              (field-nats m ["usedBytes" "peakAtBoundary" "collections" "reclaimedBytes" "peakAtCollection" "deferred"])
+              (<= (get m "usedBytes") (get m "peakAtBoundary") 134217728)
+              (= (type tasks) :vector) (= (count tasks) (if (> jobs 2048) 2048 jobs))
+              (tasks? tasks (get p "groups") 0 0 -1)))))
+(fn whole [n by] (/ (- n (% n by)) by))
+(fn ms [n]
+  (let [us (whole n 1000) part (str (% us 1000))]
+    (str (whole us 1000) "." (slice "000" (count part)) part " ms")))
+(fn unit [p] (if (= (get p "cpuUnit") "cycles") "周期" "ns"))
+(fn bar [n high]
+  (let [k (cond (<= n 0) 0 (>= n high) 14 :else (+ 1 (whole (* n 13) high)))]
+    (str (slice "██████████████" 0 k) (slice "··············" k))))
+(fn mag [n] (if (< n 0) (- n) n))
+(fn score [r key] (mag (get r key)))
+(fn merge-by [a b i j key]
+  (cond (= i (count a)) (slice b j) (= j (count b)) (slice a i)
+        (>= (score (get a i) key) (score (get b j) key))
+          (cons (get a i) (merge-by a b (+ i 1) j key))
+        :else (cons (get b j) (merge-by a b i (+ j 1) key))))
+(fn order [rows key]
+  (if (<= (count rows) 1) rows
+    (let [n (whole (count rows) 2)]
+      (merge-by (order (slice rows 0 n) key) (order (slice rows n) key) 0 0 key))))
+(fn detail [p r k high]
+  (str "; " (bar (score r k) high) "   " (get r "name") "  ·  " (get r "file") "  第 " (get r "line") " 行"
+       "    " (get r "calls") " 次\n"
+       ";    " (match k
+          "selfCpu" (str "自身 " (get r "selfCpu") " " (unit p) "    含下级 " (get r "cpu") " " (unit p)
+                         "    实际耗时 " (ms (get r "elapsedNs")))
+          "selfNs" (str "自身 " (ms (get r "selfNs")) "    含下级 " (ms (get r "elapsedNs"))
+                        "    单次最长 " (ms (get r "maxNs")))
+          _ (str "堆净变化 " (get r "netBytes") " B    回收 " (get r "collections") " 次"))
+       "\n"))
+(fn ranked [p key limit]
+  (let [all (order (get p "functions") key) high (if (empty? all) 0 (score (first all) key))
+        rows (if (> (count all) limit) (slice all 0 limit) all)]
+    (if (empty? all) "; 主线程没有进入独立的应用函数帧。\n"
+      (apply str (map (lambda [r] (detail p r key high)) rows)))))
+(fn cpu-page [p limit]
+  (str "; CPU 热点    主线程自身消耗从高到低，条形长度相对首项\n"
+       (ranked p "selfCpu" limit)))
+(fn memory-page [p full]
+  (let [m (get p "memory")]
+    (str "; 内存与回收    主线程值区\n"
+         "; 结束时 " (get m "usedBytes") " B    函数边界峰值 " (get m "peakAtBoundary") " B\n"
+         "; 回收 " (get m "collections") " 次    已回收 " (get m "reclaimedBytes") " B    延后 " (get m "deferred") " 次\n"
+         "; 回收前峰值 " (get m "peakAtCollection") " B    进程常驻内存未采集\n"
+         (if full (str "\n; 按函数进出时堆净变化的绝对值排序，含下级调用，不能逐行相加\n"
+                       (ranked p "netBytes" 512)) ""))))
+(fn task-line [row]
+  (let [state (get row 3) wait (get row 4) elapsed (get row 5)
+        scratch (+ (* 1024 (get row 6)) (get row 7))]
+    (str "; 组 " (first row) " · 任务 " (get row 1) "    工作单元 " (get row 2) "    "
+         (get ["成功" "出错" "取消" "超时"] state) (if (> (get row 10) 0) "（未启动）" "")
+         "    排队 " wait " μs    执行 " elapsed " μs\n"
+         ";    临时 " scratch " B    结果 " (get row 8) " B    回收 " (get row 9) " 次\n")))
+(fn task-page [p full]
+  (let [rs (get p "tasks") n (count rs) shown (if (or full (< n 4)) rs (slice rs 0 3))
+        bad (count (filter (lambda [r] (> (get r 3) 0)) rs))]
+    (str "; 并发任务    " (get p "groups") " 组    共 " (get p "jobs") " 笔    记录 " n " 笔    其中未成功 " bad " 笔\n"
+         "; 自动并行    " (get p "autoGroups") " 组    已处理 " (get p "autoItems") " 项\n"
+         (if (> (get p "jobs") n) (str "; 超过记录上限，后 " (- (get p "jobs") n) " 笔未显示。\n") "")
+         (if full "; 每组按提交顺序排列。排队时间从调度组启动算起，并发耗时可能重叠。\n" "")
+         (apply str (map task-line shown)))))
+(fn render [p page]
+  (str "; 运行概览   ·   " (get p "entry") "    实际耗时 " (ms (get p "elapsedNs"))
+       "    主线程 CPU " (get p "cpu") " " (unit p) "\n"
+       "; 只读记录    函数按实际进入计数。内联计算归入调用方，尾循环共用一帧。\n\n"
+       (match page
+         1 (str (cpu-page p 5) "\n" (memory-page p false) "\n" (task-page p false))
+         2 (cpu-page p 512)
+         3 (str "; 实际耗时    按自身耗时排序，包含等待和采集开销\n" (ranked p "selfNs" 512))
+         4 (memory-page p true)
+         5 (task-page p true))))
+(fn open [raw page]
+  (let [p (get (wire/parse raw) :value)]
+    (if (and (<= 1 page 5) (valid? p)) (render p page) nil)))
+(export open)

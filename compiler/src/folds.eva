@@ -8,7 +8,8 @@
   (let [boxed (x-branch 132)]
     (hex (z "4181f800000001"))
     (let [large (x-branch 131)]
-      (hex (z "48c1f802 4585c0"))
+      (hex (z "48c1f802"))
+      (if (use-simd) (x-fold-lanes) (hex (z "4585c0")))
       (let [empty (x-branch 132) start (pos)]
         (hex (z "4c634c8a08 41f6c101"))
         (let [mixed (x-branch 132)]

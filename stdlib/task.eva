@@ -1,0 +1,28 @@
+; Spawn builds a deferred job. Awaiting a group schedules all jobs on one
+; bounded pool. Channels and job IDs are scoped to that single join.
+(import "std/parallel" :as pool)
+(defmacro spawn [expression] `(lambda [] ~expression))
+(fn call-job [f] (f))
+(fn run [workers f items options] (pool/schedule workers f items options))
+(fn await-all [workers jobs options] (run workers call-job jobs options))
+(fn checked [group]
+  (if (get group :ok)
+    (map (lambda [row] (get row :value)) (get group :results))
+    (let [bad (if (empty? (get group :errors))
+                (first (filter (lambda [row] (not (get row :ok))) (get group :results)))
+                (first (get group :errors)))]
+      (fail (str "Task " (get bad :index) " failed: " (get bad :error))))))
+(fn map-ordered [workers f items] (checked (run workers f items {:failFast true})))
+(fn send [id value] (pool/transmit id value true))
+(fn try-send [id value] (pool/transmit id value false))
+(fn receive [id] (pool/take-message id true))
+(fn try-receive [id] (pool/take-message id false))
+(fn close [id] (pool/close-channel id))
+(fn id [] (pool/job-id))
+(fn worker [] (pool/worker-id))
+(fn width [] (pool/worker-count))
+(fn thread-id [] (pool/thread-id))
+(fn cancel [] (pool/cancel))
+(fn checkpoint [] (pool/checkpoint))
+(export spawn run await-all checked map-ordered)
+(export send try-send receive try-receive close id worker width thread-id cancel checkpoint)

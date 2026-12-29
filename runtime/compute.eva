@@ -1,0 +1,44 @@
+; Bounds and shape checks are shared. Only the two inner loops have
+; target-specific replacements. Addresses are relative linear offsets.
+(fn u8-data [v]
+  (if (= (rt-kind v) RT-BYTES) v (rt-fail (z "Expected a byte column"))))
+(fn u8-project [dst src stride n]
+  (if n (do (s8 dst (m8 src)) (u8-project (+ dst 1) (+ src stride) stride (- n 1))) 0))
+(fn p-u8-column [a]
+  (let [data (u8-data (rt-a a)) stride (rt-integer (rt-b a)) index (rt-integer (rt-c a))
+        len (rt-size data)]
+    (if (or (<= stride 0) (< index 0) (>= index stride) (% len stride))
+      (rt-fail (z "Expected complete records with a valid byte offset")) 0)
+    (if (= stride 1) data
+      (let [n (quot len stride) result (rt-blob RT-BYTES n)]
+        (u8-project (rt-data result) (+ (rt-data data) index) stride n) result))))
+(fn u8-fold-scalar [p n needle acc]
+  (if n
+    (let [byte (m8 p)]
+      (u8-fold-scalar (+ p 1) (- n 1) needle (+ acc (if (< needle 0) byte (= needle byte)))))
+    acc))
+(fn u8-fold-block [p n needle] (u8-fold-scalar p n needle 0))
+; At most 2^20 bytes per block. The partial is exact on i32, and the
+; overall sum still fits an exactly representable binary64 integer.
+(fn u8-fold [p n needle acc]
+  (if n
+    (let [len (if (> n 1048576) 1048576 n) total (u8-fold-block p len needle)]
+      (u8-fold (+ p len) (- n len) needle (rt-arith 0 acc (rt-small total))))
+    acc))
+(fn p-u8-sum [a]
+  (let [v (u8-data (rt-a a))] (u8-fold (rt-data v) (rt-size v) -1 1)))
+(fn p-u8-count [a]
+  (let [v (u8-data (rt-a a)) needle (rt-integer (rt-b a))]
+    (if (or (< needle 0) (> needle 255)) (rt-fail (z "Expected byte in 0..255")) 0)
+    (u8-fold (rt-data v) (rt-size v) needle 1)))
+(fn u8-zip-block [dst src other n xor]
+  (if n
+    (do (s8 dst (if xor (bxor (m8 src) (m8 other)) (+ (m8 src) (m8 other))))
+        (u8-zip-block (+ dst 1) (+ src 1) (+ other 1) (- n 1) xor)) 0))
+(fn u8-zip [a xor]
+  (let [left (u8-data (rt-a a)) right (u8-data (rt-b a)) len (rt-size left)]
+    (if (not (= len (rt-size right))) (rt-fail (z "Expected equal column lengths")) 0)
+    (let [result (rt-blob RT-BYTES len)]
+      (u8-zip-block (rt-data result) (rt-data left) (rt-data right) len xor) result)))
+(fn p-u8-add [a] (u8-zip a false))
+(fn p-u8-xor [a] (u8-zip a true))

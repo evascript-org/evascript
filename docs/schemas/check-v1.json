@@ -18,7 +18,9 @@
         "linux",
         "wasm",
         "web",
-        "android"
+        "android",
+        "library",
+        "library-wasm"
       ]
     },
     "ok": {

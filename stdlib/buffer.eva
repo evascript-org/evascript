@@ -1,0 +1,11 @@
+; Lexical byte owners. Only these hygienic templates can name the raw
+; operations. The compiler checks the expanded use of every owner and loan.
+(defmacro with [name size body & more]
+  `(let [~name (__buffer-new ~size)] ~body ~@more))
+(defmacro borrow [name source body & more]
+  `(let [~name (__buffer-borrow ~source)] ~body ~@more))
+(defmacro size [name] `(__buffer-size ~name))
+(defmacro read [name index] `(__buffer-read ~name ~index))
+(defmacro write! [name index value] `(__buffer-write ~name ~index ~value))
+(defmacro freeze [name] `(__buffer-freeze ~name))
+(export with borrow size read write! freeze)

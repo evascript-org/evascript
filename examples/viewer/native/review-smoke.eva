@@ -134,8 +134,20 @@
     (check-view (and (fd-active) (= status (fd-state)) (= count (ix IX-FIELDS))) (z "rescan fields"))
     (print-number (z "frames") (m32 REPAINTS)) (s32 WINDOW-TESTED 1)
     (write-z (z "EvaView field window passed\n"))))
+(fn profile-test-click [n]
+  (let [y (+ TOP-H (+ 73 (* (- n 1) 37)))]
+    (test-point 513 94 y) (test-point 514 94 y)
+    (check-view (and (= (m32 SHOW-PROFILE) n) (> (lines (active)) 3))
+                (z "read-only profile page"))))
+(fn profile-test-window []
+  (check-view (and (hwnd) (screen) (m32 FRAME-READY)) (z "profile window"))
+  (profile-test-click 2) (profile-test-click 3)
+  (profile-test-click 4) (profile-test-click 5) (profile-test-click 1)
+  (s32 WINDOW-TESTED 1)
+  (write-z (z "EvaView profile window passed, 5 pages\n")))
 (fn run-window-check []
   (cond (tl CLI-TIMELINE) (tl-test)
+        (m32 SHOW-PROFILE) (profile-test-window)
         (m32 CLI-RELEASE) (run-release-check)
         (m32 REVIEWING) (run-review-check)
         (m32 CLI-LIVE) (lv-test-window)

@@ -18,6 +18,8 @@ function exercise(count, value, error) {
   assert.equal(result.driverCalls, 2 * count);
   const args = ["--pin", pin(path)], doc = JSON.parse(read(path));
   assert.equal(invoke(["verify",path,...args]).driverCalls, 0);
+  const paired = invoke(["compare",path,...args,"--against",path,"--against-pin",args[1]]);
+  assert.deepEqual([paired.equal,paired.count,paired.driverCalls],[true,count,0]);
   for (const side of ["A","B"]) {
     const rows = doc[side];
     for (let i=1; i<=count; i++) {

@@ -1,6 +1,6 @@
-# EvaScript 3.4 · 并行任务与并发服务
+# 并行任务与并发服务
 
-独立计算可使用 Windows x64 的 `std/parallel`。同时处理多个 HTTP 连接则通过 `std/http` 设置 `:workers`。Windows 服务使用工作线程，[Linux 服务](targets.md)采用多进程。两类监听器都要求控制台入口。WASM 和桌面 UI 不能使用原生工作线程。
+Windows 与 Linux x64 控制台可以用 `std/parallel` 固定分片，或用 [`std/task`](tasks.md) 动态领取任务和传递消息。同时处理多个 HTTP 连接可通过 `std/http` 设置 `:workers`。Windows 使用工作线程，[Linux](targets.md) 采用多进程。两类监听器都要求控制台入口。Wasm 和桌面 UI 不能启动原生工作组。
 
 ## 取消、超时与任务测量
 
@@ -34,8 +34,8 @@
 
 ```powershell
 .\eva.exe run examples/parallel.eva
-.\eva.exe build examples/parallel.eva -o bin/v3.6.0-preview.1/Parallel.exe
-.\bin\v3.6.0-preview.1\Parallel.exe
+.\eva.exe build examples/parallel.eva -o bin/v4.0.0/Parallel.exe
+.\bin\v4.0.0\Parallel.exe
 ```
 
 ### 标准库接口
@@ -49,11 +49,13 @@
 | `(par/cpu-count)` | 系统报告的活动逻辑处理器数 |
 | `(par/worker-count)` | 当前组的实际工作线程数，主线程返回 1 |
 | `(par/worker-id)` | 当前组内从 0 开始的索引，主线程返回 0 |
-| `(par/thread-id)` | 当前 Windows 线程 ID，可用于诊断。线程结束后系统可能重用 ID |
+| `(par/thread-id)` | 当前系统线程 ID，可用于诊断。线程结束后系统可能重用 ID |
 
 `workers` 取 0 时自动选择逻辑处理器数与 8 的较小值。显式值为 1 至 32。实际数量还受任务数限制。调用期间主线程等待，所有工作线程退出后统一收集结果。`map` 和 `all` 遇到任务错误时按输入顺序报告第一个错误。`try-map` 和 `try-all` 捕获任务内部错误，参数、启动失败及主线程空间不足仍属于整组错误。嵌套启动工作组会报错。
 
 ### 数据、顺序与代价
+
+下文以 Windows 线程为例。Linux 使用相同接口，每组的工作进程使用写时复制快照，结果通过匿名共享映射返回，父进程逐一等待并回收。
 
 - 一次非空调用创建一组原生线程，全部创建成功后同时放行。组宽为 `w` 时，索引 `i` 的任务交给线程 `i % w`。同一线程处理其余间隔为 `w` 的任务。完成顺序不影响返回顺序，运行时间取决于最慢的一组。任务耗时差异大时，可先把工作拆成均匀批次。
 - 每个线程共享生成的机器码，持有启动时数据的私有副本。输入值与捕获的环境沿用相同的相对地址。每个任务结束后只保留可从结果到达的对象，收集阶段将新增对象移回主线程。可以返回嵌套集合、字节、闭包和意图对象。没有可由任意用户脚本同时修改的共享堆。
@@ -84,7 +86,7 @@ Windows v3.1 的工作区先保留地址范围，再按使用量提交内存。�
 [运费服务](../examples/server/main.eva) 的第四个命令行参数可调节线程数。下面的命令启动 8 个线程，空闲 60 秒自动退出。总连接上限是 128。
 
 ```powershell
-.\bin\v3.6.0-preview.1\EvaLocal.exe 8787 0 60 8
+.\bin\v4.0.0\EvaLocal.exe 8787 0 60 8
 ```
 
 配置、超时、错误响应和停止统计见 [HTTP 手册](http.md)。

@@ -13,8 +13,6 @@
 (def TASK-ROWS 3048)
 (def TASK-POLL 3052)
 (def TASK-SIZE 32)
-(extern TaskCounter "kernel32.dll" "QueryPerformanceCounter" 1)
-(extern TaskFrequency "kernel32.dll" "QueryPerformanceFrequency" 1)
 (fn task-rate []
   (if (not (m64 TASK-FREQ)) (TaskFrequency (ptr TASK-FREQ)) 0)
   (m64 TASK-FREQ))
@@ -24,10 +22,10 @@
     (+ (* 1000000 (quot ticks rate)) (quot (* 1000000 (% ticks rate)) rate))))
 (fn p-task-micros [a] (rt-observe) (rt-small (band (task-time) 536870911)))
 (fn task-elapsed [] (- (task-time) (m64 TASK-START)))
-(fn task-signal [] (atomic-cas32 (+ (w-root) TASK-STOP) 0 1))
+(fn task-signal [] (atomic-cas32 (+ (task-root) TASK-STOP) 0 1))
 (fn task-status []
   (cond (and (m32 TASK-TIMEOUT) (>= (task-elapsed) (m32 TASK-TIMEOUT))) 3
-        (m32 (+ (w-root) TASK-STOP)) 2
+        (m32 (+ (task-root) TASK-STOP)) 2
         :else 0))
 (fn task-check []
   (let [reason (task-status)]
@@ -47,7 +45,7 @@
 (fn task-record [i start err skipped]
   (let [now (task-elapsed) reason (m32 TASK-REASON)
         state (cond reason reason err 1 :else 0)
-        pos (quot i (m32 W-WIDTH)) row (+ (m32 TASK-ROWS) (* pos TASK-SIZE))
+        pos (job-position i) row (+ (m32 TASK-ROWS) (* pos TASK-SIZE))
         end (if (m32 TASK-FINAL) (m32 TASK-FINAL) (m32 RT-HEAP))
         used (+ (- end (m32 PAR-SCRATCH)) (m32 GC-REM))]
     (if (and (= state 1) (m32 TASK-FAST)) (task-signal) 0)
@@ -70,7 +68,7 @@
                         :else (guard-call par-one i))]
           (s32 RT-PROBE 0) (s32 RT-BUDGET 0)
           (task-record i start err skipped))
-        (task-items (+ i (m32 W-WIDTH)) n limit))))
+        (task-items (job-next (+ i (m32 W-WIDTH))) n limit))))
 (fn task-work [] (s32 TASK-ACTIVE 1) (par-work))
 (thread-entry TaskEntry task-work)
 (fn task-copy-fields [dst src i]
@@ -79,7 +77,8 @@
         (task-copy-fields dst src (+ 1 i)))))
 (fn task-gather [pool width out i]
   (if (>= i (rt-size out)) 0
-    (let [worker (% i width) base (w-base pool worker) pos (quot i width)
+    (let [worker (job-owner i width) base (w-base pool worker)
+          pos (if (m64 JOB-QUEUE) i (quot i width))
           result (+ base (m32 (+ base PAR-OUTPUT)))
           row (+ (+ base (m32 (+ base TASK-ROWS))) (* pos TASK-SIZE))
           value (par-copy base (rt-nth result (+ 1 (* pos 2))) (m32 (+ base W-CUTOFF)))
@@ -95,7 +94,7 @@
       (s32 (+ p 16) (par-gather pool width out mode 0)))))
 (fn par-group [width n mode]
   (let [p (rt-alloc 24) out (rt-new-seq RT-VEC n) pool (w-pool width PAR-BUDGET)
-        entry (if (= mode 2) (fn-address TaskEntry) (fn-address ParEntry))
+        entry (w-entry mode)
         gate (w-launch pool width entry)]
     (w-join pool width gate)
     (s32 p pool) (s32 (+ p 4) width) (s32 (+ p 8) out) (s32 (+ p 12) mode) (s32 (+ p 16) 0)

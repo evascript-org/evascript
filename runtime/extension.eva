@@ -1,0 +1,14 @@
+; The host owns only the reply slice during a synchronous invocation.
+(extern library-invoke "eva" "invoke" 7)
+(fn p-extension-call [args]
+  (rt-effect)
+  (let [op (rt-text (rt-a args)) data (rt-b args) kind (rt-kind data)
+        mode (if (= kind RT-STRING) 0 1) p (m32 LIB-REPLY)]
+    (if (not (lib-key (rt-data op) (rt-size op))) (rt-fail (z "Invalid extension method")) 0)
+    (if (or (and (not (= kind RT-STRING)) (not (= kind RT-BYTES)))
+            (not (lib-valid mode (rt-data data) (rt-size data))))
+      (rt-fail (z "Invalid extension payload")) 0)
+    (let [n (library-invoke mode (rt-data op) (rt-size op) (rt-data data) (rt-size data) p LIB-MAX)]
+      (cond (= n -1) 0
+            (lib-valid mode p n) (rt-copy kind p n)
+            :else (rt-fail (z "Invalid extension reply"))))))

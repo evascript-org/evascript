@@ -1,5 +1,5 @@
 ; User-facing strings only.
-(def title "EvaView 3.6 预览版   ·   EvaScript 查看器")
+(def title "EvaView 4.0   ·   EvaScript 查看器")
 (def review "审查   4")
 (def eva "Eva  源码   1")
 (def clean "Clean  简洁   2")
@@ -26,6 +26,7 @@
    :no-forms "没有可展示的表达式" :no-defs "没有找到定义"
    :pick "选择 EvaScript 源文件" :invalid "请选择扩展名为 .eva 的文件"
    :bad-expansion "宏展开记录无效或步骤超出范围"
+   :bad-profile "性能记录无效或内容不完整"
    :pick-folder "选择要在 EvaView 中打开的文件夹"
    :folder-error "无法读取文件夹，请检查路径和权限" :folder-dialog-error "无法打开文件夹选择器"
    :folder-empty "这个文件夹中没有子文件夹或 .eva 文件" :too-deep "已展开到 64 层，请直接打开子文件夹"

@@ -1,0 +1,20 @@
+(import "std/parallel" :as p)
+(import "std/collections" :as s)
+(fn must [test] (if test true (fail "Unexpected batch result")))
+(fn next [x] (% (+ (* x 61) 17) 65521))
+(fn step [n] (next (next (next (next n)))))
+(fn ordered [xs i]
+  (if (= i (count xs)) true
+    (if (= (get xs i) (step i)) (ordered xs (+ i 1)) false)))
+(def states (map step (s/indices 65539)))
+(must (ordered states 0))
+(def first-run (p/auto-stats))
+(must (= (get first-run :items) (if (> (p/cpu-count) 1) 65539 0)))
+(fn big [x] (+ x 536870911))
+(let [res (map big (s/indices 32768))]
+  (must (= 536903678 (get res 32767))))
+(must (= (get (p/auto-stats) :fallbacks) (if (> (p/cpu-count) 1) 1 0)))
+; One job cannot recursively activate the pool.
+(fn inner [n] (sum (map step (s/indices n))))
+(must (= (p/map 2 inner [65539 4]) [(sum states) (inner 4)]))
+(print "Independent batches passed")

@@ -20,6 +20,7 @@
 (import "./timeline/model.eva" :as history-map)
 (import "./timeline/view.eva" :as playback)
 (import "./expansion.eva" :as expansion)
+(import "./profile.eva" :as profile)
 
 (document-window
   {:title text/title
@@ -54,6 +55,8 @@
    :key model/shortcut
    :tl-detect history-map/detect
    :expansion-open expansion/open
+   :profile-open profile/open
+   :profile-pages ["运行概览" "CPU 热点" "实际耗时" "内存与回收" "并发任务"]
    :tl-open history-map/open
    :tl-update history-map/update
    :tl-inspect history-map/inspect

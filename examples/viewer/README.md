@@ -2,9 +2,13 @@
 
 EvaView 是用 EvaScript 实现的 Windows x64 桌面程序。可以查看单个文件、浏览整个项目，或选中一个业务场景追到运行记录与验收结果。打开陌生文件夹只在本机建索引，不会执行项目。
 
+## 查看性能热点
+
+从 SDK 根目录执行 `.\eva.exe run --profile sample.json examples/profile.eva`，再运行 `.\EvaView.exe --profile sample.json`。每次采集都要指定新的文件名。可以按 CPU、耗时、内存或任务查找问题。示例中的 `census` 会等待一组区域计算，等待时间算入耗时，工作线程的 CPU 开销单独留在协调线程统计之外。Windows 记录线程周期，Linux 记录线程 CPU 纳秒。详见[采集说明](../../docs/profile.md)。
+
 ## 查看自定义宏的展开
 
-从 3.6 预览 SDK 根目录运行 `.\EvaView.exe --expansion examples\macros\expanded.json --step 3`。这里展示了调用处、定义处、展开前后的表达式和父调用。省略 `--step 3` 可查看全部步骤。打开 [rules.eva](../macros/rules.eva) 后切到“图解”，可对照宏定义与模板。记录保留生成当时的内容，改动源码后按[示例说明](../macros/README.md)重新生成。
+从 SDK 根目录运行 `.\EvaView.exe --expansion examples\macros\expanded.json --step 3`。这里展示了调用处、定义处、展开前后的表达式和父调用。省略 `--step 3` 可查看全部步骤。打开 [rules.eva](../macros/rules.eva) 后切到“图解”，可对照宏定义与模板。记录保留生成当时的内容，改动源码后按[示例说明](../macros/README.md)重新生成。
 
 ## 从回执追到两版规则
 
@@ -208,7 +212,7 @@ Clean 用缩进和中缀运算表示结构，保留减法、除法等操作的�
 .\eva.exe run --tools tools/build-viewer.eva
 ```
 
-第三条命令同时更新根目录的 EXE，生成 `bin/v3.6.0-preview.1/EvaView.exe` 和带源码的 `EvaView.zip`。指定 `-- out/EvaView` 即可只写自定义路径。`--host` 是有系统调用权限的可信模块，只能用于可信源码。
+第三条命令同时更新根目录的 EXE，生成 `bin/v4.0.0/EvaView.exe` 和带源码的 `EvaView.zip`。指定 `-- out/EvaView` 即可只写自定义路径。`--host` 是有系统调用权限的可信模块，只能用于可信源码。
 
 ## 无界面验证
 

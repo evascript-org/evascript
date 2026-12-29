@@ -1,0 +1,3 @@
+; A declined operation returns nil. The host must explicitly provide it.
+(fn call [method payload] (__extension-call method payload))
+(export call)

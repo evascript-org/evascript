@@ -1,6 +1,6 @@
 # 自定义宏实验 · 一份库存算几次
 
-需要 EvaScript **3.6.0-preview.1**。以下命令从离线 SDK 根目录运行。仅有命令行版时，请把 [main.eva](main.eva) 和 [rules.eva](rules.eva) 放在同一个目录，修改命令中的文件路径。
+需要 EvaScript **4.0.0**。以下命令从离线 SDK 根目录运行。仅有命令行版时，请把 [main.eva](main.eva) 和 [rules.eva](rules.eva) 放在同一个目录，修改命令中的文件路径。
 
 ```powershell
 .\eva.exe check examples\macros\main.eva

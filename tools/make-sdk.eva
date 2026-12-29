@@ -1,7 +1,7 @@
 ; One offline build orchestrated by EvaScript. The source tree may contain
 ; other user projects or private files. Only the explicit release lists enter
 ; the ZIP, never the contents of a wildcard directory.
-(def root (get (args) 0 "bin/v3.6.0-preview.1"))
+(def root (get (args) 0 "bin/v4.0.0"))
 (def desktop (path-join root "appointments"))
 (fn image [name] (path-join root name))
 (fn invoke [argv]
@@ -34,5 +34,5 @@
 (map (lambda [name] (verify desktop name)) ["BookingService" "ReadOnlyService" "AppointmentDesk" "OpenAppointments" "Preview"])
 (map (lambda [name] (verify root name))
   ["EvaLocal" "EvaClient" "EvaView" "OpenReplay" "EvaCalc" "FluxDrop" "EvaReview" "EvaGuard" "EvaRepair" "EvaBench"])
-(invoke ["run" "--tools" "tools/distribute.eva" "--" (image "EvaScript-3.6.0-preview.1-x64.zip") root])
+(invoke ["run" "--tools" "tools/distribute.eva" "--" (image "EvaScript-4.0.0-x64.zip") root])
 (print "Offline SDK ready" root)
