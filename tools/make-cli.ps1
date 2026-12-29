@@ -50,7 +50,7 @@ function Write-TarItem([string]$Name, [byte[]]$Data, [int]$Mode) {
 }
 try {
     $manifest = [Text.Encoding]::UTF8.GetString((Read-SdkEntry 'MANIFEST.json')) | ConvertFrom-Json
-    if ($manifest.schema -cne 'evascript.sdk/v1' -or $manifest.release -cnotmatch '^\d+\.\d+\.\d+$') {
+    if ($manifest.schema -cne 'evascript.sdk/v1' -or $manifest.release -cnotmatch '^\d+\.\d+\.\d+(?:-preview\.\d+)?$') {
         throw 'Expected a versioned offline EvaScript SDK.'
     }
     $files = @{}

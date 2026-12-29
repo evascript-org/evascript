@@ -66,6 +66,8 @@
                 (same (token n) (z ":")) (problem n (z "Missing keyword name") 0)
                 :else 0)
         (= (tag n) MAP) (unique-literals (child n) (table 16) true)
+        (and (not quoted) (form-is n (z "defmacro")))
+          (mx-error n (z "defmacro must be at module level") 0)
         (and (not quoted) (form-is n (z "match")))
           (do (if (> (length (third n)) 512) (diag-problem n (z "E_MATCH") (z "Too many match branches") 0) 0)
               (unique-literals (third n) (table 16) false))

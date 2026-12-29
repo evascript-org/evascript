@@ -42,7 +42,7 @@ try {
     $env:Path = ''
     $env:EVASCRIPT_COMPILER = $null
     Invoke-PortableStep $eva @('run','--tools','tools/make-sdk.eva','--',"bin/$leaf")
-    $name = 'EvaScript-3.5.1-x64.zip'
+    $name = 'EvaScript-3.6.0-preview.1-x64.zip'
     $zip = Join-Path $build $name
     [IO.Compression.ZipFile]::ExtractToDirectory($zip, $folder)
     Set-Location -LiteralPath $folder
@@ -70,9 +70,9 @@ try {
     Invoke-PortableStep $node @('tests/aot/behavior-map.cjs',$hostExe,(Join-Path $folder 'EvaView.exe'),'--portable')
     Invoke-PortableStep $node @('tests/aot/measurements.cjs',$hostExe,(Join-Path $folder 'EvaView.exe'))
     Invoke-PortableStep $node @('tests/aot/measurements-31.cjs',$hostExe,(Join-Path $folder 'EvaView.exe'))
-    Invoke-PortableStep $node @('tests/aot/benchmark-view.cjs','bin/v3.5.1/EvaBench')
+    Invoke-PortableStep $node @('tests/aot/benchmark-view.cjs','bin/v3.6.0-preview.1/EvaBench')
     Invoke-PortableStep '.\EvaView.exe' @('--folder','examples/appointments','--graph','journey','--window-test')
-    Invoke-PortableStep $node @('tests/aot/desktop.cjs',$hostExe,'--portable','bin/v3.5.1/appointments')
+    Invoke-PortableStep $node @('tests/aot/desktop.cjs',$hostExe,'--portable','bin/v3.6.0-preview.1/appointments')
     $review = @('run','--tools','tools/recheck-appointments.eva','--','bin/review')
     Invoke-PortableStep $hostExe $review
     $verified = Get-Content -Raw -LiteralPath bin/review/verified.json | ConvertFrom-Json
@@ -117,7 +117,7 @@ try {
     Invoke-PortableStep $hostExe @('run','--tools','tools/build-appointments.eva','--','bin/restored')
     foreach ($app in 'AppointmentDesk.exe','BookingService.exe') {
         if ((Get-FileHash -LiteralPath "bin/restored/$app").Hash -ne
-            (Get-FileHash -LiteralPath "bin/v3.5.1/appointments/$app").Hash) {
+            (Get-FileHash -LiteralPath "bin/v3.6.0-preview.1/appointments/$app").Hash) {
             throw "Restored build differs for $app"
         }
     }

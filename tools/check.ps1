@@ -106,6 +106,7 @@ try {
         Invoke-EvaCheck $node @('tests/aot/guard-ui.cjs', 'bin/check')
         Invoke-EvaCheck $node @('tests/aot/repair-ui.cjs', 'bin/check')
         Invoke-EvaCheck $node @('tests/aot/viewer.cjs', $eva, 'bin/check/EvaView.exe')
+        Invoke-EvaCheck $node @('tests/aot/macros.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/timeline-view.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/timeline-limits.cjs', $eva, 'bin/check/EvaView.exe')
         Invoke-EvaCheck $node @('tests/aot/booking.cjs', $eva, 'bin/check/EvaView.exe')

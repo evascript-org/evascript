@@ -133,10 +133,12 @@
       (unit-defs scope (next n)))))
 (fn unit-public [scope n]
   (if (= n 0) 0
-    (let [name (check-name n) b (lookup (m32 scope) name)]
+    (let [name (check-name n) macro (mx-defined scope name)
+          b (if macro macro (lookup (m32 scope) name))
+          exports (at scope (if macro 32 8))]
       (if (= b 0) (diag-problem n (z "E_IMPORT") (z "Undefined export") name) 0)
-      (if (> (lookup (at scope 8) name) 0) (diag-problem n (z "E_IMPORT") (z "Duplicate export") name) 0)
-      (bind-name (at scope 8) name b)
+      (if (> (lookup exports name) 0) (diag-problem n (z "E_IMPORT") (z "Duplicate export") name) 0)
+      (bind-name exports name b)
       (unit-public scope (next n)))))
 (fn unit-exports [scope n]
   (if (= n 0) 0
@@ -149,15 +151,23 @@
     (let [path (import-path n) name (check-name (next (third n)))]
       (if (> (lookup (at scope 4) name) 0) (diag-problem n (z "E_IMPORT") (z "Duplicate alias") name) 0)
       (bind-name (at scope 4) name (load-unit path n))
+      (if (and (m32 MX-VIEW) (= (m32 MODULE-DEPTH) 1))
+        (do (if (not (at scope 36)) (put scope 36 n) 0) (put scope 40 n)) 0)
       (import-units scope (next n)))))
-; Module: local names, aliases, exports, body, next in init order, complete.
+; Module: names, aliases, exports, body, next, complete, SDK, macros, public
+; macros and the first/last leading import for the read-only display.
 (fn new-unit [path]
-  (let [u (alloc 28)]
-    (put u 24 0)
+  (let [u (alloc 44)]
+    (mem-fill u 0 44)
     (s32 u (table 128)) (put u 4 (table 16)) (put u 8 (table 64))
     (bind-name (m32 MODULES) path u)))
-(fn finish-unit [u forms]
-  (validate-tree forms false)
+(fn finish-unit [u parsed]
+  (let [forms (mx-unit u parsed)]
+    (validate-tree forms false)
+    (if (and (m32 MX-VIEW) (= (m32 MODULE-DEPTH) 0) (not (at u 24)))
+      (mx-show u forms) 0)
+    (finish-expanded u forms)))
+(fn finish-expanded [u forms]
   (if (and (= (m32 INTENT-NS) 0) (intent-usage forms)) (include-intent) 0)
   (if (> (m32 INTENT-NS) 0) (expand-intents forms true) 0)
   (unit-defs u forms) (unit-exports u forms) (ty-unit forms) (discover forms)
@@ -295,6 +305,8 @@
         local (lookup (m32 scope) name)]
     (cond
       (> local 0) local
+      (and (m32 MX-ANY) (mx-lookup n))
+        (mx-error n (z "Macro requires a direct call") name)
       (> sep 0)
         (let [alias (copy-text name (- sep name)) mod (lookup (at scope 4) alias)]
           (if (= mod 0) (diag-problem n (z "E_IMPORT") (z "Unknown namespace") alias) 0)

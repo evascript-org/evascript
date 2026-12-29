@@ -1,0 +1,256 @@
+{
+  "schema": "evascript.expand/v1",
+  "entry": "main.eva",
+  "expanded": "(import \"./rules.eva\" :as rule)\n(fn read-stock [] (print \"读取库存\") 10)\n(fn remaining [a b] 999)\n(let [stock 3 left (let [stock (read-stock) need stock] (if (>= stock need) (remaining stock need) stock))] (if (> left 0) (do (print \"剩余\" left) (print \"翻倍\" (+ left left))) nil) (if (= left 0) (do (fail \"仓库已空\")) nil))\n(print \"嵌套\" (+ (+ 3 3) (+ 3 3)))\n(print \"原样\" (quote (rule/twice 21)))",
+  "expansions": [
+    {
+      "id": 1,
+      "parent": 0,
+      "name": "rule/consume",
+      "call": {
+        "path": "main.eva",
+        "line": 7,
+        "column": 20,
+        "byteLength": 33
+      },
+      "definition": {
+        "path": "rules.eva",
+        "line": 11,
+        "column": 1,
+        "byteLength": 129
+      },
+      "before": "(rule/consume (read-stock) stock)",
+      "after": "(let [stock (read-stock) need stock] (if (>= stock need) (remaining stock need) stock))"
+    },
+    {
+      "id": 2,
+      "parent": 0,
+      "name": "rule/当",
+      "call": {
+        "path": "main.eva",
+        "line": 8,
+        "column": 3,
+        "byteLength": 86
+      },
+      "definition": {
+        "path": "rules.eva",
+        "line": 7,
+        "column": 1,
+        "byteLength": 81
+      },
+      "before": "(rule/当 (> left 0) (print \"剩余\" left) (print \"翻倍\" (rule/twice left)))",
+      "after": "(if (> left 0) (do (print \"剩余\" left) (print \"翻倍\" (rule/twice left))) nil)"
+    },
+    {
+      "id": 3,
+      "parent": 2,
+      "name": "rule/twice",
+      "call": {
+        "path": "main.eva",
+        "line": 10,
+        "column": 21,
+        "byteLength": 17
+      },
+      "definition": {
+        "path": "rules.eva",
+        "line": 4,
+        "column": 1,
+        "byteLength": 61
+      },
+      "before": "(rule/twice left)",
+      "after": "(+ left left)"
+    },
+    {
+      "id": 4,
+      "parent": 0,
+      "name": "rule/当",
+      "call": {
+        "path": "main.eva",
+        "line": 11,
+        "column": 3,
+        "byteLength": 43
+      },
+      "definition": {
+        "path": "rules.eva",
+        "line": 7,
+        "column": 1,
+        "byteLength": 81
+      },
+      "before": "(rule/当 (= left 0) (fail \"仓库已空\"))",
+      "after": "(if (= left 0) (do (fail \"仓库已空\")) nil)"
+    },
+    {
+      "id": 5,
+      "parent": 0,
+      "name": "rule/twice",
+      "call": {
+        "path": "main.eva",
+        "line": 13,
+        "column": 17,
+        "byteLength": 27
+      },
+      "definition": {
+        "path": "rules.eva",
+        "line": 4,
+        "column": 1,
+        "byteLength": 61
+      },
+      "before": "(rule/twice (rule/twice 3))",
+      "after": "(+ (rule/twice 3) (rule/twice 3))"
+    },
+    {
+      "id": 6,
+      "parent": 5,
+      "name": "rule/twice",
+      "call": {
+        "path": "main.eva",
+        "line": 13,
+        "column": 29,
+        "byteLength": 14
+      },
+      "definition": {
+        "path": "rules.eva",
+        "line": 4,
+        "column": 1,
+        "byteLength": 61
+      },
+      "before": "(rule/twice 3)",
+      "after": "(+ 3 3)"
+    },
+    {
+      "id": 7,
+      "parent": 5,
+      "name": "rule/twice",
+      "call": {
+        "path": "main.eva",
+        "line": 13,
+        "column": 29,
+        "byteLength": 14
+      },
+      "definition": {
+        "path": "rules.eva",
+        "line": 4,
+        "column": 1,
+        "byteLength": 61
+      },
+      "before": "(rule/twice 3)",
+      "after": "(+ 3 3)"
+    }
+  ],
+  "origins": [
+    {
+      "byteOffset": 122,
+      "byteLength": 3,
+      "name": "let",
+      "scope": 1
+    },
+    {
+      "byteOffset": 127,
+      "byteLength": 5,
+      "name": "stock",
+      "scope": 1
+    },
+    {
+      "byteOffset": 146,
+      "byteLength": 4,
+      "name": "need",
+      "scope": 1
+    },
+    {
+      "byteOffset": 159,
+      "byteLength": 2,
+      "name": "if",
+      "scope": 1
+    },
+    {
+      "byteOffset": 163,
+      "byteLength": 2,
+      "name": ">=",
+      "scope": 1
+    },
+    {
+      "byteOffset": 166,
+      "byteLength": 5,
+      "name": "stock",
+      "scope": 1
+    },
+    {
+      "byteOffset": 172,
+      "byteLength": 4,
+      "name": "need",
+      "scope": 1
+    },
+    {
+      "byteOffset": 179,
+      "byteLength": 9,
+      "name": "remaining",
+      "scope": 1
+    },
+    {
+      "byteOffset": 189,
+      "byteLength": 5,
+      "name": "stock",
+      "scope": 1
+    },
+    {
+      "byteOffset": 195,
+      "byteLength": 4,
+      "name": "need",
+      "scope": 1
+    },
+    {
+      "byteOffset": 201,
+      "byteLength": 5,
+      "name": "stock",
+      "scope": 1
+    },
+    {
+      "byteOffset": 211,
+      "byteLength": 2,
+      "name": "if",
+      "scope": 2
+    },
+    {
+      "byteOffset": 226,
+      "byteLength": 2,
+      "name": "do",
+      "scope": 2
+    },
+    {
+      "byteOffset": 268,
+      "byteLength": 1,
+      "name": "+",
+      "scope": 3
+    },
+    {
+      "byteOffset": 289,
+      "byteLength": 2,
+      "name": "if",
+      "scope": 4
+    },
+    {
+      "byteOffset": 304,
+      "byteLength": 2,
+      "name": "do",
+      "scope": 4
+    },
+    {
+      "byteOffset": 353,
+      "byteLength": 1,
+      "name": "+",
+      "scope": 5
+    },
+    {
+      "byteOffset": 356,
+      "byteLength": 1,
+      "name": "+",
+      "scope": 6
+    },
+    {
+      "byteOffset": 364,
+      "byteLength": 1,
+      "name": "+",
+      "scope": 7
+    }
+  ]
+}

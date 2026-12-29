@@ -49,6 +49,7 @@
 (fn option-pair [name value]
   (cond
     (= value 0) false
+    (equal-z name (z "expansion")) (and (not (m32 CLI-EXPANSION)) (s32 CLI-EXPANSION value))
     (equal-z name (z "timeline")) (and (not (tl CLI-TIMELINE)) (tl! CLI-TIMELINE value))
     (equal-z name (z "pin")) (and (not (tl CLI-TL-PIN)) (tl! CLI-TL-PIN value))
     (equal-z name (z "project")) (and (not (tl CLI-TL-PROJECT)) (tl! CLI-TL-PROJECT value))
@@ -83,7 +84,12 @@
       (and (or (ends-with value (z ".png")) (ends-with value (z ".PNG"))) (s32 CLI-SNAPSHOT value))
     :else false))
 (fn parse-options [i]
-  (if (>= i (arg-count)) (<= (+ (m32 CLI-DEMO) (+ (m32 CLI-SELF) (if (m32 CLI-FILE) 1 0))) 1)
+  (if (>= i (arg-count))
+    (if (m32 CLI-EXPANSION)
+      (not (or (m32 CLI-DEMO) (m32 CLI-SELF) (m32 CLI-FILE) (m32 CLI-FOLDER) (tl CLI-TIMELINE)
+               (m32 CLI-RELEASE) (m32 CLI-REVIEW) (m32 CLI-REPORT) (m32 CLI-GRAPH)
+               (m32 CLI-FOCUS) (m32 CLI-INDEX) (m32 CLI-LIVE) (>= (m32 CLI-TRIAL) 0)))
+      (<= (+ (m32 CLI-DEMO) (+ (m32 CLI-SELF) (if (m32 CLI-FILE) 1 0))) 1))
     (let [arg (arg-at i) option (= (m8 arg) 45)
           name (+ arg (if (and option (= (m8 (+ arg 1)) 45)) 2 1))]
       (cond
@@ -102,10 +108,11 @@
         (option-pair name (arg-at (+ i 1))) (parse-options (+ i 2))
         :else false))))
 (fn prepare-view []
-  (let [demo (not (or (m32 CLI-FILE) (m32 CLI-SELF)))
+  (let [demo (not (or (m32 CLI-FILE) (m32 CLI-SELF) (m32 CLI-EXPANSION)))
         mode (if (>= (m32 CLI-VIEW) 0) (m32 CLI-VIEW) (if demo VISUAL RAW))]
     (s32 MODE mode)
-    (if (cond (m32 CLI-FOLDER) (open-folder (m32 CLI-FILE))
+    (if (cond (m32 CLI-EXPANSION) (read-expansion (m32 CLI-EXPANSION))
+              (m32 CLI-FOLDER) (open-folder (m32 CLI-FILE))
               (m32 CLI-FILE) (open-path (m32 CLI-FILE))
               :else (show-sample (m32 CLI-SELF)))
       (do
@@ -136,7 +143,8 @@
         requested (or report (m32 CLI-REVIEW)) stage (m32 CLI-STAGE) page (m32 CLI-PAGE)
         id (m32 CLI-CASE) answer (m32 CLI-ANSWER) replay (m32 CLI-REPLAY)]
     (require-option (or (= (m32 CLI-GRAPH) PG-FIELDS) (not (m32 CLI-FIELD))))
-    (require-option (or (and (not requested) (= (m32 CLI-GRAPH) PG-DEBUG))
+    (require-option (or (and (m32 CLI-EXPANSION) (not (m32 CLI-COMPARE)))
+                        (and (not requested) (= (m32 CLI-GRAPH) PG-DEBUG))
                         (and (not requested) (= (m32 CLI-GRAPH) PG-WORK)
                              (or (= (m32 CLI-WORK) WB-SCENE) (= (m32 CLI-WORK) WB-JOURNEY)) (not (m32 CLI-COMPARE)))
                         (not (or (m32 CLI-STEP) (m32 CLI-COMPARE)))))
@@ -184,7 +192,8 @@
             (require-option (review-prop (z "replay")))) 0)
         true))))
 (fn viewer-usage []
-  (write-z (z "EvaView 3.5 | EvaScript project, source and behavior viewer\n"))
+  (write-z (z "EvaView 3.6 preview | EvaScript project, source and behavior viewer\n"))
+  (write-z (z "  EvaView --expansion report.json [--step 1..N] [--find text] [--inspect | --dump]\n"))
   (write-z (z "  EvaView --timeline record.json [--pin sha256] [--project directory] [--step 0..N]\n"))
   (write-z (z "          [--page summary|response|before|after|source] [--definition [module.eva::]name | --field path] [--dump]\n"))
   (write-z (z "  EvaView --folder dir [--graph structure|dependencies|calls|issues] [--focus file.eva[::name]]\n"))

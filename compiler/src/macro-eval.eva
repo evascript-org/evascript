@@ -1,0 +1,152 @@
+; Validate every definition, including unused definitions and both arms of
+; an if. Outside quotation only this closed set of syntax operations exists.
+(fn mx-sequence [n] (or (= (tag n) LIST) (= (tag n) VECTOR)))
+(fn mx-splice [n] (form-is n (z "unquote-splicing")))
+(fn mx-prefix [n] (or (form-is n (z "unquote")) (mx-splice n)))
+(fn mx-qq [n] (form-is n (z "quasiquote")))
+(fn mx-ctor [s]
+  (or (same s (z "list")) (same s (z "vector")) (same s (z "hash-map"))))
+(fn mx-test [s]
+  (or (same s (z "list?")) (same s (z "vector?")) (same s (z "map?"))
+      (same s (z "symbol?")) (same s (z "string?")) (same s (z "empty?"))
+      (same s (z "not"))))
+(fn mx-check-bindings [n env]
+  (if (not n) env
+    (do (if (or (not (next n)) (not (= (tag n) SYMBOL)))
+          (mx-error n (z "Expected macro let name/value pairs") 0) 0)
+        (mx-validate (next n) env 0)
+        (mx-check-bindings (next (next n)) (mx-env env (check-name n) n)))))
+(fn mx-validate-all [n env level splice]
+  (if n
+    (do (if (and (= level 1) (mx-splice n))
+          (do (if (not splice) (mx-error n (z "Splice needs a list or vector template") 0) 0)
+              (mx-arity n 1) (mx-validate (second n) env 0))
+          (mx-validate n env level))
+        (mx-validate-all (next n) env level splice)) 0))
+(fn mx-validate [n env level]
+  (cond
+    (mx-qq n) (do (mx-arity n 1) (mx-validate (second n) env (+ level 1)))
+    (mx-prefix n)
+      (do (mx-arity n 1)
+          (if (or (not level) (and (= level 1) (mx-splice n)))
+            (mx-error n (z "Unquote or splice outside its template") (head n))
+            (mx-validate (second n) env (- level 1))))
+    (> level 0) (mx-validate-all (child n) env level (mx-sequence n))
+    (form-is n (z "quote")) (mx-arity n 1)
+    (mx-scalar n) 0
+    (= (tag n) SYMBOL)
+      (if (chain-lookup env (token n)) 0 (mx-error n (z "Unbound macro parameter") (token n)))
+    (or (= (tag n) VECTOR) (= (tag n) MAP)) (mx-validate-all (child n) env 0 false)
+    (not (child n)) 0
+    (form-is n (z "let"))
+      (do (mx-arity n 2)
+          (if (not (= (tag (second n)) VECTOR)) (mx-error n (z "Expected macro let bindings") 0) 0)
+          (mx-validate (third n) (mx-check-bindings (child (second n)) env) 0))
+    :else
+      (let [s (head n)]
+        (if (not (= (tag (child n)) SYMBOL)) (mx-error n (z "Expected macro operator") 0) 0)
+        (cond (same s (z "hash-map"))
+                (if (% (length (second n)) 2) (mx-error n (z "Expected macro key/value pairs") 0) 0)
+              (or (mx-ctor s) (same s (z "concat"))) 0
+              (same s (z "if")) (mx-arity n 3)
+              (same s (z "gensym")) (mx-arity n 0)
+              (or (same s (z "cons")) (same s (z "="))) (mx-arity n 2)
+              (or (mx-test s) (same s (z "first")) (same s (z "rest")) (same s (z "count")))
+                (mx-arity n 1)
+              :else (mx-error n (z "Unsupported macro operator") s))
+        (mx-validate-all (second n) env 0 false))))
+
+; Each copy owns its children and sibling links, including duplicated
+; arguments. Later type lowering and closure discovery mutate the tree.
+; Modes: -2 copy the caller, -1 quote the definition, 0 evaluate, 1+ template.
+(fn mx-copy [ctx src env mode depth]
+  (mx-depth (m32 ctx) depth)
+  (if (token src) (mx-token-budget (m32 ctx) (at src 28)) 0)
+  (let [kind (tag src) text (token src)
+        out (if (= mode -2)
+              (do (mx-budget (m32 ctx)) (mx-span (only src) src))
+              (mx-node ctx kind
+                (if (and (= kind SYMBOL) (not (mx-scalar src))) (mx-identifier ctx text) text) 0))]
+    (if (= kind STRING) (put out 28 (at src 28)) 0)
+    (if (child src) (put out 8 (mx-items ctx (child src) env mode (+ depth 1) 0 0)) 0)
+    out))
+(fn mx-parts [ctx expr env]
+  (let [value (mx-eval ctx expr env)]
+    (if (mx-sequence value) (child value)
+      (mx-error (m32 ctx) (z "Expected list or vector syntax") (head (m32 ctx))))))
+(fn mx-piece [ctx n env mode depth]
+  (cond
+    (= mode 0) (mx-eval ctx n env)
+    (and (= mode 1) (mx-splice n)) (mx-parts ctx (second n) env)
+    (and (= mode 1) (form-is n (z "unquote"))) (mx-eval ctx (second n) env)
+    :else (mx-copy ctx n env
+            (cond (<= mode 0) mode (mx-qq n) (+ mode 1)
+                  (mx-prefix n) (- mode 1) :else mode) depth)))
+(fn mx-items [ctx n env mode depth first last]
+  (if (not n) first
+    (let [part (mx-piece ctx n env mode depth)]
+      (if (and part last) (put last 12 part) 0)
+      (mx-items ctx (next n) env mode depth (if first first part) (if part (last-node part) last)))))
+(fn mx-concat [ctx n env first last]
+  (if (not n) first
+    (let [part (mx-parts ctx n env)]
+      (if (and last part) (put last 12 part) 0)
+      (mx-concat ctx (next n) env (if first first part) (if part (last-node part) last)))))
+(fn mx-let [ctx n env]
+  (if n
+    (mx-let ctx (next (next n)) (mx-env env (token n) (mx-eval ctx (next n) env)))
+    env))
+(fn mx-equal-items [a b]
+  (cond (or (not a) (not b)) (= a b)
+        (mx-equal a b) (mx-equal-items (next a) (next b))
+        :else false))
+(fn mx-same-bytes [p q len]
+  (cond (not len) true (not (= (m8 p) (m8 q))) false
+        :else (mx-same-bytes (+ p 1) (+ q 1) (- len 1))))
+(fn mx-equal [a b]
+  (and (= (tag a) (tag b))
+       (if (token a)
+         (and (= (at a 28) (at b 28)) (mx-same-bytes (token a) (token b) (at a 28)))
+         (mx-equal-items (child a) (child b)))))
+(fn mx-test-value [ctx name v]
+  (cond (same name (z "not")) (not (mx-truth v))
+        (same name (z "list?")) (= (tag v) LIST)
+        (same name (z "vector?")) (= (tag v) VECTOR)
+        (same name (z "map?")) (= (tag v) MAP)
+        (same name (z "symbol?")) (and (= (tag v) SYMBOL) (not (mx-scalar v)))
+        (same name (z "string?")) (= (tag v) STRING)
+        (mx-sequence v) (not (child v))
+        :else (mx-error (m32 ctx) (z "Expected list or vector syntax") name)))
+(fn mx-unique-name [n]
+  (let [id (inc MX-UNIQUE) sym (cat (z "g$") (itoa id))]
+    (mx-fresh n sym (+ id MX-MAX-STEPS))))
+(fn mx-eval [ctx n env]
+  (mx-use (m32 ctx))
+  (let [s (head n) a (second n) b (third n)]
+    (cond
+      (mx-scalar n) (mx-copy ctx n env -1 0)
+      (= (tag n) SYMBOL)
+        (let [slot (chain-lookup env (token n))]
+          (if slot (mx-copy ctx (at slot 4) env -2 0) (mx-error n (z "Unknown syntax variable") (token n))))
+      (or (= (tag n) VECTOR) (= (tag n) MAP) (not (child n)))
+        (mx-node ctx (tag n) 0 (mx-items ctx (child n) env 0 0 0 0))
+      (same s (z "quote")) (mx-copy ctx a env -1 0)
+      (same s (z "quasiquote")) (mx-piece ctx a env 1 0)
+      (same s (z "let")) (mx-eval ctx b (mx-let ctx (child a) env))
+      (same s (z "if")) (mx-eval ctx (if (mx-truth (mx-eval ctx a env)) b (next b)) env)
+      (mx-ctor s)
+        (mx-node ctx (cond (same s (z "list")) LIST (same s (z "vector")) VECTOR :else MAP)
+          0 (mx-items ctx a env 0 0 0 0))
+      (same s (z "gensym")) (mx-node ctx SYMBOL (mx-unique-name (m32 ctx)) 0)
+      (same s (z "cons"))
+        (mx-node ctx LIST 0 (followed (mx-eval ctx a env) (mx-parts ctx b env)))
+      (same s (z "concat")) (mx-node ctx LIST 0 (mx-concat ctx a env 0 0))
+      (same s (z "=")) (mx-bool ctx (mx-equal (mx-eval ctx a env) (mx-eval ctx b env)))
+      (mx-test s) (mx-bool ctx (mx-test-value ctx s (mx-eval ctx a env)))
+      :else
+        (let [items (mx-parts ctx a env)]
+          (cond (same s (z "first"))
+                  (if items (followed items 0) (mx-node ctx SYMBOL (z "nil") 0))
+                (same s (z "rest")) (mx-node ctx LIST 0 (next items))
+                (same s (z "count")) (mx-node ctx SYMBOL (itoa (length items)) 0)
+                :else (mx-error n (z "Unsupported macro operator") s))))))

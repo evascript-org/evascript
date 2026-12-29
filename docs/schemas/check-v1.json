@@ -48,6 +48,8 @@
               "E_ARITY",
               "E_IMPORT",
               "E_MATCH",
+              "E_MACRO",
+              "E_MACRO_LIMIT",
               "E_TYPE",
               "E_TARGET",
               "E_CHECK"

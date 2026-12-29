@@ -1,5 +1,14 @@
 # EvaView
 
+## Inspect an expression macro
+
+`EvaView.exe --expansion examples/macros/expanded.json --step 3` opens a
+saved [expansion report](macros.md). It shows the parent, both source
+locations, the immediate result and the final body. Omit `--step` to
+see every invocation. Add `--dump` to print the same view offline.
+`EvaView.exe --view visual examples/macros/rules.eva` shows the macro
+definitions and their templates. Neither action runs the example.
+
 ## Read two versions side by side
 
 Open **OpenReplay.exe** in the Windows SDK to compare recorded responses, states before and after each step, and static definitions. The [timeline guide](timeline.md) explains the 14 → 6 → 4 example, pins, stale source handling and imported observations. Opening the timeline does not run a driver. The bundled 719-minute example changes a single constant in one version. The older journey below uses a separate rounding regression and its own evidence.
@@ -56,7 +65,7 @@ The [field guide](records.md#following-a-field-in-evaview) documents local evide
 
 For the 2.0 release workflow, see [rehearsing a release](release.md). Run `.\eva.exe run --tools tools/release.eva -- demo returns auto recorded` to open a supervised review. `EvaView.exe --release plan.json` and `--release result.json` open read-only views. The earlier shipping study and report viewer below remain independent of the release gate.
 
-EvaView 3.5 runs natively on Windows x64 with Chinese labels. The shipping review can hide source and runs offline. The example covers integer CNY amounts from 0 through 100, two membership states and GET and POST requests, for 404 requests across 202 distinct orders. These counts do not measure traffic or money lost.
+EvaView 3.6 preview runs natively on Windows x64 with Chinese labels. The shipping review can hide source and runs offline. The example covers integer CNY amounts from 0 through 100, two membership states and GET and POST requests, for 404 requests across 202 distinct orders. These counts do not measure traffic or money lost.
 
 From the repository root with a [built compiler](../README.md#build-on-windows-x64), run the following commands.
 

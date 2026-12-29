@@ -65,6 +65,9 @@
             (do (ip u 4 target) (ip u 20 IX-REMOTE) (ix-use-site u IX-EFFECT (z "nativeCall")))
           (and (= tag IX-DIRECT) (= (ig target 8) IX-RECORD))
             (do (ip u 20 IX-REFERENCE) (ip u 28 IX-REFERENCE) (ix-resolve-to u target))
+          (and (= tag IX-DIRECT) (= (ig target 8) IX-MACRO))
+            (do (ip u 20 IX-REFERENCE) (ip u 28 IX-REFERENCE) (ip u 24 (z "macro"))
+                (ix-resolve-to u target))
           (and (not (= tag IX-REFERENCE)) (not (= (ig target 8) IX-FUNCTION)))
             (do (ip u 20 IX-INDIRECT) (ip u 4 target))
           :else

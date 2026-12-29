@@ -1,0 +1,15 @@
+; The expansion calls this private function in the defining module.
+(fn remaining [stock cost] (- stock cost))
+
+(defmacro twice [expression] (list '+ expression expression))
+
+; Run one or more actions only when the condition holds.
+(defmacro 当 [条件 动作 & 其余]
+  `(if ~条件 (do ~动作 ~@其余) nil))
+
+; Evaluate both arguments once, in order. Introduced names are hygienic.
+(defmacro consume [available cost]
+  `(let [stock ~available need ~cost]
+     (if (>= stock need) (remaining stock need) stock)))
+
+(export twice 当 consume)

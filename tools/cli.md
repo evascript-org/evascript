@@ -1,4 +1,8 @@
-# EvaScript 3.5.1
+# EvaScript 3.6.0-preview.1
+
+Write `(defmacro twice [x] (list '+ x x))` and `(print (twice 21))` on two lines in `demo.eva`. Use `eva expand demo.eva` to see the expansion and `eva run demo.eva` to print `42`.
+
+把上面的两行保存为 `demo.eva`。使用 `eva expand --json demo.eva` 可查看宏的调用位置、定义位置和展开结果。完整示例和图形查看器随 Windows 离线开发包提供。
 
 [English guide](https://github.com/evascript-org/evascript/blob/v3.5.0/docs/projects.md) · [中文指南](https://github.com/evascript-org/evascript/blob/v3.5.0/docs/projects.zh-CN.md)
 

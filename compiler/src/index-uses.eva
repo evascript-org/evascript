@@ -147,6 +147,9 @@
         (same h (z "export"))
           (if (ix-second n) (ix-public m n (ix-second n)) (ix-report m (z "E_EXPORT") n))
         (same h (z "fn")) (if d (ix-body d n (ix-third n) 0 false) 0)
+        ; The source index never runs a transformer or treats its body
+        ; as runtime calls. Explicit uses link to the declaration.
+        (same h (z "defmacro")) 0
         (same h (z "def")) (if d (ix-expression d (ix-third n) 0) 0)
         (same h (z "intent")) (if d (ix-clauses d n (ix-third n) 0) 0)
         (or (same h (z "extern")) (same h (z "include")) (same h (z "expose")) (same h (z "thread-entry"))

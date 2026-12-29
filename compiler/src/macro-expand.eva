@@ -1,0 +1,139 @@
+; Expand the outer call first. Raw arguments can be discarded, quoted,
+; repeated or evaluated once by an introduced binding. Never descend into
+; a runtime quote. Lexical names take priority over a same-named macro.
+(fn mx-declaration [n]
+  (or (form-is n (z "import")) (form-is n (z "export")) (form-is n (z "defmacro"))
+      (form-is n (z "fn")) (form-is n (z "def")) (form-is n (z "intent")) (ty-record-form n)))
+(fn mx-context [call definition parent]
+  (let [id (inc MX-STEPS)]
+    (if (> id MX-MAX-STEPS) (mx-limit call (z "Macro invocation limit exceeded")) 0)
+    (let [ctx (alloc 28)]
+      (s32 ctx call) (put ctx 4 definition) (put ctx 8 (table 16))
+      (put ctx 12 id) (put ctx 16 parent) (put ctx 20 0) (put ctx 24 0)
+      ctx)))
+(fn mx-apply [n definition locals depth level parent]
+  (if (>= level MX-DEPTH) (mx-limit n (z "Macro expansion exceeds 64 nested calls")) 0)
+  (let [ctx (mx-context n definition parent) params (third definition)
+        env (mx-bind ctx (child params) (second n) 0)
+        result (mx-eval ctx (next params) env)]
+    (if (mx-declaration result)
+      (mx-error n (z "A macro must expand to an expression") (head n)) 0)
+    (if (and (m32 MX-VIEW) (m32 CHECK-JSON)) (mx-log ctx result) 0)
+    (mx-expression result locals depth (+ level 1) (at ctx 12))))
+(fn mx-names [p locals]
+  (if (not p) locals
+    (mx-names (next p) (mx-name p locals))))
+(fn mx-name [n locals]
+  (cond (= (tag n) SYMBOL) (mx-env locals (token n) n)
+        (= (tag n) VECTOR) (if (child n) (mx-name (child n) locals) locals)
+        (= (tag n) MAP) (mx-fields (child n) locals)
+        :else locals))
+(fn mx-fields [p locals]
+  (if (and p (next p)) (mx-fields (next (next p)) (mx-name (next p) locals)) locals))
+(fn mx-bindings [p locals depth level parent]
+  (if (or (not p) (not (next p))) locals
+    (let [value (next p) rest (next value)
+          result (mx-expression value locals depth level parent)]
+      (put p 12 result) (put result 12 rest)
+      (mx-bindings rest (mx-name p locals) depth level parent))))
+(fn mx-after [preceding locals depth level parent]
+  (if preceding
+    (put preceding 12 (mx-many (next preceding) locals depth level parent 0 0)) 0))
+(fn mx-function [n params locals depth level parent]
+  (if (= (tag params) VECTOR)
+    (mx-after params (mx-names (child params) locals) (+ depth 1) level parent) 0)
+  n)
+(fn mx-arms [p locals depth level parent]
+  (if (and p (next p))
+    (let [env (if (ty-pattern p) (mx-names (second p) locals) locals)
+          body (next p) tail (next body) r (mx-expression body env depth level parent)]
+      (put p 12 r) (put r 12 tail) (mx-arms tail locals depth level parent)) 0))
+(fn mx-operator [n locals]
+  (if (and (= (tag n) LIST) (= (tag (child n)) SYMBOL))
+    (let [macro (mx-lookup (child n))]
+      (if (and macro (not (mx-local locals (head n)))) macro 0)) 0))
+; A pipeline appends the previous value to a stage, after evaluating that
+; value exactly once. Make it a protected let slot before passing the syntax
+; to a macro. Ordinary stages retain their existing call and evaluation ABI.
+(fn mx-pipe-needs [p locals]
+  (cond (not p) false (mx-operator p locals) true :else (mx-pipe-needs (next p) locals)))
+(fn mx-generated [n kind name items]
+  (mx-budget n)
+  (mx-span (synthetic n kind name items) n))
+(fn mx-pipe-build [n locals value stage pairs tail]
+  (if (not stage)
+    (let [let-name (mx-generated n SYMBOL (z "let") 0)
+          bindings (mx-generated n VECTOR 0 pairs)]
+      (mx-generated n LIST 0 (followed let-name (followed bindings value))))
+    (let [rest (next stage) name (mx-unique-name stage)
+          slot (mx-generated stage SYMBOL name 0)
+          ref (mx-generated stage SYMBOL name 0)]
+      (put stage 12 0) (put value 12 0) (put slot 12 value)
+      (if tail (put tail 12 slot) 0)
+      (let [step (if (mx-operator stage locals)
+                    (do (put (last-node (child stage)) 12 ref) stage)
+                    (mx-generated stage LIST 0
+                      (followed (mx-generated stage SYMBOL (z "->") 0) (followed ref stage))))]
+        (mx-pipe-build n locals step rest (if pairs pairs slot) value)))))
+(fn mx-expression [n locals depth level parent]
+  (mx-depth n depth)
+  (cond (or (not (child n)) (form-is n (z "quote"))) n
+        (or (mx-qq n) (mx-prefix n))
+          (mx-error n (z "Quasiquote and unquote require a macro template") (head n))
+        (form-is n (z "defmacro")) (mx-error n (z "defmacro must be at module level") 0)
+        (and (form-is n (z "->")) (mx-pipe-needs (third n) locals))
+          (mx-expression (mx-pipe-build n locals (second n) (third n) 0 0) locals depth level parent)
+        (form-is n (z "lambda")) (mx-function n (second n) locals depth level parent)
+        (or (form-is n (z "let")) (form-is n (z "let-ok")))
+          (let [bindings (second n)]
+            (if (= (tag bindings) VECTOR)
+              (mx-after bindings (mx-bindings (child bindings) locals (+ depth 2) level parent)
+                        (+ depth 1) level parent) 0) n)
+        (and (form-is n (z "match")) (second n))
+          (let [subject (second n) arms (next subject)
+                r (mx-expression subject locals (+ depth 1) level parent)]
+            (put (child n) 12 r) (put r 12 arms)
+            (mx-arms arms locals (+ depth 1) level parent) n)
+        :else
+          (let [macro (mx-operator n locals)]
+            (if macro
+              (mx-apply n macro locals depth level parent)
+              (do (put n 8 (mx-many (child n) locals (+ depth 1) level parent 0 0)) n)))))
+(fn mx-many [n locals depth level parent first last]
+  (if (not n) first
+    (let [tail (next n) item (mx-expression n locals depth level parent)]
+      (if last (put last 12 item) 0) (put item 12 0)
+      (mx-many tail locals depth level parent (if first first item) item))))
+(fn mx-top [u n]
+  (cond
+    (or (form-is n (z "fn")) (form-is n (z "def")) (ty-record-form n) (form-is n (z "intent")))
+      (do (if (mx-defined u (token (second n))) (mx-error n (z "Name already defines a macro") (token (second n))) 0)
+          (cond (form-is n (z "fn")) (mx-function n (third n) 0 0 0 0)
+                (form-is n (z "def")) (do (mx-after (second n) 0 1 0 0) n)
+                (form-is n (z "intent")) (mx-function n (third n) 0 0 0 0)
+                :else n))
+    (or (form-is n (z "export")) (form-is n (z "import"))) n
+    :else (let [item (mx-expression n 0 0 0 0)]
+            (if (mx-declaration item)
+              (mx-error n (z "Cannot construct a declaration by expanding its head") (head item)) item))))
+(fn mx-forms [u n first last]
+  (cond (not n) first
+        (form-is n (z "defmacro")) (mx-forms u (next n) first last)
+        :else
+          (let [tail (next n) item (mx-top u n)]
+            (if last (put last 12 item) 0) (put item 12 0)
+            (mx-forms u tail (if first first item) item))))
+; Suppression of argument evaluation must not suppress lexical errors.
+(fn mx-atoms [n]
+  (if n
+    (do (cond (child n) (mx-atoms (child n))
+              (= (tag n) SYMBOL)
+                (cond (is-integer (token n)) (validate-number n)
+                      (word-is n (z ":")) (problem n (z "Missing keyword name") 0)
+                      :else 0)
+              :else 0)
+        (mx-atoms (next n))) 0))
+(fn mx-unit [u forms]
+  (mx-collect u forms)
+  (if (or (m32 MX-ANY) (m32 MX-READ))
+    (do (mx-atoms forms) (mx-forms u forms 0 0)) forms))

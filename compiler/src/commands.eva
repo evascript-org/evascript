@@ -1,6 +1,6 @@
 ; Host-independent flags and code generation. Only the native runner and
 ; file operations differ between the Windows and Linux command lines.
-(fn version [] (say (z "EvaScript 3.5.1 (self-hosted, windows-x64 + linux-x64 + wasm32 + android-c)\n")))
+(fn version [] (say (z "EvaScript 3.6.0-preview.1 (self-hosted, windows-x64 + linux-x64 + wasm32 + android-c)\n")))
 (fn option-value [i option]
   (if (>= (+ 1 i) (arg-count)) (die (z "Missing value for") option)
     (host-arg (+ 1 i))))
@@ -17,6 +17,8 @@
     (let [opt (host-arg i)]
       (cond
         (and (= i 0) (same opt (z "run"))) (do (s32 RUN 1) (options 1))
+        (and (= i 0) (same opt (z "expand")))
+          (do (s32 MX-VIEW 1) (s32 CHECK-ONLY 1) (options 1))
         (and (= i 0) (same opt (z "sdk"))) (do (s32 SDK-EXPORT 1) (options 1))
         (and (= i 0) (or (same opt (z "check")) (same opt (z "--check"))))
           (do (s32 CHECK-ONLY 1) (options 1))
@@ -94,6 +96,9 @@
     (wasm) (save dst CODE (wasm-module))
     :else (save dst IMAGE (pe-module))))
 (fn finish-command []
+  (if (and (m32 MX-VIEW) (or (m32 RUN) (m32 OUTPUT) (m32 SYSTEMS) (m32 DESKTOP-HOST)
+                             (m32 STATS) (m32 SDK-ROOT) (m32 SELF) (not (m32 INPUT))))
+    (die (z "Usage: eva expand [--json] file.eva") 0) 0)
   (if (m32 CHECK-JSON)
     (do (if (m32 STATS) (die (z "Choose --json or --stats") 0) 0) (diag-start)) 0)
   (if (and (m32 SDK-EXPORT) (or (m32 DESKTOP-HOST) (m32 INPUT) (m32 SELF) (m32 CHOSEN-TARGET)

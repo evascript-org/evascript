@@ -11,6 +11,7 @@
 (def IX-HOST 5)
 (def IX-RECORD 6)
 (def IX-EXTERN 7)
+(def IX-MACRO 8)
 (def IX-FIELDS 136)
 ; One row per declared field. The directory stack ends before 18 MiB.
 (fn ix-attr [i] (+ (ix-base 18874368) (* i 24)))
@@ -121,6 +122,8 @@
     (cond
       (or (not (ix-local-name n)) (not body)
           (and (= kind IX-FUNCTION) (or (not (= (ix-kind body) 91)) (not (ix-after form body))))
+          (and (= kind IX-MACRO) (or (not (= (ix-kind body) 91)) (not (ix-after form body))
+                                     (ix-after form (ix-after form body))))
           (and (= kind IX-VALUE) (ix-after form body))) (ix-report m (z "E_DECLARATION") form)
       (not (ix-spend (- (ig m 20) (ig m 16)))) 0
       :else
@@ -136,6 +139,7 @@
         (and (same h (z "record")) (= (ix-kind (ix-third n)) 123))
           (ix-fields (ix-declare m n IX-RECORD) (ix-third n) (ix-child (ix-third n)))
         (same h (z "fn")) (ix-declare m n IX-FUNCTION)
+        (same h (z "defmacro")) (ix-declare m n IX-MACRO)
         (same h (z "def")) (ix-declare m n IX-VALUE)
         (same h (z "intent")) (ix-declare m n IX-INTENT)
         (same h (z "extern")) (do (ip m 92 1) (ix-declare m n IX-EXTERN))

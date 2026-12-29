@@ -95,9 +95,13 @@
           (if (and (= kind MAP) (not (= (% (length items) 2) 0)))
             (diag-read (- (m32 TOK) 1) (z "Expected key and value pairs") 0) 0)
           (node kind 0 items line))
-      (= c 39)
-        (let [q (node SYMBOL (z "quote") 0 line)
-              data (parse-item (skip (+ p 1)) (+ depth 1))]
+      (or (= c 39) (= c 96) (= c 126))
+        (let [splice (and (= c 126) (= (m8 (+ p 1)) 64))
+              name (cond (= c 39) (z "quote") (= c 96) (z "quasiquote")
+                         splice (z "unquote-splicing") :else (z "unquote"))
+              q (node SYMBOL name 0 line)
+              data (parse-item (skip (+ p (if splice 2 1))) (+ depth 1))]
+          (if (not (= c 39)) (s32 MX-READ 1) 0)
           (put q 12 data) (node LIST 0 q line))
       (or (= c 0) (closer c)) (diag-read p (z "Missing expression") 0)
       :else

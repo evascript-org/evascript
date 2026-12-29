@@ -57,7 +57,7 @@
   (box 0 0 (screen-w) 68 0 (z "#103B38"))
   (draw-app-mark 15 11 46)
   (pg-left (z "EvaView") 69 0 106 68 22 true (z "#FFFFFF"))
-  (pg-left (z "3.5") 167 3 37 68 13 false (z "#BADBD3"))
+  (pg-left (z "3.6") 167 3 37 68 13 false (z "#BADBD3"))
   (pg-tab (z ":structure") PG-STRUCTURE 0)
   (pg-tab (z ":dependencies") PG-MODULES 1)
   (pg-tab (z ":calls") PG-CALLS 2)

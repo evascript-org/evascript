@@ -13,9 +13,9 @@ $app = 'examples/appointments'
 .\bin\check\EvaView.exe --folder $app --graph targets --case 4
 ```
 
-The [plan](../examples/appointments/targets.plan.json) includes both desired builds and desired rejections. The 3.5.1 sample reproduces 12 images in two independent trees and rejects 7 unsupported combinations before building. EvaView numbers cases from zero. Use `--case 4` to see the Linux HTTP server or `--case 5` to trace the same entry to the missing listener capability on Wasm. A green byte comparison and a test observation answer different questions. An empty observation means that these hosts supplied no comparable behavior sample for this entry.
+The [plan](../examples/appointments/targets.plan.json) includes both desired builds and desired rejections. The 3.6.0-preview.1 sample reproduces 12 images in two independent trees and rejects 7 unsupported combinations before building. EvaView numbers cases from zero. Use `--case 4` to see the Linux HTTP server or `--case 5` to trace the same entry to the missing listener capability on Wasm. A green byte comparison and a test observation answer different questions. An empty observation means that these hosts supplied no comparable behavior sample for this entry.
 
-We collected [103 observations](../examples/appointments/targets.tests.json) for 3.5.1. All values matched the 3.5.0 sample. Each of the eight runs carries the full digest of its own image.
+We collected [103 observations](../examples/appointments/targets.tests.json) for 3.6.0-preview.1. All values matched the 3.5.0 sample. Each of the eight runs carries the full digest of its own image.
 
 | Entry | Hosts | Samples per host | Total |
 | --- | --- | ---: | ---: |
@@ -27,7 +27,7 @@ One offline Playwright Headless Shell reproduced the eight UI states using click
 
 With the same lock and plan, 3 of the 12 images match the 3.5.0 builds byte for byte. These are the changed images.
 
-| Entry | Target | 3.5.0 bytes | 3.5.1 bytes | Change in bytes |
+| Entry | Target | 3.5.0 bytes | 3.6.0-preview.1 bytes | Change in bytes |
 | --- | --- | ---: | ---: | ---: |
 | `quote.eva` | windows | 94,720 | 91,136 | -3,584 |
 | `quote.eva` | linux | 100,264 | 96,168 | -4,096 |
@@ -39,7 +39,7 @@ With the same lock and plan, 3 of the 12 images match the 3.5.0 builds byte for 
 | `desktop.eva` | windows | 225,280 | 218,112 | -7,168 |
 | `previous.eva` | storage | 210,944 | 201,728 | -9,216 |
 
-The [paired report](../examples/appointments/targets.json) identifies the 3.5.1 Windows compiler by its SHA-256 digest `6ee2eccfdd59676e68689996d7763bb3e1f5137ce4084b4348320980ebc87bcd`. The Linux compiler has SHA-256 `5602395f25cb87376227307aedc43a32f024d6ee8e228ccb66cf88b2bedaea4e`. The 3.5.0 receipts fail with `invalid_observation` because their image hashes differ. Keep each compiler with the samples it produced. The [performance data](performance-v3.1.md) covers the earlier 3.1 builds.
+The [paired report](../examples/appointments/targets.json) identifies the 3.6.0-preview.1 Windows compiler by its SHA-256 digest `123fe1efcd654fe4dce7f73cef62c32a69b0797fa08449f783af19815f2b43c5`. The Linux compiler has SHA-256 `6c11de16c67be5ba3225e1cdd8c508d8faddb4f27cea357be312e24bf1e7f5ba`. The 3.5.0 receipts fail with `invalid_observation` because their image hashes differ. Keep each compiler with the samples it produced. The [performance data](performance-v3.1.md) covers the earlier 3.1 builds.
 
 The Linux host check also compares six Android source files against `host-android.sha256` from Windows. Both the incoming compiler and a fresh self-build generate C and a header for the counter UI, a kernel with explicit UTF-8 imports and [Pocket](../examples/pocket/README.md). This comparison covers source generation. The [Android guide](android-native.md) covers native linking and APK verification separately.
 

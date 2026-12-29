@@ -60,6 +60,7 @@
       (ij (z ",\"name\":")) (ij-string (ig d 4))
       (ij (z ",\"kind\":"))
       (ij-string (cond (= k IX-FUNCTION) (z "fn") (= k IX-VALUE) (z "def")
+                       (= k IX-MACRO) (z "defmacro")
                        (= k IX-INTENT) (z "intent") (= k IX-ENTRY) (z "entry")
                        (= k IX-RECORD) (z "record") :else (z "host")))
       (ij (z ",\"exported\":")) (ij-bool (ig d 24))

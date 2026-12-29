@@ -1,0 +1,60 @@
+; Read a compiler expansion as data. File names in a report are labels,
+; never paths to open. The displayed text cannot restore lexical scopes.
+(import "std/json" :as wire)
+
+(fn nat? [x]
+  (and (= (type x) :number) (<= 0 x 2147483647) (= (% x 1) 0)))
+(fn positive? [x] (and (nat? x) (> x 0)))
+(fn line? [s]
+  (and (= (type s) :string) (> (count s) 0)
+       (= s (replace (replace (replace s "\n" "") "\r" "") "\u0000" ""))))
+(fn location? [p]
+  (and (= (type p) :map) (line? (get p "path"))
+       (positive? (get p "line")) (positive? (get p "column"))
+       (positive? (get p "byteLength"))))
+(fn steps? [xs i]
+  (if (= i (count xs)) true
+    (let [item (get xs i)]
+      (and (= (type item) :map) (= (get item "id") (+ i 1))
+           (nat? (get item "parent")) (<= (get item "parent") i)
+           (line? (get item "name")) (line? (get item "before")) (line? (get item "after"))
+           (location? (get item "call")) (location? (get item "definition"))
+           (steps? xs (+ i 1))))))
+(fn origins? [xs i end source steps]
+  (if (= i (count xs)) true
+    (let [item (get xs i)]
+      (and (= (type item) :map)
+           (let [at (get item "byteOffset") size (get item "byteLength")
+                 name (get item "name") scope (get item "scope")]
+             (and (nat? at) (>= at end) (positive? size)
+                  (<= (+ at size) (count source)) (line? name)
+                  (= (utf8 name) (slice source at (+ at size)))
+                  (positive? scope) (or (<= scope steps) (> scope 4096))
+                  (origins? xs (+ i 1) (+ at size) source steps)))))))
+(fn address [p]
+  (str (get p "path") " · " (get p "line") " 行 " (get p "column") " 列"))
+(fn describe [item]
+  (str "; #" (get item "id") "   " (get item "name")
+       (if (> (get item "parent") 0) (str "    父调用 #" (get item "parent")) "")
+       "\n; 调用   " (address (get item "call"))
+       "\n; 定义   " (address (get item "definition"))
+       "\n; 展开前 " (get item "before")
+       "\n; 展开后 " (get item "after") "\n\n"))
+(fn render [data step]
+  (let [items (get data "expansions") marks (get data "origins")
+        text (get data "expanded") entry (get data "entry")]
+    (if (and (line? entry) (= (type text) :string)
+             (= text (replace (replace text "\u0000" "") "\r" ""))
+             (= (type items) :vector) (<= 0 step (count items) 4096)
+             (= (type marks) :vector) (steps? items 0)
+             (origins? marks 0 0 (utf8 text) (count items)))
+      (str "; 宏展开  ·  " entry "    " (count items) " 次展开    " (count marks) " 处作用域标记\n"
+           "; 只读记录。源码位置来自报告，展示文本省略了词法标记。\n\n"
+           (if (= step 0) (apply str (map describe items)) (describe (get items (- step 1))))
+           "; 完整展开\n" text "\n")
+      nil)))
+(fn open [raw step]
+  (let [record (get (wire/parse raw) :value)]
+    (if (and (= (type record) :map) (= (get record "schema") "evascript.expand/v1"))
+      (render record step) nil)))
+(export open)

@@ -91,6 +91,11 @@
   (let [a (second-of n) b (third-of n)]
     (cond
       (m32 FALLBACK) 0
+      (form? n (z "defmacro"))
+        (let [name (readable a) params (parameters (first-of b)) template (macro-template (after b))]
+          (add-row source level (join3 (join3 (z "defmacro ") name (z "(")) params (z ")"))
+                   (z "MACRO") name params)
+          (add-row (row (after b)) (+ 1 level) template (z "TEMPLATE") template 0))
       (form? n (z "fn"))
         (let [name (readable a) typed (word? (after b) (z ":returns"))
               base (parameters (first-of b))

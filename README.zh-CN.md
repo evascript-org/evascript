@@ -20,11 +20,23 @@ eva pack
 
 双击 `dist/web/Counter.html` 就能试用计数器。把 `dist/packages/Counter.zip` 发给别人即可分享应用。[应用工程指南](docs/projects.zh-CN.md)还介绍了控制台、Windows 原生界面、安卓模板、可选的 APK 工具链，以及不修改 `PATH` 的用法。
 
+## 试用 3.6 的自定义宏
+
+在 3.6.0-preview.1 源码构建或离线开发包中，`defmacro` 可以先处理表达式，再交给普通编译器生成原生代码。上面的 3.5.0 下载包保留原来的功能。
+
+```powershell
+.\eva.exe run examples\macros\main.eva
+.\eva.exe expand examples\macros\main.eva
+.\EvaView.exe --expansion examples\macros\expanded.json --step 3
+```
+
+从[一份库存算几次](examples/macros/README.md)入手，观察同名变量如何区分，为什么六处调用会产生七次展开。完整的[模板操作与限制](docs/macros.md)列出了允许的编译期操作。
+
 ## 我们的愿景
 
 我们希望把 EvaScript 做成一门适合 AI 编写、方便人理解的高性能通用语言。你或你正在使用的编程助手直接编写 `.eva` 程序。EvaScript 负责原生编译和独立验收，EvaView 帮你核对程序行为。需求有歧义时如何取舍、哪些改动可以上线，最终由人决定。
 
-[v3.5.1 源码版](docs/migration.md)包含离线 SDK、可持久化的预约应用和独立的[设备借还示例](examples/loans/README.md)。日常开发与审查不需要另接模型。查看[开发计划与实测](docs/roadmap-v3.zh-CN.md)。独立团队的项目接入和 [5 人盲测](docs/study.md)仍待开展。
+[v3.6.0-preview.1 源码版](docs/migration.md)包含离线 SDK、可持久化的预约应用和独立的[设备借还示例](examples/loans/README.md)。日常开发与审查不需要另接模型。查看[开发计划与实测](docs/roadmap-v3.zh-CN.md)。独立团队的项目接入和 [5 人盲测](docs/study.md)仍待开展。
 
 ## 在 Android 上写一条清单
 
@@ -88,7 +100,7 @@ NDK Clang 生成 arm64-v8a 和 x86_64 机器码。Android 原生输入框负责�
 
 ```powershell
 .\eva.exe run --tools tools/build-appointments.eva
-.\bin\v3.5.1\appointments\OpenAppointments.exe
+.\bin\v3.6.0-preview.1\appointments\OpenAppointments.exe
 ```
 
 [语言规范](docs/language.md) · [标准库](docs/library.md) · [诊断和追踪格式](docs/contracts.md) · [查看器指南](examples/viewer/README.md) · [离线 SDK 与迁移](docs/migration.md)
@@ -166,7 +178,7 @@ Set-Location evascript
 
 编译器、运行时和打包工具都用 EvaScript 实现。构建应用不需要 Go、Python 或 Node.js。编译器修改后，用 `self --sdk .` 从当前源码重新构建。单独运行 `self` 会使用已有编译器内嵌的 SDK。
 
-要制作完整离线开发包，执行 `.\eva.exe run --tools tools/make-sdk.eva -- bin/portable`，输出目录需要是新目录。解压 `bin/portable/EvaScript-3.5.1-x64.zip`，在解压根目录执行 `.\eva.exe run --tools tools/verify-sdk.eva` 检查文件。只对可信代码使用 `--tools` 和 `--host`。
+要制作完整离线开发包，执行 `.\eva.exe run --tools tools/make-sdk.eva -- bin/portable`，输出目录需要是新目录。解压 `bin/portable/EvaScript-3.6.0-preview.1-x64.zip`，在解压根目录执行 `.\eva.exe run --tools tools/verify-sdk.eva` 检查文件。只对可信代码使用 `--tools` 和 `--host`。
 
 ## 只看订单，能判断 AI 改对了吗？
 
@@ -193,7 +205,7 @@ Set-Location evascript
 
 ```powershell
 .\eva.exe run --tools examples/shipping-repair/build.eva
-.\bin\v3.5.1\EvaRepair.exe
+.\bin\v3.6.0-preview.1\EvaRepair.exe
 .\eva.exe run --tools examples/shipping-repair/experiment.eva -- bin/recheck retry
 ```
 
@@ -205,10 +217,10 @@ Set-Location evascript
 
 ```powershell
 .\eva.exe run --tools examples/shipping-guard/build.eva
-.\bin\v3.5.1\EvaGuard.exe
+.\bin\v3.6.0-preview.1\EvaGuard.exe
 ```
 
-点击上方五个场景比较两种验收结果，点击下方的普通用户、会员和修正版查看反例。桌面程序和 `bin/v3.5.1/EvaGuard.html` 都展示本次构建实际采集的记录。[按命令行逐步复现](examples/shipping-guard/README.md)时，单条重放正确仍需完成 404 条全量验收。实际使用时，审核人要把验证器和预期的批准摘要保存在提交者无权修改的地方。
+点击上方五个场景比较两种验收结果，点击下方的普通用户、会员和修正版查看反例。桌面程序和 `bin/v3.6.0-preview.1/EvaGuard.html` 都展示本次构建实际采集的记录。[按命令行逐步复现](examples/shipping-guard/README.md)时，单条重放正确仍需完成 404 条全量验收。实际使用时，审核人要把验证器和预期的批准摘要保存在提交者无权修改的地方。
 
 ## 看 AI 改错和漏改的地方
 

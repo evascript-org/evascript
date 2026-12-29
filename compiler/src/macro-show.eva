@@ -1,0 +1,90 @@
+; Read-only expansion inspection. Render before closure discovery changes
+; the tree. Use a bounded output area and serialize only after success.
+(def MX-OUT 2812)
+(def MX-CAPTURE 2816)
+(def MX-ORIGINS 2820)
+(def MX-END 2824)
+(fn mx-room [size]
+  (let [i (m32 MX-OUT) end (+ i size)]
+    (if (or (>= end SPACE) (> (+ (m32 MX-CHARS) size) 8388608))
+      (mx-limit 0 (z "Macro display exceeds 8 MiB")) 0)
+    (s32 MX-CHARS (+ (m32 MX-CHARS) size)) (s32 MX-OUT end) (+ IMAGE i)))
+(fn mx-char [c] (s8 (mx-room 1) c))
+(fn mx-text [s] (let [n (z-len s)] (mem-copy (mx-room n) s n)))
+(fn mx-string [p count]
+  (if count
+    (let [c (m8 p)]
+      (cond (or (= c 34) (= c 92)) (do (mx-char 92) (mx-char c))
+            (= c 10) (mx-text (z "\\n")) (= c 13) (mx-text (z "\\r"))
+            (= c 9) (mx-text (z "\\t"))
+            (< c 32) (do (mx-text (z "\\u00")) (mx-char (ix-hex (shr c 4))) (mx-char (ix-hex (band c 15))))
+            :else (mx-char c))
+      (mx-string (+ p 1) (- count 1))) 0))
+; Only introduced names have a scope mark. Byte ranges index the final
+; decoded UTF-8 display, not the JSON encoding or an intermediate expansion.
+(fn mx-origin [name scope]
+  (if scope
+    (let [entry (alloc 16)]
+      (s32 entry (m32 MX-OUT)) (put entry 4 name) (put entry 8 scope) (put entry 12 0)
+      (if (m32 MX-END) (put (m32 MX-END) 12 entry) (s32 MX-ORIGINS entry))
+      (s32 MX-END entry)) 0))
+(fn mx-json-origins [p]
+  (if p
+    (do (ij (z "{\"byteOffset\":")) (ij-n (m32 p))
+        (ij (z ",\"byteLength\":")) (ij-n (z-len (at p 4)))
+        (ij (z ",\"name\":")) (ij-string (at p 4))
+        (ij (z ",\"scope\":")) (ij-n (at p 8)) (ij-byte 125)
+        (if (at p 12) (ij-byte 44) 0) (mx-json-origins (at p 12))) 0))
+(fn mx-print [n]
+  (let [kind (tag n)]
+    (cond (= kind SYMBOL)
+            (do (if (m32 MX-CAPTURE) (mx-origin (token n) (mx-mark (token n))) 0)
+                (mx-text (token n)))
+          (= kind STRING) (do (mx-char 34) (mx-string (token n) (at n 28)) (mx-char 34))
+          :else
+            (do (mx-char (cond (= kind MAP) 123 (= kind VECTOR) 91 :else 40))
+                (mx-print-items (child n) 32)
+                (mx-char (cond (= kind MAP) 125 (= kind VECTOR) 93 :else 41))))))
+(fn mx-print-items [n sep]
+  (if n (do (mx-print n) (if (next n) (mx-char sep) 0) (mx-print-items (next n) sep)) 0))
+(fn mx-render [n many]
+  (s32 MX-OUT 0)
+  (s32 MX-CAPTURE (and many (m32 CHECK-JSON)))
+  (if many (mx-print-items n 10) (mx-print n))
+  (copy-text IMAGE (m32 MX-OUT)))
+(fn mx-log [ctx result]
+  (put ctx 20 (mx-render result false))
+  (if (m32 MX-LAST) (put (m32 MX-LAST) 24 ctx) (s32 MX-LOG ctx))
+  (s32 MX-LAST ctx))
+(fn mx-originals [p]
+  (if p (do (put p 8 (mx-render (m32 p) false)) (mx-originals (at p 24))) 0))
+(fn mx-location [n]
+  (s32 DIAG-COLUMN 0) (s32 DIAG-LENGTH 0)
+  (diag-find (m32 (diag-bucket n)) n)
+  (ij (z "{\"path\":")) (ij-string (diag-path (node-src n)))
+  (ij-location (node-line n) (m32 DIAG-COLUMN) (m32 DIAG-LENGTH)) (ij-byte 125))
+(fn mx-json-steps [p]
+  (if p
+    (do (ij (z "{\"id\":")) (ij-n (at p 12))
+        (ij (z ",\"parent\":")) (ij-n (at p 16))
+        (ij (z ",\"name\":")) (ij-string (head (m32 p)))
+        (ij (z ",\"call\":")) (mx-location (m32 p))
+        (ij (z ",\"definition\":")) (mx-location (at p 4))
+        (ij (z ",\"before\":")) (ij-string (at p 8))
+        (ij (z ",\"after\":")) (ij-string (at p 20)) (ij-byte 125)
+        (if (at p 24) (ij-byte 44) 0)
+        (mx-json-steps (at p 24))) 0))
+(fn mx-show [u forms]
+  (let [start (if (at u 36) (do (put (at u 40) 12 forms) (at u 36)) forms)
+        text (mx-render start true)]
+    (if (m32 CHECK-JSON)
+      (do (mx-originals (m32 MX-LOG))
+          (s32 IX DATA) (ix! IX-CURSOR 0)
+          (ij (z "{\"schema\":\"evascript.expand/v1\",\"entry\":"))
+          (ij-string (diag-path (m32 INPUT)))
+          (ij (z ",\"expanded\":")) (ij-string text)
+          (ij (z ",\"expansions\":[")) (mx-json-steps (m32 MX-LOG))
+          (ij (z "],\"origins\":[")) (mx-json-origins (m32 MX-ORIGINS))
+          (ij (z "]}\n")) (ix-flush))
+      (do (say text) (nl))))
+  (stop 0))

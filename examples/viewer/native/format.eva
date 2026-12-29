@@ -62,7 +62,10 @@
 (fn emit-quoted [node]
   (let [c (initial node)]
     (cond (opener? c) (do (out-char c) (emit-quoted-items (first-of node)) (out-char (closing c)))
-          (= c 39) (do (out-char 39) (emit-quoted (first-of node)))
+          (reader-prefix c)
+            (do (out-char c)
+                (if (and (= c 126) (= (m8 (+ (start-of node) 1)) 64)) (out-char 64) 0)
+                (emit-quoted (first-of node)))
           (= c 34) (out-literal (start-of node) (end-of node))
           :else (out-token node))))
 (fn emit-call [node outer]
@@ -93,7 +96,7 @@
           (= c 40) (emit-call node outer)
           (= c 91) (do (out-char 91) (emit-sequence (first-of node) (z ", ")) (out-char 93))
           (= c 123) (do (out-char 123) (emit-fields (first-of node)) (out-char 125))
-          (or (= c 34) (= c 39)) (emit-quoted node)
+          (or (= c 34) (reader-prefix c)) (emit-quoted node)
           :else (out-token node))))
 (fn parameter-text [n]
   (if n
@@ -108,6 +111,9 @@
 (fn readable [n]
   (begin-format (m32 FORMAT-BASE) (m32 FORMAT-BASE))
   (emit-expression n 0) (format-result))
+(fn macro-template [n]
+  (begin-format (m32 FORMAT-BASE) (m32 FORMAT-BASE))
+  (emit-quoted n) (format-result))
 (fn list-text [n sep]
   (begin-format (m32 FORMAT-BASE) (m32 FORMAT-BASE))
   (emit-sequence n sep) (format-result))

@@ -186,7 +186,7 @@
     (s32 p name) (put p 4 slot) (put p 8 (m32 LOCALS)) (put p 12 0)
     (put p 16 0) (put p 20 0)
     (s32 LOCALS p) slot))
-(fn get-local [name] (chain-lookup (m32 LOCALS) name))
+(fn get-local [name] (mx-local (m32 LOCALS) name))
 (fn new-local [name] (enter-local name (take-local)))
 (fn begin-if []
   (inc RAW-DEPTH)

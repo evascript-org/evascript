@@ -51,6 +51,7 @@
   (cond (>= p end) true (or (= (m8 p) 96) (= (m8 p) 126)) false
         :else (symbol-valid (+ p 1) end)))
 (fn closing [c] (if (= c 40) 41 (+ c 2)))
+(fn reader-prefix [c] (or (= c 39) (= c 96) (= c 126)))
 (fn set-end [node p] (set-int node 1 p) (s32 READ-POS p) node)
 (fn read-item [p depth]
   (let [c (m8 p)]
@@ -67,8 +68,9 @@
                   (read-group node (closing c) (+ depth 1) 0)
                   (if (and (= c 123) (= (% (children node) 2) 1)) (malformed p) 0)
                   (if (m32 FALLBACK) 0 (set-end node (m32 READ-POS))))
-            (= c 39)
-              (let [child (read-item (skip-white (+ p 1)) (+ depth 1))]
+            (reader-prefix c)
+              (let [skip (if (and (= c 126) (= (m8 (+ p 1)) 64)) 2 1)
+                    child (read-item (skip-white (+ p skip)) (+ depth 1))]
                 (set-int node 2 child) (set-int node 5 1)
                 (if child (set-end node (end-of child)) 0))
             (= c 34)
@@ -96,7 +98,7 @@
         (word? node (z "nil")) (word? node (z "true")) (word? node (z "false")))))
 (fn name? [node]
   (let [c (initial node)]
-    (and c (not (opener? c)) (not (= c 39)) (not (scalar? node)))))
+    (and c (not (opener? c)) (not (reader-prefix c)) (not (scalar? node)))))
 (fn pattern-binding [n]
   (or (and (form? n (z "None")) (= (children n) 1))
       (and (or (form? n (z "Some")) (form? n (z "Ok")) (form? n (z "Err")))
@@ -122,6 +124,7 @@
       (form? n (z "lambda")) (and (>= count 3) (= (initial a) 91) (names-valid (first-of a) 1))
       (or (form? n (z "let")) (form? n (z "let-ok"))) (and (>= count 3) (= (initial a) 91) (= (% (children a) 2) 0)
                                   (names-valid (first-of a) 2))
+      (form? n (z "defmacro")) (and (= count 4) (name? a) (= (initial b) 91) (names-valid (first-of b) 1))
       (form? n (z "def")) (and (= count 3) (name? a))
       (form? n (z "if")) (or (= count 3) (= count 4))
       (form? n (z "quote")) (= count 2)
@@ -132,12 +135,13 @@
   (cond
     (= node 0) true
     (not (form-valid node)) (malformed (start-of node))
-    (and (not (= (initial node) 39)) (not (form? node (z "quote")))
+    (and (not (reader-prefix (initial node))) (not (form? node (z "quote")))
+         (not (form? node (z "defmacro")))
          (not (validate-tree (first-of node)))) false
     :else (validate-tree (after node))))
 (fn declaration? [node]
   (and (name? (second-of node))
-       (or (form? node (z "fn")) (form? node (z "def"))
+       (or (form? node (z "fn")) (form? node (z "def")) (form? node (z "defmacro"))
            (and (form? node (z "record")) (= (initial (third-of node)) 123)) (form? node (z "intent"))
            (form? node (z "extern")) (form? node (z "callback")) (form? node (z "embed")))))
 (fn scan-definitions [node]

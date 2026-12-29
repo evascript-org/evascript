@@ -59,7 +59,7 @@
           (and (= (next body) 0) (form-is body (z "+"))
                (not (same x (head body))) (not (same y (head body)))
                (= (length (second body)) 2)
-               (word-is (second body) x) (word-is (third body) y)
+               (mx-ref (second body) x) (mx-ref (third body) y)
                (= (intrinsic (resolve-binding (child body))) OP-ADD))))))
 (fn high-sum [args piped]
   (inc COLLECTION-LOOPS)
@@ -98,7 +98,7 @@
                  (not (reserved-name (head body))) (not (scalar-pattern (child body)))
                  (not (same x (head body))) (not (same y (head body)))
                  (= (length (second body)) 2)
-                 (word-is (second body) x) (word-is (third body) y))
+                 (mx-ref (second body) x) (mx-ref (third body) y))
           (let [op (intrinsic (resolve-binding (child body)))]
             (if (and (>= op OP-ADD) (<= op OP-GE)) op 0)) 0))))
 (def INLINE-LAMBDAS 580)

@@ -1,6 +1,8 @@
 # Exploring an EvaScript project
 
-EvaView 3.5 and `eva inspect` use the same [read-only index](../compiler/src/index.eva) on Windows x64. Opening a project reads source locally. It never evaluates top-level forms, launches the application or loads its host extensions. There is no registration step or model service. The [debugger](debug.md) checks recorded locations against this index.
+EvaView 3.6 preview and `eva inspect` use the same [read-only index](../compiler/src/index.eva) on Windows x64. Opening a project reads source locally. It never evaluates top-level forms, launches the application or loads its host extensions. There is no registration step or model service. The [debugger](debug.md) checks recorded locations against this index.
+
+Macro definitions have kind `defmacro`. A direct macro site is a reference with role `macro`. The index skips transformer bodies and scans the caller's syntax without invoking a transformer. This can include arguments that a macro discards. A repeated argument has only its original source site. Use [`eva expand`](macros.md) for actual expansion steps.
 
 ## Two walks through the examples
 
@@ -47,7 +49,7 @@ The CLI writes an `evascript.project/v1` object. Check its status before drawing
 | `symbols` | Definitions and synthetic nodes. Identify them within this snapshot by `id`. Keep the file and name together when searching across scans. |
 | `fields` | Record fields with an `owner` symbol ID, field `name` without the keyword prefix, display `type` and token location. The owning symbol has kind `record`. Enum values are omitted. |
 | `calls` | One record per indexed call site. `from` and a resolved `to` refer to symbol IDs. Dynamic, outside and unknown targets can have a null `to`. |
-| `references` | Function values and recognized application callbacks, including the callback role when available. |
+| `references` | Function values, macro sites and recognized application callbacks, including the role when available. |
 | `diagnostics` | Error codes and locations. Project-wide issues can have a null file. |
 
 Locations use one-based lines and UTF-8 byte columns, excluding the initial BOM. `byteLength` covers the token. Symbols also have an `endLine`. IDs are local to one snapshot. Exported metadata can reveal identifiers, paths and source fingerprints. Review it before sharing.

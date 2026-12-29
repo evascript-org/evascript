@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EvaScript macro expansion v1",
+  "type": "object",
+  "required": ["schema", "entry", "expanded", "expansions", "origins"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "evascript.expand/v1"},
+    "entry": {"type": "string", "minLength": 1},
+    "expanded": {"type": "string"},
+    "expansions": {"type": "array", "maxItems": 4096, "items": {"$ref": "#/$defs/step"}},
+    "origins": {"type": "array", "items": {"$ref": "#/$defs/origin"}}
+  },
+  "$defs": {
+    "location": {
+      "type": "object",
+      "required": ["path", "line", "column", "byteLength"],
+      "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "line": {"type": "integer", "minimum": 1},
+        "column": {"type": "integer", "minimum": 1},
+        "byteLength": {"type": "integer", "minimum": 1}
+      }
+    },
+    "step": {
+      "type": "object",
+      "required": ["id", "parent", "name", "call", "definition", "before", "after"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "integer", "minimum": 1, "maximum": 4096},
+        "parent": {"type": "integer", "minimum": 0, "maximum": 4095},
+        "name": {"type": "string", "minLength": 1},
+        "call": {"$ref": "#/$defs/location"},
+        "definition": {"$ref": "#/$defs/location"},
+        "before": {"type": "string", "minLength": 1},
+        "after": {"type": "string", "minLength": 1}
+      }
+    },
+    "origin": {
+      "type": "object",
+      "required": ["byteOffset", "byteLength", "name", "scope"],
+      "additionalProperties": false,
+      "properties": {
+        "byteOffset": {"type": "integer", "minimum": 0},
+        "byteLength": {"type": "integer", "minimum": 1},
+        "name": {"type": "string", "minLength": 1},
+        "scope": {"type": "integer", "minimum": 1}
+      }
+    }
+  }
+}

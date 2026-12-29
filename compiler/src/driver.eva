@@ -9,6 +9,7 @@
   (app-usage)
   (say (z "  eva self [--windows|--linux] -o eva.exe|eva.elf [--sdk directory]\n"))
   (say (z "  eva inspect <folder|entry.eva> [--json]\n"))
+  (say (z "  eva expand [--json] file.eva\n"))
   (say (z "  eva timeline run plan.json -o new.json\n"))
   (say (z "  eva timeline verify record.json --pin sha256\n"))
   (say (z "  eva timeline resume plan.json --record original.json --pin sha256 --side A|B --step n --snapshot point.json -o new.json\n"))

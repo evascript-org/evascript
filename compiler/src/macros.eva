@@ -1,0 +1,134 @@
+; Expression macros live in module-local tables. A transformer receives
+; syntax only. Its evaluator never calls a user function or a host primitive.
+(def MX-ANY 2768)
+(def MX-READ 2772)
+(def MX-VIEW 2776)
+(def MX-STEPS 2780)
+(def MX-NODES 2784)
+(def MX-MARKS 2788)
+(def MX-UNIQUE 2792)
+(def MX-LOG 2796)
+(def MX-LAST 2800)
+(def MX-CHARS 2804)
+(def MX-WORK 2808)
+(def MX-ID-BYTES 2832)
+(def MX-TEXT-BYTES 2836)
+(def MX-DEPTH 64)
+(def MX-MAX-STEPS 4096)
+(def MX-MAX-NODES 65536)
+
+(fn mx-error [n msg info] (diag-problem n (z "E_MACRO") msg info))
+(fn mx-limit [n msg] (diag-problem n (z "E_MACRO_LIMIT") msg 0))
+(fn mx-use [n]
+  (if (> (inc MX-WORK) 262144) (mx-limit n (z "Macro work limit exceeded")) 0))
+(fn mx-budget [n]
+  (if (> (inc MX-NODES) MX-MAX-NODES) (mx-limit n (z "Macro syntax node limit exceeded")) 0))
+; Copies share token storage, but each instance can still require a full
+; scan during comparison, hashing or code generation.
+(fn mx-token-budget [n bytes]
+  (if (> (+ (m32 MX-TEXT-BYTES) bytes) 16777216)
+    (mx-limit n (z "Copied macro tokens exceed 16 MiB")) 0)
+  (s32 MX-TEXT-BYTES (+ (m32 MX-TEXT-BYTES) bytes)))
+(fn mx-depth [n depth]
+  (if (> depth 256) (mx-limit n (z "Expanded form exceeds reader depth")) 0))
+(fn mx-arity [n count]
+  (if (not (= (length (second n)) count)) (mx-error n (z "Wrong macro operator arity") (head n)) 0))
+(fn mx-defined [scope name]
+  (if (and scope (at scope 28)) (lookup (at scope 28) name) 0))
+(fn mx-lookup [n]
+  (if (or (not (= (tag n) SYMBOL)) (not (node-module n))) 0
+    (let [u (node-module n) name (token n) sep (member-slash name)]
+      (if sep
+        (let [mod (lookup (at u 4) (copy-text name (- sep name)))]
+          (if (and mod (at mod 32)) (lookup (at mod 32) (+ sep 1)) 0))
+        (mx-defined u name)))))
+
+; Intern template identifiers once per invocation. The reader never
+; produces these token addresses. Lexical lookup compares both spelling
+; and origin. Module lookup uses the definition's module and spelling.
+; Argument copies preserve the caller's token (including an outer mark).
+(fn mx-mark-bucket [name] (slot (m32 MX-MARKS) (band (shr name 3) 4095)))
+(fn mx-find-mark [p name]
+  (cond (not p) 0 (= (m32 p) name) (at p 4) :else (mx-find-mark (at p 8) name)))
+(fn mx-mark [name]
+  (if (and name (m32 MX-MARKS)) (mx-find-mark (m32 (mx-mark-bucket name)) name) 0))
+(fn mx-fresh [n name id]
+  (if (not (m32 MX-MARKS))
+    (do (s32 MX-MARKS (array 4096)) (mem-fill (m32 MX-MARKS) 0 16384)) 0)
+  (let [len (z-len name)]
+    (if (> len 1024) (mx-limit n (z "Macro identifier exceeds 1024 bytes")) 0)
+    (if (> (+ (m32 MX-ID-BYTES) len) 8388608)
+      (mx-limit n (z "Macro identifiers exceed 8 MiB")) 0)
+    (s32 MX-ID-BYTES (+ (m32 MX-ID-BYTES) len))
+    (let [text (copy-text name len) bucket (mx-mark-bucket text) row (alloc 12)]
+      (s32 row text) (put row 4 id) (put row 8 (m32 bucket)) (s32 bucket row) text)))
+(fn mx-identifier [ctx name]
+  (let [names (at ctx 8) old (lookup names name)]
+    (if old old (bind-name names name (mx-fresh (m32 ctx) name (at ctx 12))))))
+(fn mx-same-local [a b]
+  (or (= a b) (and (same a b) (not (or (mx-mark a) (mx-mark b))))))
+(fn mx-ref [n name]
+  (and (= (tag n) SYMBOL) (mx-same-local (token n) name)))
+(fn mx-local [p name]
+  (cond (not (m32 MX-MARKS)) (chain-lookup p name)
+        (not p) 0
+        (mx-same-local name (m32 p)) p
+        :else (mx-local (at p 8) name)))
+(fn mx-span [dest src]
+  (if (and (m32 CHECK-JSON) (m32 DIAG-TABLE))
+    (do (s32 DIAG-COLUMN 0) (s32 DIAG-LENGTH 0)
+        (diag-find (m32 (diag-bucket src)) src)
+        (diag-note dest (m32 DIAG-COLUMN) (m32 DIAG-LENGTH))) 0)
+  dest)
+(fn mx-node [ctx kind name items]
+  (let [call (m32 ctx)]
+    (mx-budget call)
+    (let [out (node kind name items (node-line call))]
+      (put out 20 (node-src call)) (put out 24 (node-module (at ctx 4)))
+      (mx-span out call))))
+(fn mx-bool [ctx test] (mx-node ctx SYMBOL (if test (z "true") (z "false")) 0))
+(fn mx-scalar [n]
+  (or (= (tag n) STRING)
+      (and (= (tag n) SYMBOL)
+           (or (= (m8 (token n)) 58) (is-integer (token n))
+               (word-is n (z "true")) (word-is n (z "false")) (word-is n (z "nil"))))))
+(fn mx-truth [n] (not (or (word-is n (z "nil")) (word-is n (z "false")))))
+(fn mx-env [env name value]
+  (let [p (alloc 12)] (s32 p name) (put p 4 value) (put p 8 env) p))
+(fn mx-parameter [env n]
+  (let [name (check-name n)]
+    (if (or (word-is n (z "&")) (chain-lookup env name))
+      (mx-error n (z "Invalid or duplicate macro parameter") name) name)))
+(fn mx-params [p env fixed]
+  (cond (not p) env
+        (word-is p (z "&"))
+          (if (or (not (next p)) (next (next p)))
+            (mx-error p (z "Expected a final rest parameter after &") 0)
+            (mx-env env (mx-parameter env (next p)) (next p)))
+        (>= fixed 64) (mx-limit p (z "Too many fixed macro parameters"))
+        :else (mx-params (next p) (mx-env env (mx-parameter env p) p) (+ fixed 1))))
+(fn mx-special [s]
+  (or (same s (z "&")) (same s (z "let-ok")) (same s (z "record"))
+      (same s (z "trace")) (same s (z "quasiquote")) (same s (z "unquote"))
+      (same s (z "unquote-splicing"))))
+(fn mx-declare [u n]
+  (let [args (third n) body (next args)]
+    (if (or (not (second n)) (not (= (tag args) VECTOR)) (not body) (next body))
+      (mx-error n (z "Expected (defmacro name [parameters] template)") 0) 0)
+    (let [name (check-name (second n))]
+      (if (mx-special name) (mx-error (second n) (z "Reserved macro name") name) 0)
+      (if (not (at u 28)) (do (put u 28 (table 32)) (put u 32 (table 32))) 0)
+      (if (mx-defined u name) (mx-error n (z "Duplicate macro") name) 0)
+      (mx-validate body (mx-params (child args) 0 0) 0)
+      (s32 MX-ANY 1) (bind-name (at u 28) name n))))
+(fn mx-collect [u n]
+  (if n
+    (do (if (form-is n (z "defmacro")) (mx-declare u n) 0)
+        (mx-collect u (next n))) 0))
+(fn mx-bind [ctx p args env]
+  (cond (and (not p) (not args)) env
+        (word-is p (z "&"))
+          (mx-env env (token (next p)) (mx-node ctx LIST 0 args))
+        (or (not p) (not args))
+          (mx-error (m32 ctx) (z "Wrong number of macro arguments") (head (m32 ctx)))
+        :else (mx-bind ctx (next p) (next args) (mx-env env (token p) args))))

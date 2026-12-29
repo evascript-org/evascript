@@ -23,7 +23,7 @@
         (or (form-is n (z "let")) (form-is n (z "lambda"))
             (form-is n (z "->")) (form-is n (z "quote")))
           (if (mentions (child n) name) (s32 INVALID-READ 1) 0)
-        (and (form-is n (z "get")) (word-is (second n) name)
+        (and (form-is n (z "get")) (mx-ref (second n) name)
              (field-key (third n)) (= (next (third n)) 0)
              (= (intrinsic (known-binding (child n))) OP-GET))
           (if (> (m32 SOLE-READ) 0) (s32 INVALID-READ 1) (s32 SOLE-READ (third n)))

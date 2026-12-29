@@ -14,6 +14,10 @@ compiler/src/pe.eva
 compiler/src/elf.eva
 compiler/src/sdk.eva
 compiler/src/modules.eva
+compiler/src/macros.eva
+compiler/src/macro-eval.eva
+compiler/src/macro-expand.eva
+compiler/src/macro-show.eva
 compiler/src/validate.eva
 compiler/src/intent.eva
 compiler/src/shapes.eva

@@ -12,6 +12,10 @@ See the [driver and evidence contract](timeline.md#driver-contract) for the Wind
 
 ## Compiler diagnostics
 
+`eva expand --json file.eva` returns an [expansion report](schemas/expand-v1.json)
+on success. Source errors follow the failed check contract below. The
+[macro guide](macros.md) gives the scope and offset conventions.
+
 ```text
 eva check --json examples/appointments/quote.eva
 eva check --json --linux examples/appointments/service.eva
@@ -45,6 +49,8 @@ English wording or assume that an identifier contains no sensitive material.
 | `E_SOURCE` | Unreadable, oversized or invalid UTF-8 source |
 | `E_PARSE` | Delimiters, string escapes, numeric syntax or reader limit |
 | `E_NAME` | Unknown or invalid binding |
+| `E_MACRO` | Invalid definition, unsupported template operation or macro call |
+| `E_MACRO_LIMIT` | Macro depth, invocation, node, work, token or display budget |
 | `E_IMPORT` | Module, namespace, visibility or import cycle |
 | `E_ARITY` | Statically known call with incorrect argument count |
 | `E_TYPE` | Record, field or declared type constraint |

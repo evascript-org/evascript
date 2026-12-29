@@ -1,0 +1,14 @@
+(import "./rules.eva" :as rule)
+
+(fn read-stock [] (print "读取库存") 10)
+
+; Both names deliberately overlap the names used by the macro.
+(fn remaining [a b] 999)
+(let [stock 3 left (rule/consume (read-stock) stock)]
+  (rule/当 (> left 0)
+    (print "剩余" left)
+    (print "翻倍" (rule/twice left)))
+  (rule/当 (= left 0) (fail "仓库已空")))
+
+(print "嵌套" (rule/twice (rule/twice 3)))
+(print "原样" '(rule/twice 21))

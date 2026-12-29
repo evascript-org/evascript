@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.6.0-preview.1 · User-defined expression macros
+
+* Expand module-local and exported `defmacro` declarations before ordinary type checking and code generation. Templates support quotation, splicing, rest parameters, fresh symbols and lexical scope protection. Compile-time operations are restricted and bounded.
+* Inspect expansion steps, call and definition locations, and introduced identifier ranges with `eva expand --json`. EvaView reads saved reports with `--expansion`. Source indexing distinguishes macro references from function calls.
+* Add [an inventory example](examples/macros/README.md), [the language guide](docs/macros.md) and cross-target tests. This preview reserves `defmacro` and introduces reader prefixes for templates.
+
 ## 3.5.1 · Native x64 code generation
 
 - Keep intermediate results in registers, fold constant memory offsets and branch directly on comparison flags in Windows and Linux x64 systems code.

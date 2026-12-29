@@ -1,4 +1,4 @@
-# EvaScript 3.5 language contract
+# EvaScript 3.6 preview language contract
 
 This document covers ordinary `.eva` programs. The compiler, EvaView and trusted
 platform adapters also use a restricted systems dialect with integer addresses,
@@ -20,14 +20,15 @@ implicit Unicode normalization.
 
 ```text
 program   = { form }
-form      = atom | string | "'" form | "(" { form } ")"
+form      = atom | string | "'" form | "`" form | "~" form | "~@" form | "(" { form } ")"
           | "[" { form } "]" | "{" { form form } "}"
 number    = [ "+" | "-" ] digits [ "." digits ] [ ("e" | "E") [ "+" | "-" ] digits ]
 digits    = digit { digit }
 ```
 
 An atom runs up to a separator, delimiter, double quote, apostrophe or comment.
-Backtick and tilde are reserved. The reader recognizes `nil`, `true`, `false`,
+Backtick, tilde and tilde-at introduce [macro templates](macros.md) and
+their substitutions. They remain illegal inside atoms. The reader recognizes `nil`, `true`, `false`,
 numbers, keywords beginning with `:` and symbols. The slash in a qualified name
 separates an import alias and an exported member. Strings use double quotes.
 Escapes include `\"`, `\\`, `\n`, `\r`, `\t`, `\b`, `\f` and `\uHHHH`. Surrogate
@@ -55,6 +56,11 @@ module has its own definitions and initializes once. Cycles, duplicate aliases
 and undeclared exports are errors. Functions may call later declarations.
 Define initialized values before reading them. Top-level expressions and
 initializers execute in source order after dependencies.
+
+`defmacro` introduces a module-level [expression macro](macros.md).
+The compiler expands direct calls before checking ordinary expressions.
+Introduced names retain the defining module and inserted arguments retain
+the caller's lexical context. Runtime quote protects the enclosed syntax.
 
 `fn` defines a fixed-arity function. A `lambda` captures its lexical environment.
 Parameter names, sequential `let` bindings and pattern variables are local.

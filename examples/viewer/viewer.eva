@@ -19,6 +19,7 @@
 (import "./release/view.eva" :as rollout)
 (import "./timeline/model.eva" :as history-map)
 (import "./timeline/view.eva" :as playback)
+(import "./expansion.eva" :as expansion)
 
 (document-window
   {:title text/title
@@ -52,6 +53,7 @@
    :trials model/trials
    :key model/shortcut
    :tl-detect history-map/detect
+   :expansion-open expansion/open
    :tl-open history-map/open
    :tl-update history-map/update
    :tl-inspect history-map/inspect

@@ -58,7 +58,7 @@
       (same s (z "nil")) (ty-base (z "Nil"))
       (is-integer s) (if (ty-small n) (ty-base (z "Int")) (ty-new (z "Number") n 0))
       :else
-        (let [local (chain-lookup env s) b (if local 0 (ty-binding n))]
+        (let [local (mx-local env s) b (if local 0 (ty-binding n))]
           (cond local (at local 4)
                 (and b (= (m32 b) SLOT)) (at b 8)
                 (and b (= (m32 b) B-SCHEMA)) (diag-problem n (z "E_TYPE") (z "Record name requires a constructor call") s)
@@ -149,7 +149,7 @@
 
 (fn ty-general-call [n env]
   (let [op (child n) args (next op) named (= (tag op) SYMBOL) name (token op)
-        local (and named (chain-lookup env name)) b (if local 0 (ty-binding op))]
+        local (and named (mx-local env name)) b (if local 0 (ty-binding op))]
     (cond (and b (= (m32 b) B-SCHEMA)) (ty-construct n env (at b 4))
           (and (not (or local b)) named (ty-variant name)) (ty-variant-call n env)
           (and (not (or local b)) (word-is op (z "get"))) (ty-get n env)
@@ -179,7 +179,7 @@
           (diag-problem n (z "E_TYPE") (z "Expected bindings and a body") 0))
       (and (or (word-is op (z "let-ok")) (word-is op (z "explain")) (word-is op (z "trace"))
                (word-is op (z "decode-record")) (word-is op (z "observe-field")))
-           (or (chain-lookup env (token op)) (ty-binding op))) (ty-general-call n env)
+           (or (mx-local env (token op)) (ty-binding op))) (ty-general-call n env)
       (word-is op (z "let-ok")) (ty-let-ok n env want)
       (word-is op (z "match")) (ty-match n env want)
       (word-is op (z "cond")) (ty-cond a env want)

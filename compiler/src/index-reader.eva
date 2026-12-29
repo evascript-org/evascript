@@ -85,7 +85,9 @@
                 (s32 n p) (ip n 8 (ix IX-LINE)) (ip n 12 (+ (- p (ix IX-BOL)) 1))
                 (ip n 20 (z "")) (ip n 28 0)
                 (let [end (cond (opener c) (ix-group (+ p 1) (if (= c 40) 41 (+ c 2)) (+ depth 1) 0)
-                                 (= c 39) (ix-item (ix-blank (+ p 1)) (+ depth 1))
+                                 (or (= c 39) (= c 96) (= c 126))
+                                   (ix-item (ix-blank (+ p (if (and (= c 126) (= (m8 (+ p 1)) 64)) 2 1)))
+                                            (+ depth 1))
                                  (= c 34) (ix-string-end (+ p 1))
                                  :else (ix-atom p n))]
                   (ip n 4 (- end p)) (ip n 16 (ix IX-NEXT)) (ip n 24 (ix IX-LINE)) end)))))

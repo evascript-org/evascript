@@ -46,7 +46,7 @@
 (fn path-prev [p min]
   (if (or (< p min) (= (m8 p) 47)) (+ p 1) (path-prev (- p 1) min)))
 (fn reserved-name [s]
-  (or (same s (z "def")) (same s (z "fn")) (same s (z "lambda"))
+  (or (same s (z "def")) (same s (z "defmacro")) (same s (z "fn")) (same s (z "lambda"))
       (same s (z "let")) (same s (z "do")) (same s (z "if"))
       (same s (z "and")) (same s (z "or")) (same s (z "cond"))
       (same s (z "match")) (same s (z "quote")) (same s (z "->"))
