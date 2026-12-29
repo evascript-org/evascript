@@ -8,11 +8,11 @@ EvaScript is a self-hosted language with Lisp-style syntax. Write ordinary `.eva
 
 ## Create your first app
 
-**Windows x64** · [Download the 3.5.1 installer](https://github.com/evascript-org/evascript/releases/download/v3.5.1/EvaScript-3.5.1-windows-x64.msi) · [Check the SHA-256 digest](https://github.com/evascript-org/evascript/releases/tag/v3.5.1)
+**EvaScript 4.0.0** · [Windows x64 installer](https://github.com/evascript-org/evascript/releases/download/v4.0.0/EvaScript-4.0.0-windows-x64.msi) · [Full offline SDK](https://github.com/evascript-org/evascript/releases/download/v4.0.0/EvaScript-4.0.0-x64.zip) · [Release notes and SHA-256 checksums](https://github.com/evascript-org/evascript/releases/tag/v4.0.0)
 
-Double-click the MSI to install for your user account. Open a new terminal and run `eva --version` to confirm it prints `EvaScript 3.5.1`. This installer is unsigned.
+On Windows, double-click the MSI to install for your user account. It updates PATH and upgrades a previous 3.5.1 installation. Open a new terminal and run `eva --version` to confirm it prints `EvaScript 4.0.0`. The installer is unsigned.
 
-For portable Windows x64 and Linux x86-64 builds, extract the matching [3.5.0 archive](https://github.com/evascript-org/evascript/releases/tag/v3.5.0) and add the directory containing `eva` to your PATH. The compiler includes the templates and standard library for offline use.
+To keep an older compiler, extract the SDK into a new directory. Run `.\eva.exe --version` there on Windows. On Linux x86-64, run `chmod +x eva-linux.elf` and `./eva-linux.elf --version`. Use the path to your compiler in place of `eva` below if it is not on PATH.
 
 ```text
 eva new Counter
@@ -24,11 +24,9 @@ eva pack
 
 Open `dist/web/Counter.html` and try the buttons. Share `dist/packages/Counter.zip`. The [project guide](docs/projects.md) covers console, native Windows and Android apps, the optional APK toolchain and running without changing PATH.
 
-## Try the 4.0 source build
+## Try macros and profiling
 
-Build from [source](docs/migration.md) or extract the 4.0.0 offline SDK.
-Use the compiler in that directory if you have 3.5.1 on PATH.
-The examples below require the newer compiler.
+Run these commands from the extracted SDK on Windows, or [build from source](#build-on-windows-x64). The SDK includes the sample files and EvaView.
 
 ```text
 .\eva.exe run examples/macros/main.eva
@@ -74,7 +72,7 @@ also runs the [counter](examples/ui/counter.eva) and the
 
 ## Why do identical receipts hide different states?
 
-[Build and extract the 3.5 SDK](docs/migration.md) on Windows x64. Open **OpenReplay.exe**. At step 14 the same receipt accompanies five committed events on A and seven on B. Click **上一关键步** twice to find the extra booking at step 6 and the first disagreement at step 4. Compare the two notice thresholds in **静态定义**.
+On Windows x64, open **OpenReplay.exe** in the extracted SDK. At step 14 the same receipt accompanies five committed events on A and seven on B. Click **上一关键步** twice to find the extra booking at step 6 and the first disagreement at step 4. Compare the two notice thresholds in **静态定义**.
 
 The [timeline guide](docs/timeline.md) covers read-only inspection, running both versions and continuing from a verified snapshot.
 

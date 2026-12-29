@@ -8,11 +8,11 @@ EvaScript 是一门采用 Lisp 风格语法的自举语言，能把 `.eva` 文�
 
 ## 创建第一个应用
 
-**Windows x64** · [下载安装包 3.5.1](https://github.com/evascript-org/evascript/releases/download/v3.5.1/EvaScript-3.5.1-windows-x64.msi) · [核对 SHA-256](https://github.com/evascript-org/evascript/releases/tag/v3.5.1)
+**EvaScript 4.0.0** · [Windows x64 安装包](https://github.com/evascript-org/evascript/releases/download/v4.0.0/EvaScript-4.0.0-windows-x64.msi) · [完整离线 SDK](https://github.com/evascript-org/evascript/releases/download/v4.0.0/EvaScript-4.0.0-x64.zip) · [发行说明与 SHA-256 校验值](https://github.com/evascript-org/evascript/releases/tag/v4.0.0)
 
-双击 MSI 为当前用户安装。重新打开终端，运行 `eva --version`，确认显示 `EvaScript 3.5.1`。安装包尚未签名。
+在 Windows 上双击 MSI 为当前用户安装。它会更新 `PATH` 并升级已安装的 3.5.1。重新打开终端，运行 `eva --version`，确认显示 `EvaScript 4.0.0`。安装包尚未签名。
 
-Linux x86-64 和 Windows x64 也可使用 [3.5.0 便携版](https://github.com/evascript-org/evascript/releases/tag/v3.5.0)。解压后把编译器所在目录加入 `PATH`。模板与标准库都在编译器里，断网也能开发。
+想保留旧版时，把 SDK 解压到新目录。Windows 用户在该目录运行 `.\eva.exe --version`。Linux x86-64 用户执行 `chmod +x eva-linux.elf`，再运行 `./eva-linux.elf --version`。如果没有设置 `PATH`，把下面的 `eva` 换成编译器的完整路径。
 
 ```text
 eva new Counter
@@ -24,9 +24,9 @@ eva pack
 
 双击 `dist/web/Counter.html` 就能试用计数器。把 `dist/packages/Counter.zip` 发给别人即可分享应用。[应用工程指南](docs/projects.zh-CN.md)还介绍了控制台、Windows 原生界面、安卓模板、可选的 APK 工具链，以及不修改 `PATH` 的用法。
 
-## 试用 4.0 源码版
+## 试用宏展开和性能分析
 
-请使用 [4.0.0 源码构建](docs/migration.md)或对应的离线开发包。如果本机已安装 3.5.1，在解压目录使用 `.\eva.exe`，两个版本可以并存。
+完整 SDK 包含示例文件和 EvaView。请在 Windows 上进入解压目录后运行以下命令，也可以[从源码构建](#从源码开始)后试用。
 
 ```powershell
 .\eva.exe run examples\macros\main.eva
@@ -59,7 +59,7 @@ NDK Clang 生成 arm64-v8a 和 x86_64 机器码。Android 原生输入框负责�
 
 ## v3.2 · 同一张回执，为什么有两种现状？
 
-在 Windows x64 上[构建并解压 SDK](docs/native.md)，双击 **OpenReplay.exe**。第 14 笔两版都返回同一张成功回执，累计记账却分别是 5 和 7 次。点两次「上一关键步」，看第 6 笔谁拿到了座位、第 4 笔谁成功取消。再点「静态定义」对照 720 和 719 分钟的门槛。
+在 Windows x64 上解压 SDK，双击 **OpenReplay.exe**。第 14 笔两版都返回同一张成功回执，累计记账却分别是 5 和 7 次。点两次「上一关键步」，看第 6 笔谁拿到了座位、第 4 笔谁成功取消。再点「静态定义」对照 720 和 719 分钟的门槛。
 
 [双版本回放](docs/timeline.zh-CN.md)可以分别找出响应和状态的首次差异。打开记录全程只读。需要重算时，可显式运行计划或从已核验的快照继续。
 
