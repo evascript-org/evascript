@@ -8,7 +8,11 @@ EvaScript 是一门采用 Lisp 风格语法的自举语言，能把 `.eva` 文�
 
 ## 创建第一个应用
 
-从 [EvaScript 3.5.0 发布页](https://github.com/evascript-org/evascript/releases/tag/v3.5.0) 下载 Windows x64 或 Linux x86-64 版本，解压后把编译器所在目录加入 `PATH`。模板与标准库都在编译器里，断网也能开发。
+**Windows x64** · [下载安装包 3.5.1](https://github.com/evascript-org/evascript/releases/download/v3.5.1/EvaScript-3.5.1-windows-x64.msi) · [核对 SHA-256](https://github.com/evascript-org/evascript/releases/tag/v3.5.1)
+
+双击 MSI 为当前用户安装。重新打开终端，运行 `eva --version`，确认显示 `EvaScript 3.5.1`。安装包尚未签名。
+
+Linux x86-64 和 Windows x64 也可使用 [3.5.0 便携版](https://github.com/evascript-org/evascript/releases/tag/v3.5.0)。解压后把编译器所在目录加入 `PATH`。模板与标准库都在编译器里，断网也能开发。
 
 ```text
 eva new Counter
@@ -22,7 +26,7 @@ eva pack
 
 ## 试用 3.6 的自定义宏
 
-在 3.6.0-preview.1 源码构建或离线开发包中，`defmacro` 可以先处理表达式，再交给普通编译器生成原生代码。上面的 3.5.0 下载包保留原来的功能。
+以下示例需要 3.6.0-preview.1 源码构建或对应的离线开发包。`defmacro` 可以先处理表达式，再交给普通编译器生成原生代码。3.5 系列不支持自定义宏。
 
 ```powershell
 .\eva.exe run examples\macros\main.eva

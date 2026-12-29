@@ -8,7 +8,10 @@
 
 ## 从下载包开始
 
-从 [3.5.0 发布页](https://github.com/evascript-org/evascript/releases/tag/v3.5.0)
+Windows x64 用户可以直接使用 [3.5.1 安装包](https://github.com/evascript-org/evascript/releases/tag/v3.5.1)。
+装好后重新打开终端，运行 `eva --version`。看到 `EvaScript 3.5.1` 后，就可以跳到下方的 `eva new Counter`。
+
+使用便携版时，从 [3.5.0 发布页](https://github.com/evascript-org/evascript/releases/tag/v3.5.0)
 下载对应系统的程序并解压到可信目录。Windows 用户在 `eva.exe` 所在目录打开 PowerShell，
 将当前目录加入本次会话的 `PATH`，再切换到有写入权限的位置。
 

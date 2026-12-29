@@ -10,7 +10,11 @@ requires the Android toolchain.
 
 ## Start from a download
 
-Extract the matching [3.5.0 release](https://github.com/evascript-org/evascript/releases/tag/v3.5.0)
+On Windows x64, [install EvaScript 3.5.1](https://github.com/evascript-org/evascript/releases/tag/v3.5.1)
+with the MSI. Open a new terminal and run `eva --version`. If it prints
+`EvaScript 3.5.1`, go straight to `eva new Counter` below.
+
+For a portable setup, extract the matching [3.5.0 release](https://github.com/evascript-org/evascript/releases/tag/v3.5.0)
 in a trusted location. On Windows, open PowerShell in the directory containing
 `eva.exe`. Add it to the current session and choose a writable parent folder.
 

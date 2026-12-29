@@ -8,7 +8,11 @@ EvaScript is a self-hosted language with Lisp-style syntax. Write ordinary `.eva
 
 ## Create your first app
 
-Download [EvaScript 3.5.0](https://github.com/evascript-org/evascript/releases/tag/v3.5.0) for Windows x64 or Linux x86-64. Extract the archive and add the directory containing `eva` to your PATH. The compiler includes the templates and standard library. You can work offline.
+**Windows x64** · [Download the 3.5.1 installer](https://github.com/evascript-org/evascript/releases/download/v3.5.1/EvaScript-3.5.1-windows-x64.msi) · [Check the SHA-256 digest](https://github.com/evascript-org/evascript/releases/tag/v3.5.1)
+
+Double-click the MSI to install for your user account. Open a new terminal and run `eva --version` to confirm it prints `EvaScript 3.5.1`. This installer is unsigned.
+
+For portable Windows x64 and Linux x86-64 builds, extract the matching [3.5.0 archive](https://github.com/evascript-org/evascript/releases/tag/v3.5.0) and add the directory containing `eva` to your PATH. The compiler includes the templates and standard library for offline use.
 
 ```text
 eva new Counter
@@ -22,7 +26,7 @@ Open `dist/web/Counter.html` and try the buttons. Share `dist/packages/Counter.z
 
 ## Try expression macros in the 3.6 preview
 
-Build the 3.6.0-preview.1 sources or extract the matching offline SDK for this example. The published 3.5.0 CLI predates `defmacro`.
+Build the 3.6.0-preview.1 sources or extract the matching offline SDK for this example. The 3.5 series predates `defmacro`.
 
 ```text
 eva run examples/macros/main.eva

@@ -33,6 +33,27 @@ Extract each download on its matching system and run `tests/aot/apps.cjs`
 with Node and the extracted compiler path. The [project guide](docs/projects.md)
 also covers the four end-user commands and the optional Android toolchain.
 
+### Build the Windows installer
+
+Use [tools/make-msi.ps1](tools/make-msi.ps1) on Windows x64 with PowerShell 7.4+
+and a verified **stable** SDK. For 3.5.1, build the SDK from the `v3.5.1` source
+tag using the commands above from that version. Run the installer script from
+this checkout, supplying the resulting ZIP and a new output directory.
+
+```powershell
+.\tools\make-msi.ps1 -Sdk .\EvaScript-3.5.1-x64.zip `
+    -Sha256 34b7e1c188bb531b37e1c40096c07eeaee5578d115167dd963ff6de814bce0cb `
+    -OutputDirectory .\bin\installer
+```
+
+The script checks the archive digest and the manifest entries it packages.
+It rejects preview versions. The MSI uses Windows Installer for per-user
+installation, repair and removal. Each build gets a new package code, so
+compare installed file hashes when reproducing a release. Publish the hash
+of the exact MSI you tested and state whether it is signed.
+
+### Focused checks
+
 | Change | Useful focused checks after building |
 | --- | --- |
 | Language or compiler | `node tests/aot/suite.cjs bin/check/eva.exe` |
