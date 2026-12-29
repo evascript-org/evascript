@@ -31,8 +31,7 @@
 (fn native-rel [op]
   (cond (= op 70) 148 (= op 72) 156 (= op 74) 159 (= op 76) 158
         (= op 78) 157 :else (die (z "Bad comparison") (itoa op))))
-(fn native-binary [op]
-  (pair 89 88)
+(fn native-register-op [op]
   (cond
     (= op 106) (hex (z "4801c8"))
     (= op 107) (hex (z "4829c8"))
@@ -44,8 +43,9 @@
     (= op 115) (hex (z "31c8 4898"))
     (= op 116) (hex (z "d3e0 4898"))
     (= op 118) (hex (z "d3e8"))
-    :else (do (hex (z "4839c8 0f")) (pair (native-rel op) 192) (hex (z "0fb6c0"))))
-  (byte 80))
+    :else (do (hex (z "4839c8 0f")) (pair (native-rel op) 192) (hex (z "0fb6c0")))))
+(fn native-binary [op]
+  (pair 89 88) (native-register-op op) (byte 80))
 (fn emit-binary [op] (if (wasm) (byte op) (native-binary op)))
 (fn emit-not [] (if (wasm) (byte 69) (hex (z "58 4885c0 0f94c0 0fb6c0 50"))))
 (fn memory-load [op]

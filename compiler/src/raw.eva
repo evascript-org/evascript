@@ -5,7 +5,8 @@
 (fn raw-seq [n tail]
   (cond (= n 0) (c-int 0)
         (= (next n) 0) (raw-expr n tail)
-        :else (do (raw-expr n false) (discard) (raw-seq (next n) tail))))
+        :else (do (if (x64-app) (x64-value n) (do (raw-expr n false) (discard)))
+                  (raw-seq (next n) tail))))
 (fn raw-args [n]
   (if (= n 0) 0 (do (raw-expr n false) (raw-args (next n)))))
 (fn raw-atom [n]
@@ -21,8 +22,9 @@
     (do
       (if (or (= (next n) 0) (not (= (tag n) SYMBOL)))
         (problem n (z "Invalid let binding") (token n)) 0)
-      (raw-expr (next n) false)
-      (save-local (new-local (token n)))
+      (if (x64-app)
+        (do (x64-value (next n)) (x64-save (new-local (token n))))
+        (do (raw-expr (next n) false) (save-local (new-local (token n)))))
       (raw-bindings (next (next n))))))
 (fn raw-let [args tail]
   (let [locals (m32 LOCALS) top (m32 LOCAL-TOP)]
@@ -30,9 +32,10 @@
     (raw-bindings (child args))
     (raw-seq (next args) tail)
     (s32 LOCALS locals) (s32 LOCAL-TOP top)))
+(fn raw-branch [n]
+  (if (x64-app) (x64-branch n) (do (raw-expr n false) (begin-if))))
 (fn raw-if [args tail]
-  (raw-expr args false)
-  (let [mark (begin-if)]
+  (let [mark (raw-branch args)]
     (raw-expr (next args) tail)
     (let [skip (otherwise mark)]
       (raw-expr (next (next args)) tail)
@@ -43,23 +46,21 @@
     (= (next args) 0) (problem args (z "Missing cond branch") 0)
     (same (token args) (z ":else")) (raw-expr (next args) tail)
     :else
-      (do (raw-expr args false)
-          (let [mark (begin-if)]
-            (raw-expr (next args) tail)
-            (let [skip (otherwise mark)]
-              (raw-cond (next (next args)) tail)
-              (end-if skip))))))
+      (let [mark (raw-branch args)]
+        (raw-expr (next args) tail)
+        (let [skip (otherwise mark)]
+          (raw-cond (next (next args)) tail)
+          (end-if skip)))))
 (fn raw-logic [args all tail]
   (cond
     (= args 0) (c-int (if all 1 0))
     (= (next args) 0) (raw-expr args tail)
     :else
-      (do (raw-expr args false)
-          (let [mark (begin-if)]
-            (if all (raw-logic (next args) all tail) (c-int 1))
-            (let [skip (otherwise mark)]
-              (if all (c-int 0) (raw-logic (next args) all tail))
-              (end-if skip))))))
+      (let [mark (raw-branch args)]
+        (if all (raw-logic (next args) all tail) (c-int 1))
+        (let [skip (otherwise mark)]
+          (if all (c-int 0) (raw-logic (next args) all tail))
+          (end-if skip)))))
 (fn raw-op [n op]
   (arity-check n (op-arity op))
   (let [args (second n)]
@@ -92,34 +93,46 @@
     (if (or (= f 0) (= (m32 f) CONST))
       (diag-problem n (z "E_NAME") (z "Unknown function") (head n)) 0)
     (arity-check n (at f 12))
-    (raw-args (second n))
-    (cond (and tail (= f (m32 CURRENT))) (restart-fn (at f 12))
-          (and (= (m32 f) FOREIGN) (not (wasm))) (host-call f)
-          :else (call-fn f))))
+    (cond
+      (and tail (= f (m32 CURRENT)) (x64-app) (not (m32 LOOP-MARK)) (x64-strides (second n) 0))
+        (do (x64-advance (second n) 0) false)
+      (and (x64-app) (not (= f (m32 CURRENT))) (x64-small-fn f X64-INLINE-LIMIT))
+        (do (x64-inline f (second n)) true)
+      :else
+        (do (raw-args (second n))
+            (cond (and tail (= f (m32 CURRENT))) (restart-fn (at f 12))
+                  (and (= (m32 f) FOREIGN) (not (wasm))) (host-call f)
+                  :else (call-fn f))
+            false))))
+; The stack interface is unchanged at joins, calls and function returns.
+; raw-output returns true only when the result is already in RAX.
 (fn raw-expr [n tail]
+  (if (raw-output n tail) (byte 80) 0))
+(fn raw-output [n tail]
   (cond
-    (= (tag n) SYMBOL) (raw-atom n)
+    (= (tag n) SYMBOL) (do (x64-or-raw-atom n) false)
     (or (not (= (tag n) LIST)) (not (= (tag (child n)) SYMBOL)))
       (problem n (z "Expected systems expression") (token n))
     :else
       (let [name (head n) args (second n) op (lookup (m32 OPS) name)]
-        (cond (> op 0) (raw-op n op)
+        (cond (and (x64-app) (x64-direct op)) (do (x64-op n op) true)
+              (> op 0) (do (raw-op n op) false)
               (same name (z "z"))
                 (do (arity-check n 1)
                     (if (or (not (= (tag args) STRING)) (not (= (z-len (token args)) (at args 28))))
                       (problem n (z "Expected NUL-free string") 0) 0)
-                    (c-int (literal-address (token args))))
+                    (c-int (literal-address (token args))) false)
               (same name (z "win-call"))
                 (let [argc (- (length args) 1)]
                   (if (or (wasm) (< argc 0) (> argc 32))
                     (diag-problem n (z "E_TARGET") (z "win-call requires a Windows function address and up to 32 arguments") 0) 0)
-                  (raw-args args) (windows-call 0 argc))
-              (same name (z "if")) (do (arity-check n 3) (raw-if args tail))
-              (same name (z "let")) (raw-let args tail)
-              (same name (z "do")) (raw-seq args tail)
-              (same name (z "cond")) (raw-cond args tail)
-              (same name (z "and")) (raw-logic args true tail)
-              (same name (z "or")) (raw-logic args false tail)
+                  (raw-args args) (windows-call 0 argc) false)
+              (same name (z "if")) (do (arity-check n 3) (raw-if args tail) false)
+              (same name (z "let")) (do (raw-let args tail) false)
+              (same name (z "do")) (do (raw-seq args tail) false)
+              (same name (z "cond")) (do (raw-cond args tail) false)
+              (same name (z "and")) (do (raw-logic args true tail) false)
+              (same name (z "or")) (do (raw-logic args false tail) false)
               :else (raw-call n tail)))))
 (fn raw-params [args i]
   (cond (= args 0) 0

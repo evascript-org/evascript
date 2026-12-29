@@ -26,7 +26,7 @@ after the full check. The SDK directory must be new.
 
 ```powershell
 .\bin\check\eva.exe run --tools tools/make-sdk.eva -- bin/release
-.\tools\make-cli.ps1 -Sdk bin/release/EvaScript-3.5.0-x64.zip
+.\tools\make-cli.ps1 -Sdk bin/release/EvaScript-3.5.1-x64.zip
 ```
 
 Extract each download on its matching system and run `tests/aot/apps.cjs`

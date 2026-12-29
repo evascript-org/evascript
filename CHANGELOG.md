@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.5.1 · Native x64 code generation
+
+- Keep intermediate results in registers, fold constant memory offsets and branch directly on comparison flags in Windows and Linux x64 systems code.
+- Inline small helpers with a bounded expansion cost. Preserve argument evaluation order and use direct tail-loop updates only for independent strides.
+- Check signed division, shifts, memory operations and evaluation order against an independent integer model with [the x64 regression suite](tests/aot/x64-expr.cjs).
+
 ## 3.5.0 · App projects in the compiler
 
 - Create a web, console, desktop or Android app with `eva new`. The [project commands](docs/projects.md) are built into the Windows and Linux compilers.

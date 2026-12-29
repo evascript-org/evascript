@@ -1,6 +1,6 @@
 # Moving to the 3.5 SDK
 
-The 3.5.0 source tree builds an offline SDK. Independent onboarding and the
+The 3.5.1 source tree builds an offline SDK. Independent onboarding and the
 [human review study](study.md) remain open. No participant scores have been collected.
 
 ## Moving from 3.4
@@ -65,7 +65,7 @@ repository root in Windows x64 PowerShell.
 .\eva.exe check --json examples/appointments/desktop.eva
 .\eva.exe run tests/aot/language.eva
 .\eva.exe run --tools tools/make-sdk.eva -- bin/portable
-Get-FileHash .\bin\portable\EvaScript-3.5.0-x64.zip
+Get-FileHash .\bin\portable\EvaScript-3.5.1-x64.zip
 ```
 
 The last build command requires a new directory one level below `bin`. It
@@ -86,7 +86,7 @@ who can replace the entire ZIP can also replace its manifest.
 ```powershell
 .\eva.exe run --tools tools/verify-sdk.eva
 .\eva.exe run --tools tools/make-sdk.eva -- bin/rebuilt
-Get-FileHash .\bin\rebuilt\EvaScript-3.5.0-x64.zip
+Get-FileHash .\bin\rebuilt\EvaScript-3.5.1-x64.zip
 .\EvaView.exe --folder examples/appointments
 ```
 
@@ -129,7 +129,7 @@ Keep the exact compiler digest for reproducing an artifact.
    For the [appointment project](../examples/appointments/README.md), the
    minute grid covers 2,882 decisions. The database and UI have their own
    tests. A passing grid does not establish the behavior of every request.
-3. Run `.\bin\v3.5.0\appointments\OpenAppointments.exe` in the extracted SDK.
+3. Run `.\bin\v3.5.1\appointments\OpenAppointments.exe` in the extracted SDK.
    Try booking, duplicate submission, moving, cancellation and read-only
    fallback in the [documented sequence](../examples/appointments/README.md#use-the-desktop-and-real-storage).
 4. Try [equipment loans](../examples/loans/README.md) with the same binaries.

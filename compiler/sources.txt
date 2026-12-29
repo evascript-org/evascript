@@ -4,6 +4,7 @@ compiler/src/syntax.eva
 compiler/src/reader.eva
 compiler/src/emit.eva
 compiler/src/ops.eva
+compiler/src/x64-expr.eva
 compiler/src/raw.eva
 compiler/src/wasm.eva
 compiler/src/android.eva

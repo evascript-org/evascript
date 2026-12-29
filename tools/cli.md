@@ -1,4 +1,4 @@
-# EvaScript 3.5.0
+# EvaScript 3.5.1
 
 [English guide](https://github.com/evascript-org/evascript/blob/v3.5.0/docs/projects.md) · [中文指南](https://github.com/evascript-org/evascript/blob/v3.5.0/docs/projects.zh-CN.md)
 

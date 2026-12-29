@@ -1,0 +1,202 @@
+; Native applications call many small systems helpers. Bound the size of
+; the expanded expression, including every nested call. A cycle exhausts
+; the same budget. Keep the bootstrap, Wasm and foreign ABIs unchanged.
+(def X64-INLINE-LIMIT 24)
+(fn x64-app [] (and (> (m32 APP-ENTRY) 0) (or (= (m32 TARGET) 1) (linux))))
+(fn x64-direct [op]
+  (or (= op 40) (= op 45) (= op 54) (= op 58) (= op 205) (= op 206)
+      (and (>= op 69) (<= op 78)) (and (>= op 106) (<= op 118))))
+(fn x64-small-fn [f left]
+  (if (and (> left 1) f (= (m32 f) FUNC) (= (at f 32) 0)
+           (<= (at f 12) 3) (not (same (at f 4) (z "rt-fail"))))
+    (let [body (next (third (at f 8)))]
+      (if (and body (not (next body))) (x64-small-tree body left) 0)) 0))
+(fn x64-small-tree [n left]
+  (cond (<= left 1) 0
+        (= (tag n) SYMBOL) (- left 1)
+        (and (= (tag n) LIST) (= (tag (child n)) SYMBOL))
+          (let [name (head n) op (lookup (m32 OPS) name)
+                room (cond (or (x64-direct op)
+                               (same name (z "if")) (same name (z "and")) (same name (z "or")))
+                             (- left 1)
+                           :else (x64-small-fn (find-symbol name) (- left 1)))]
+            (x64-small-args (second n) room))
+        :else 0))
+(fn x64-small-args [args left]
+  (if (or (not args) (not left)) left
+    (x64-small-args (next args) (x64-small-tree args left))))
+
+; An immediate must fit the signed extension of imm32. Leave long literals
+; to the regular emitter (including its target-specific range diagnostics).
+(fn x64-literal [n]
+  (if (not (= (tag n) SYMBOL)) 0
+    (let [s (token n) local (get-local s)]
+      (cond local (if (= (at local 4) -1) (at local 12) 0)
+            (is-integer s) (if (<= (at n 28) 9) n 0)
+            :else
+              (let [f (find-symbol s)]
+                (if (and f (= (m32 f) CONST) (form-is (at f 8) (z "def"))
+                         (not (same s (z "true")))
+                         (not (same s (z "false"))) (not (same s (z "nil"))))
+                  ; Link-time tables such as TT-TARGETS and RT-ASCII start
+                  ; with zero placeholders. Only fold an unchanged value.
+                  (let [v (third (at f 8))]
+                    (if (and (<= (at v 28) 9) (is-integer (token v))
+                             (= (at f 16) (atoi (token v)))) v 0)) 0))))))
+(fn x64-or-raw-atom [n]
+  (let [local (get-local (token n))]
+    (if (and local (= (at local 4) -1)) (c-int (atoi (token (at local 12))))
+      (raw-atom n))))
+; Evaluate actual arguments once, left to right, under the caller's names.
+; Immutable slots can be shared. Slot -1 carries a literal node in field 12.
+; Set up the callee's private name chain only after the last argument.
+(fn x64-bind [params args]
+  (if (not args) (s32 LOCALS 0)
+    (let [literal (x64-literal args)
+          local (if (= (tag args) SYMBOL) (get-local (token args)) 0)
+          slot (cond literal (do (atoi (token literal)) -1)
+                     local (at local 4)
+                     :else (let [i (take-local)] (x64-value args) (x64-save i) i))]
+      (x64-bind (next params) (next args))
+      (enter-local (token params) slot)
+      (if literal (put (m32 LOCALS) 12 literal) 0))))
+(fn x64-inline [f args]
+  (let [params (third (at f 8)) locals (m32 LOCALS) top (m32 LOCAL-TOP)]
+    (x64-bind (child params) args)
+    (x64-value (next params))
+    (s32 LOCALS locals) (s32 LOCAL-TOP top)))
+
+; Use RAX as an accumulator. Fall back through the existing stack contract
+; at calls and control-flow joins. R15 remains the linear-memory base.
+(fn x64-opcode [n]
+  (if (and (= (tag n) LIST) (= (tag (child n)) SYMBOL))
+    (lookup (m32 OPS) (head n)) 0))
+(fn x64-compare [op] (and (>= op 70) (<= op 78)))
+(fn x64-slot [n]
+  (if (= (tag n) SYMBOL)
+    (let [local (get-local (token n))] (if local (at local 4) -1)) -1))
+(fn x64-save [slot] (byte 72) (x-frame 137 5 slot))
+(fn x64-load [slot mode] (byte 72) (x-frame 139 mode slot))
+(fn x64-constant [value]
+  (cond (= value 0) (pair 49 192)
+        (> value 0) (do (byte 184) (dword value))
+        :else (do (triple 72 199 192) (dword value))))
+(fn x64-value [n]
+  (let [index (x64-slot n) v (if (< index 0) (x64-literal n) 0)]
+    (cond (>= index 0) (x64-load index 5)
+          v (x64-constant (atoi (token v)))
+          :else (if (raw-output n false) 0 (byte 88)))))
+
+; [r15 + index + signed displacement]. A load indexes by RAX, a store by
+; RCX so the untruncated value in RAX remains the result of s8/s32/s64.
+(fn x64-memory [op base disp value]
+  (if value
+    (cond (not base) (x64-value value)
+          (>= (x64-slot base) 0)
+            (do (x64-value value) (x64-load (x64-slot base) 13))
+          :else (do (raw-expr base false) (x64-value value) (byte 89)))
+    (if base (x64-value base) 0))
+  (cond (= op 40) (pair 73 99)
+        (= op 45) (triple 65 15 182)
+        (= op 205) (pair 73 139)
+        (= op 54) (pair 65 137)
+        (= op 58) (pair 65 136)
+        :else (pair 73 137))
+  (let [rm (if base 4 7) short (short-displacement disp)]
+    (byte (+ rm (cond (= disp 0) 0 short 64 :else 128)))
+    (if base (byte (if value 15 7)) 0)
+    (cond (= disp 0) 0 short (byte disp) :else (dword disp))))
+(fn x64-access [op addr value]
+  (let [imm (x64-literal addr)]
+    (cond imm (x64-memory op 0 (atoi (token imm)) value)
+          (= (x64-opcode addr) 106)
+            (let [a (second addr) b (third addr)]
+              (arity-check addr 2)
+              (let [r (x64-literal b) l (x64-literal a)]
+                (cond r (x64-memory op a (atoi (token r)) value)
+                      l (x64-memory op b (atoi (token l)) value)
+                      :else (x64-memory op addr 0 value))))
+          :else (x64-memory op addr 0 value))))
+
+; Arithmetic and ordered comparisons use signed 64-bit values. The bit
+; primitives retain their 32-bit rules, including zero extension for shr.
+(fn x64-log2 [v n] (if (= v 1) n (x64-log2 (shr v 1) (+ n 1))))
+(fn x64-divide [op v]
+  (cond (= v 1) (if (= op 111) (pair 49 192) 0)
+        (and (> v 1) (= (band v (- v 1)) 0))
+          ; Bias negative dividends by v-1 to truncate toward zero. Keep
+          ; that same bias in RDX to recover the signed remainder.
+          (let [shift (x64-log2 v 0)]
+            (hex (z "4889c2 48c1fa3f 48c1ea")) (byte (- 64 shift))
+            (hex (z "4801d0"))
+            (if (= op 109) (do (triple 72 193 248) (byte shift))
+              (do (byte 37) (dword (- v 1)) (hex (z "4829d0")))))
+        :else (do (triple 72 199 193) (dword v) (native-register-op op))))
+(fn x64-imm-op [op v]
+  (let [short (short-displacement v)]
+    (cond
+      (or (= op 106) (= op 107) (x64-compare op))
+        (if short
+          (do (triple 72 131 (cond (= op 106) 192 (= op 107) 232 :else 248)) (byte v))
+          (do (pair 72 (cond (= op 106) 5 (= op 107) 45 :else 61)) (dword v)))
+      (= op 108)
+        (if short (do (triple 72 107 192) (byte v)) (do (triple 72 105 192) (dword v)))
+      (or (= op 109) (= op 111)) (x64-divide op v)
+      (or (= op 116) (= op 118))
+        (do (triple 193 (if (= op 116) 224 232) v) (if (= op 116) (pair 72 152) 0))
+      :else (do (byte (cond (= op 113) 37 (= op 114) 13 :else 53))
+                (dword v) (pair 72 152)))))
+(fn x64-pair [op a b]
+  (let [imm (x64-literal b) index (x64-slot b)]
+    (cond imm (do (x64-value a) (x64-imm-op op (atoi (token imm))))
+          (and (or (= op 106) (= op 108) (= op 70) (and (>= op 113) (<= op 115)))
+               (x64-literal a))
+            (do (x64-value b) (x64-imm-op op (atoi (token (x64-literal a)))))
+          (>= index 0)
+            (do (x64-value a)
+                (cond (= op 108) (do (pair 72 15) (x-frame 175 5 index))
+                      (or (= op 106) (= op 107) (x64-compare op))
+                        (do (byte 72) (x-frame (cond (= op 106) 3 (= op 107) 43 :else 59) 5 index))
+                      :else (do (x64-load index 13) (native-register-op op))))
+          :else
+            (do (raw-expr a false) (x64-value b) (hex (z "4889c1 58"))
+                (if (x64-compare op) (hex (z "4839c8")) (native-register-op op))))))
+(fn x64-op [n op]
+  (arity-check n (op-arity op))
+  (let [a (second n) b (next a)]
+    (cond (or (= op 40) (= op 45) (= op 54) (= op 58) (= op 205) (= op 206))
+            (x64-access op a b)
+          (= op 69) (do (x64-value a) (hex (z "4885c0 0f94c0 0fb6c0")))
+          :else (do (x64-pair op a b)
+                    (if (x64-compare op)
+                      (do (triple 15 (native-rel op) 192) (hex (z "0fb6c0"))) 0)))))
+; Branch on flags directly. The branch patch uses the same protocol as
+; begin-if, with the inverse condition of the corresponding SETcc.
+(fn x64-branch [n]
+  (let [op (x64-opcode n)]
+    (if (x64-compare op)
+      (do (arity-check n 2) (x64-pair op (second n) (third n))
+          (pair 15 (bxor (- (native-rel op) 16) 1)))
+      (do (x64-value n) (hex (z "4885c0 0f84"))))
+    (inc RAW-DEPTH) (reserve 4)))
+
+; A tail edge normally computes *all* arguments before overwriting any.
+; Direct slot updates are safe only when every argument is its own slot
+; plus/minus a constant (or unchanged). Swaps and effects fall back.
+(fn x64-strides [n i]
+  (cond (not n) true
+        (= (x64-slot n) i) (x64-strides (next n) (+ i 1))
+        :else
+          (let [op (x64-opcode n)]
+            (and (or (= op 106) (= op 107)) (= (length (second n)) 2)
+                 (or (and (= (x64-slot (second n)) i) (x64-literal (third n)))
+                     (and (= op 106) (= (x64-slot (third n)) i) (x64-literal (second n))))
+                 (x64-strides (next n) (+ i 1))))))
+(fn x64-advance [n i]
+  (if (not n) (restart-fn 0)
+    (do (if (= (tag n) LIST)
+          (let [imm (x64-literal (if (= (x64-slot (second n)) i) (third n) (second n)))
+                v (atoi (token imm)) short (short-displacement v)]
+            (byte 72) (x-frame (if short 131 129) (if (= (x64-opcode n) 106) 5 45) i)
+            (if short (byte v) (dword v))) 0)
+        (x64-advance (next n) (+ i 1)))))
