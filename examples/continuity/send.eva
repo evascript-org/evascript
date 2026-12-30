@@ -1,0 +1,8 @@
+; eva run --tools send.eva -- path/to/session.evs
+(import "./dispatch.eva" :as service)
+(let [change (service/switch) live (get change :live)
+      next (evolve-step live :join) saved (evolve-save (get next :session))]
+  (if (= (get saved :status) :saved)
+    (print :saved (get saved :version) :revision (get saved :revision)
+           :bytes (write-bytes (first (args)) (get saved :bytes)))
+    (fail (str "Cannot save " saved))))

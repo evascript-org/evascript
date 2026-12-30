@@ -1,11 +1,16 @@
 ; Finite binary64 arithmetic. Common small integers stay immediate.
-(fn rt-numeric [v] (or (rt-small? v) (= (rt-kind v) RT-DOUBLE)))
+; A scoped SQLite ID retains its public numeric generation. Arithmetic
+; produces an ordinary number, never a new database capability.
+(fn rt-numeric [v] (or (rt-small? v) (= (rt-kind v) RT-DOUBLE) (= (rt-kind v) RT-SQL-ID)))
 (fn rt-integer [v]
-  (if (rt-small? v) (rt-unpack v) (rt-fail (z "Expected a small integer"))))
+  (cond (rt-small? v) (rt-unpack v)
+        (= (rt-kind v) RT-SQL-ID) (rt-unpack (rt-a v))
+        :else (rt-fail (z "Expected a small integer"))))
 (fn rt-double [v tmp]
   (cond
     (rt-small? v) (do (d-from tmp (rt-unpack v)) tmp)
     (= (rt-kind v) RT-DOUBLE) (rt-data v)
+    (= (rt-kind v) RT-SQL-ID) (do (d-from tmp (rt-unpack (rt-a v))) tmp)
     :else (rt-fail (z "Expected number"))))
 (fn rt-box [p]
   (if (= (band (m32 (+ p 4)) 2146435072) 2146435072)

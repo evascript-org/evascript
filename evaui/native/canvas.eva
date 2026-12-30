@@ -1,5 +1,6 @@
 ; Shared, double-buffered Win32 drawing. Coordinates and measured text use
-; logical pixels. The backing bitmap stays at 2x until the final blit.
+; logical pixels. Use set-canvas for 2x snapshots or client-resize for
+; a retained client-size bitmap in live windows.
 (include "./base.eva")
 (extern TextRun "gdi32.dll" "ExtTextOutW" 8)
 (extern GdipStart "gdiplus.dll" "GdiplusStartup" 3)
@@ -27,7 +28,9 @@
   (if (or (<= w 0) (<= h 0)) 0
     (let [dc (screen) l (* 2 x) t (* 2 y) r (+ l (* w 2)) b (+ t (* h 2)) d (* radius 4)]
       (SetDCBrushColor dc rgb)
-      (if (= d 0) (Rectangle dc l t r b) (RoundRect dc l t r b d d)))))
+      ; A null-pen Rectangle can drop the last row or column on a mapped
+      ; DC. PATCOPY fills the requested area with the selected DC brush.
+      (if (= d 0) (SurfacePattern dc l t (* w 2) (* h 2) 15728673) (RoundRect dc l t r b d d)))))
 (fn box [x y w h radius hex] (fill x y w h radius (color hex)))
 (fn start-clip [x y w h]
   (SaveDC (screen))
@@ -38,7 +41,7 @@
     (let [dc (screen)]
       (SelectObject dc (win-font size bold)) (SetTextColor dc (color fg))
       (win-rect WIN-RECT (* x 2) (* y 2) (* (+ x w) 2) (* (+ y h) 2))
-      (DrawText dc (to-wide text) -1 (ptr WIN-RECT) (+ 34852 align)))))
+      (client-label dc (offset (to-wide text)) WIN-RECT (+ 34852 align)))))
 (fn code-font [size bold]
   (let [slot (+ CODE-FONTS (+ (* 16 size) (if bold 8 0)))]
     (if (= (m64 slot) 0)
@@ -46,7 +49,8 @@
                   0 0 0 1 0 0 4 0 (to-wide (z "Consolas")))) 0)
     (m64 slot)))
 (fn drop-fonts [index]
-  (if (>= index 64) 0
+  ; Each font table spans 1024 bytes, two eight-byte handles per size.
+  (if (>= index 128) 0
     (let [a (+ WIN-FONTS (* 8 index)) b (+ CODE-FONTS (* 8 index))]
       (if (m64 a) (do (DeleteObject (m64 a)) (s64 a 0)) 0)
       (if (m64 b) (do (DeleteObject (m64 b)) (s64 b 0)) 0)
@@ -77,3 +81,326 @@
         dc (CreateCompatibleDC (screen)) bitmap (win-dib dc w h)]
     (win-blit dc w h) (GdiFlush) (DeleteDC dc)
     (let [ok (encode-bitmap bitmap path)] (DeleteObject bitmap) ok)))
+
+; A retained physical-pixel surface for trusted Windows desktop hosts.
+; One window per UI thread, like set-canvas. No handles or pointers are
+; kept on the moving heap. Rectangle arguments are half-open bounds.
+(extern SurfaceBlt "gdi32.dll" "BitBlt" 9)
+(extern SurfaceMap "gdi32.dll" "SetMapMode" 2)
+(extern SurfaceLogical "gdi32.dll" "SetWindowExtEx" 4)
+(extern SurfacePhysical "gdi32.dll" "SetViewportExtEx" 4)
+(extern SurfaceOrigin "gdi32.dll" "SetViewportOrgEx" 4)
+(extern SurfaceExclude "gdi32.dll" "ExcludeClipRect" 5)
+(extern SurfacePattern "gdi32.dll" "PatBlt" 6)
+(extern SurfaceWheel "user32.dll" "SystemParametersInfoW" 4)
+(extern SurfaceCounter "kernel32.dll" "QueryPerformanceCounter" 1)
+(extern SurfaceRate "kernel32.dll" "QueryPerformanceFrequency" 1)
+(extern SurfaceQueue "user32.dll" "GetQueueStatus" 1)
+; Above the two font caches, below the CRC table.
+(def CLIENT-LIVE 36864)
+(def CLIENT-DAMAGE 36868)
+(def CLIENT-DAMAGE-LEFT 36872)
+(def CLIENT-DAMAGE-TOP 36876)
+(def CLIENT-DAMAGE-RIGHT 36880)
+(def CLIENT-DAMAGE-BOTTOM 36884)
+(def CLIENT-RECT 36888)
+(def CLIENT-LINES 36904)
+(def CLIENT-EFFECTS 36908)
+(def CLIENT-GENERATION 36912)
+(def CLIENT-DC 36920)
+(def CLIENT-TICK 36928)
+(def CLIENT-RATE 36936)
+(def CLIENT-LAST-INPUT 36944)
+(extern SurfaceVisible "user32.dll" "IsWindowVisible" 1)
+(extern SurfaceProc "kernel32.dll" "GetProcAddress" 2)
+(extern SurfacePosition "user32.dll" "SetWindowPos" 7)
+(extern SurfaceArea "user32.dll" "GetClientRect" 2)
+; Opt in before creating any HWND. Older systems continue using their
+; system-DPI path. This affects the host process only.
+(fn client-monitor-mode []
+  (let [module (GetInstance (to-wide (z "user32.dll")))
+        set (if module (SurfaceProc module (ptr (z "SetProcessDpiAwarenessContext"))) 0)]
+    (if (and set (win-call set -4)) 1 (SetDpiAware))))
+(fn client-monitor-scale [wp]
+  (clamp (quot (+ 48 (* (band wp 65535) 100)) 96) 100 400))
+; WM_DPICHANGED supplies a suggested outer rectangle in screen pixels.
+(fn client-monitor-rect [window lp]
+  (if (and window lp)
+    (let [r (offset lp) x (m32 r) y (int-at r 1)
+          w (- (int-at r 2) x) h (- (int-at r 3) y)]
+      (and (within w 1 32768) (within h 1 32768)
+           (SurfacePosition window 0 x y w h 20))) 0))
+; Bounded UI work. A consumer keeps its own progress cursor and schedules
+; the next slice. Never dispatch a nested message loop from a painter.
+(fn client-micros []
+  (if (not (m64 CLIENT-RATE)) (SurfaceRate (ptr CLIENT-RATE)) 0)
+  (SurfaceCounter (ptr CLIENT-TICK))
+  (let [t (m64 CLIENT-TICK) f (n-max 1 (m64 CLIENT-RATE))]
+    (+ (* 1000000 (quot t f)) (quot (* (% t f) 1000000) f))))
+(fn client-yield-due [deadline]
+  (or (>= (client-micros) deadline) (band (shr (SurfaceQueue 1031) 16) 1031)))
+(fn client-live [] (and (m32 CLIENT-LIVE) (screen) (= (m64 CLIENT-DC) (screen))))
+(include "./ink.eva")
+(fn client-map-unit [v length basis]
+  (let [half (quot basis 2)]
+    (quot (+ (* v length) (if (< v 0) (- 0 half) half)) basis)))
+(fn client-x [v] (client-map-unit v (m32 WIN-CX) (screen-w)))
+(fn client-y [v] (client-map-unit v (m32 WIN-CY) (screen-h)))
+; Fixed cells must be at least as wide as the font drawn at the vertical
+; scale, even when a small window hits its logical width constraint first.
+(fn client-cell-width [width]
+  (if (client-live)
+    (let [x (* (m32 WIN-CX) (screen-h)) y (* (m32 WIN-CY) (screen-w))]
+      (if (> y x) (n-max width (client-map-unit width y x)) width)) width))
+; Upper bound on a logical font or icon height for a horizontal budget.
+; Use only for constrained chrome, never to shrink a document's zoom.
+(fn client-fit-height [height width]
+  (if (client-live)
+    (let [x (* (m32 WIN-CX) (screen-h)) y (* (m32 WIN-CY) (screen-w))]
+      (clamp (client-map-unit width x y) 1 height)) height))
+(fn client-step [gap] (n-max 1 (client-y gap)))
+; For repeated rows the extent is the difference of the mapped endpoints.
+; Rounding the height in isolation can let a fill cross into the next row.
+(fn client-row-step [y gap] (n-max 1 (- (client-y (+ y gap)) (client-y y))))
+(fn client-capacity [y height gap]
+  (n-max 1 (quot (- (client-y (+ y height)) (client-y y)) (client-row-step y gap))))
+(fn client-index [y origin step sub]
+  (quot (n-max 0 (+ (- y origin) sub)) (n-max 1 step)))
+; Track length, thumb size and grab offset share a coordinate system.
+; The content position and scroll limit may be in rows, columns or pixels.
+(fn client-thumb [track minimum visible total]
+  (if (or (<= track 0) (<= total visible) (<= total 0)) (n-max 0 track)
+    (clamp (quot (* track (n-max 0 visible)) total) (n-min track (n-max 1 minimum)) track)))
+(fn client-thumb-at [track thumb position limit]
+  (if (or (<= limit 0) (<= track thumb)) 0
+    (quot (* (clamp position 0 limit) (- track thumb)) limit)))
+(fn client-scroll-at [track thumb point grab limit]
+  (let [room (- track thumb)]
+    (if (or (<= room 0) (<= limit 0)) 0
+      (quot (* (clamp (- point grab) 0 room) limit) room))))
+(fn client-same-scale [cx cy w h]
+  (and (client-live) (= (* cx (screen-w)) (* w (m32 WIN-CX)))
+       (= (* cy (screen-h)) (* h (m32 WIN-CY)))))
+(fn client-map [dc w h]
+  (and dc (SurfaceMap dc 8) (SurfaceLogical dc (* w 2) (* h 2) 0)
+       (SurfacePhysical dc (m32 WIN-CX) (m32 WIN-CY) 0)))
+(fn client-settings []
+  ; SPI_GETWHEELSCROLLLINES may return zero (disabled) or WHEEL_PAGESCROLL.
+  (if (not (SurfaceWheel 104 0 (ptr CLIENT-LINES) 0)) (s32 CLIENT-LINES 3) 0)
+  (if (not (SurfaceWheel 4162 0 (ptr CLIENT-EFFECTS) 0)) (s32 CLIENT-EFFECTS 0) 0))
+(fn client-wheel-lines [page]
+  (let [n (m32 CLIENT-LINES)] (if (or (< n 0) (> n page)) page n)))
+(fn client-wheel [remainder delta distance]
+  ; Fractional wheel events can advance a pixel without waiting for 120.
+  (let [total (+ (m32 remainder) (* delta distance))]
+    (s32 remainder (% total 120)) (quot total 120)))
+(fn client-release-frame []
+  (s64 CLIENT-LAST-INPUT 0)
+  (s32 CLIENT-LIVE 0) (s64 CLIENT-DC 0) (s32 CLIENT-DAMAGE 0)
+  (close-backing))
+(fn client-close []
+  (ink-close)
+  (client-release-frame))
+(fn client-open [cx cy w h]
+  (if (and (m64 INK-INDEX) (not (client-same-scale cx cy w h))) (ink-reflow) 0)
+  (client-release-frame)
+  (s32 WIN-CX cx) (s32 WIN-CY cy) (s32 WIN-W w) (s32 WIN-H h)
+  (let [dc (if (<= (* cx cy) 33554432) (CreateCompatibleDC 0) 0)]
+    (if (client-map dc w h)
+      (do (s64 WIN-DC dc) (s64 WIN-BITMAP (win-dib dc cx cy))
+          (SelectObject dc (GetStockObject 8)) (SelectObject dc (GetStockObject 18))
+          (SetBkMode dc 1) (win-rect WIN-CLIP 0 0 w h)
+          (s64 CLIENT-DC dc) (s32 CLIENT-LIVE 1))
+      (do (if dc (DeleteDC dc) 0) (set-canvas w h))))
+  (if (not (m32 CLIENT-GENERATION)) (client-settings) 0)
+  (increase CLIENT-GENERATION) 1)
+(fn client-resize [cx cy w h]
+  ; 1 means repaint and remeasure. A minimized window retains its last frame.
+  (cond (or (<= cx 0) (<= cy 0) (<= w 0) (<= h 0)) 0
+        (or (> w 8192) (> h 8192) (> (* w h) 16777216)) (rt-fail (z "Desktop surface too large"))
+        (and (screen) (= cx (m32 WIN-CX)) (= cy (m32 WIN-CY))
+             (= w (screen-w)) (= h (screen-h)) (= (screen) (m64 CLIENT-DC))) 0
+        :else (client-open cx cy w h)))
+(fn client-invalidate [x y right bottom]
+  (let [l (n-max 0 x) t (n-max 0 y) r (n-min right (m32 WIN-CX)) b (n-min bottom (m32 WIN-CY))
+        prior (m32 CLIENT-DAMAGE)]
+    (if (and (< l r) (< t b))
+      (do (s32 CLIENT-DAMAGE-LEFT (if prior (n-min l (m32 CLIENT-DAMAGE-LEFT)) l))
+          (s32 CLIENT-DAMAGE-TOP (if prior (n-min t (m32 CLIENT-DAMAGE-TOP)) t))
+          (s32 CLIENT-DAMAGE-RIGHT (if prior (n-max r (m32 CLIENT-DAMAGE-RIGHT)) r))
+          (s32 CLIENT-DAMAGE-BOTTOM (if prior (n-max b (m32 CLIENT-DAMAGE-BOTTOM)) b))
+          (s32 CLIENT-DAMAGE 1)
+          ; The OS keeps the disjoint region. The bounding box also permits an
+          ; offscreen host to consume damage without creating a visible HWND.
+          (if (hwnd) (InvalidateRect (hwnd) (win-rect CLIENT-RECT l t r b) 0) 1)) 0)))
+(fn client-dirty [x y right bottom]
+  (if (and (< x right) (< y bottom))
+    (client-invalidate (- (client-x x) 1) (- (client-y y) 1) (+ (client-x right) 1) (+ (client-y bottom) 1)) 0))
+(fn client-dirty-all [] (client-invalidate 0 0 (m32 WIN-CX) (m32 WIN-CY)))
+; WM_PAINT can lag behind a burst of queued wheel or mouse input. Keep
+; ordinary invalidate/coalescing semantics between deadlines. At a deadline
+; ask Windows to service the already-dirty region, without a full redraw,
+; sleeps, nested event loops, validation of unrelated windows or a timer.
+(fn client-frame-due [now last release]
+  (or release (not last) (>= (- now last) 8000)))
+(fn client-drag-input [msg wp]
+  (or (= msg 522) (= msg 526) (= msg 513) (= msg 514) (= msg 519) (= msg 520)
+      (and (= msg 512) (band wp 17))))
+(fn client-input-frame [window msg wp]
+  (if (and (m32 CLIENT-DAMAGE) window (client-live)
+           (client-drag-input msg wp) (SurfaceVisible window))
+    (let [now (client-micros)]
+      (if (client-frame-due now (m64 CLIENT-LAST-INPUT) (or (= msg 514) (= msg 520)))
+        (do (s64 CLIENT-LAST-INPUT now) (UpdateWindow window)) 0)) 0))
+; Rectangle differences can be computed in any single coordinate system,
+; including cells. Clip against the viewport only when consuming the result.
+(fn client-add-region [out n l t r b]
+  (if (and (< l r) (< t b))
+    (do (win-rect (+ out (* 16 n)) l t r b) (+ n 1)) n))
+(fn client-minus [rect cut out]
+  ; Both inputs are four int32s (half-open bounds). Reserve 64 distinct
+  ; output bytes. Produce up to four disjoint rectangles of rect minus cut.
+  (let [l (m32 rect) t (int-at rect 1) r (int-at rect 2) b (int-at rect 3)
+        x (n-max l (m32 cut)) y (n-max t (int-at cut 1))
+        u (n-min r (int-at cut 2)) v (n-min b (int-at cut 3))]
+    (if (or (>= x u) (>= y v)) (client-add-region out 0 l t r b)
+      (let [n (client-add-region out 0 l t r y)
+            m (client-add-region out n l v r b)
+            k (client-add-region out m l y x v)]
+        (client-add-region out k u y r v)))))
+(fn client-copy [dc x y w h sx sy]
+  ; Physical coordinates only during a blit. Always restore mapping.
+  (let [src (screen) saved (SaveDC src)]
+    (if saved
+      (let [ok (and (SurfaceMap src 1) (SurfaceOrigin src 0 0 0)
+                     (SurfaceBlt dc x y w h src sx sy 13369376))]
+        (RestoreDC src saved) ok) 0)))
+(fn client-slide [l t r b dx dy]
+  ; dx/dy describe the movement of the pixels. On failure repaint the
+  ; entire viewport. On success paint its exposed strip(s) before submit.
+  (let [x (n-max l (+ l dx)) y (n-max t (+ t dy))
+        w (- (n-min r (+ r dx)) x) h (- (n-min b (+ b dy)) y)]
+    (and (client-live) (>= l 0) (>= t 0) (<= r (m32 WIN-CX)) (<= b (m32 WIN-CY))
+         (> w 0) (> h 0) (or (and (= dx 0) (= dy 0))
+                             (client-copy (screen) x y w h (- x dx) (- y dy))))))
+(fn client-scroll-y [l t r b pixels exposed]
+  ; Positive scroll moves the content up. Publish the visible strip
+  ; (physical top and exclusive bottom) even when reuse is impossible.
+  (let [copied (client-slide l t r b 0 (- 0 pixels))]
+    (s32 exposed (if (and copied (> pixels 0)) (- b pixels) t))
+    (set-int exposed 1 (if (and copied (< pixels 0)) (- t pixels) b))
+    (client-invalidate l t r b)
+    copied))
+(fn client-clip [l t r b]
+  ; Establish an exact device-pixel clip, then restore logical drawing
+  ; units. On success the caller must pair with client-unclip.
+  (if (and (client-live) (< l r) (< t b) (SaveDC (screen)))
+    (if (and (SurfaceMap (screen) 1) (SurfaceOrigin (screen) 0 0 0)
+             (IntersectClipRect (screen) l t r b)
+             (client-map (screen) (screen-w) (screen-h))) 1
+      (do (RestoreDC (screen) -1) 0)) 0))
+(fn client-shift [x y] (SurfaceOrigin (screen) x y 0))
+(fn client-unclip [] (RestoreDC (screen) -1))
+; In a translated scrolling band, round both edges, not the height.
+; PatBlt on the logical DC can otherwise fill one pixel of the next
+; row, or leave a gap. Preserve the active clip and viewport offset.
+(fn client-band [x y w h hex]
+  (if (not (client-live)) (box x y w h 0 hex)
+    (let [dc (screen) mark (m32 RT-HEAP) origin (rt-alloc 8)
+          left (client-x x) top (client-y y)
+          width (- (client-x (+ x w)) left) height (- (client-y (+ y h)) top)]
+      ; GDI can first round to a fraction of a pixel. Only query its
+      ; translated origin. Snap both edges with the same integer mapping
+      ; as client-row-step, including when moving a partly visible row.
+      (s64 origin 0)
+      (let [ok (and (InkPoints dc (ptr origin) 1) (SaveDC dc)
+                    (let [done (and (SurfaceMap dc 1) (SurfaceOrigin dc 0 0 0)
+                                     (not (= (SetDCBrushColor dc (color hex)) -1))
+                                     (SurfacePattern dc (+ left (m32 origin)) (+ top (int-at origin 1))
+                                       width height 15728673))]
+                      (RestoreDC dc -1) done))]
+        (s32 RT-HEAP mark)
+        (if ok 1 (box x y w h 0 hex))))))
+; Reversible highlights on the retained bitmap. Toggling the same device
+; range twice restores every pixel. The caller owns the invalidation.
+(fn client-toggle [l t r b mask]
+  (let [dc (screen)]
+    (if (and (client-live) (< l r) (< t b) (SaveDC dc))
+      (let [ok (and (SurfaceMap dc 1) (SurfaceOrigin dc 0 0 0)
+                     (SelectObject dc (GetStockObject 18))
+                     (not (= (SetDCBrushColor dc mask) -1))
+                     (SurfacePattern dc l t (- r l) (- b t) 5898313))]
+        (RestoreDC dc -1) ok) 0)))
+; Skip background fills covered by an opaque foreground. Input bounds
+; are logical. Restore the clip before drawing the foreground itself.
+(fn client-cover [l t r b]
+  (if (and (client-live) (< l r) (< t b) (SaveDC (screen)))
+    (if (SurfaceExclude (screen) (* 2 l) (* 2 t) (* 2 r) (* 2 b)) 1
+        (do (client-unclip) 0)) 0))
+(fn client-present [dc left top right bottom]
+  (let [l (n-max 0 left) t (n-max 0 top) r (n-min right (m32 WIN-CX)) b (n-min bottom (m32 WIN-CY))]
+    (cond (or (not dc) (not (screen))) 0
+          (or (>= l r) (>= t b)) 1
+          (client-live) (client-copy dc l t (- r l) (- b t) l t)
+          :else (win-blit dc (m32 WIN-CX) (m32 WIN-CY)))))
+(fn client-submit [dc]
+  (if (not (m32 CLIENT-DAMAGE)) 1
+    (if (client-present dc (m32 CLIENT-DAMAGE-LEFT) (m32 CLIENT-DAMAGE-TOP) (m32 CLIENT-DAMAGE-RIGHT) (m32 CLIENT-DAMAGE-BOTTOM))
+      (do (s32 CLIENT-DAMAGE 0) 1) 0)))
+(fn client-paint [window ready]
+  ; Include expose, restore and uncover, even without a model change.
+  (let [dc (BeginPaint window (ptr WIN-PAINT)) region (+ WIN-PAINT 12)]
+    (if (and ready (screen))
+      (client-present dc (m32 region) (int-at region 1) (int-at region 2) (int-at region 3)) 0)
+    (s32 CLIENT-DAMAGE 0)
+    (EndPaint window (ptr WIN-PAINT)) 0))
+
+; A host may keep one or more bounded tiles in stable, zero-filled memory.
+; Invalidate before destroying or modifying the source bitmap. The source
+; is never left selected. No frame-size intermediate on ordinary panning.
+(def CLIENT-IMAGE-SIZE 48)
+(fn client-image-drop [slot]
+  (if (m64 slot) (DeleteDC (m64 slot)) 0)
+  (if (m64 (+ slot 8)) (DeleteObject (m64 (+ slot 8))) 0)
+  (mem-fill slot 0 CLIENT-IMAGE-SIZE))
+(fn client-image-ready [slot bmp w h x y r b]
+  (and (m64 slot) (= bmp (m64 (+ slot 16)))
+       (= w (int-at slot 6)) (= h (int-at slot 7))
+       (>= x (int-at slot 8)) (>= y (int-at slot 9))
+       (<= r (int-at slot 10)) (<= b (int-at slot 11))))
+(fn client-image-render [slot source sw sh w h dx dy tw th]
+  (client-image-drop slot)
+  (let [src (CreateCompatibleDC 0) dst (CreateCompatibleDC 0)]
+    (if (and src dst)
+      (let [old (SelectObject src source) pixels (m64 WIN-PIXELS)
+            bmp (win-dib dst tw th)]
+        (s64 WIN-PIXELS pixels)
+        (s64 slot dst) (s64 (+ slot 8) bmp)
+        (SetStretchBltMode dst 4) (SetBrushOrgEx dst 0 0 0)
+        (let [ok (and old (StretchBlt dst (- 0 dx) (- 0 dy) w h src 0 0 sw sh 13369376))]
+          (if old (SelectObject src old) 0) (DeleteDC src)
+          (if ok
+            (do (s64 (+ slot 16) source) (set-int slot 6 w) (set-int slot 7 h)
+                (set-int slot 8 dx) (set-int slot 9 dy)
+                (set-int slot 10 (+ dx tw)) (set-int slot 11 (+ dy th)) 1)
+            (do (client-image-drop slot) 0))))
+      (do (if src (DeleteDC src) 0) (if dst (DeleteDC dst) 0) 0))))
+(fn client-image-tile [slot source sw sh w h l t r b]
+  (let [whole (<= (* w h) 12582912)
+        tw (if whole w (n-min w (+ (- r l) 640)))
+        th (if whole h (n-min h (quot 12582912 (n-max tw 1))))
+        x (clamp (- l 320) 0 (- w tw)) y (clamp (- t (quot (- th (- b t)) 2)) 0 (- h th))]
+    (and (>= th (- b t)) (<= (* tw th) 12582912) (client-image-render slot source sw sh w h x y tw th))))
+(fn client-image [slot source sw sh x y w h]
+  ; Destination is in client pixels. Preserves the caller's GDI clip.
+  (let [l (n-max 0 (- 0 x)) t (n-max 0 (- 0 y))
+        r (n-min w (- (m32 WIN-CX) x)) b (n-min h (- (m32 WIN-CY) y)) dc (screen)]
+    (cond (or (not (client-live)) (not source) (<= sw 0) (<= sh 0) (<= w 0) (<= h 0)) 0
+          (or (>= l r) (>= t b)) 1
+          (and (or (client-image-ready slot source w h l t r b)
+                   (client-image-tile slot source sw sh w h l t r b)) (SaveDC dc))
+            (let [ok (and (SurfaceMap dc 1) (SurfaceOrigin dc 0 0 0)
+                          (SurfaceBlt dc (+ x l) (+ y t) (- r l) (- b t) (m64 slot)
+                                      (- l (int-at slot 8)) (- t (int-at slot 9)) 13369376))]
+              (RestoreDC dc -1) ok)
+          :else 0)))

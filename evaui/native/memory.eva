@@ -1,0 +1,196 @@
+; Opt-in for trusted Windows hosts that use rt-alloc below RT-SECOND and
+; explicitly request all retained storage above it. Older compilers keep
+; the full image mapped and leave CLIENT-DOC-COMMIT at zero.
+(def HOST-DEMAND-PAGED 1)
+(def CLIENT-DOC-LIMIT 3060)
+(def CLIENT-DOC-COMMIT 3064)
+(extern ClientAlloc "kernel32.dll" "VirtualAlloc" 4)
+(extern ClientFree "kernel32.dll" "VirtualFree" 3)
+(fn client-page-end [p] (band (+ p 65535) -65536))
+(fn client-document-limit [] (if (m32 CLIENT-DOC-LIMIT) (m32 CLIENT-DOC-LIMIT) RT-END))
+; Keep offsets in 64-bit locals, outside all GC roots and 32-bit slots.
+; File-sized buffers require an explicit host budget. Lengths still have to
+; fit the signed Windows text APIs. The normal graphics budget is separate.
+(fn client-data-block [bytes budget]
+  (let [address (if (and (> bytes 0) (<= bytes budget) (<= bytes 2147483647))
+                   (ClientAlloc 0 bytes 12288 4) 0)]
+    (if address (offset address) 0)))
+(fn client-block [bytes] (client-data-block bytes 201326592))
+(fn client-release-block [p] (if p (ClientFree (ptr p) 0 32768) 0))
+; Small, long-lived native records belong to the process heap. Unlike
+; client-block, a short string need not occupy its own virtual page.
+; Offsets are signed 64-bit values. Keep them out of script objects.
+(extern ClientProcessHeap "kernel32.dll" "GetProcessHeap" 0)
+(extern ClientHeapAlloc "kernel32.dll" "HeapAlloc" 3)
+(extern ClientHeapResize "kernel32.dll" "HeapReAlloc" 4)
+(extern ClientHeapFree "kernel32.dll" "HeapFree" 3)
+(fn client-storage [old bytes]
+  (if (<= bytes 0) 0
+    (let [heap (ClientProcessHeap)
+          p (if old (ClientHeapResize heap 8 (ptr old) bytes) (ClientHeapAlloc heap 8 bytes))]
+      (if p (offset p) 0))))
+(fn client-dispose [p] (if p (ClientHeapFree (ClientProcessHeap) 0 (ptr p)) 0))
+; Reserve the 16-byte handle before the host marks its scratch arena.
+; A failed growth keeps all prior elements valid. Only element addresses
+; move on success. Release any owned children before closing the vector.
+(fn client-vector [stride]
+  (let [v (rt-alloc 16)]
+    (s64 v 0) (set-int v 2 0) (set-int v 3 stride) v))
+(fn client-vector-room [v count]
+  (let [cap (int-at v 2) stride (int-at v 3)]
+    (cond (or (< count 0) (> count 2147483647) (<= stride 0)) 0
+          (<= count cap) 1
+          :else
+            (let [n (n-min 2147483647 (n-max count (n-max 8 (* 2 cap))))
+                  p (client-storage (m64 v) (* stride n))
+                  exact (if (and (not p) (> n count)) (client-storage (m64 v) (* stride count)) 0)]
+              (cond p (do (s64 v p) (set-int v 2 n) 1)
+                    exact (do (s64 v exact) (set-int v 2 count) 1) :else 0)))))
+(fn client-vector-at [v i]
+  (if (within i 0 (int-at v 2)) (+ (m64 v) (* (int-at v 3) i)) 0))
+(fn client-vector-close [v]
+  (client-dispose (m64 v)) (s64 v 0) (set-int v 2 0))
+; Variable-length records can outlive a growing vector of references. Pool
+; allocations are eight-byte aligned, zero-initialized, and never relocate.
+; Keep the handle below the scratch mark. Only close it at a lifetime boundary.
+(fn client-pool []
+  (let [pool (rt-alloc 16)] (mem-fill pool 0 16) pool))
+(fn client-pool-take [pool bytes]
+  (if (or (<= bytes 0) (> bytes 2147483632)) 0
+    (let [size (band (+ bytes 7) -8) used (int-at pool 2) limit (int-at pool 3)]
+      (if (<= size (- limit used))
+        (do (set-int pool 2 (+ used size)) (+ (m64 pool) used))
+        (let [capacity (n-max 65536 (+ size 8)) page (client-storage 0 capacity)]
+          (if (not page) 0
+            (do (s64 page (m64 pool)) (s64 pool page)
+                (set-int pool 2 (+ size 8)) (set-int pool 3 capacity) (+ page 8))))))))
+(fn client-pool-release [page]
+  (if page
+    (let [previous (m64 page)] (client-dispose page) (client-pool-release previous)) 0))
+(fn client-pool-close [pool]
+  (client-pool-release (m64 pool)) (mem-fill pool 0 16))
+; A stack owns exact-size copies of the records pushed onto it. It is
+; safe to keep the top while preparing a push on a different stack.
+(fn client-stack []
+  (let [s (rt-alloc 16)] (mem-fill s 0 16) s))
+(fn client-stack-top [s]
+  (let [head (m64 (+ s 8))] (if head (+ head 8) 0)))
+(fn client-stack-push [s data bytes]
+  (if (or (not data) (<= bytes 0) (> bytes 2147483632) (>= (m32 s) 2147483647)) 0
+    (let [node (client-storage 0 (+ bytes 8))]
+      (if node
+        (do (s64 node (m64 (+ s 8))) (mem-copy (+ node 8) data bytes)
+            (s64 (+ s 8) node) (increase s) 1) 0))))
+(fn client-stack-pop [s]
+  (let [node (m64 (+ s 8))]
+    (if node (do (s64 (+ s 8) (m64 node)) (client-dispose node)
+                 (s32 s (- (m32 s) 1)) 1) 0)))
+(fn client-stack-clear [s]
+  (client-pool-release (m64 (+ s 8))) (mem-fill s 0 16))
+; Sparse table for document offsets, line metadata and other indexed records.
+; A missing page has no storage. Reads never allocate. Pointers remain valid
+; while the table grows. Page slots are zeroed before first use.
+(fn client-table [stride]
+  (let [t (rt-alloc 16)]
+    (s32 t (client-vector 8)) (set-int t 1 (client-pool))
+    (set-int t 2 stride) (set-int t 3 0) t))
+(fn client-table-at [t i create]
+  (let [page (shr i 8) width (int-at t 2) v (m32 t)]
+    (if (or (< i 0) (> i 2147483647) (not (within width 1 8388608))
+            (and (>= page (int-at v 2)) (or (not create) (not (client-vector-room v (+ 1 page)))))) 0
+      (let [slot (client-vector-at v page) old (m64 slot)
+            block (if (and create (not old)) (client-pool-take (int-at t 1) (* 256 width)) old)]
+        (if (not block) 0
+          (do (if (not old) (do (s64 slot block) (set-int t 3 (+ (int-at t 3) 1))) 0)
+              (+ block (* (band i 255) width))))))))
+(fn client-table-close [t]
+  (client-vector-close (m32 t)) (client-pool-close (int-at t 1)) (set-int t 3 0))
+(fn client-document-grow [end]
+  (let [from (m32 CLIENT-DOC-COMMIT)]
+    (cond (or (m32 CLIENT-MANAGED-NEXT) (< end RT-SECOND) (> end (client-document-limit))) (rt-fail (z "Invalid document range"))
+          (or (not from) (<= end from)) 0
+          :else
+          (let [to (client-page-end end)]
+            (if (ClientAlloc (ptr from) (- to from) 4096 4)
+              (s32 CLIENT-DOC-COMMIT to) (rt-fail (z "Cannot commit document storage")))))))
+; Only trim at a safe point between events. Leave headroom for routine
+; painting and do not change a watermark on an unsuccessful decommit.
+(fn client-trim [slot high slack]
+  (let [prior (m32 slot) keep (client-page-end (+ high slack))]
+    (if (and (>= (- prior keep) 1048576) (ClientFree (ptr keep) (- prior keep) 16384))
+      (s32 slot keep) 0)))
+(fn client-memory-idle [end]
+  (if (and (m32 CLIENT-DOC-COMMIT) (= (m32 RT-LIMIT) RT-SECOND)
+           (>= end RT-SECOND) (<= end (client-document-limit)) (>= (m32 RT-HEAP) RT-FIRST))
+    (do (client-trim RT-COMMITTED (m32 RT-HEAP) 1048576)
+        (client-trim CLIENT-DOC-COMMIT end 65536)) 0))
+
+; Managed-only mode is exclusive with a retained document. Choose it at
+; startup, before the first collection. All live values must be in the
+; normal GC roots at a flip, never in a native pointer, a frame or a pool.
+(def CLIENT-MANAGED-NEXT 3068)
+(fn client-managed-mid [] (+ RT-FIRST (quot (- (client-document-limit) RT-FIRST) 2)))
+(fn client-managed-begin []
+  (if (or (not (= (m32 RT-BASE) RT-FIRST)) (> (m32 CLIENT-DOC-COMMIT) RT-SECOND)
+          (> (m32 RT-HEAP) (client-managed-mid)))
+    (rt-fail (z "Managed storage must be selected before document use")) 0)
+  (if (m32 CLIENT-DOC-COMMIT) (s32 CLIENT-DOC-COMMIT (client-managed-mid)) 0)
+  (s32 CLIENT-MANAGED-NEXT 8388608)
+  (s32 RT-LIMIT (client-managed-mid)))
+(fn client-managed-collect []
+  (let [first (= (m32 RT-BASE) RT-FIRST) mid (client-managed-mid)
+        base (if first mid RT-FIRST) top (if first (client-document-limit) mid)]
+    (if (or (not (m32 CLIENT-MANAGED-NEXT))
+            (not (= (m32 RT-LIMIT) (if first mid (client-document-limit)))))
+      (rt-fail (z "Invalid managed arena")) 0)
+    ; Do not commit the gap between the end of a small first arena and
+    ; the beginning of the second. Each half owns a separate watermark.
+    (if (m32 CLIENT-DOC-COMMIT)
+      (let [old (m32 RT-COMMITTED)]
+        (s32 RT-COMMITTED (m32 CLIENT-DOC-COMMIT)) (s32 CLIENT-DOC-COMMIT old)) 0)
+    (s32 RT-BASE base) (s32 RT-HEAP base) (s32 RT-LIMIT top)
+    (rt-roots 2048 2304) (rt-roots 40960 65536)
+    (let [live (- (m32 RT-HEAP) base)]
+      (s32 CLIENT-MANAGED-NEXT (+ live (n-max 8388608 (quot live 2))))
+      (if (m32 CLIENT-DOC-COMMIT)
+        (client-trim CLIENT-DOC-COMMIT (if first RT-FIRST mid) 8388608) 0) live)))
+(fn client-managed-idle []
+  (if (> (- (m32 RT-HEAP) (m32 RT-BASE)) (m32 CLIENT-MANAGED-NEXT))
+    (client-managed-collect) 0))
+
+; Staging is for transient unboxed data, including binary parsers with
+; 32-bit offsets. A stage is disjoint from both the collector and retained
+; documents. Release only after copying all accepted output. Nested stages
+; rewind their own tail. No pointer survives the release of its stage.
+(def CLIENT-STAGE-POS 3048)
+(def CLIENT-STAGE-HIGH 3052)
+(def CLIENT-STAGE-END 3056)
+(fn client-stage-mark [] (n-max (client-document-limit) (m32 CLIENT-STAGE-POS)))
+(fn client-stage-space [] (n-max 0 (- (m32 CLIENT-STAGE-END) (client-stage-mark))))
+(fn client-stage-take [bytes]
+  (let [p (client-stage-mark) high (n-max (client-document-limit) (m32 CLIENT-STAGE-HIGH))]
+    (if (or (<= bytes 0) (> bytes (client-stage-space))) 0
+      (let [end (+ p (band (+ bytes 7) -8)) to (client-page-end end)]
+        (if (or (<= end high) (ClientAlloc (ptr high) (- to high) 4096 4))
+          (do (s32 CLIENT-STAGE-POS end) (s32 CLIENT-STAGE-HIGH (n-max high to)) p) 0)))))
+(fn client-stage-rewind [mark]
+  (if (or (< mark (client-document-limit)) (> mark (client-stage-mark)) (band mark 7)) 0
+    (do (s32 CLIENT-STAGE-POS mark)
+        (client-trim CLIENT-STAGE-HIGH mark (if (= mark (client-document-limit)) 0 1048576)) 1)))
+(fn client-stage-blob [kind bytes]
+  (let [v (if (and (>= bytes 0) (< bytes (client-stage-space))) (client-stage-take (+ 16 bytes)) 0)]
+    (if v (do (s32 v kind) (set-int v 1 bytes) (s32 (+ (+ v 8) bytes) 0) v) 0)))
+; A slot owns the address of a byte buffer, initially zero. Like a vector,
+; growth can move the buffer, failed growth leaves it entirely unchanged.
+(fn client-stage-room [slot bytes]
+  (let [old (m32 slot) cap (if old (m32 (- old 8)) 0)]
+    (cond (or (< bytes 0) (> bytes 2147483632)) 0
+          (<= bytes cap) 1
+          :else
+            (let [preferred (n-max bytes (n-max 256 (* 2 cap)))
+                  size (if (> (+ 8 preferred) (client-stage-space)) bytes preferred)
+                  block (client-stage-take (+ 8 size))]
+              (if block
+                (do (s32 block size) (if cap (mem-copy (+ 8 block) old cap) 0)
+                    (mem-fill (+ (+ block 8) cap) 0 (- size cap))
+                    (s32 slot (+ 8 block)) 1) 0)))))

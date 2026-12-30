@@ -1,0 +1,47 @@
+; The running implementation stores its queue in one ordered vector.
+(import "std/collections" :as seq)
+(import "./fifo.eva" :as fifo)
+(fn original [state op]
+  (let [queue (get state :pending)]
+    (cond
+      (= op :join)
+        (let [id (+ 1 (get state :issued))]
+          {:state {:issued id :pending (seq/append queue id)} :reply id :effects []})
+      (not (= op :serve)) {:state state :reply :unsupported :effects []}
+      (empty? queue) {:state state :reply :empty :effects []}
+      :else
+        (let [id (first queue)]
+          {:state (assoc state :pending (rest queue)) :reply id
+           :effects [{:id (str "ticket/" id) :value [:called id]}]}))))
+(fn view [state] state)
+(fn migrate [state] [(get state :issued) (get state :pending) ()])
+; This candidate agrees at the cut, but calls a later ticket first when
+; transferring a batch. The checker must find a real distinguishing input.
+(fn out-of-order [s op]
+  (let [back (get s 2)]
+    (if (and (= op :serve) (empty? (get s 1)) (> (count back) 1))
+      (fifo/step [(first s) (apply vector back) ()] op)
+      (fifo/step s op))))
+(evolution dispatch
+  (initial {:issued 0 :pending []})
+  (current :flat original view)
+  (candidate :stack migrate out-of-order fifo/view)
+  (candidate :fifo migrate fifo/step fifo/view)
+  (inputs [:join :serve])
+  (depth 4)
+  (budget 60)
+  (preserve :order [before after] (= before after))
+  (preserve :join-keeps-ticket [history before after]
+    (or (empty? history) (not (= :join (get history (- (count history) 1))))
+        (not (empty? (get after :pending)))))
+  (handoff :service [s] (and (= (type s) :map) (= (type (get s :pending)) :vector))))
+(fn switch []
+  (let [waiting (evolve-step (evolve-start dispatch) :join)
+        called (evolve-step (get waiting :session) :serve)
+        live (get called :session) proof (evolve-check live)
+        switch-result (evolve-commit live proof)]
+    (if (= (get switch-result :status) :committed)
+      {:live (get switch-result :session) :delivered (get called :effects)
+       :proof proof :switch-effects (get switch-result :effects)}
+      (fail (str "Transition refused " proof)))))
+(export dispatch switch)

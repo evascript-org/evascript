@@ -1,0 +1,202 @@
+; Audit a complete external wire record. Do not load the producer or infer
+; missing rows. Check actual behavior separately from preferences and totals.
+(import "std/collections" :as seq)
+(import "./input.eva" :as input)
+(import "./audit-graph.eva" :as graph)
+
+(def version "evascript.policy-verification/v1")
+(def header ["schema" "status" "specSha256" "initial" "used" "mustReach"
+             "decisions" "terminals" "witness" "coverage"])
+(def terminal-fields ["state" "used" "rank"])
+(def command-fields ["state" "used" "rank" "action" "on" "once" "priority"])
+(fn exact? [v fields]
+  (and (input/object? v) (= (count v) (count fields)) (input/closed? v fields)))
+(fn problem [code witness] {:error code :witness witness})
+(fn reply [err hard priority evidence]
+  (let [passed (= nil err)]
+    {:schema version :verified passed :scope "finite-model"
+     :code (if passed "VERIFIED" (get err :error))
+     :witness (if passed nil (get err :witness))
+     :checks {:hardConstraints hard :uniqueLocalBest priority :coverage passed
+              :runtime false :signature false}
+     :coverage (if passed evidence nil)}))
+(fn reject [code detail] (reply (problem code detail) false false nil))
+
+(fn hex? [bytes i]
+  (if (= i 64) true
+    (let [b (get bytes i)]
+      (and (or (<= 48 b 57) (<= 97 b 102)) (hex? bytes (+ i 1))))))
+(fn digest? [s]
+  (and (= (type s) :string) (= 64 (count s))
+       (let [b (utf8 s)] (and (= 64 (count b)) (hex? b 0)))))
+; External records are bound to the actual file digest. In-memory plans
+; have their own exact shape and are checked directly against the model.
+(fn envelope [spec result digest external]
+  (let [invalid (input/check spec)]
+    (cond invalid (problem "INVALID_SPEC" (get invalid :witness))
+          (not (input/object? result)) (problem "INVALID_RESULT" {})
+          (not (= (get result "schema") "evascript.policy-result/v1")) (problem "RESULT_SCHEMA" {})
+          (not (= "ok" (get result "status"))) (problem "NOT_CERTIFIED" {})
+          (and external (or (not (digest? digest)) (not (= digest (get result "specSha256")))))
+          (problem "SPEC_DIGEST_MISMATCH" {})
+          (not (exact? result (if external header (filter (lambda [k] (not (= k "specSha256"))) header))))
+          (problem "RESULT_FIELDS" {})
+          (not (= nil (get result "witness"))) (problem "UNEXPECTED_WITNESS" {})
+          (or (not (= (get result "initial") (get spec "initial")))
+              (not (= (get result "used") (input/ordered (get spec "used" [])))))
+          (problem "INITIAL_MISMATCH" {})
+          (not (= (get result "mustReach") (input/ordered (get spec "mustReach"))))
+          (problem "GOALS_MISMATCH" {})
+          (not (and (input/array? (get result "decisions")) (input/array? (get result "terminals"))
+                    (<= (+ (count (get result "decisions")) (count (get result "terminals"))) 256)))
+          (problem "ROW_SHAPE" {})
+          :else nil)))
+
+(fn add-claim [g acc row terminal]
+  (let [at {:table (if terminal "terminals" "decisions") :index (get acc :count)}]
+    (cond (get acc :error) acc
+          (not (exact? row (if terminal terminal-fields command-fields))) (problem "ROW_FIELDS" at)
+          (not (and (input/name? (get row "state")) (input/names? (get row "used"))
+                    (= (get row "used") (input/ordered (get row "used")))))
+          (problem "INVALID_POINT" at)
+          (not (and (input/natural? (get row "rank")) (= terminal (= 0 (get row "rank")))))
+          (problem "INVALID_RANK" at)
+          (and (not terminal) (not (input/name? (get row "action"))))
+          (problem "INVALID_ACTION" at)
+          :else
+          (let [id (graph/lookup g (get row "state") (get row "used"))
+                claims (get acc :claims)]
+            (cond (= id nil) (problem "UNKNOWN_POINT" at)
+                  (get claims id) (problem "DUPLICATE_POINT" at)
+                  (not (= terminal (get (graph/node g id) :terminal))) (problem "WRONG_TABLE" at)
+                  :else {:claims (assoc claims id row) :count (+ (get acc :count) 1)})))))
+(fn inventory [g result]
+  (let [rows (reduce (lambda [acc r] (if (get acc :error) acc (add-claim g acc r false)))
+                     {:count 0 :claims {}} (get result "decisions"))]
+    (if (get rows :error) rows
+      (reduce (lambda [acc r] (if (get acc :error) acc (add-claim g acc r true)))
+              (assoc rows :count 0) (get result "terminals")))))
+
+; Locate the first bad declared event without echoing an arbitrary submitted
+; object into the diagnostic. Unexpected extra events need no key traversal.
+(fn bad-reply [where move reported]
+  (if (not (input/object? reported)) (assoc where :reason "expected-map")
+    (let [expected (get move :on)
+          key (first (filter (lambda [k] (not (= (get reported k) (get expected k))))
+                             (get move :events)))]
+      (if key
+        (assoc where :event key :required (get expected key)
+                     :reason (if (input/present? reported key) "redirected" "missing"))
+        (assoc where :reason "additional" :expectedCount (count expected)
+                     :reportedCount (count reported))))))
+(fn verify-move [g claims id row move]
+  (let [where (assoc (graph/point g id) :action (get row "action"))]
+    (cond (= nil move) (problem "ACTION_NOT_OFFERED" where)
+          (get move :spent) (problem "TOKEN_ALREADY_USED" (assoc where :once (get move :once)))
+          (get move :denied) (problem "RULE_VIOLATION" (assoc where :rule (get move :denied)))
+          (not (= (get row "once") (get move :once))) (problem "TOKEN_MISMATCH" where)
+          (not (= (get row "on") (get move :on)))
+          (problem "OUTCOMES_MISMATCH" (bad-reply where move (get row "on")))
+          :else
+          (let [children (get move :children) rank (get row "rank")
+                missing (first (filter (lambda [i] (not (get claims (get children i))))
+                                       (seq/indices (count children))))]
+            (if (not (= missing nil))
+              (problem "MISSING_BRANCH" (assoc where :event (get (get move :events) missing)
+                                                     :target (graph/point g (get children missing))))
+              (let [heights (map (lambda [k] (get (get claims k) "rank")) children)
+                    need (+ 1 (reduce (lambda [a b] (if (> a b) a b)) 0 heights))]
+                (if (= rank need) nil
+                  (problem "RANK_MISMATCH" (assoc where :required need :reported rank)))))))))
+(fn admit [agenda key]
+  (if (get (get agenda :seen) key) agenda
+    (assoc agenda :seen (assoc (get agenda :seen) key true) :queue (seq/append (get agenda :queue) key))))
+(fn walk [g claims agenda pos]
+  (let [queue (get agenda :queue)]
+    (if (= pos (count queue))
+      (if (= pos (count claims)) agenda (problem "UNREACHABLE_ROW" {:reachable pos :claimed (count claims)}))
+      (let [key (get queue pos) n (graph/node g key) row (get claims key)]
+        (cond (not row) (problem "MISSING_START" (graph/point g key))
+              (get n :terminal) (walk g claims agenda (+ pos 1))
+              :else
+              (let [move (get (get n :offers) (get row "action"))
+                    err (verify-move g claims key row move)]
+                (if err err
+                  (let [children (get move :children)
+                        more (reduce admit agenda children)
+                        advanced (assoc more :chosen (seq/append (get agenda :chosen) move)
+                                             :branches (+ (get agenda :branches) (count children)))]
+                    (walk g claims advanced (+ pos 1))))))))))
+(fn hard-proof [g claims]
+  (walk g claims {:chosen [] :branches 0 :queue ["0"] :seen {"0" true}} 0))
+
+; The controller is already known to terminate. A competing move is a
+; feasible replacement exactly when its targets can force a goal without
+; returning to this point and without changing preceding commitments.
+(fn preferences [g links claims chosen baseline locks position work]
+  (let [size (count (get g :queue))]
+    (if (= position (count chosen))
+      (let [locked (graph/evidence links size locks nil)]
+        {:spent (+ work (get locked :work))})
+      (let [move (get chosen position) key (get move :source)
+            offers (get (graph/node g key) :legal) row (get claims key)
+            possible (filter (lambda [a] (graph/settled? baseline a)) offers)
+            barrier (if (> (count possible) 1) (graph/evidence links size locks key)
+                      {:ranks baseline :work 0})
+            score (get move :score) id (get move :id)
+            rivals (filter (lambda [a]
+                      (and (not (= id (get a :id))) (>= (get a :score) score)
+                           (graph/settled? (get barrier :ranks) a))) possible)
+            rival (reduce (lambda [best other]
+                     (if (or (= nil best) (> (get other :score) (get best :score))) other best))
+                   nil rivals)
+            at (assoc (graph/point g key) :action id)]
+        (cond (not (= (get row "priority") score))
+              (problem "PRIORITY_MISMATCH" (assoc at :required score))
+              (not (graph/settled? (get barrier :ranks) move)) (problem "UNPROVEN_CHOICE" at)
+              rival (problem (if (> (get rival :score) score) "LOWER_PRIORITY" "EQUAL_PRIORITY")
+                             (assoc at :priority score :alternative (get rival :id) :score (get rival :score)))
+              :else (preferences g links claims chosen baseline (assoc locks key id)
+                                 (+ position 1) (+ work (get barrier :work))))))))
+(fn evidence [spec g walk spent]
+  {:certified true :states (count (get spec "states")) :actions (count (get spec "actions"))
+   :expanded (count (get g :queue)) :discovered (count (get g :queue))
+   :considered (get g :considered) :blocked (get g :blocked) :transitions (get g :transitions)
+   :reachable (count (get walk :queue)) :branches (get walk :branches)
+   :budget (get spec "budget" input/default-budget) :spent spent})
+(def fields ["certified" "states" "actions" "expanded" "discovered" "considered"
+             "blocked" "transitions" "reachable" "branches" "budget" "spent"])
+(fn compare-counts [actual expected]
+  (cond (not (exact? actual fields)) (problem "COVERAGE_FIELDS" {})
+        (> (get expected :spent) (get expected :budget)) (problem "PROOF_OVER_BUDGET" {})
+        :else
+        (let [counts [(get expected :certified) (get expected :states) (get expected :actions)
+                      (get expected :expanded) (get expected :discovered) (get expected :considered)
+                      (get expected :blocked) (get expected :transitions) (get expected :reachable)
+                      (get expected :branches) (get expected :budget) (get expected :spent)]
+              i (first (filter (lambda [j] (not (= (get counts j) (get actual (get fields j)))))
+                               (seq/indices (count fields))))]
+          (if (= i nil) nil
+            (problem "COVERAGE_MISMATCH" {:field (get fields i) :required (get counts i)})))))
+(fn finish [spec result g claims walk]
+  (let [links (graph/connect g)
+        baseline (graph/evidence links (count (get g :queue)) {} nil)
+        checked (preferences g links claims (get walk :chosen) (get baseline :ranks)
+                             {} 0 (+ (get g :work) (get baseline :work)))]
+    (if (get checked :error) (reply checked true false nil)
+      (let [coverage (evidence spec g walk (get checked :spent))
+            mismatch (compare-counts (get result "coverage") coverage)]
+        (reply mismatch true true coverage)))))
+(fn audit [spec result digest external]
+  (let [err (envelope spec result digest external)]
+    (if err (reply err false false nil)
+      (let [g (graph/index spec)]
+        (if (get g :error) (reject (get g :error) {})
+          (let [inv (inventory g result) claims (get inv :claims)]
+            (if (get inv :error) (reply inv false false nil)
+              (let [walk (hard-proof g claims)]
+                (if (get walk :error) (reply walk false false nil)
+                  (finish spec result g claims walk))))))))))
+(fn verify [spec result digest] (audit spec result digest true))
+(fn verify-value [spec result] (audit spec result nil false))
+(export verify verify-value reject digest?)

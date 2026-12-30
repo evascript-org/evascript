@@ -4,7 +4,7 @@
 (def RT-SHAPE-CAP 512)
 (fn rs-log [action name key value detail loc]
   (let [events (m32 RT-SHAPE-LOG)]
-    (if events
+    (if (and events (not (rt-evolution-probe)))
       (let [i (rt-size events)]
         (if (>= i RT-SHAPE-CAP) (s32 (+ events 4) (+ RT-SHAPE-CAP 1))
           (let [row (rt-new-seq RT-VEC 6)]
@@ -73,7 +73,7 @@
   (let [k (rt-kind v)]
     (cond
       (rs-is t (z "Any")) true
-      (rs-is t (z "Int")) (= k RT-SMALL)
+      (rs-is t (z "Int")) (rt-integer-kind k)
       (rs-is t (z "Number")) (rt-numeric v)
       (rs-is t (z "String")) (= k RT-STRING)
       (rs-is t (z "Bool")) (= k RT-BOOL)
@@ -90,7 +90,8 @@
 (fn rs-check [args]
   (let [t (rt-a args) v (rt-b args)]
     (if (rs-valid t v) v
-      (do (rt-say (rt-data (rt-c args))) (rt-say (z " "))
+      (do (if (rt-evolution-probe) (rt-fail (z "Type error during an evolution query")) 0)
+          (rt-say (rt-data (rt-c args))) (rt-say (z " "))
           (rt-fail (rt-data (rt-cat (rt-str (z "Expected ")) (rt-b t))))))))
 (fn rs-error [schema key code expected value loc]
   (let [issue (rt-new-seq RT-MAP 10) kind (rt-key code)]
@@ -183,5 +184,6 @@
 (fn rs-new [args]
   (let [r (rs-decode (rt-a args) (rt-b args) false (rt-c args))]
     (if (= (rt-a r) 6) (rt-b r)
-      (do (rt-say (z "Invalid record ")) (rt-say (rt-data (rt-b (rt-a args))))
+      (do (if (rt-evolution-probe) (rt-fail (z "Invalid record during an evolution query")) 0)
+          (rt-say (z "Invalid record ")) (rt-say (rt-data (rt-b (rt-a args))))
           (rt-say (z " ")) (rt-fail (rt-data (rt-display (rt-b r) true)))))))

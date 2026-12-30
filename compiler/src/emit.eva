@@ -102,12 +102,22 @@
   f)
 (fn is-integer [s]
   (or (digit (m8 s)) (and (or (= (m8 s) 45) (= (m8 s) 43)) (digit (m8 (+ s 1))))))
+(fn raw-significant [s]
+  (if (and (= (m8 s) 48) (digit (m8 (+ s 1)))) (raw-significant (+ s 1)) s))
+(fn raw-integer [node]
+  (let [s (token node) value (atoi s)]
+    (if (and (not (wasm)) (> (z-len s) 18))
+      (let [p (raw-significant (after-sign s)) n (z-len p)]
+        (if (or (> n 19) (and (= n 19)
+                (not (no-greater p (if (= (m8 s) 45) (z "9223372036854775808") (z "9223372036854775807"))))))
+          (problem node (z "Native integer is outside signed 64-bit range") s) 0)) 0)
+    value))
 (fn declare [n]
   (let [op (head n) name (token (second n)) a (third n)]
     (cond
       (same op (z "def"))
         (let [id (record CONST name n 0)]
-          (put id 16 (atoi (token a))) id)
+          (s64 (+ id 16) (raw-integer a)) id)
       (same op (z "fn"))
         (do
           (if (or (not (= (tag a) VECTOR)) (= (next a) 0))

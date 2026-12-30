@@ -96,6 +96,16 @@ if ./eva build 'args Ω.eva' -o 'args Ω.eva'; then fail "overwrote a source"; f
 if ./eva run --windows 'args Ω.eva'; then fail "ran a foreign image"; fi
 if ./eva check --storage 'args Ω.eva'; then fail "accepted Windows storage"; fi
 if ./eva check "$base/examples/appointments/preview.eva"; then fail "accepted native Linux desktop"; fi
+# Exercise the embedded module handoff features without an external SDK.
+./eva run "$base/tests/aot/evolution.eva"
+./eva run "$base/tests/aot/policy.eva"
+./eva new "$tmp/Relay" --template evolution
+./eva build "$tmp/Relay"
+./eva test "$tmp/Relay"
+./eva pack "$tmp/Relay"
+./Relay/dist/linux/Relay.elf
+./eva run "$tmp/Relay/src/decisions.eva"
+./eva run "$tmp/Relay/src/rollout.eva"
 cd "$base/examples/appointments"
 "$eva" check quote.eva
 [ "$("$eva" run quote.eva)" = "$(cat "$fixtures/target-quote.txt")" ] || fail "Linux quote differs"

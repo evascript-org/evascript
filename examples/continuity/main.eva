@@ -1,0 +1,10 @@
+(import "./dispatch.eva" :as service)
+(let [change (service/switch) proof (get change :proof)
+      rejected (first (get proof :candidates))
+      next (evolve-step (get change :live) :join)
+      result (evolve-step (get next :session) :serve)]
+  (print :already-delivered (get change :delivered))
+  (print :rejected (get rejected :name) (get rejected :witness))
+  (print :selected (get proof :chosen) :examined (get proof :examined)
+         :switch-effects (get change :switch-effects))
+  (print :after (get result :reply) (get result :effects)))

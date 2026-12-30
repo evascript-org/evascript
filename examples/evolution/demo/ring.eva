@@ -1,0 +1,21 @@
+; Layout 2. Separate counts, separate heads, interleaved ticket slots.
+; Advance one head modulo 4 without moving the remaining tickets.
+(fn layout [] 2)
+(fn count-at [lane] (+ 512 (* 4 lane)))
+(fn head-at [lane] (+ 520 (* 4 lane)))
+(fn reset-storage [] (mem-fill 512 0 48))
+(fn size [lane] (m32 (count-at lane)))
+(fn head [lane] (m32 (head-at lane)))
+(fn slot [lane index] (+ (+ 528 (* 8 index)) (* 4 lane)))
+(fn item [lane index] (m32 (slot lane (% (+ (head lane) index) 4))))
+(fn append-ticket [lane ticket]
+  (let [n (size lane)]
+    (s32 (slot lane (% (+ (head lane) n) 4)) ticket)
+    (s32 (count-at lane) (+ n 1))))
+(fn selected [lane] (item lane 0))
+(fn pop-ticket [lane]
+  (let [first (selected lane) at (head lane)]
+    (s32 (slot lane at) 0)
+    (s32 (head-at lane) (% (+ at 1) 4))
+    (s32 (count-at lane) (- (size lane) 1))
+    first))

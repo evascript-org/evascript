@@ -6,7 +6,9 @@
 (def NODE-COUNT 2332)
 (def FORMS 2336)
 (def MAX-DEPTH 256)
-(def MAX-NODES 270000)
+; Keep room for the root index and the directory even on raw fallback.
+(fn reader-room []
+  (< (+ (+ (m32 DOC-FREE) (* 4 (m32 NODE-COUNT))) 1048576) (client-document-limit)))
 (fn start-of [node] (if node (m32 node) 0))
 (fn end-of [node] (if node (int-at node 1) 0))
 (fn first-of [node] (if node (int-at node 2) 0))
@@ -56,7 +58,7 @@
 (fn read-item [p depth]
   (let [c (m8 p)]
     (cond
-      (or (> depth MAX-DEPTH) (>= (m32 NODE-COUNT) MAX-NODES)) (read-error p (z ":too-complex"))
+      (or (> depth MAX-DEPTH) (not (reader-room))) (read-error p (z ":too-complex"))
       (or (= c 0) (closer? c)) (malformed p)
       :else
         (let [node (doc-alloc 24)]

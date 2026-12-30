@@ -1,0 +1,66 @@
+; In-memory finite policies. The public model and proof use string keys,
+; the same names as the JSON protocol. No file or external action is run.
+(import "std/collections" :as seq)
+(import "std/json" :as wire)
+(import "./policy/input.eva" :as model)
+(import "./policy/policy.eva" :as generator)
+(import "./policy/certificate.eva" :as checker)
+
+(fn verify [spec proof]
+  (if (and (wire/value? spec) (wire/value? proof)) (checker/verify-value spec proof)
+    (checker/reject "NON_JSON_VALUE" {})))
+(fn stopped [status witness] {:status status :witness witness :proof nil})
+(fn solve [spec]
+  (if (wire/value? spec) (solve-model spec) (stopped :invalid {:code "NON_JSON_VALUE"})))
+(fn solve-model [spec]
+  (let [out (generator/synthesize spec) status (get out :status)]
+    (cond (= status "unknown") (stopped :unknown (get out :witness))
+          (= status "conflict") (stopped :conflict (get out :witness))
+          (= status "ambiguous") (stopped :ambiguous (get out :witness))
+          (not (= status "ok")) (stopped :invalid (get out :witness))
+          :else
+          ; Convert the generator's private keyword fields to the public
+          ; wire vocabulary before checking every row independently.
+          (let [raw (wire/encode out)
+                parsed (if (<= (count (utf8 raw)) 1048576) (wire/parse raw) nil)]
+            (if (not (and parsed (get parsed :ok))) (stopped :unknown {:code "EVIDENCE_LIMIT"})
+              (let [proof (get parsed :value) checked (verify spec proof)]
+                (if (get checked :verified)
+                  {:status :ready :proof proof :verification checked :witness nil}
+                  (stopped :invalid checked))))))))
+
+; Each recorded pair identifies the command actually issued and the outcome
+; returned by its host. Reconstruct spent rights from the model and trace.
+(fn at-point [rows state used i]
+  (if (= i (count rows)) nil
+    (let [r (get rows i)]
+      (if (and (= state (get r "state")) (= used (get r "used"))) r
+        (at-point rows state used (+ 1 i))))))
+(fn rejected [reason i]
+  {:status :invalid :witness {:code reason :index i}})
+(fn walk [proof history state used i]
+  (let [row (at-point (get proof "decisions") state used 0)]
+    (cond
+      (not row)
+        (cond (not (at-point (get proof "terminals") state used 0)) (rejected "MISSING_POINT" i)
+              (< i (count history)) (rejected "AFTER_TERMINAL" i)
+              :else {:status :terminal :state state :used used})
+      :else
+        (let [action (get row "action") on (get row "on") token (get row "once")
+              spent (if token (model/ordered (seq/append used token)) used)]
+          (if (= i (count history))
+            {:status :action :state state :used used :once token :usedAfter spent
+             :action action :on on :rank (get row "rank")}
+            (let [pair (get history i)]
+              (cond (not (and (= (type pair) :vector) (= 2 (count pair)))) (rejected "BAD_EVENT" i)
+                    (not (= action (first pair))) (rejected "UNEXPECTED_ACTION" i)
+                    (not (and (= :string (type (get pair 1))) (get on (get pair 1))))
+                      (rejected "UNEXPECTED_OUTCOME" i)
+                    :else (walk proof history (get on (get pair 1)) spent (+ i 1)))))))))
+(fn next [spec proof history]
+  (let [check (verify spec proof)]
+    (cond (not (get check :verified)) (stopped :invalid check)
+          (not (and (= :vector (type history)) (<= (count history) 256)))
+            (rejected "BAD_HISTORY" 0)
+          :else (walk proof history (get proof "initial") (get proof "used") 0))))
+(export solve verify next)

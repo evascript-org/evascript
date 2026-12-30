@@ -1,0 +1,202 @@
+; Compile unchanged on every target. The Node host in evolution.cjs adds
+; independent processes, I/O failures, binary fixtures and CLI diagnostics.
+(fn expect [actual desired]
+  (if (= actual desired) true (fail (str "Expected " desired ", got " actual))))
+(fn unchanged [out live status]
+  (expect (get out :status) status)
+  (expect (get out :session) live)
+  (expect (get out :effects) []))
+(fn same [v] v)
+(fn step [s event]
+  (let [n (+ s event)]
+    {:state n :reply n :effects (if (= event 0) [] [{:id (str "id/" n) :value false}])}))
+(fn double [v] (* 2 v))
+(evolution choices
+  (initial 0)
+  (current :old step same)
+  (candidate :normal same step same)
+  (candidate :fast same step double)
+  (inputs [0 1])
+  (depth 3)
+  (budget 28)
+  (preserve :monotonic [left right] (<= left right))
+  (preserve :path [path left right] (<= left (count path))))
+(def live (evolve-start choices))
+(def open (evolve-check live))
+(expect (type choices) :evolution)
+(expect (get open :status) :ambiguous)
+(expect (get (get open :witness) :history) [1])
+(expect (get (get open :witness) :leftValue) 1)
+(expect (get (get open :witness) :rightValue) 2)
+(unchanged (evolve-commit live open) live :ambiguous)
+(def a (evolve-observe live :first [1] 1))
+(def b (evolve-observe live :second [1 1] 4))
+(def agree (evolve-merge a (evolve-observe live :second [1 1] 2)))
+(def both (evolve-merge a b))
+(def approved (evolve-check agree))
+(expect (get (evolve-check a) :chosen) :normal)
+(expect (get (evolve-check b) :chosen) :fast)
+(expect (get (evolve-check (evolve-merge a a)) :chosen) :normal)
+(expect (get (evolve-check (evolve-merge b a)) :status) :conflict)
+(expect (get (evolve-check (evolve-merge a (evolve-observe live :first [1] 2))) :status) :invalid)
+(expect (get (evolve-check (evolve-observe live :outside [2] 0)) :status) :invalid)
+(expect (get (evolve-check (evolve-observe live :deep [0 0 0 0] 0)) :status) :invalid)
+(expect (get (evolve-check (evolve-merge a (evolve-observe (evolve-start choices) :b [] 0))) :status) :invalid)
+(unchanged (evolve-accept live both (evolve-check both)) live :conflict)
+(unchanged (evolve-accept live a approved) live :stale)
+(unchanged (evolve-commit live approved) live :stale)
+(unchanged (evolve-accept live agree (assoc approved :migrated 99)) live :stale)
+(let [later (get (evolve-step live 0) :session)]
+  (unchanged (evolve-accept later agree approved) later :stale))
+(let [out (evolve-accept live agree approved) active (get out :session)]
+  (expect (get out :status) :committed)
+  (expect (get out :effects) [])
+  (expect (get (evolve-check active) :status) :invalid)
+  (expect (get (evolve-step active 1) :effects) [{:id "id/1" :value false}]))
+
+; A three-parameter rule sees a chronological history, including [].
+(fn define-policy [forbidden]
+  (evolution
+    (initial 0) (current :v1 step same)
+    (candidate :v2 same step same)
+    (inputs [1 0]) (budget 6) (depth 2)
+    (preserve :sequence [history x y] (and (= x y) (not (= history forbidden))))))
+(let [s (evolve-start (define-policy [0 1])) proof (evolve-check s)]
+  (expect (get proof :status) :conflict)
+  (expect (get (get proof :witness) :history) [0 1])
+  (expect (get (get proof :witness) :rule) :sequence)
+  (unchanged (evolve-commit s proof) s :conflict))
+(let [s (evolve-start (define-policy [])) proof (evolve-check s)]
+  (expect (get proof :status) :conflict) (expect (get proof :examined) 0))
+(let [s (evolve-start (define-policy [2])) proof (evolve-check s)
+      other (evolve-start (define-policy [2]))]
+  (expect (get proof :status) :ready)
+  (unchanged (evolve-commit other proof) other :stale)
+  (unchanged (evolve-commit s (assoc proof :chosen :other)) s :stale)
+  (expect (get (evolve-commit s proof) :status) :committed))
+
+; A checkpoint contains no callback, pending notification or authority.
+(fn publish [s i] {:state i :reply false :effects [{:id "unique" :value nil}]})
+(evolution sender
+  (initial false) (current :v1 publish same)
+  (candidate :v2 same publish same)
+  (inputs [nil]) (budget 1) (depth 1)
+  (preserve :state [x y] (= x y))
+  (handoff :tickets [s] true))
+(evolution receiver (current :v2 publish same) (handoff :tickets [s] (= s nil)))
+(evolution wrong-port (current :v2 publish same) (handoff :other [s] true))
+(evolution wrong-shape (current :v2 publish same) (handoff :tickets [s] false))
+(evolution wrong-view (current :v2 publish (lambda [s] false)) (handoff :tickets [s] true))
+(let [s (evolve-start sender) proof (evolve-check s)
+      changed (get (evolve-commit s proof) :session)
+      first-step (evolve-step changed nil) live2 (get first-step :session)
+      data (evolve-save live2) blob (get data :bytes)
+      resumed (evolve-resume receiver blob) sink (get resumed :session)
+      duplicate (evolve-step sink false)]
+  (expect (get proof :migrated) false)
+  (expect (get first-step :reply) false)
+  (expect (get first-step :effects) [{:id "unique" :value nil}])
+  (expect (get data :status) :saved)
+  (expect (get data :revision) 2)
+  (expect (get resumed :status) :resumed)
+  (expect (get resumed :effects) [])
+  (expect (evolve-save sink) data)
+  (unchanged duplicate sink :invalid)
+  (expect (get (get duplicate :witness) :kind) :duplicate-effect)
+  (expect (get (evolve-resume wrong-port blob) :reason) :channel)
+  (expect (get (evolve-resume wrong-shape blob) :reason) :state)
+  (expect (get (evolve-resume sender blob) :reason) :version)
+  (expect (get (evolve-resume wrong-view blob) :reason) :projection)
+  (expect (get (evolve-resume receiver (slice blob 0 20)) :reason) :frame))
+(expect (get (evolve-check (evolve-start receiver)) :status) :invalid)
+(expect (get (evolve-save live) :reason) :handoff)
+(expect (get (evolve-save nil) :reason) :session)
+(expect (get (evolve-resume nil nil) :reason) :plan)
+(expect (get (evolve-check {}) :status) :invalid)
+
+; Ordinary equality ignores key order. A callback can still observe it.
+(fn serialize [state input] {:state (json input) :reply nil :effects []})
+(def forward {:a 1 :b 2})
+(def backward {:b 2 :a 1})
+(expect forward backward)
+(evolution order
+  (initial "") (current :v1 serialize same) (candidate :v2 same serialize same)
+  (inputs [[forward]]) (depth 1) (budget 1)
+  (preserve :echo [a b] (= a b)))
+(let [origin (evolve-start order) answer (json [forward])
+      correct (evolve-observe origin :answer [[forward]] answer)
+      incorrect (evolve-observe origin :answer [[backward]] answer)]
+  (expect (get (evolve-check correct) :status) :ready)
+  (expect (get (evolve-check incorrect) :status) :invalid))
+
+; A function obtained from a runtime parameter has no static binding.
+(fn computed [target]
+  (evolution (initial 0) (current :v1 target same) (candidate :v2 same step same)
+             (inputs [0]) (depth 1) (budget 1) (preserve :eq [x y] (= x y))))
+(expect (get (evolve-check (evolve-start (computed same))) :status) :invalid)
+(expect (get (evolve-check (evolve-start (computed step))) :status) :ready)
+
+; Intent and evolution may be active in the same compilation.
+(intent options (input [x] [[1]]) (candidates v [1 2]) (predict (+ v x)))
+(expect (solve options) [1 2])
+; Two upgrades, three layouts. Each program declares its own current version.
+; Never carry an approval or emit a simulated effect across a restart.
+(fn pack-pair [n] [n])
+(fn from-pair [s] (get s 0))
+(fn pack-row [s] {:n (from-pair s)})
+(fn from-row [s] (get s :n))
+(fn pair-step [s event]
+  (let [r (step (from-pair s) event)]
+    (assoc r :state (pack-pair (get r :state)))))
+(fn row-step [s event]
+  (let [r (step (from-row s) event)]
+    (assoc r :state {:n (get r :state)})))
+(evolution one-to-two
+  (initial 0) (current :v1 step same)
+  (candidate :v2 pack-pair pair-step from-pair)
+  (inputs [0 1]) (depth 2) (budget 6)
+  (preserve :count [x y] (= x y))
+  (handoff :chain [s] (= :number (type s))))
+(evolution two-to-three
+  (initial [0]) (current :v2 pair-step from-pair)
+  (candidate :v3 pack-row row-step from-row)
+  (inputs [0 1]) (depth 2) (budget 6)
+  (preserve :count [x y] (= x y))
+  (handoff :chain [s] (= :vector (type s))))
+(evolution three-only
+  (current :v3 row-step from-row)
+  (handoff :chain [s] (= :map (type s))))
+(let [v1 (get (evolve-step (evolve-start one-to-two) 1) :session)
+      ticket (evolve-check v1)
+      c2 (evolve-commit v1 ticket)
+      b2 (evolve-save (get c2 :session))
+      r2 (evolve-resume two-to-three (get b2 :bytes))
+      v2 (get r2 :session)
+      served (evolve-step v2 1)
+      next (get served :session)
+      proposal (evolve-check next)
+      c3 (evolve-commit next proposal)
+      b3 (evolve-save (get c3 :session))
+      r3 (evolve-resume three-only (get b3 :bytes))
+      v3 (get r3 :session)]
+  (expect (get c2 :status) :committed)
+  (expect (get c2 :effects) [])
+  (expect (get b2 :revision) 2)
+  (expect (get r2 :status) :resumed)
+  (unchanged (evolve-commit v2 ticket) v2 :stale)
+  (expect (get served :effects) [{:id "id/2" :value false}])
+  (expect (get proposal :migrated) {:n 2})
+  (expect (get c3 :status) :committed)
+  (expect (get c3 :effects) [])
+  (expect (get b3 :revision) 4)
+  (expect (get (evolve-resume two-to-three (get b3 :bytes)) :reason) :version)
+  (expect (get r3 :status) :resumed)
+  (expect (get r3 :effects) [])
+  (expect (evolve-save v3) b3)
+  (unchanged (evolve-step v3 -1) v3 :invalid)
+  (let [third (evolve-step v3 1) after (get third :session)]
+    (expect (get third :reply) 3)
+    (expect (get third :effects) [{:id "id/3" :value false}])
+    (unchanged (evolve-step after -1) after :invalid)
+    (unchanged (evolve-step after -2) after :invalid)))
+(print "Evolution contract checks passed")

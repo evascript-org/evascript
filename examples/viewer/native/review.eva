@@ -7,11 +7,9 @@
 (embed REVIEW-FLAT "../review/proposals/flat.eva")
 (embed REVIEW-RESTORED "../review/proposals/restored.eva")
 (embed REVIEW-REVERSED "../review/proposals/reversed.eva")
-(def MAX-BUTTONS 320)
 (def MAX-SESSION 131072)
 (def REVIEWING 2544)
 (def REVIEW-STATE 2548)
-(def REVIEW-EVENTS 2552)
 (def CLI-REVIEW 2556)
 (def CLI-REPORT 2560)
 (def CLI-STAGE 2564)
@@ -23,7 +21,6 @@
 (def REVIEW-SOURCE 2588)
 (def CLI-ROUND 2592)
 (fn init-review []
-  (s32 REVIEW-EVENTS (rt-alloc (* MAX-BUTTONS 32)))
   (s32 REVIEW-STATE (rt-blob RT-STRING MAX-SESSION))
   (s32 (+ (m32 REVIEW-STATE) 4) 0)
   (s32 SCRATCH-START (m32 RT-HEAP)))
@@ -58,11 +55,12 @@
 (fn review-icon [a] (draw-app-mark (small-at a 0) (small-at a 1) (small-at a 2)) 0)
 (fn review-hit [a]
   ; Button names must outlive the frame's scratch storage.
-  (let [i (m32 BUTTON-COUNT) name (text-at a 0) n (rt-zlen name)
-        saved (+ (m32 REVIEW-EVENTS) (* i 32))]
-    (if (or (> n 31) (>= i MAX-BUTTONS)) (rt-fail (z "Invalid review button")) 0)
-    (rt-bool (button (text-copy saved name n) (small-at a 1) (small-at a 2)
-                     (small-at a 3) (small-at a 4) (small-at a 5)))))
+  (let [i (m32 BUTTON-COUNT) name (text-at a 0) n (rt-zlen name)]
+    (if (> n 35) (rt-fail (z "Invalid internal review command")) 0)
+    (let [arg (if (equal-z name (z ":fd-source")) (fd-link (rt-nth a 1)) (small-at a 1))
+          hot (button 0 arg (small-at a 2) (small-at a 3) (small-at a 4) (small-at a 5))]
+      (if (< i (m32 BUTTON-COUNT)) (text-copy (+ (button-slot i) 28) name n) 0)
+      (rt-bool hot))))
 (fn review-code [a]
   (let [n (small-at a 0)]
     (rt-str (cond (= n 0) REVIEW-BROKEN (= n 1) REVIEW-FIXED (= n 2) REVIEW-LATE
@@ -88,12 +86,13 @@
          (= (lower-byte (m8 (+ p 2))) 115) (= (lower-byte (m8 (+ p 3))) 111)
          (= (lower-byte (m8 (+ p 4))) 110))))
 (fn read-report-file [p]
-  (let [src (m32 INCOMING)
+  (let [stage (client-stage-mark)
         h (if (and p (report-path p) (= 0 (band (win-attributes p) 1040))) (win-open p) -1)
-        n (if (= h -1) -1 (try-read h))]
+        n (if (= h -1) -1 (try-read h JSON-MAX-BYTES)) src (m32 INCOMING)]
     (if (not (= h -1)) (WClose h) 0)
-    (if (and (> n 0) (= (rt-zlen src) n) (rt-valid-utf8 src (+ src n)))
-      (rt-str (+ src (bom-length src))) 0)))
+    (let [value (if (and (> n 0) (= (rt-zlen src) n) (rt-valid-utf8 src (+ src n)))
+                   (rt-str (+ src (bom-length src))) 0)]
+      (s32 INCOMING 0) (client-stage-rewind stage) value)))
 (fn history-save [buffer value]
   (if (or (= value 0) (> (rt-size (rt-text value)) MAX-SESSION)) false
     (do (text-copy (rt-data buffer) (rt-data value) (rt-size value))

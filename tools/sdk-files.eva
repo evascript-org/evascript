@@ -73,7 +73,8 @@
   ["LICENSE" "eva.exe" "EvaView.exe" "eva-linux.elf" "docs/native.md" "tools/distribute.eva" "tools/sdk-files.eva" "tools/portable.md"
    "tools/make-sdk.eva" "tools/verify-sdk.eva" "tests/aot/language.eva"
    "tests/aot/language.expected" "tests/aot/language.cjs" "docs/measurements/endurance-v2.7.json"
-   "tools/library.eva" "tests/aot/catalog.cjs" "docs/library-v4.json"
+   "tools/library.eva" "tests/aot/catalog.cjs" "docs/library-v4.json" "docs/library-v5.json"
+   "docs/evolution.md" "docs/evolution.zh-CN.md"
    "runtime/eva-library.mjs" "examples/library/service.eva" "examples/library/host.c" "docs/extensions.md"
    "tests/aot/library-host.c" "tests/aot/extension.cjs"
    "tests/aot/vendor.cjs"
@@ -87,10 +88,10 @@
    "docs/study.md" "tools/study/session.eva" "tools/study/present.ps1"
    "tools/study/cards.eva" "tools/study/zh-CN.eva" "tools/study/extra.eva"
    "tools/study/missed.eva" "tests/aot/study.cjs"
-   "bin/v4.0.0/appointments/BookingService.exe" "bin/v4.0.0/appointments/ReadOnlyService.exe"
-   "bin/v4.0.0/appointments/AppointmentDesk.exe" "bin/v4.0.0/appointments/images.json"
-   "bin/v4.0.0/appointments/OpenAppointments.exe"
-   "bin/v4.0.0/appointments/Preview.exe" "bin/v4.0.0/appointments/Preview.wasm" "bin/v4.0.0/appointments/Preview.html"
+   "bin/v5.0.0-preview.1/appointments/BookingService.exe" "bin/v5.0.0-preview.1/appointments/ReadOnlyService.exe"
+   "bin/v5.0.0-preview.1/appointments/AppointmentDesk.exe" "bin/v5.0.0-preview.1/appointments/images.json"
+   "bin/v5.0.0-preview.1/appointments/OpenAppointments.exe"
+   "bin/v5.0.0-preview.1/appointments/Preview.exe" "bin/v5.0.0-preview.1/appointments/Preview.wasm" "bin/v5.0.0-preview.1/appointments/Preview.html"
    "compiler/sources.txt" "compiler/sdk.txt"
    "docs/android-native.md" "docs/android-native.zh-CN.md"
    "tests/aot/android.cjs" "tests/aot/native-host.cjs" "tests/aot/native-scene.cjs" "tests/aot/native-ui.eva" "tests/aot/native-ui.c"
@@ -98,12 +99,20 @@
    "tests/aot/pocket.cjs" "tests/aot/pocket.eva" "tests/aot/pocket-stream.cjs" "tests/aot/pocket-host.c"
    "tests/aot/native-kernel.eva" "tests/aot/native-kernel.c"
    "tests/aot/binary.eva" "tests/aot/files.eva" "tests/aot/fluxdrop.eva"
+   "tests/aot/evolution.eva" "tests/aot/evolution.cjs" "tests/aot/evolution-models.cjs"
+   "tests/aot/policy.eva" "tests/aot/policy-models.cjs"
+   "tests/aot/evolution-android/README.md" "tests/aot/evolution-android/run.cjs"
+   "tests/aot/evolution-android/device.cjs" "tests/aot/evolution-android/receiver.c"
+   "tests/aot/evolution-android/meter.eva" "tests/aot/evolution-android/relay.eva"
+   "tests/aot/evolution-android/sink.eva"
    "tests/aot/intents.eva" "tests/aot/sequence.eva" "tests/aot/serialization.eva"
    "tests/aot/game.cjs" "tests/aot/suite.cjs" "tests/aot/x64-expr.cjs" "tests/aot/isolated.ps1" "tests/aot/timing.ps1"
    "tests/aot/macros.cjs"
    "tests/aot/shapes.eva" "tests/aot/shapes.cjs" "tests/aot/booking.cjs" "docs/records.md"
    "tests/aot/trace.eva" "tests/aot/trace.cjs" "docs/debug.md"
    "tests/aot/optimizer.eva" "tests/aot/differential.cjs" "tests/aot/viewer.cjs" "tests/aot/viewer-review.cjs"
+   "tests/aot/surface-host.eva" "tests/aot/surface.eva"
+   "tests/aot/save-host.eva" "tests/aot/save.eva"
    "tests/aot/viewer-session.eva"
    "tests/aot/json.eva" "tests/aot/json.cjs" "tests/aot/router.eva"
    "tests/aot/http.eva" "tests/aot/http-client.eva" "tests/aot/http.cjs"
@@ -122,10 +131,10 @@
    "examples/server/docker/README.md" "examples/server/docker/compose.yaml" "examples/server/docker/Dockerfile"
    "examples/server/docker/start.ps1" "examples/server/docker/verify.eva"
    "tests/aot/project.cjs" "tests/aot/project-files.ps1"
-   "bin/v4.0.0/EvaLocal.exe" "bin/v4.0.0/EvaClient.exe" "bin/v4.0.0/server-check.wasm"
+   "bin/v5.0.0-preview.1/EvaLocal.exe" "bin/v5.0.0-preview.1/EvaClient.exe" "bin/v5.0.0-preview.1/server-check.wasm"
    "tests/aot/viewer-dialog.ps1"])
 (fn outputs [name]
-  (map (lambda [ext] (str "bin/v4.0.0/" name "." ext)) ["exe" "html" "wasm" "zip"]))
+  (map (lambda [ext] (str "bin/v5.0.0-preview.1/" name "." ext)) ["exe" "html" "wasm" "zip"]))
 (fn prepend [out file] (cons file out))
 (fn files [groups]
   (reduce (lambda [out group] (reduce prepend out group)) () groups))

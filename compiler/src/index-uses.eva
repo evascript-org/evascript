@@ -16,19 +16,25 @@
           (ix-params m vec (ix-after vec n) (ix-push (ix-child n) scope))
         (not (ix-binding-name n)) (do (ix-report m (z "E_PARAMETER") n) scope)
         :else (ix-params m vec (ix-after vec n) (ix-push n scope))))
+(fn ix-evo-api [s]
+  (or (same s (z "evolve-start")) (same s (z "evolve-step"))
+      (same s (z "evolve-check")) (same s (z "evolve-commit"))
+      (same s (z "evolve-save")) (same s (z "evolve-resume"))
+      (same s (z "evolve-observe")) (same s (z "evolve-merge")) (same s (z "evolve-accept"))))
 (fn ix-reserved-op [s]
   (or (same s (z "solve")) (same s (z "verify")) (same s (z "predict"))
       (same s (z "counterexample")) (same s (z "diff")) (same s (z "ask"))
+      (ix-evo-api s)
       (same s (z "observe")) (same s (z "decode-record")) (same s (z "observe-field"))
       (same s (z "explain")) (same s (z "trace")) (same s (z "Ok")) (same s (z "Err")) (same s (z "Some")) (same s (z "None"))))
 (fn ix-write-use [d n tag spelling role]
-  (if (>= (ix IX-USES) IX-MAX-USES) (ix-bad)
+  (if (not (ix-use (ix IX-USES))) (ix-bad)
     (let [u (ix-use (ix IX-USES))]
       (ix-add IX-USES) (mem-fill u 0 40)
       (s32 u d) (ip u 8 (ix-store spelling)) (ip u 12 (ig n 8)) (ip u 16 (ig n 12))
       (ip u 20 tag) (ip u 24 role) (ip u 28 tag) (ip u 32 (ig n 4)))))
 (fn ix-effect [d n s cap]
-  (if (>= (ix IX-ACCESS) 4096) (ix-bad)
+  (if (not (ix-access (ix IX-ACCESS))) (ix-bad)
     (let [a (ix-access (ix IX-ACCESS))]
       (ix-add IX-ACCESS) (s32 a d) (ip a 4 (ix-store s)) (ip a 8 cap)
       (ip a 12 (ig n 8)) (ip a 16 (ig n 12)) (ip a 20 (ig n 4)))))
@@ -109,6 +115,7 @@
             (same h (z "lambda")) (ix-body d n first scope false)
             (same h (z "->")) (do (ix-expression d first scope) (ix-stages d n (ix-third n) scope))
             (same h (z "match")) (do (ix-expression d first scope) (ix-arms d n (ix-third n) scope 0))
+            (same h (z "evolution")) (ix-evo-clauses d n first scope)
             (reserved-name h) (ix-sequence d n first scope)
             :else
               (do
@@ -129,6 +136,20 @@
       (if (or (not expr) (band flag seen)) (ix-report (m32 d) (z "E_MATCH") n) 0)
       (if expr (ix-expression d expr inner) 0)
       (ix-arms d form (ix-after form expr) scope (bor seen flag)))))
+(fn ix-evo-clauses [d form n scope]
+  (if (or (not n) (ix IX-LIMIT)) 0
+    (let [h (ix-head n) a (ix-second n) b (ix-third n)]
+      ; Retain the version/rule names for tooling, never state or input data.
+      (if (or (same h (z "current")) (same h (z "candidate"))
+              (same h (z "preserve")) (same h (z "handoff")))
+        (ix-token-site d (ix-child n) IX-RULE (ix-store h)
+          (if (and (= (ix-kind a) 58) (< (ig a 4) 96)) (ix-store (ix-word a)) 0)) 0)
+      (cond (or (same h (z "preserve")) (same h (z "handoff"))) (ix-body d n b scope false)
+            (or (same h (z "candidate")) (same h (z "current"))) (ix-sequence d n b scope)
+            (or (same h (z "initial")) (same h (z "inputs")) (same h (z "depth"))
+                (same h (z "budget"))) (ix-sequence d n a scope)
+            :else (ix-report (m32 d) (z "E_EVOLUTION") n))
+      (ix-evo-clauses d form (ix-after form n) scope))))
 (fn ix-clauses [d form n scope]
   (if (or (not n) (ix IX-LIMIT)) 0
     (let [h (ix-head n) a (ix-second n) b (ix-third n)
@@ -152,6 +173,7 @@
         (same h (z "defmacro")) 0
         (same h (z "def")) (if d (ix-expression d (ix-third n) 0) 0)
         (same h (z "intent")) (if d (ix-clauses d n (ix-third n) 0) 0)
+        (and d (same h (z "evolution"))) (ix-evo-clauses d n (ix-third n) 0)
         (or (same h (z "extern")) (same h (z "include")) (same h (z "expose")) (same h (z "thread-entry"))
             (same h (z "embed")) (same h (z "callback")) (same h (z "app-icon")))
           (ix-effect (ig m 40) n h (z "native-host"))

@@ -155,11 +155,11 @@ try {
     for(let n=0;n<11;n++)many.write("unit"+n+".eva","(fn play [] "+"(+ 1 2) ".repeat(3000)+")");
     const huge=JSON.parse(scan(compiler,["inspect",many.project,"--json"]));
     assert(huge.complete && !huge.truncated);
-    assert(huge.behavior.truncated);
-    assert.equal(huge.behavior.sites.length,32768);
+    assert(!huge.behavior.truncated);
+    assert.equal(huge.behavior.sites.length,33000);
     const limited=many.view("behavior","--focus","unit0.eva::play");
     assert.equal(limited.total,3000);
-    assert.equal(limited.indexComplete,false);
+    assert.equal(limited.indexComplete,true);
   } finally {many.clean()}
   if(!process.argv.includes("--portable")){
     for(const [app,symbol] of [["calculator","model.eva::evaluate"],["fluxdrop","game.eva::play"]]){

@@ -71,14 +71,48 @@
     (let [next (+ col (cell-span p col))]
       (if (> next target) p
         (cell-position (+ p (rt-rune-step p)) end next target)))))
-(fn index-lines [p table row start widest]
+; Long rows (logs, generated data or source) get one sparse checkpoint
+; about every 512 bytes. Store both byte offsets and measured columns:
+; a tab, combining mark or CJK glyph makes these different coordinates.
+(fn line-storage [start end]
+  (let [d (doc-alloc 32) slots (quot (- end start) 512)]
+    (set-int d 6 (if slots (doc-alloc (* slots 12)) 0))
+    (set-int d 7 0) d))
+(fn checkpoint-end [p end]
+  (if (and (< p end) (= (band (m8 p) 192) 128)) (checkpoint-end (+ p 1) end) p))
+(fn index-columns [d start p end col]
+  (if (<= (- end p) 512) (cell-column p end col)
+    (let [q (checkpoint-end (+ p 512) end) c (cell-column p q col) i (int-at d 7)
+          slot (+ (int-at d 6) (* i 12))]
+      (s32 slot start) (set-int slot 1 q) (set-int slot 2 c) (set-int d 7 (+ i 1))
+      (index-columns d start q end c))))
+(fn lookup-column [base start key target low high]
+  ; The last strictly smaller checkpoint preserves the first matching
+  ; caret position even if multiple scalars have zero advance.
+  (if (>= low high)
+    (let [p (+ base (* 12 (- low 1)))]
+      (if (and low (= (m32 p) start)) p 0))
+    (let [mid (quot (+ low high) 2) p (+ base (* 12 mid)) row (m32 p)]
+      (if (or (< row start) (and (= row start) (< (int-at p key) target)))
+        (lookup-column base start key target (+ mid 1) high)
+        (lookup-column base start key target low mid)))))
+(fn indexed-point [start end target]
+  (let [d (active) p (if (and (> (- end start) 512) (> target 0) (int-at d 7))
+                     (lookup-column (int-at d 6) start 2 target 0 (int-at d 7)) 0)]
+    (if p (cell-position (int-at p 1) end (int-at p 2) target)
+      (cell-position start end 0 target))))
+(fn indexed-column [start end]
+  (let [d (active) p (if (and (> (- end start) 512) (int-at d 7))
+                     (lookup-column (int-at d 6) start 1 end 0 (int-at d 7)) 0)]
+    (if p (cell-column (int-at p 1) end (int-at p 2)) (cell-column start end 0))))
+(fn index-lines [d p table row start widest]
   (let [c (m8 p)]
     (if (or (= c 0) (= c 10))
-      (let [max-col (n-max widest (cell-column start p 0))]
+      (let [max-col (n-max widest (index-columns d start start p 0))]
         (set-int table row start)
         (if (= c 0) (do (set-int table (+ row 1) (+ p 1)) max-col)
-          (index-lines (+ p 1) table (+ row 1) (+ p 1) max-col)))
-      (index-lines (+ p 1) table row start widest))))
+          (index-lines d (+ p 1) table (+ row 1) (+ p 1) max-col)))
+      (index-lines d (+ p 1) table row start widest))))
 (fn opener? [c] (or (= c 40) (= c 91) (= c 123)))
 (fn closer? [c] (or (= c 41) (= c 93) (= c 125)))
 (fn wide-blank [p]
@@ -131,10 +165,10 @@
       (mem-fill (+ p style-delta) style (- tail p))
       (mark-lexemes tail end style-delta))))
 (fn document [start end]
-  (let [d (doc-alloc 24) rows (line-count start 1)
+  (let [d (line-storage start end) rows (line-count start 1)
         table (doc-alloc (* 4 (+ rows 1))) styles (doc-alloc (+ 1 (- end start)))]
     (s32 d start) (set-int d 1 end) (set-int d 2 table) (set-int d 3 rows)
-    (set-int d 4 (index-lines start table 0 start 0))
+    (set-int d 4 (index-lines d start table 0 start 0))
     (set-int d 5 styles)
     (mark-lexemes start end (- styles start))
     d))

@@ -70,7 +70,7 @@
           (not (= a b)) false
           (or (= a RT-MAP) (= a RT-VEC) (= a RT-LIST))
             (and (= (rt-size x) (rt-size y)) (pv-fields x y 0 depth))
-          (or (= a RT-FN) (= a RT-INTENT)) false
+          (rt-private-kind a) false
           (= a RT-RECORD) (and (= (rt-a x) (rt-a y)) (pv-compatible (rt-c x) (rt-c y) (+ 1 depth)))
           (or (= a RT-OPTION) (= a RT-RESULT))
             (and (= (rt-a x) (rt-a y)) (pv-compatible (rt-b x) (rt-b y) (+ 1 depth)))
@@ -86,7 +86,7 @@
 (fn pv-signature [v depth]
   (let [kind (rt-kind v)]
     (cond (> depth 64) (rt-fail (z "State schema too deep"))
-          (or (= kind RT-FN) (= kind RT-INTENT)) (rt-fail (z "Expected data-only preview state"))
+          (rt-private-kind kind) (rt-fail (z "Expected data-only preview state"))
           (or (= kind RT-VEC) (= kind RT-MAP) (= kind RT-LIST))
             (rt-two (rt-small kind) (pv-signature-items v (rt-new-seq RT-VEC (rt-size v)) 0 depth))
           (= kind RT-RECORD)

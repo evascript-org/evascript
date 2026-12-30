@@ -79,7 +79,7 @@
     (equal-z name (z "trial"))
       (within (s32 CLI-TRIAL (number-argument value)) 0 6)
     (equal-z name (z "find"))
-      (and (<= (rt-zlen value) MAX-QUERY) (s32 CLI-FIND value))
+      (and (<= (rt-zlen value) (query-budget)) (s32 CLI-FIND value))
     (equal-z name (z "scale")) (s32 CLI-SCALE (parse-scale value))
     (equal-z name (z "line")) (> (s32 CLI-LINE (number-argument value)) 0)
     (equal-z name (z "snapshot"))

@@ -71,6 +71,7 @@
     (cond (or (= k 0) (= k RT-SMALL) (= k RT-BOOL)) (do (s32 (+ p 4) v) next)
           (or (= k RT-FN) (= k RT-INTENT))
             (rt-fail (z "Channels cannot transfer closures or intents"))
+          (rt-private-kind k) (rt-fail (z "Channels cannot transfer private values"))
           (rt-stored-items k)
             (do (s32 (+ p 4) (rt-size v)) (message-items v 0 next (+ depth 1)))
           :else
@@ -84,6 +85,7 @@
   (let [cursor (m32 JOB-LOCAL) p (m32 cursor) k (m32 p) n (m32 (+ p 4)) next (+ p 8)]
     (s32 cursor next)
     (cond (or (= k 0) (= k RT-SMALL) (= k RT-BOOL)) n
+          (rt-private-kind k) (rt-fail (z "Invalid private channel value"))
           (rt-stored-items k) (message-fields (rt-new-seq k n) 0)
           :else (do (s32 cursor (+ next n))
                     (if (= k RT-DOUBLE)

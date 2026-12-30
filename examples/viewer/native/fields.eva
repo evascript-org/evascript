@@ -30,7 +30,24 @@
       (rt-set file 2 (if (ig m 4) (rt-str (ig m 4)) 0))
       (rt-set out (* i 2) (rt-str (m32 m))) (rt-set out (+ 1 (* i 2)) file)
       (fd-index out (+ i 1)))))
-(fn fd-files [] (fd-index (rt-new-seq RT-MAP (* 2 (ix IX-FILES))) 0))
+; The source map and field model share scratch space with the drawing
+; callback. Charge the actual paths and labels, reserving room for decoded
+; evidence, temporary values and the frame. This is independent of the
+; validation limits of fields.json and trace.json.
+(def FD-NO-ROOM 500)
+(fn fd-file-room [i left]
+  (cond (< left 0) -1 (>= i (ix IX-FILES)) left
+        :else (fd-file-room (+ i 1) (- left (+ 224 (rt-zlen (m32 (ix-file i))))))))
+(fn fd-row-room [i left previous]
+  (cond (< left 0) false (>= i (ix IX-FIELDS)) true
+        :else
+         (let [r (ix-attr i) owner (m32 r) bytes (+ 160 (+ (rt-zlen (ig r 4))
+                                      (if (= previous owner) 0 (rt-zlen (ig owner 4)))))]
+           (fd-row-room (+ i 1) (- left bytes) owner))))
+(fn fd-budget [] (quot (- (m32 RT-LIMIT) (m32 RT-HEAP)) 4))
+(fn fd-files []
+  (if (< (fd-file-room 0 (fd-budget)) 0) (rt-new-seq RT-MAP 0)
+    (fd-index (rt-new-seq RT-MAP (* 2 (ix IX-FILES))) 0)))
 (fn fd-fields [files out i owner name]
   (if (>= i (ix IX-FIELDS)) out
     (let [r (ix-attr i) d (m32 r) m (m32 d) row (rt-new-seq RT-VEC 5)
@@ -48,11 +65,11 @@
 (fn fd-load []
   (pg! DV-SINGLE (and (dv-active) (or (m32 CLI-LIVE) (not (= (win-attributes (ix-full (z "trace.json"))) -1)))))
   (let [mark (m32 RT-HEAP) n (fd-read) dst (m32 FD-BYTES)]
+    (pg! FD-NO-ROOM (not (fd-row-room 0 (fd-file-room 0 (fd-budget)) 0)))
     (pg! FD-INIT (pg PG-MODE)) (pg! FD-RAW n) (s32 (+ dst 4) 0)
     (pg! FD-STATE
-      (cond (= n 0) 0
-            (or (= n -2) (> n (if (pg DV-SINGLE) DV-MAX FD-MAX))
-                (> (ix IX-FIELDS) 256) (> (ix IX-FILES) 256)) 4
+      (cond (pg FD-NO-ROOM) 4 (= n 0) 0
+            (or (= n -2) (> n (if (pg DV-SINGLE) DV-MAX FD-MAX))) 4
             (< n 0) 2
             (or (not (ix-complete)) (ix IX-OUTSIDE)) 3
             :else
@@ -72,9 +89,9 @@
   (ix-recheck) (cond (fd-active) (fd-check) (wb-active) (wb-check) :else 0))
 (fn fd-state [] (if (ix IX-STALE) 3 (pg FD-STATE)))
 (fn fd-model []
-  (let [files (fd-files) args (rt-new-seq RT-VEC (if (dv-active) 13 7))]
+  (let [files (if (pg FD-NO-ROOM) (rt-new-seq RT-MAP 0) (fd-files)) args (rt-new-seq RT-VEC (if (dv-active) 13 7))]
     (rt-set args 0 (m32 FD-BYTES)) (rt-set args 1 (rt-small (fd-state)))
-    (rt-set args 2 files) (rt-set args 3 (fd-rows files))
+    (rt-set args 2 files) (rt-set args 3 (if (pg FD-NO-ROOM) (rt-new-seq RT-VEC 0) (fd-rows files)))
     (rt-set args 4 (rt-small (pg FD-CASE))) (rt-set args 5 (rt-bool (pg FD-ONLY)))
     (if (dv-active) (dv-model args)
       (do (rt-set args 6 (rt-small (pg FD-ROW)))
@@ -93,8 +110,14 @@
     (write-z (z "\n")) (s32 RT-HEAP mark)))
 (fn fd-case [id] (pg! FD-CASE id) (pg! FD-ROW 0) (if (not (m32 CLI-LIVE)) (dv-reset) 0))
 (fn fd-filter [n] (pg! FD-ONLY n) (fd-case 0))
+; A link is internal to this frame. Its full-width file ID and line
+; must survive both the drawing callback and the later click.
+(def FD-LINE-BASE 4294967296)
+(fn fd-link [pair]
+  (if (rt-small? pair) (rt-integer pair)
+    (+ (* (small-at pair 0) FD-LINE-BASE) (small-at pair 1))))
 (fn fd-source [link]
-  (let [id (quot link 32768) line (band link 32767) state (fd-state)]
+  (let [id (quot link FD-LINE-BASE) line (% link FD-LINE-BASE) state (fd-state)]
     (fd-verify)
     (if (and (= state (fd-state)) (not (ix IX-STALE)) (>= id 0) (< id (ix IX-FILES))
              (> line 0) (<= line (ig (ix-file id) 8)))

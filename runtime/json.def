@@ -1,1 +1,2 @@
 (__json-parse p-json-parse 1 1)
+(__json-value? p-json-value 1 1)

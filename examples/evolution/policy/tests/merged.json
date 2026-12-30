@@ -1,0 +1,16 @@
+{
+  "schema": "evascript.policy/v1",
+  "states": ["live","paused","ready","old","new"],
+  "initial": "live",
+  "mustReach": ["new","old"],
+  "actions": [
+    {"id":"freeze","from":["live"],"on":{"ok":"paused","fail":"old"}},
+    {"id":"memory","from":["paused"],"on":{"ok":"ready","fail":"old"}},
+    {"id":"disk","from":["paused"],"on":{"ok":"ready","fail":"old"}},
+    {"id":"switch","from":["ready"],"once":"route","on":{"ok":"new","fail":"old"}}
+  ],
+  "rules": [
+    {"id":"no-persistent-copy","at":["paused"],"forbid":["disk"]},
+    {"id":"durable-handoff","at":["paused"],"allow":["disk"]}
+  ]
+}

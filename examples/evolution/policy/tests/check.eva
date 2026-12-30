@@ -1,0 +1,150 @@
+; Black-box checks cross the JSON boundary before looking up a command.
+(import "std/collections" :as seq)
+(import "std/json" :as wire)
+(import "std/test" :as test)
+(import "../../../../stdlib/policy/policy.eva" :as policy)
+
+(def dir (get (args) 0 "examples/evolution/policy/tests"))
+(fn read-model [name] (wire/decode (read-limited (path-join dir name) 131072)))
+(fn run [spec] (wire/decode (wire/encode (policy/synthesize spec))))
+(fn subset [a b] (seq/every? (lambda [s] (seq/contains? b s)) a))
+(fn located [rows state used]
+  (filter (lambda [row]
+    (and (= state (get row "state")) (= (count used) (count (get row "used")))
+         (subset used (get row "used")))) rows))
+(fn play [plan state used rank outcomes actions]
+  (let [moves (located (get plan "decisions") state used)
+        ends (located (get plan "terminals") state used)]
+    (cond (not (= 1 (+ (count moves) (count ends)))) "NO_UNIQUE_ROW"
+          (not (empty? ends))
+          (if (and (empty? outcomes) (= 0 (get (first ends) "rank"))
+                   (seq/contains? (get plan "mustReach") state))
+            [state used actions] "BAD_TERMINAL")
+          (empty? outcomes) "INCOMPLETE"
+          :else
+          (let [cmd (first moves) token (get cmd "once") next (get (get cmd "on") (first outcomes))]
+            (cond (not (< 0 (get cmd "rank") rank)) "NO_PROGRESS"
+                  (= next nil) "OUTCOME_MISSING"
+                  (and token (seq/contains? used token)) "RESEND"
+                  :else (play plan next (if token (seq/append used token) used)
+                              (get cmd "rank") (rest outcomes)
+                              (seq/append actions (get cmd "action"))))))))
+(fn replay [plan outcomes]
+  (if (and (= "ok" (get plan "status")) (get (get plan "coverage") "certified"))
+    (play plan (get plan "initial") (get plan "used") 1000 outcomes []) "REFUSED"))
+(fn blocked [result]
+  (test/check (and (= [] (get result "decisions")) (= [] (get result "terminals"))
+                   (not (get (get result "coverage") "certified"))
+                   (not (= nil (get result "witness"))) (= "REFUSED" (replay result [])))
+              "A failed proof exposed a policy")
+  (get result "status"))
+(fn why [r] (get (get r "witness") "code"))
+(fn change [spec rules] (run (assoc spec "rules" rules)))
+(fn commands [plan] (map (lambda [d] (get d "action")) (get plan "decisions")))
+(fn check [name got want] (test/expect name got want))
+(def take (read-model "takeover.json"))
+(def merged (read-model "merged.json"))
+(def outbox (read-model "outbox.json"))
+(def plan (run take))
+(def path ["freeze" "capture" "restore" "check" "switch"])
+(def yes (map (lambda [x] "ok") path))
+(def success (replay plan yes))
+(def failures
+  (map (lambda [i]
+    (let [events (seq/append (slice yes 0 i) "fail")
+          used (if (= i 4) ["notify" "route"] ["notify"])]
+      (check (str "retain old at " (get path i)) (replay plan events)
+             ["old" used (slice path 0 (+ i 1))])))
+    (seq/indices (count path))))
+(def shuffled (assoc take "states" (seq/reverse (get take "states"))
+                           "actions" (seq/reverse (get take "actions"))
+                           "rules" (seq/reverse (get take "rules"))))
+(def loop (run (assoc take "used" ["route" "notify"])))
+(def branch-a (change merged [(first (get merged "rules"))]))
+(def branch-b (change merged [(get (get merged "rules") 1)]))
+(def tie (change merged []))
+(def combined (run merged))
+(def mail (run outbox))
+(def used (run (assoc outbox "used" ["invoice"])))
+(def direct
+  {"schema" "evascript.policy/v1" "initial" "s" "states" ["s" "t" "g"] "mustReach" ["g"]
+   "actions" [{"id" "fast" "from" ["s"] "on" {"go" "g"}}
+              {"id" "via" "from" ["s"] "on" {"go" "t"}}
+              {"id" "finish" "from" ["t"] "on" {"go" "g"}}]})
+(def preferred {"id" "choose" "prefer" ["via"] "priority" 8})
+(def ban {"id" "block" "forbid" ["via"]})
+(def tied (change direct [preferred {"id" "also" "prefer" ["fast"] "priority" 8}]))
+(def trap (run (assoc direct "actions"
+  [{"id" "attempt" "from" ["s"] "on" {"win" "g" "again" "s"}}])))
+(def dead (run (assoc direct "actions"
+  [{"id" "attempt" "from" ["s"] "on" {"win" "g" "loss" "t"}}])))
+(def risky (change direct [{"id" "insist" "prefer" ["via"] "priority" 9}
+                           {"id" "keep" "at" ["t"] "forbid" ["finish"]}]))
+(def spent (get (get plan "coverage") "spent"))
+(def partial (run (assoc take "budget" (- spent 1))))
+(def unknowns
+  (map (lambda [b]
+         (let [r (run (assoc take "budget" b))]
+           (check (str "budget " b)
+                  [(blocked r) (why r) (<= (get (get r "coverage") "spent") b)]
+                  ["unknown" "BUDGET" true])))
+       [0 1 12 59 99 (- spent 1)]))
+(def cases
+  [(check "main status" (get plan "status") "ok")
+   (check "actual wire commands" (commands plan) path)
+   (check "rank certificate" (map (lambda [r] (get r "rank")) (get plan "decisions")) [5 4 3 2 1])
+   (check "happy path" success ["new" ["notify" "route"] path])
+   (check "all transitions" (get (get plan "coverage") "branches") 10)
+   (check "distinguish old before and after cutover" (count (get plan "terminals")) 3)
+   (check "unknown host event" (replay plan ["other"]) "OUTCOME_MISSING")
+   (check "input order" (wire/encode (run shuffled)) (wire/encode plan))
+   (check "irrevocable old route" [(blocked loop) (get (get loop "witness") "reason")]
+          ["conflict" "cycle"])
+   (check "no resend on timeout" (replay mail ["timeout" "found"])
+          ["posted" ["invoice"] ["send" "look-up"]])
+   (check "no resend under alternate ID" (replay mail ["timeout" "missing"])
+          ["review" ["invoice"] ["send" "look-up"]])
+   (check "cold restart" (replay used ["found"]) ["posted" ["invoice"] ["look-up"]])
+   (check "unconstrained handoff" [(blocked tie) (why tie)] ["ambiguous" "EQUAL_PRIORITY"])
+   (check "left feasible" (commands branch-a) ["freeze" "memory" "switch"])
+   (check "right feasible" (commands branch-b) ["freeze" "disk" "switch"])
+   (check "merge conflict" [(blocked combined) (get (get combined "witness") "state")]
+          ["conflict" "paused"])
+   (check "merge causes" (map (lambda [b] (get b "rules")) (get (get combined "witness") "blocked"))
+          [["no-persistent-copy"] ["durable-handoff"]])
+   (check "unequal lengths still ambiguous" (blocked (run direct)) "ambiguous")
+   (check "prefer longer" (commands (change direct [preferred])) ["via" "finish"])
+   (check "priority cannot override prohibition" (commands (change direct [preferred ban])) ["fast"])
+   (check "priority cannot override dead end" (commands risky) ["fast"])
+   (check "equal priorities" [(blocked tied) (get (get tied "witness") "tied")] ["ambiguous" 2])
+   (check "no fairness assumption" [(blocked trap) (get (get trap "witness") "repeatFrom")] ["conflict" 0])
+   (check "all replies matter" [(blocked dead) (get (get dead "witness") "state")] ["conflict" "t"])
+   (check "initial goal" (replay (run (assoc direct "initial" "g" "budget" 1)) []) ["g" [] []])
+   (check "last unit" (get (run (assoc take "budget" spent)) "status") "ok")
+   (check "never expose incomplete policy" (get (get partial "witness") "phase") "certify")
+   (check "duplicate JSON key" (get (policy/parse "{\"x\":0,\"x\":1}") :status) "invalid")
+   (check "null input" (get (policy/parse "null") :status) "invalid")
+   (check "UTF-8 BOM" (get (policy/parse (str "\ufeff" (wire/encode direct))) :status) "ambiguous")])
+(def bad
+  [(assoc take "schema" "other") (assoc take "initial" "lost?") (assoc take "mustReach" [])
+   (assoc take "states" ["live" "live"]) (assoc take "budget" -1) (assoc take "budget" true)
+   (assoc take "budget" 0.5) (assoc take "used" ["untracked"])
+   (assoc take "rules" [{"id" "x" "permit" ["capture"]}])
+   (assoc take "rules" [{"id" "x" "at" ["other"] "allow" []}])
+   (assoc take "rules" [{"id" "x" "prefer" ["capture"]}])
+   (assoc take "rules" [{"id" "x" "forbid" ["unknown"]}])
+   (assoc take "rules" [ban ban]) (assoc direct "rules" [preferred preferred])
+   (assoc take "rules" [{"id" "x" "ensure" {"fail" "other"}}])
+   (assoc take "actions" [(first (get take "actions")) (first (get take "actions"))])
+   (assoc take "actions" [{"id" "a" "once" nil "from" ["live"] "on" {"ok" "new"}}])
+   (assoc take "actions" [{"id" "a" "from" ["old"] "on" {"ok" "new"}}])
+   (assoc take "actions" [{"id" "a" "from" ["live"] "on" {"ok" "undefined"}}])
+   (assoc take "actions" [{"id" "a" "from" ["live"] "on" {}}])
+   (assoc take "extra" false)])
+(def negatives (seq/map-indexed (lambda [i s] (check (str "invalid " i) (blocked (run s)) "invalid")) bad))
+(def results (test/run (seq/concat [cases failures unknowns negatives])))
+(print (wire/encode {:checks results :takeover (get plan "coverage")
+                     :timeout (replay mail ["timeout" "found"])
+                     :merge {:left (commands branch-a) :right (commands branch-b)
+                             :together (get combined "witness")}
+                     :ambiguity (get tie "witness") :budget (get partial "witness")}))

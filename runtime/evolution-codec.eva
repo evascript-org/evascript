@@ -1,0 +1,151 @@
+; EVS1 is a portable, bounded data frame, not a memory dump. No function,
+; heap address, record descriptor or authority crosses the instance boundary.
+; The CRC detects accidental damage. Trust must come from the caller.
+; Equal maps can have different iteration and serialization orders. An
+; observation may inspect either, so ordinary map equality is insufficient.
+; One side of every comparison is validated data or a fresh receipt.
+(fn ec-same-items [a b i]
+  (cond (= i (rt-size a)) true
+        (not (ec-same (rt-nth a i) (rt-nth b i))) false
+        :else (ec-same-items a b (+ i 1))))
+(fn ec-same [a b]
+  (if (= a b) true
+    (let [k (rt-kind a)]
+      (cond (or (not (= k (rt-kind b))) (not k) (= k RT-BOOL)
+                (= k RT-SMALL) (rt-private-kind k)) false
+            (not (= (rt-size a) (rt-size b))) false
+            (rt-data-items k) (ec-same-items a b 0)
+            :else (rt-eq-bytes (rt-data a) (rt-data b) (rt-size a))))))
+(fn p-evolution-same [args] (rt-bool (ec-same (rt-a args) (rt-b args))))
+
+(def EC-MAGIC 827545157)
+(def EC-MAX 4194304)
+(def EC-ITEMS 131072)
+(def EC-MAP-SLOTS 8192)
+(fn ec-code [v]
+  (let [k (rt-kind v)]
+    (cond (= v 0) 0 (= v 2) 1 (= v 6) 2
+          (= k RT-SMALL) 3 (= k RT-DOUBLE) 4
+          (= k RT-BYTES) 5 (= k RT-STRING) 6 (= k RT-KEY) 7
+          (= k RT-VEC) 8 (= k RT-LIST) 9 (= k RT-MAP) 10
+          (= k RT-OPTION) 11 (= k RT-RESULT) 12
+          :else -1)))
+(fn ec-kind [code]
+  (cond (= code 5) RT-BYTES (= code 6) RT-STRING (= code 7) RT-KEY
+        (= code 8) RT-VEC (= code 9) RT-LIST (= code 10) RT-MAP
+        (= code 11) RT-OPTION :else RT-RESULT))
+(fn ec-size-items [count v level i total]
+  (if (= i (rt-size v)) total
+    (let [n (ec-size count (rt-nth v i) level)]
+      (if (or (not n) (> n (- EC-MAX total))) 0
+        (ec-size-items count v level (+ i 1) (+ total n))))))
+(fn ec-size [count v level]
+  (let [code (ec-code v)]
+    (s32 count (+ 1 (m32 count)))
+    (cond (or (> level 64) (> (m32 count) EC-ITEMS) (< code 0)) 0
+          (<= code 2) 1
+          (= code 3) 5
+          (= code 4) 9
+          (<= code 7) (if (> (rt-size v) (- EC-MAX 5)) 0 (+ 5 (rt-size v)))
+          (and (= code 10) (> (rt-size v) EC-MAP-SLOTS)) 0
+          :else (ec-size-items count v (+ level 1) 0 5))))
+(fn ec-write-items [p v i]
+  (if (= i (rt-size v)) p
+    (ec-write-items (ec-write p (rt-nth v i)) v (+ i 1))))
+(fn ec-write [p v]
+  (let [code (ec-code v) q (+ p 1)]
+    (s8 p code)
+    (cond (<= code 2) q
+          (= code 3) (do (s32 q (rt-unpack v)) (+ q 4))
+          (= code 4) (do (mem-copy q (rt-data v) 8) (+ q 8))
+          :else
+            (let [n (rt-size v) body (+ q 4)]
+              (s32 q n)
+              (if (<= code 7)
+                (do (mem-copy body (rt-data v) n) (+ body n))
+                (ec-write-items body v 0))))))
+(fn ec-crc [p end] (rt-crc-init 0) (rt-crc-data p end -1))
+(fn p-evolution-store [args]
+  (let [v (rt-a args) count (rt-alloc 8)]
+    (s32 count 0)
+    (let [n (ec-size count v 0)]
+      (if (not n) 0
+        (let [out (rt-blob RT-BYTES (+ 16 n)) base (rt-data out) body (+ base 16)
+              end (ec-write body v)]
+          (s32 base EC-MAGIC) (s32 (+ base 4) n) (s32 (+ base 8) (m32 count))
+          (s32 (+ base 12) (ec-crc body end)) out)))))
+
+; Cursor holds remaining unassigned slots and the last decoded value. A
+; return cursor of zero signals malformed input, independently of nil data.
+(fn ec-yield [cursor end value] (s32 (+ cursor 4) value) end)
+(fn ec-sum-ok [v kind]
+  (or (and (not (= kind RT-OPTION)) (not (= kind RT-RESULT)))
+      (and (= (rt-kind (rt-a v)) RT-BOOL)
+           (or (= kind RT-RESULT) (= (rt-a v) 6) (= (rt-b v) 0)))))
+(fn ec-map-key [v i key]
+  (if (not (rt-key? key)) false
+    (let [n (rt-size v)]
+      ; Do not inspect the uninitialized remainder of this map.
+      (s32 (+ v 4) i)
+      (let [unique (< (rt-find v key 0) 0)]
+        (s32 (+ v 4) n) unique))))
+(fn ec-read-items [cursor p end level kind v i]
+  (if (= i (rt-size v))
+    (if (ec-sum-ok v kind) (ec-yield cursor p v) 0)
+    (let [after (ec-read cursor p end level) value (m32 (+ cursor 4))]
+      (if (or (not after)
+              (and (= kind RT-MAP) (= (band i 1) 0) (not (ec-map-key v i value))))
+        0
+        (do (rt-set v i value)
+            (ec-read-items cursor after end level kind v (+ i 1)))))))
+(fn ec-read-payload [cursor p end level code n]
+  (let [kind (ec-kind code)]
+    (cond
+      (or (< n 0) (> n (- end p))) 0
+      (<= code 7)
+        (cond (and (= kind RT-KEY) (or (< n 2) (not (= (m8 p) 58)))) 0
+              (and (not (= kind RT-BYTES)) (not (rt-valid-utf8 p (+ p n)))) 0
+              :else (ec-yield cursor (+ p n) (rt-copy kind p n)))
+      (or (> n (m32 cursor))
+          (and (= code 10) (or (band n 1) (> n EC-MAP-SLOTS)))
+          (and (>= code 11) (not (= n 2)))) 0
+      :else
+        (do (s32 cursor (- (m32 cursor) n))
+            (ec-read-items cursor p end (+ level 1) kind (rt-new-seq kind n) 0)))))
+(fn ec-read [cursor p end level]
+  (if (or (>= p end) (> level 64)) 0
+    (let [code (m8 p) q (+ p 1)]
+      (cond
+        (< code 3) (ec-yield cursor q (cond (= code 0) 0 (= code 1) 2 :else 6))
+        (or (> code 12) (< (- end q) 4)) 0
+        (= code 3)
+          (let [n (m32 q)]
+            (if (or (< n -536870912) (> n 536870911)) 0
+              (ec-yield cursor (+ q 4) (rt-small n))))
+        (= code 4)
+          (if (or (< (- end q) 8) (= (band (m32 (+ q 4)) 2146435072) 2146435072)) 0
+            (ec-yield cursor (+ q 8) (rt-box q)))
+        :else (ec-read-payload cursor (+ q 4) end level code (m32 q))))))
+(fn ec-load [base size]
+  (let [body (+ base 16) end (+ base size) count (m32 (+ base 8))]
+    (if (or (not (= (m32 base) EC-MAGIC)) (not (= (m32 (+ base 4)) (- size 16)))
+            (< count 1) (> count EC-ITEMS) (> count (- size 16))
+            (not (= (m32 (+ base 12)) (ec-crc body end))))
+      0
+      (let [mark (m32 RT-HEAP) cursor (rt-alloc 8)]
+        (s32 cursor (- count 1)) (s32 (+ cursor 4) 0)
+        (if (and (= (ec-read cursor body end 0) end) (= (m32 cursor) 0))
+          (m32 (+ cursor 4))
+          (do (s32 RT-HEAP mark) 0))))))
+(fn p-evolution-load [args]
+  (let [v (rt-a args)]
+    (if (and (= (rt-kind v) RT-BYTES) (> (rt-size v) 16) (<= (rt-size v) (+ 16 EC-MAX)))
+      (ec-load (rt-data v) (rt-size v)) 0)))
+(fn ec-ledger [v i]
+  (if (= i (rt-size v)) true
+    (let [id (rt-nth v i)]
+      (if (and (= (rt-kind id) RT-STRING) (> (rt-size id) 0) (= (rt-nth v (+ i 1)) 6))
+        (ec-ledger v (+ i 2)) false))))
+(fn p-evolution-ledger [args]
+  (let [v (rt-a args)]
+    (rt-bool (and (= (rt-kind v) RT-MAP) (ec-ledger v 0)))))

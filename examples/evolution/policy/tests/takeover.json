@@ -1,0 +1,24 @@
+{
+  "schema": "evascript.policy/v1",
+  "states": ["live","paused","captured","restored","verified","new","old","lost"],
+  "initial": "live",
+  "mustReach": ["new","old"],
+  "used": ["notify"],
+  "budget": 4096,
+  "actions": [
+    {"id":"freeze","from":["live"],"on":{"ok":"paused","fail":"old"}},
+    {"id":"capture","from":["paused"],"on":{"ok":"captured","fail":"old"}},
+    {"id":"restore","from":["captured"],"on":{"ok":"restored","fail":"old"}},
+    {"id":"restore-fast","from":["captured"],"on":{"ok":"restored","fail":"old"}},
+    {"id":"check","from":["restored"],"on":{"ok":"verified","fail":"old"}},
+    {"id":"switch","from":["live","paused","captured","restored","verified"],"once":"route","on":{"ok":"new","fail":"old"}},
+    {"id":"reissue","from":["restored","verified"],"once":"notify","on":{"ok":"new","fail":"old"}},
+    {"id":"discard","from":["paused","captured","restored","verified"],"on":{"ok":"new","fail":"lost"}},
+    {"id":"restart","from":["verified"],"on":{"ok":"live","fail":"old"}}
+  ],
+  "rules": [
+    {"id":"keep-old-on-failure","ensure":{"fail":"old"}},
+    {"id":"gate-cutover","at":["live","paused","captured","restored"],"forbid":["switch"]},
+    {"id":"trusted-restore","at":["captured"],"prefer":["restore"],"priority":5}
+  ]
+}

@@ -25,7 +25,7 @@
   (or (same op (z "new")) (same op (z "test")) (same op (z "pack"))
       (and (same op (z "build")) (app-build-options 1))))
 (fn app-usage []
-  (say (z "  eva new <directory> [--template web|console|desktop|android]\n"))
+  (say (z "  eva new <directory> [--template web|console|desktop|android|evolution]\n"))
   (say (z "  eva build [directory] [--target windows|linux|web|wasm|android]\n"))
   (say (z "  eva test [directory] [--target target]\n"))
   (say (z "  eva pack [directory] [--target target] [--apk]\n")) 0)
@@ -85,10 +85,23 @@
     (cat3 base settings (z "\n}\n"))))
 (fn app-new-dir [path]
   (if (not (app-create path)) (die (z "Choose a new project directory. Cannot create") path) 0))
+(fn app-evolution-file [dir file]
+  (app-write dir (cat (z "src/") file) (sdk-source (cat (z "examples/continuity/") file))))
+(fn app-evolution [dir id]
+  (app-evolution-file dir (z "fifo.eva"))
+  (app-evolution-file dir (z "dispatch.eva"))
+  (app-evolution-file dir (z "main.eva"))
+  (app-evolution-file dir (z "send.eva"))
+  (app-evolution-file dir (z "receive.eva"))
+  (app-evolution-file dir (z "decisions.eva"))
+  (app-evolution-file dir (z "rollout.eva"))
+  (app-write dir (z "tests/smoke.eva") (app-template (z "evolution-test.eva") id)))
 (fn app-new []
-  (if (not (m32 APP-ROOT)) (die (z "Usage: eva new <directory> [--template web|console|desktop|android]") 0) 0)
+  (if (not (m32 APP-ROOT)) (die (z "Usage: eva new <directory> [--template web|console|desktop|android|evolution]") 0) 0)
   (let [dir (app-absolute (m32 APP-ROOT)) id (dir-end dir dir)
-        kind (if (m32 APP-KIND) (m32 APP-KIND) (z "web")) target (app-default kind)]
+        template (if (m32 APP-KIND) (m32 APP-KIND) (z "web"))
+        evolution (same template (z "evolution"))
+        kind (if evolution (z "console") template) target (app-default kind)]
     (if (not (app-id id))
       (die (z "Use an application name starting with a letter, followed by letters, digits, '-' or '_'.") 0) 0)
     (app-dir (app-parent dir))
@@ -96,12 +109,14 @@
     (app-new-dir (app-join dir (z "src"))) (app-new-dir (app-join dir (z "tests")))
     (app-new-dir (app-join dir (z "assets"))) (app-new-dir (app-join dir (z "scripts")))
     (app-new-dir (app-join dir (z "platforms")))
-    (app-write dir (z "src/main.eva") (app-template (if (same kind (z "console")) (z "console.eva") (z "ui.eva")) id))
-    (app-write dir (z "src/model.eva") (app-template (z "model.eva") id))
-    (app-write dir (z "tests/smoke.eva") (app-template (z "smoke.eva") id))
+    (if evolution (app-evolution dir id)
+      (do
+        (app-write dir (z "src/main.eva") (app-template (if (same kind (z "console")) (z "console.eva") (z "ui.eva")) id))
+        (app-write dir (z "src/model.eva") (app-template (z "model.eva") id))
+        (app-write dir (z "tests/smoke.eva") (app-template (z "smoke.eva") id))))
     (app-write dir (z "assets/.gitkeep") (z "")) (app-write dir (z "scripts/.gitkeep") (z ""))
     (app-write dir (z "platforms/.gitkeep") (z ""))
-    (app-write dir (z "README.md") (cat (app-template (z "README.md") id)
+    (app-write dir (z "README.md") (cat (app-template (if evolution (z "evolution.md") (z "README.md")) id)
       (if (= target 5)
         (z "\nOn Windows with the Android toolchain, run `eva pack --apk` in the project\nor `pwsh -File ./android/Pack-Project.ps1` in the extracted native ZIP.\n")
         (z ""))))

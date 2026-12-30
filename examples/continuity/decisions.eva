@@ -1,0 +1,30 @@
+; Two teams propose observable outcomes on different histories. Each
+; proposal is feasible on its own. No shipping decision follows from that.
+(fn enqueue [jobs op]
+  (let [next (cond (= op :arrive) (+ jobs 1) (> jobs 0) (- jobs 1) :else 0)]
+    {:state next :reply next :effects []}))
+(fn keep [x] x)
+(fn single-lane [jobs] {:jobs jobs :rounds jobs})
+(fn two-lanes [jobs] {:jobs jobs :rounds (/ (+ jobs (% jobs 2)) 2)})
+(evolution estimates
+  (initial 0)
+  (current :old enqueue single-lane)
+  (candidate :steady keep enqueue single-lane)
+  (candidate :parallel keep enqueue two-lanes)
+  (inputs [:arrive :finish])
+  (depth 3)
+  (budget 28)
+  (preserve :queue-length [before after] (= (get before :jobs) (get after :jobs))))
+(let [live (evolve-start estimates)
+      question (get (evolve-check live) :witness)
+      a (evolve-observe live :support [:arrive :arrive] {:jobs 2 :rounds 2})
+      b (evolve-observe live :sales [:arrive :arrive :arrive] {:jobs 3 :rounds 2})
+      merged (evolve-merge a b)
+      review (evolve-check merged)
+      agreed (evolve-merge a (evolve-observe live :sales [:arrive :arrive :arrive] {:jobs 3 :rounds 3}))
+      proof (evolve-check agreed)]
+  (print :question (get question :history) (get question :leftValue) (get question :rightValue))
+  (print :separately (get (evolve-check a) :chosen) (get (evolve-check b) :chosen))
+  (print :together (get (evolve-accept live merged review) :status)
+         (map (lambda [c] (get c :witness)) (get review :candidates)))
+  (print :agreed (get proof :chosen) (get (evolve-accept live agreed proof) :status)))

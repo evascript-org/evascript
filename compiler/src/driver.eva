@@ -33,7 +33,7 @@
   (say (z "             [--focus output.field] [--context description] [--json]\n"))
   (say (z "  eva check [--tools|--kernel|--storage|--android] [--stats|--json] file.eva\n"))
   (say (z "  eva sdk -o new-directory\n"))
-  (say (z "  SDK modules: std/review, std/json, std/router, std/parallel, std/http and std/http/client (Windows)\n"))
+  (say (z "  SDK modules: std/review, std/policy, std/json, std/router, std/parallel, std/http and std/http/client (Windows)\n"))
   (say (z "  eva --view [file.eva|folder|report.json]\n"))
   (say (z "  eva build --android [--ui|--kernel] file.eva -o new-directory\n"))
   (say (z "  eva build --library [--wasm] file.eva -o new-directory|module.wasm\n"))

@@ -42,7 +42,7 @@ try {
     $env:Path = ''
     $env:EVASCRIPT_COMPILER = $null
     Invoke-PortableStep $eva @('run','--tools','tools/make-sdk.eva','--',"bin/$leaf")
-    $name = 'EvaScript-4.0.0-x64.zip'
+    $name = 'EvaScript-5.0.0-preview.1-x64.zip'
     $zip = Join-Path $build $name
     [IO.Compression.ZipFile]::ExtractToDirectory($zip, $folder)
     Set-Location -LiteralPath $folder
@@ -55,6 +55,8 @@ try {
     Invoke-PortableStep $hostExe @('run','tests/aot/language.eva')
     Invoke-PortableStep $node @('tests/aot/docs.cjs',$hostExe)
     Invoke-PortableStep $node @('tests/aot/apps.cjs',$hostExe)
+    Invoke-PortableStep $node @('tests/aot/evolution.cjs',$hostExe)
+    Invoke-PortableStep $node @('tests/aot/evolution-android/run.cjs',$hostExe)
     Invoke-PortableStep $node @('tests/aot/android.cjs',$hostExe,'--portable')
     Invoke-PortableStep $node @('tests/aot/pocket.cjs',$hostExe,'--portable')
     if ($PSVersionTable.PSVersion -ge [version]'7.4') {
@@ -70,9 +72,9 @@ try {
     Invoke-PortableStep $node @('tests/aot/behavior-map.cjs',$hostExe,(Join-Path $folder 'EvaView.exe'),'--portable')
     Invoke-PortableStep $node @('tests/aot/measurements.cjs',$hostExe,(Join-Path $folder 'EvaView.exe'))
     Invoke-PortableStep $node @('tests/aot/measurements-31.cjs',$hostExe,(Join-Path $folder 'EvaView.exe'))
-    Invoke-PortableStep $node @('tests/aot/benchmark-view.cjs','bin/v4.0.0/EvaBench')
+    Invoke-PortableStep $node @('tests/aot/benchmark-view.cjs','bin/v5.0.0-preview.1/EvaBench')
     Invoke-PortableStep '.\EvaView.exe' @('--folder','examples/appointments','--graph','journey','--window-test')
-    Invoke-PortableStep $node @('tests/aot/desktop.cjs',$hostExe,'--portable','bin/v4.0.0/appointments')
+    Invoke-PortableStep $node @('tests/aot/desktop.cjs',$hostExe,'--portable','bin/v5.0.0-preview.1/appointments')
     $review = @('run','--tools','tools/recheck-appointments.eva','--','bin/review')
     Invoke-PortableStep $hostExe $review
     $verified = Get-Content -Raw -LiteralPath bin/review/verified.json | ConvertFrom-Json
@@ -117,7 +119,7 @@ try {
     Invoke-PortableStep $hostExe @('run','--tools','tools/build-appointments.eva','--','bin/restored')
     foreach ($app in 'AppointmentDesk.exe','BookingService.exe') {
         if ((Get-FileHash -LiteralPath "bin/restored/$app").Hash -ne
-            (Get-FileHash -LiteralPath "bin/v4.0.0/appointments/$app").Hash) {
+            (Get-FileHash -LiteralPath "bin/v5.0.0-preview.1/appointments/$app").Hash) {
             throw "Restored build differs for $app"
         }
     }

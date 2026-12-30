@@ -1,6 +1,8 @@
 ; Rebuildable source set shared by the viewer ZIP and the full SDK.
 (def sources
-  ["evaui/native/base.eva" "evaui/native/canvas.eva" "evaui/native/input.eva"
+  ["evaui/native/base.eva" "evaui/native/canvas.eva" "evaui/native/input.eva" "evaui/native/memory.eva"
+   "evaui/native/multiline.eva" "evaui/native/save.eva" "evaui/native/picture.eva" "evaui/native/paragraph.eva"
+   "evaui/native/glyph.eva" "evaui/native/ink.eva" "evaui/native/print.eva"
    "evaui/native/folder.eva" "examples/viewer/assets/EvaView.ico"
    "examples/viewer/README.md" "examples/viewer/viewer.eva"
    "examples/viewer/expansion.eva" "examples/viewer/profile.eva"

@@ -1,0 +1,29 @@
+; The receiver links only this implementation. Pending tickets are the
+; read stack followed by the reversed write stack.
+(import "std/collections" :as seq)
+(fn pending [s] (seq/concat [(get s 1) (seq/reverse (get s 2))]))
+(fn view [s] {:issued (first s) :pending (pending s)})
+(fn ordered? [items i last-id]
+  (or (= i (count items))
+      (and (= (get items i) (+ last-id 1))
+           (ordered? items (+ i 1) (+ last-id 1)))))
+(fn valid? [s]
+  (and (= :vector (type s)) (= 3 (count s))
+       (= :number (type (first s))) (<= 0 (first s)) (= 0 (% (first s) 1))
+       (= :vector (type (get s 1))) (= :list (type (get s 2)))
+       (let [items (pending s) served (- (first s) (count items))]
+         (and (>= served 0) (ordered? items 0 served)))))
+(fn step [s op]
+  (let [issued (first s) front (get s 1) back (get s 2)]
+    (cond
+      (= op :join)
+        (let [id (+ issued 1)]
+          {:state [id front (cons id back)] :reply id :effects []})
+      (not (= op :serve)) {:state s :reply :unsupported :effects []}
+      (and (empty? front) (empty? back)) {:state s :reply :empty :effects []}
+      :else
+        (let [refill (empty? front) ready (if refill (seq/reverse back) front)
+              id (first ready)]
+          {:state [issued (rest ready) (if refill () back)] :reply id
+           :effects [{:id (str "ticket/" id) :value [:called id]}]}))))
+(export step view valid?)

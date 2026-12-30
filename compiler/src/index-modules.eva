@@ -12,9 +12,10 @@
 (def IX-RECORD 6)
 (def IX-EXTERN 7)
 (def IX-MACRO 8)
+(def IX-EVOLUTION 9)
 (def IX-FIELDS 136)
-; One row per declared field. The directory stack ends before 18 MiB.
-(fn ix-attr [i] (+ (ix-base 18874368) (* i 24)))
+; One row per declared field.
+(fn ix-attr [i] (ix-record 6 i 24 9))
 (fn ix-type-text [n depth]
   (let [h (ix-head n) tmp (+ (ix-work) 32768)]
     (cond (> depth 12) (z "?")
@@ -29,7 +30,7 @@
 (fn ix-fields [d form key]
   (if (or (not key) (not d) (ix IX-LIMIT)) 0
     (let [i (ix IX-FIELDS) row (ix-attr i) t (ix-after form key)]
-      (cond (>= i IX-MAX-DEFS) (ix-bad)
+      (cond (not row) (ix-bad)
             (or (not (= (ix-kind key) 58)) (< (ig key 4) 2) (not t))
               (ix-report (m32 d) (z "E_DECLARATION") key)
             :else
@@ -62,7 +63,7 @@
       (same s (z "std/compute"))
       (same s (z "std/extension"))
       (same s (z "std/path")) (same s (z "std/date")) (same s (z "std/time"))
-      (same s (z "std/test")) (same s (z "std/collections"))
+      (same s (z "std/test")) (same s (z "std/collections")) (same s (z "std/policy"))
       (same s (z "std/ui")) (same s (z "std/ui/preview")) (same s (z "std/insight"))
       (same s (z "std/store")) (same s (z "std/sqlite"))
       (same s (z "std/memory")) (same s (z "std/cli"))
@@ -97,7 +98,7 @@
   (let [arg (ix-second form) keyword (ix-third form) alias (ix-after form keyword)
         path (ix-work)]
     (cond
-      (>= (ix IX-LINKS) IX-MAX-LINKS) (ix-bad)
+      (not (ix-link (ix IX-LINKS))) (ix-bad)
       (or (not (= (ix-kind arg) 34)) (< (ig arg 4) 3) (> (ig arg 4) 4096)
           (if inc keyword (or (not (same (ix-word keyword) (z ":as")))
                               (not (ix-local-name alias)) (ix-after form alias)))
@@ -113,12 +114,13 @@
             (ix-report m (z "E_IMPORT") arg))))))
 (fn ix-define [m kind name at form]
   (let [id (ix IX-DEFS) d (ix-def id)]
-    (if (>= id IX-MAX-DEFS) (ix-bad)
-      (do (mem-fill d 0 60) (ix-add IX-DEFS)
+    (if (not d) (ix-bad)
+      (do (mem-fill d 0 64) (ix-add IX-DEFS)
           (s32 d m) (ip d 4 (ix-store name)) (ip d 8 kind)
           (ip d 12 (if at (ig at 8) 1)) (ip d 16 (if at (ig at 12) 1))
           (ip d 20 (if form (ig form 24) 1)) (ip d 28 id) (ip d 56 (if at (ig at 4) 0))
           (if (= kind IX-FUNCTION) (do (ix-inc m 12) (ix-add IX-FNS)) 0)
+          (if (not (= kind IX-ENTRY)) (ix-register m name d) 0)
           (if form (ip form 28 d) 0)
           (ip m 20 (ix IX-DEFS)) d))))
 (fn ix-declare [m form kind]
@@ -129,7 +131,6 @@
           (and (= kind IX-MACRO) (or (not (= (ix-kind body) 91)) (not (ix-after form body))
                                      (ix-after form (ix-after form body))))
           (and (= kind IX-VALUE) (ix-after form body))) (ix-report m (z "E_DECLARATION") form)
-      (not (ix-spend (- (ig m 20) (ig m 16)))) 0
       :else
         (let [old (ix-lookup m name)]
           (if old (do (ip old 52 1) (ix-report m (z "E_DUPLICATE") n))
@@ -146,6 +147,7 @@
         (same h (z "defmacro")) (ix-declare m n IX-MACRO)
         (same h (z "def")) (ix-declare m n IX-VALUE)
         (same h (z "intent")) (ix-declare m n IX-INTENT)
+        (and (same h (z "evolution")) (ix-name (ix-second n))) (ix-declare m n IX-EVOLUTION)
         (same h (z "extern")) (do (ip m 92 1) (ix-declare m n IX-EXTERN))
         (or (same h (z "embed")) (same h (z "callback")) (same h (z "thread-entry")))
           (do (ip m 92 1) (ix-declare m n IX-HOST))

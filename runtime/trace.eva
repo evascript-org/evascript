@@ -24,7 +24,9 @@
 (fn tt-get [i] (rt-nth (m32 TT) i))
 (fn tt-put [i v] (rt-set (m32 TT) i v))
 (fn tt-cutoff [] (tt-put TT-CUT 1))
-(fn tt-live [] (and (m32 TT) (= (tt-get TT-OWN) (m32 RT-SHAPE-LOG)) (not (tt-get TT-CUT))))
+(fn tt-live []
+  (and (m32 TT) (not (rt-evolution-probe))
+       (= (tt-get TT-OWN) (m32 RT-SHAPE-LOG)) (not (tt-get TT-CUT))))
 (fn tt-begin [args]
   (let [parent (m32 TT) log (rs-begin 0) ctx (rt-new-seq RT-VEC 17)
         rows (rt-new-seq RT-VEC TT-CAP)]

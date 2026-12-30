@@ -54,6 +54,7 @@
               "E_MACRO_LIMIT",
               "E_TYPE",
               "E_TARGET",
+              "E_EVOLUTION",
               "E_CHECK"
             ]
           },

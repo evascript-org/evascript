@@ -56,6 +56,7 @@ English wording or assume that an identifier contains no sensitive material.
 | `E_TYPE` | Record, field or declared type constraint |
 | `E_MATCH` | Pattern selection or missing alternative |
 | `E_TARGET` | Incompatible platform or capability |
+| `E_EVOLUTION` | Invalid evolution clause, input bound, callback signature or statically identified callback I/O |
 | `E_CHECK` | Other compiler or option error |
 
 `eva inspect --json` is a separate [static project index](project-index.md).

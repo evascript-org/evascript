@@ -1,6 +1,5 @@
 ; Coordinates for selection and search are byte offsets into one immutable
 ; document. Projection anchors always use source row numbers.
-(extern LowerWide "user32.dll" "CharLowerBuffW" 2)
 (def QUERY-RUNES 2380)
 (def NAV-WIDTH 246)
 (def TOP-H 68)
@@ -23,7 +22,7 @@
     (s32 DEF-OFFSET 0)))
 (fn viewport []
   (let [size (m32 SIZE) visual (= (m32 MODE) VISUAL)
-        cell (n-max 7 (quot (+ (* size 6) 5) 10))
+        cell (client-cell-width (n-max 7 (quot (+ (* size 6) 5) 10)))
         height (if visual (+ size 24) (+ size 8))
         gutter (if (> (lines (m32 DOC-RAW)) 9999) 83 67)
         w (- (- (m32 WIN-W) NAV-WIDTH) (+ gutter 25))
@@ -40,6 +39,7 @@
   (and (>= (m32 ANCHOR) (doc-text (active))) (>= (m32 EXTENT) (doc-text (active)))
        (not (= (m32 ANCHOR) (m32 EXTENT)))))
 (fn select-document []
+  (client-vector-close (m32 HITS))
   (s32 TRIAL 0) (s32 SELECTED -1) (s32 TOP 0) (s32 LEFT 0)
   (clear-selection) (s8 (m32 QUERY) 0) (s32 HIT-COUNT 0) (s32 HIT-AT 0)
   (if (m32 FALLBACK) (s32 MODE RAW) 0)
@@ -56,42 +56,81 @@
 
 ; KMP operates on case-folded UTF-16 units. Only the match offsets are
 ; retained. Mapping them back to UTF-8 is linear even for dense files.
-(fn wide-unit [p index] (band (m32 (+ p (* index 2))) 65535))
-(fn kmp-step [query table index ch]
-  (cond (= (wide-unit query index) ch) (+ index 1)
-        (= index 0) 0
-        :else (kmp-step query table (int-at table (- index 1)) ch)))
-(fn kmp-table [query table n pos index]
-  (if (>= pos n) 0
-    (let [next (kmp-step query table index (wide-unit query pos))]
-      (set-int table pos next) (kmp-table query table n (+ pos 1) next))))
-(fn kmp-find [query table n text length pos index]
+; Match flags are opt-in. Compute character classes once for a word search,
+; using UTF-16 units just like the KMP index. Never split a surrogate pair.
+(fn match-case-flag [] (+ (m32 QUERY) (+ (query-budget) 8)))
+(fn match-word-flag [] (+ (m32 QUERY) (+ (query-budget) 12)))
+(extern NativeCharTypes "kernel32.dll" "GetStringTypeW" 4)
+(fn match-word-unit [text types index]
+  (let [u (wide-unit text index)]
+    (cond (< u 128) (or (= u 95) (within u 48 58) (within (bor u 32) 97 123))
+          (or (within u 768 880) (within u 65024 65040) (within u 8204 8206)) 1
+          :else
+            (do (if (m32 types)
+                  (if (NativeCharTypes 1 (ptr text) (m32 types) (ptr (+ types 4))) (s32 types 0) 0) 0)
+                (or (m32 types) (band (wide-unit (+ types 4) index) 260))))))
+(fn match-boundaries [text types length lo hi]
+  (or (not types)
+      (and (or (not lo) (not (match-word-unit text types (- lo 1))))
+           (or (= hi length) (not (match-word-unit text types hi))))))
+(fn kmp-find [query table n text length pos index types]
   (if (>= pos length) 0
-    (let [step (kmp-step query table index (wide-unit text pos)) found (= step n)]
+    (let [step (kmp-step query table index (wide-unit text pos)) hi (+ pos 1)
+          found (and (= step n) (match-boundaries text types length (- hi n) hi))]
       (if found
-        (do (set-int (m32 HITS) (m32 HIT-COUNT) (- (+ pos 1) n)) (increase HIT-COUNT)) 0)
-      (kmp-find query table n text length (+ pos 1) (if found 0 step)))))
-(fn hit [i] (int-at (m32 HITS) i))
+        (do (hit-store (m32 HIT-COUNT) (- hi n)) (increase HIT-COUNT)) 0)
+      (kmp-find query table n text length hi
+        (cond found 0 (= step n) (int-at table (- n 1)) :else step) types))))
+; Hit offsets are independent of the retained document. The same document
+; can have projections of different sizes. Grow before scanning each chunk,
+; with enough space even if every UTF-16 unit is a match.
+(fn hit [i] (int-at (m64 (m32 HITS)) i))
+(fn hit-store [i value] (set-int (m64 (m32 HITS)) i value))
 (fn offsets-to-bytes [p units idx]
   (cond (>= idx (m32 HIT-COUNT)) 0
         (>= p (doc-end (active))) (s32 HIT-COUNT idx)
-        (>= units (hit idx)) (do (set-int (m32 HITS) idx p) (offsets-to-bytes p units (+ idx 1)))
+        (>= units (hit idx)) (do (hit-store idx p) (offsets-to-bytes p units (+ idx 1)))
         :else (offsets-to-bytes (+ p (rt-rune-step p)) (+ units (if (>= (m8 p) 240) 2 1)) idx)))
-(fn search-buffer []
+(fn search-begin []
   (s32 HIT-COUNT 0) (s32 HIT-AT 0)
-  (if (or (= (m8 (m32 QUERY)) 0) (= (doc-text (active)) (doc-end (active)))) 0
-    (let [mark (m32 RT-HEAP) p (doc-text (active)) len (- (doc-end (active)) p)
-          q (m32 QUERY) bytes (rt-zlen q) query (utf16-buffer q bytes)
-          text (utf16-buffer p len) table (rt-alloc (* bytes 4))
-          n (quot (- (win-wide-end query) query) 2)
-          units (quot (- (win-wide-end text) text) 2)]
-      (s32 QUERY-RUNES (rt-runes q (+ q bytes) 0))
-      (if (and (> n 0) (<= n units))
-        (do (LowerWide (ptr query) n) (LowerWide (ptr text) units)
-            (s32 table 0) (kmp-table query table n 1 0)
-            (kmp-find query table n text units 0 0)
-            (offsets-to-bytes p 0 0)) 0)
-      (s32 RT-HEAP mark))))
+  (let [q (m32 QUERY) a (doc-text (active)) end (doc-end (active))]
+    (s32 QUERY-RUNES (rt-runes q (rt-end q) 0))
+    (if (or (not (m8 q)) (= a end)) 0
+      a)))
+(fn search-before [p]
+  (if (= (band (m8 p) 192) 128) (search-before (- p 1)) p))
+; A chunk owns matches whose first byte precedes its right boundary. Keep
+; one scalar on the left for a word boundary, and enough lookahead for a
+; whole query plus its right neighbour. Resume after a match crossing it.
+(fn search-chunk [start bytes-to-scan]
+  (let [mark (m32 RT-HEAP) whole (m32 (match-word-flag)) end (doc-end (active))
+        p (if (and whole (> start (doc-text (active)))) (search-before (- start 1)) start)
+        prefix (cond (= p start) 0 (>= (m8 p) 240) 2 :else 1)
+        q (m32 QUERY) bytes (rt-zlen q) query (utf16-buffer q bytes)
+        n (quot (- (win-wide-end query) query) 2)
+        stop (checkpoint-end (n-min end (+ start bytes-to-scan)) end)
+        b (checkpoint-end (n-min end (+ stop (+ 4 (* n 4)))) end)
+        len (- b p) text (utf16-buffer p len) table (rt-alloc (* bytes 4))
+        units (quot (- (win-wide-end text) text) 2)
+        types (if whole (rt-alloc (+ 8 (* 2 units))) 0) base (m32 HIT-COUNT)]
+    ; Classify a chunk lazily, only for a non-ASCII boundary of a match.
+    (if types (s32 types units) 0)
+    (if (and (> n 0) (<= n units)
+             (not (client-vector-room (m32 HITS) (+ base (quot units n)))))
+      (do (s32 HIT-COUNT 0) (s32 STATUS (label (z ":too-complex"))) (s32 RT-HEAP mark) 0)
+      (do
+        (if (and (> n 0) (<= n units))
+          (do (if (not (m32 (match-case-flag))) (do (LowerWide (ptr query) n) (LowerWide (ptr text) units)) 0)
+              (s32 table 0) (kmp-table query table n 1 0)
+              (kmp-find query table n text units prefix 0 types)
+              (offsets-to-bytes p 0 base)) 0)
+        (s32 RT-HEAP mark)
+        (if (>= stop end) 0
+          (let [keep (first-hit stop base (m32 HIT-COUNT))
+                next (if (> keep base) (n-max stop (rt-rune-pos (hit (- keep 1)) end (m32 QUERY-RUNES))) stop)]
+            (s32 HIT-COUNT keep) (if (>= next end) 0 next)))))))
+(fn search-rest [p] (if p (search-rest (search-chunk p 131072)) 0))
+(fn search-buffer [] (search-rest (search-begin)))
 (fn first-hit [p lo hi]
   (if (>= lo hi) lo
     (let [mid (quot (+ lo hi) 2)]
@@ -101,10 +140,10 @@
     (if (> count 0)
       (let [i (% (+ count requested) count) p (hit i) item (row-of (active) p)]
         (s32 HIT-AT i) (clear-selection)
-        (reveal item (cell-column (line-at (active) item) p 0))) 0)))
+        (reveal item (indexed-column (line-at (active) item) p))) 0)))
 (fn set-search [value]
   (let [query (m32 QUERY) n (rt-zlen value)]
-    (if (and (not (= value query)) (<= n MAX-QUERY)) (text-copy query value n) 0)
+    (if (and (not (= value query)) (<= n (query-budget))) (text-copy query value n) 0)
     (clear-selection) (s32 TRIAL 0) (s32 SELECTED -1)
     (search-buffer) (choose-hit 0)))
 (fn clear-search []

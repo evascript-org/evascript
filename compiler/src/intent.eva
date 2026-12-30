@@ -88,7 +88,16 @@
 ; decisions in an otherwise unrelated application. Keep the common case
 ; allocation-free by recording only possible shadows of query names.
 (fn query-bind [n scope]
-  (if (query-name n) (let [entry (alloc 8)] (s32 entry n) (put entry 4 scope) entry) scope))
+  (cond
+    (not n) scope
+    (= (tag n) VECTOR) (query-bind (child n) scope)
+    (= (tag n) MAP) (query-fields (child n) scope)
+    (or (query-name n) (evo-api n))
+      (let [entry (alloc 8)] (s32 entry n) (put entry 4 scope) entry)
+    :else scope))
+(fn query-fields [n scope]
+  (if (and n (next n))
+    (query-fields (next (next n)) (query-bind (next n) scope)) scope))
 (fn query-bound [n scope]
   (and scope
     (or (and (= (node-module (m32 scope)) (node-module n))
@@ -101,27 +110,36 @@
         :else (query-defs (next n) scope)))
 (fn query-params [n scope]
   (if n (query-params (next n) (query-bind n scope)) scope))
-(fn query-let [bindings body scope]
-  (cond (not bindings) (query-uses body scope)
-        (query-use (next bindings) scope) true
-        :else (query-let (next (next bindings)) body (query-bind bindings scope))))
-(fn query-use [n scope]
+(fn query-let [bindings body scope evo]
+  (cond (not bindings) (query-uses body scope evo)
+        (query-use (next bindings) scope evo) true
+        :else (query-let (next (next bindings)) body (query-bind bindings scope) evo)))
+(fn query-arms [pattern scope evo]
+  (if (and pattern (next pattern))
+    (let [inner (if (ty-pattern pattern) (query-bind (second pattern) scope) scope)]
+      (or (query-use (next pattern) inner evo)
+          (query-arms (next (next pattern)) scope evo))) false))
+(fn query-use [n scope evo]
   (cond
     (= n 0) false
-    (form-is n (z "intent")) true
+    (form-is n (if evo (z "evolution") (z "intent"))) true
     (or (form-is n (z "quote")) (form-is n (z "export"))) false
-    (form-is n (z "let")) (query-let (child (second n)) (third n) scope)
-    (form-is n (z "def")) (query-use (third n) scope)
+    (or (form-is n (z "let")) (form-is n (z "let-ok")))
+      (query-let (child (second n)) (third n) scope evo)
+    (form-is n (z "match"))
+      (or (query-use (second n) scope evo) (query-arms (third n) scope evo))
+    (form-is n (z "def")) (query-use (third n) scope evo)
     (or (form-is n (z "fn")) (form-is n (z "lambda")))
       (let [params (if (form-is n (z "fn")) (third n) (second n))]
-        (query-uses (next params) (query-params (child params) scope)))
-    (query-name n) (not (query-bound n scope))
-    :else (query-uses (child n) scope)))
-(fn query-uses [n scope]
-  (and n (or (query-use n scope) (query-uses (next n) scope))))
-(fn intent-usage [n] (query-uses n (query-defs n 0)))
+        (query-uses (next params) (query-params (child params) scope) evo))
+    (if evo (evo-api n) (query-name n)) (not (query-bound n scope))
+    :else (query-uses (child n) scope evo)))
+(fn query-uses [n scope evo]
+  (and n (or (query-use n scope evo) (query-uses (next n) scope evo))))
+(fn intent-usage [n] (query-uses n (query-defs n 0) false))
+(fn evolution-usage [n] (query-uses n (query-defs n 0) true))
 (fn include-intent []
-  (let [name (z "stdlib/intent.eva") u (new-unit name)]
+  (let [name (z "stdlib/intent.eva") u (new-sdk-unit name)]
     (s32 INTENT-NS u)
     (sdk-include (z "runtime/intent.eva"))
     (primitive-file (z "runtime/intent.def"))

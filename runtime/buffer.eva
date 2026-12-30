@@ -1,13 +1,15 @@
-; An owner has exactly the layout of immutable bytes. The compiler proves
-; exclusive access during construction. Freezing publishes the same value.
+; An owner has the storage layout of immutable bytes but a distinct tag.
+; The compiler proves exclusive access. Only freeze can publish the blob.
 (fn p-buffer-new [args]
   (let [n (rt-integer (rt-a args))]
     (if (or (< n 0) (> n 4194304)) (rt-fail (z "Expected a buffer size of 0..4194304")) 0)
-    (let [v (rt-blob RT-BYTES n)] (mem-fill (rt-data v) 0 n) v)))
+    (let [v (rt-blob RT-OWNER n)] (mem-fill (rt-data v) 0 n) v)))
 (fn rt-buffer-check [args]
   (let [v (rt-a args)]
-    (if (= (rt-kind v) RT-BYTES) v (rt-fail (z "Expected owned bytes")))))
+    (if (= (rt-kind v) RT-OWNER) v (rt-fail (z "Expected owned bytes")))))
 (fn p-buffer-alias [args] (rt-buffer-check args))
+(fn p-buffer-freeze [args]
+  (let [v (rt-buffer-check args)] (s32 v RT-BYTES) v))
 (fn p-buffer-size [args] (rt-small (rt-size (rt-buffer-check args))))
 (fn rt-buffer-address [args]
   (let [v (rt-buffer-check args) i (rt-integer (rt-b args))]

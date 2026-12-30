@@ -1,12 +1,24 @@
-; A bounded, flattened preorder tree lives outside the document arena. Only
-; opening a directory visits its immediate children. A row is a depth, a
-; directory bit, an expansion bit, a byte count and a UTF-8 component.
+; A flattened preorder list of owned, variable-length records. Copying
+; and sorting only move handles. A failed enumeration leaves the current
+; folder intact. No directory walk follows a reparse point.
 (extern ViewError "kernel32.dll" "GetLastError" 0)
-(def TREE-DEPTH 64)
+
 (fn tree-active [] (> (m8 (m32 TREE-ROOT)) 0))
 (fn root-label []
   (let [root (m32 TREE-ROOT) name (basename root)] (if (m8 name) name root)))
-(fn row-at-index [base i] (+ base (* i TREE-STRIDE)))
+(fn tree-list []
+  (let [a (rt-alloc 24)] (mem-fill a 0 24) (set-int a 5 8) a))
+(fn tree-index [list] (+ list 8))
+(fn entries [list] (m64 (tree-index list)))
+(fn tree-ref [v i] (m64 (+ v (* i 8))))
+(fn tree-ref! [v i p] (s64 (+ v (* i 8)) p))
+(fn row-at-index [base i] (tree-ref (entries base) i))
+(fn tree-drop-range [list i end]
+  (if (< i end)
+    (do (client-dispose (row-at-index list i)) (tree-drop-range list (+ i 1) end)) 0))
+(fn tree-drop [list]
+  (if list
+    (do (tree-drop-range list 0 (m32 list)) (client-vector-close (tree-index list)) (s32 list 0)) 0))
 (fn tree-row [i] (row-at-index (m32 TREE-ROWS) i))
 (fn tree-depth [node] (m32 node))
 (fn tree-dir [node] (int-at node 1))
@@ -24,17 +36,18 @@
   (cond (or (= depth 0) (< i 0)) -1
         (< (tree-depth (row-at-index base i)) depth) i
         :else (tree-parent base (- i 1) depth)))
-(fn append-path [base i dst]
-  (if (< i 0) dst
-    (let [node (row-at-index base i) depth (tree-depth node)
-          parent (tree-parent base (- i 1) depth)
-          p (append-path base parent dst) n (int-at node 3)
-          out (if (win-separator (m8 (- p 1))) p (do (s8 p 92) (+ p 1)))]
-      (text-copy out (tree-name node) n) (+ out n))))
+(fn tree-chain [i slots depth]
+  (set-int slots depth i)
+  (if (not depth) 1 (tree-chain (tree-parent (m32 TREE-ROWS) (- i 1) depth) slots (- depth 1))))
+(fn append-path [slots i n dst]
+  (if (> i n) dst
+    (let [node (tree-row (int-at slots i)) size (int-at node 3)
+          out (if (win-separator (m8 (- dst 1))) dst (do (s8 dst 92) (+ dst 1)))]
+      (text-copy out (tree-name node) size) (append-path slots (+ 1 i) n (+ out size)))))
 (fn tree-path [i]
-  (let [root (m32 TREE-ROOT) n (rt-zlen root)
-        p (rt-alloc (+ (+ n 2) (* TREE-STRIDE (+ 1 (tree-depth (tree-row i))))))]
-    (text-copy p root n) (append-path (m32 TREE-ROWS) i (+ p n)) p))
+  (let [root (m32 TREE-ROOT) n (rt-zlen root) depth (tree-depth (tree-row i))
+        slots (rt-alloc (* (+ depth 1) 4)) p (rt-alloc 131072)]
+    (tree-chain i slots depth) (text-copy p root n) (append-path slots 0 depth (+ p n)) p))
 
 ; Sort directory and source entries independently, without relying on
 ; filesystem enumeration order. Only pointers move during the merge.
@@ -48,77 +61,74 @@
     (> (tree-dir a) (tree-dir b))))
 (fn merge-nodes [v tmp i mid j end k]
   (cond (>= k end) 0
-        (or (>= j end) (and (< i mid) (not (node-before (int-at v j) (int-at v i)))))
-          (do (set-int tmp k (int-at v i)) (merge-nodes v tmp (+ i 1) mid j end (+ k 1)))
+        (or (>= j end) (and (< i mid) (not (node-before (tree-ref v j) (tree-ref v i)))))
+          (do (tree-ref! tmp k (tree-ref v i)) (merge-nodes v tmp (+ i 1) mid j end (+ k 1)))
         :else
-          (do (set-int tmp k (int-at v j)) (merge-nodes v tmp i mid (+ j 1) end (+ k 1)))))
+          (do (tree-ref! tmp k (tree-ref v j)) (merge-nodes v tmp i mid (+ j 1) end (+ k 1)))))
 (fn sort-nodes [v tmp first end]
   (if (<= (- end first) 1) 0
     (let [mid (quot (+ first end) 2)]
       (sort-nodes v tmp first mid) (sort-nodes v tmp mid end)
       (merge-nodes v tmp first mid mid end first)
-      (mem-copy (+ v (* first 4)) (+ tmp (* first 4)) (* (- end first) 4)))))
-(fn entries [list] (+ list 8))
-(fn add-entry [list fd depth limit]
+      (mem-copy (+ v (* first 8)) (+ tmp (* first 8)) (* (- end first) 8)))))
+(fn add-entry [list fd depth]
   (let [mark (m32 RT-HEAP) attr (m32 fd) dir (> (band attr 16) 0)
-        name (to-utf8 (ptr (+ fd 44))) len (rt-zlen name)]
-    (cond
-      (or (= len 0) (> (band attr 1024) 0) (equal-z name (z ".")) (equal-z name (z ".."))
-          (and (not dir) (not (is-eva name)))) (s32 RT-HEAP mark)
-      (or (>= (m32 list) limit) (>= len (- TREE-STRIDE 16))) (set-int list 1 1)
-      :else
-        (let [node (rt-alloc (+ len 17))]
-          (s32 node depth) (set-int node 1 dir) (set-int node 2 0)
-          (set-int node 3 len) (text-copy (tree-name node) name len)
-          (set-int (entries list) (m32 list) node) (increase list)))))
-(fn collect-entries [list handle fd depth limit]
-  (add-entry list fd depth limit)
-  (cond (int-at list 1) true
+        name (to-utf8 (ptr (+ fd 44))) len (rt-zlen name)
+        ok (cond
+             (or (not len) (band attr 1024) (equal-z name (z ".")) (equal-z name (z ".."))
+                 (if dir (< depth 0) (not (is-eva name)))) 1
+             (not (client-vector-room (tree-index list) (+ (m32 list) 1))) 0
+             :else (let [node (client-storage 0 (+ len 17))]
+                     (and node
+                       (do (s32 node depth) (set-int node 1 dir) (set-int node 2 0)
+                           (set-int node 3 len) (text-copy (tree-name node) name len)
+                           (tree-ref! (entries list) (m32 list) node) (increase list) 1))))]
+    (s32 RT-HEAP mark) ok))
+(fn collect-entries [list handle fd depth]
+  (cond (not (add-entry list fd depth)) 0
         (= (ViewNext handle (ptr fd)) 0) (= (ViewError) 18)
-        :else (collect-entries list handle fd depth limit)))
-(fn scan-folder [path depth limit]
-  (let [fd (rt-alloc 608) list (rt-alloc (+ 8 (* limit 4)))
-        pattern (join2 (folder-prefix path) (z "*"))
+        :else (collect-entries list handle fd depth)))
+(fn tree-sorted [list]
+  (if (<= (m32 list) 1) 1
+    (let [tmp (client-storage 0 (* 8 (m32 list)))]
+      (and tmp (do (sort-nodes (entries list) tmp 0 (m32 list)) (client-dispose tmp) 1)))))
+(fn scan-folder [path depth]
+  (let [fd (rt-alloc 608) list (tree-list) pattern (join2 (folder-prefix path) (z "*"))
         handle (ViewFirst (to-wide pattern) (ptr fd))]
-    (s32 list 0) (set-int list 1 0)
     (if (= handle -1) (if (= (ViewError) 2) list 0)
-      (let [ok (collect-entries list handle fd depth limit)]
+      (let [ok (collect-entries list handle fd depth)]
         (ViewClose handle)
-        (if ok (do (sort-nodes (entries list) (rt-alloc (* 4 (m32 list))) 0 (m32 list)) list) 0)))))
-(fn put-entries [list i start]
-  (if (>= i (m32 list)) 0
-    (let [item (int-at (entries list) i)]
-      (mem-copy (tree-row (+ start i)) item (+ 17 (int-at item 3)))
-      (put-entries list (+ i 1) start))))
+        (if (and ok (tree-sorted list)) list (do (tree-drop list) 0))))))
+(fn tree-shift [v i first n]
+  (if (>= i first)
+    (do (tree-ref! v (+ i n) (tree-ref v i)) (tree-shift v (- i 1) first n)) 0))
 (fn insert-entries [list start]
-  (let [size (m32 list) tail (* TREE-STRIDE (- (m32 FILE-COUNT) start))]
-    (if (and (> size 0) (> tail 0))
-      (let [temp (rt-alloc tail)]
-        (mem-copy temp (tree-row start) tail)
-        (mem-copy (tree-row (+ start size)) temp tail)) 0)
-    (put-entries list 0 start)
-    (advance FILE-COUNT size)
-    (if (int-at list 1) (s32 SHORT-LIST 1) 0)))
+  (let [rows (m32 TREE-ROWS) size (m32 list) total (+ (m32 rows) size)]
+    (if (not (client-vector-room (tree-index rows) total)) (do (tree-drop list) 0)
+      (do (if size
+            (do (tree-shift (entries rows) (- (m32 rows) 1) start size)
+                (mem-copy (+ (entries rows) (* start 8)) (entries list) (* size 8))) 0)
+          (client-vector-close (tree-index list))
+          (s32 rows total) (s32 FILE-COUNT total) 1))))
 (fn expand-row [i]
   (let [mark (m32 RT-HEAP) node (tree-row i) depth (+ 1 (tree-depth node))
-        path (tree-path i) room (- MAX-FILES (m32 FILE-COUNT))
-        list (if (or (> depth TREE-DEPTH) (<= room 0)) 0 (scan-folder path depth room))]
-    (cond (> depth TREE-DEPTH) (report-error (z ":too-deep"))
-          (<= room 0) (report-error (z ":truncated"))
-          (= list 0) (report-error (z ":folder-error"))
-          :else
-            (do (insert-entries list (+ i 1)) (set-int node 2 1)
-                (if (= (m32 list) 0) (announce (z ":folder-empty")) 0)))
-    (s32 RT-HEAP mark)
-    (> list 0)))
+        path (tree-path i) list (scan-folder path depth)
+        ok (and list (insert-entries list (+ i 1)))]
+    (if ok
+      (do (set-int node 2 1) (if (not (m32 list)) (announce (z ":folder-empty")) 0))
+      (report-error (if list (z ":too-complex") (z ":folder-error"))))
+    (s32 RT-HEAP mark) ok))
 (fn next-sibling [i depth]
   (if (or (>= i (m32 FILE-COUNT)) (<= (tree-depth (tree-row i)) depth)) i
     (next-sibling (+ 1 i) depth)))
 (fn collapse-row [i]
   (let [node (tree-row i) start (+ i 1)
         end (next-sibling start (tree-depth node)) tail (- (m32 FILE-COUNT) end)]
+    (tree-drop-range (m32 TREE-ROWS) start end)
     (if (and (> tail 0) (> end start))
-      (mem-copy (tree-row start) (tree-row end) (* tail TREE-STRIDE)) 0)
+      (let [v (entries (m32 TREE-ROWS))]
+        (mem-copy (+ v (* 8 start)) (+ v (* 8 end)) (* tail 8))) 0)
+    (s32 (m32 TREE-ROWS) (+ start tail))
     (set-int node 2 0)
     (s32 FILE-COUNT (+ start tail))))
 (fn find-current [i]
@@ -160,7 +170,8 @@
               (restore-branches old count (+ a 1) (+ b 1)))))))
 (fn install-list [list]
   (s32 SHORT-LIST 0) (s32 FILE-COUNT 0) (s32 FILE-OFFSET 0) (s32 SELECTED-FILE -1)
-  (insert-entries list 0))
+  (tree-drop (m32 TREE-ROWS))
+  (mem-copy (m32 TREE-ROWS) list 24) (s32 FILE-COUNT (m32 list)))
 (fn first-source [i]
   (cond (>= i (m32 FILE-COUNT)) -1
         (not (tree-dir (tree-row i))) i
@@ -175,7 +186,7 @@
     (s32 MODE RAW) (s32 ENDING (z "")) (select-document)))
 (fn open-folder [path]
   (let [root (folder-path path)
-        list (if (and root (path-dir root) (not (band (win-attributes root) 1024))) (scan-folder root 0 MAX-FILES) 0)]
+        list (if (and root (path-dir root) (not (band (win-attributes root) 1024))) (scan-folder root 0) 0)]
     (if (= list 0) (report-error (z ":folder-error"))
       (do
         (text-copy (m32 TREE-ROOT) root (rt-zlen root))
@@ -191,13 +202,13 @@
   (if (path-dir path) (open-folder path) (disk-open path)))
 (fn refresh-tree []
   (let [mark (m32 RT-HEAP) root (m32 TREE-ROOT)
-        list (if (path-dir root) (scan-folder root 0 MAX-FILES) 0)]
+        list (if (path-dir root) (scan-folder root 0) 0)]
     (if (= list 0) (report-error (z ":folder-error"))
-      (let [count (m32 FILE-COUNT) bytes (* count TREE-STRIDE) old (rt-alloc bytes)
+      (let [count (m32 FILE-COUNT) old (tree-list)
             offset (m32 FILE-OFFSET)]
-        (mem-copy old (m32 TREE-ROWS) bytes)
+        (mem-copy old (m32 TREE-ROWS) 24) (mem-fill (m32 TREE-ROWS) 0 24)
         (install-list list)
-        (restore-branches old count 0 0)
+        (restore-branches old count 0 0) (tree-drop old)
         (s32 RT-HEAP mark)
         (s32 STATUS 0) (s32 SELECTED-FILE (find-current 0))
         (s32 FILE-OFFSET (clamp offset 0 (page-start (n-max 0 (- (m32 FILE-COUNT) 1)) (m32 FILE-PAGE))))

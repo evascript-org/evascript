@@ -1,0 +1,21 @@
+(import "../src/dispatch.eva" :as service)
+(import "../src/fifo.eva" :as fifo)
+(evolution receiver
+  (current :fifo fifo/step fifo/view)
+  (handoff :service [state] (fifo/valid? state)))
+(fn check [label actual expected]
+  (if (= actual expected) true (fail (str label " expected " expected ", got " actual))))
+(let [change (service/switch) proof (get change :proof)
+      bad (get (first (get proof :candidates)) :witness)
+      live (get change :live) joined (get (evolve-step live :join) :session)
+      saved (evolve-save joined) resumed (evolve-resume receiver (get saved :bytes))
+      delivered (evolve-step (get resumed :session) :serve)]
+  (check :chosen (get proof :chosen) :fifo)
+  (check :shortest (get bad :history) [:join :join :serve])
+  (check :rejected-reply (get bad :after) 3)
+  (check :commit-notifications (get change :switch-effects) [])
+  (check :resume (get resumed :status) :resumed)
+  (check :resume-notifications (get resumed :effects) [])
+  (check :ticket (get delivered :reply) 2)
+  (check :delivery (get delivered :effects) [{:id "ticket/2" :value [:called 2]}])
+  (print "Evolution checks passed"))

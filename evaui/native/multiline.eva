@@ -1,0 +1,112 @@
+; A Unicode, plain-text, multiline child for trusted Windows hosts.
+; One handle per editor. Only the selection API uses UTF-16 offsets.
+; Text crossing the application boundary is UTF-8 with LF line breaks.
+(include "./input.eva")
+(extern MemoLibrary "kernel32.dll" "LoadLibraryExW" 3)
+(extern MemoDrop "kernel32.dll" "FreeLibrary" 1)
+(extern MemoDestroy "user32.dll" "DestroyWindow" 1)
+(fn memo-handle [m] (m64 m))
+(fn memo-send [m msg w l] (SendMessage (memo-handle m) msg w l))
+(fn memo-create [owner id limit]
+  (let [m (rt-alloc 40) lib (MemoLibrary (to-wide (z "Msftedit.dll")) 0 2048)
+        c (if lib (CreateWindow 0 (to-wide (z "RICHEDIT50W")) 0 1075908932
+                   0 0 1 1 owner id (GetInstance 0) 0) 0)]
+    (mem-fill m 0 40)
+    (s64 m c) (s64 (+ m 8) lib) (s32 (+ m 28) limit)
+    (if (or (not c) (< limit 1) (> limit (quot (- 2147483647 2) 2)) (memo-send m 1113 41 0))
+      (do (if c (MemoDestroy c) 0) (if lib (MemoDrop lib) 0) 0)
+      (do (memo-send m 1077 0 limit)
+          (memo-send m 1106 128 0)
+          (memo-send m 1093 0 524289)
+          (memo-send m 1091 0 16777215)
+          (memo-send m 1096 0 0)
+          m))))
+(fn memo-drop [m]
+  (if (and m (m64 (+ m 8)))
+    (do (if (memo-handle m) (MemoDestroy (memo-handle m)) 0)
+        (if (m64 (+ m 16)) (DeleteObject (m64 (+ m 16))) 0)
+        (MemoDrop (m64 (+ m 8))) (mem-fill m 0 40)) 0))
+(fn memo-place [m x y w h size]
+  (let [height (n-max 10 (pixel-y size)) prev (m64 (+ m 16))]
+    (if (not (= (m32 (+ m 24)) height))
+      (let [font (CreateFont (- 0 height) 0 0 0 400 0 0 0 1 0 0 5 0
+                             (to-wide (z "Microsoft YaHei UI")))]
+        (if font (do (s32 (+ m 24) height) (s64 (+ m 16) font)
+                     (memo-send m 48 font 1) (if prev (DeleteObject prev) 0)) 0)) 0)
+    (MoveWindow (memo-handle m) (pixel-x x) (pixel-y y) (pixel-x w) (pixel-y h) 1)))
+(fn memo-selection [m]
+  (let [p (rt-alloc 8)] (memo-send m 1076 0 (ptr p)) p))
+(fn memo-select [m a b]
+  (let [p (rt-alloc 8)] (s32 p a) (set-int p 1 b)
+    (memo-send m 1079 0 (ptr p)) (memo-send m 1073 0 0)))
+(fn memo-length [m]
+  (let [p (rt-alloc 8)] (s32 p 10) (set-int p 1 1200) (memo-send m 1119 (ptr p) 0)))
+(fn memo-lf [p end]
+  (if (< p end)
+    (do (if (= (m8 p) 13) (s8 p 10) 0) (memo-lf (+ p 1) end)) 0))
+(fn memo-utf8 [wide count]
+  (let [n (if count (WEncode 65001 128 (ptr wide) count 0 0 0 0) 0)]
+    (if (or (and count (not n)) (> (+ n 16) (- (m32 RT-LIMIT) (m32 RT-HEAP)))) 0
+      (let [dst (rt-alloc (+ n 1))]
+        (if (and n (not (= n (WEncode 65001 128 (ptr wide) count (ptr dst) n 0 0)))) 0
+          (do (s8 (+ dst n) 0) (memo-lf dst (+ dst n)) dst))))))
+; Keep UTF-16 transfer buffers outside the EvaScript scratch arena. The
+; caller only retains the exact UTF-8 result. Refuse incomplete reads.
+(fn memo-text [m]
+  (let [n (memo-length m)]
+    (if (or (< n 0) (> n (m32 (+ m 28)))) 0
+      (let [p (rt-alloc 32) cb (* (+ n 1) 2) wide (GlobalNew 0 cb)]
+        (mem-fill p 0 32) (s32 p cb) (set-int p 2 1200)
+        (let [value (if (and wide (= n (memo-send m 1118 (ptr p) wide))) (memo-utf8 (offset wide) n) 0)]
+          (if wide (GlobalDelete wide) 0) value)))))
+(fn memo-range [m a b]
+  (if (or (< a 0) (> a b) (> b (memo-length m))) 0
+    (if (= a b) (z "")
+      (let [p (rt-alloc 16) wide (GlobalNew 0 (* (+ 1 (- b a)) 2))]
+        (s32 p a) (set-int p 1 b) (s64 (+ p 8) wide)
+        (let [value (if (and wide (= (- b a) (memo-send m 1099 0 (ptr p)))) (memo-utf8 (offset wide) (- b a)) 0)]
+          (if wide (GlobalDelete wide) 0) value)))))
+(fn memo-modified [m] (not (= (memo-send m 184 0 0) 0)))
+(fn memo-clean [m] (memo-send m 185 0 0))
+(fn memo-units [text] (WDecode 65001 8 (ptr text) -1 0 0))
+(fn memo-transfer [m text units replace]
+  (let [wide (GlobalNew 0 (* units 2))
+        ok (and wide (= units (WDecode 65001 8 (ptr text) -1 wide units))
+                (if replace (do (memo-send m 194 1 wide) 1) (SetText (memo-handle m) wide)))]
+    (if wide (GlobalDelete wide) 0) ok))
+(fn memo-load [m text]
+  (let [size (memo-units text)]
+    (and (> size 0) (<= size (+ (m32 (+ m 28)) 1))
+         (memo-transfer m text size 0)
+         (do (memo-send m 205 0 0) (memo-clean m) (memo-select m 0 0)
+             (let [mark (m32 RT-HEAP) result (memo-text m) same (and result (equal-z result text))]
+               (s32 RT-HEAP mark) same)))))
+(fn memo-replace [m text]
+  (let [p (memo-selection m) size (memo-units text) length (memo-length m)
+        n (+ (- length (- (int-at p 1) (m32 p))) (- size 1))]
+    (and size (<= n (m32 (+ m 28)))
+         (do (memo-send m 1112 0 0) 1) (memo-transfer m text size 1)
+         (do (memo-send m 1112 0 0) (= n (memo-length m))))))
+(fn memo-wrap [m before after fallback]
+  (let [sel (memo-selection m) a (m32 sel) b (int-at sel 1)
+        selected (if (= a b) fallback (memo-range m a b))
+        start (+ a (- (memo-units before) 1))]
+    (and selected (<= (+ 64 (* 3 (+ (rt-zlen selected) (+ (rt-zlen before) (rt-zlen after)))))
+                      (- (m32 RT-LIMIT) (m32 RT-HEAP)))
+         (memo-replace m (join3 before selected after))
+         (do (memo-select m start (+ start (- (memo-units selected) 1))) 1))))
+(fn memo-seek [m text a b forward flags]
+  (let [p (rt-alloc 24)]
+    (s32 p a) (set-int p 1 b) (s64 (+ p 8) text)
+    (set-int p 4 -1) (set-int p 5 -1)
+    (memo-send m 1148 (+ (if forward 1 0) flags) (ptr p))
+    (and (>= (int-at p 4) 0) (> (int-at p 5) (int-at p 4))
+         (do (memo-select m (int-at p 4) (int-at p 5)) 1))))
+(fn memo-find [m query forward exact whole]
+  (let [sel (memo-selection m) n (memo-length m) text (to-wide query)
+        flags (+ (if exact 4 0) (if whole 2 0))]
+    (and (m8 query)
+         (or (memo-seek m text (if forward (int-at sel 1) (m32 sel)) (if forward n 0) forward flags)
+             (memo-seek m text (if forward 0 n) (if forward n 0) forward flags)))))
+(fn memo-undo [m] (memo-send m 199 0 0))
+(fn memo-redo [m] (memo-send m 1108 0 0))

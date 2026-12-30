@@ -147,7 +147,8 @@
 (fn point-at [x y]
   (let [idx (mouse-row y) d (active)
         col (+ (m32 LEFT) (quot (+ (- x (m32 CODE-X)) (quot (m32 CELL) 2)) (m32 CELL)))]
-    (cell-position (line-at d idx) (line-end d idx) 0 col)))
+    (let [a (line-at d idx) b (line-end d idx)]
+      (client-snap a (indexed-point a b col) b))))
 (fn drag-thumb [point vertical]
   (let [space (- (track-length vertical) (thumb-size vertical))
         pos (- (- point (if vertical (m32 CODE-Y) (m32 CODE-X))) (m32 DRAG-OFFSET))
@@ -164,9 +165,9 @@
 (fn mouse-down [x y]
   (let [slot (hit-button x y)]
     (s32 ERROR-TEXT 0) (s32 STATUS 0)
-    (if (and (editing) (not (and slot (equal-z (m32 slot) (z ":find"))))) (SetFocus (hwnd)) 0)
+    (if (and (editing) (not (and slot (equal-z (button-command slot) (z ":find"))))) (SetFocus (hwnd)) 0)
     (cond
-      slot (command (m32 slot) (int-at slot 1))
+      slot (command (button-command slot) (button-argument slot))
       (or (m32 REVIEWING) (graphing)) 0
       (and (> (max-top) 0) (>= x (- (screen-w) 21)) (within y (m32 CODE-Y) (code-bottom)))
         (begin-scroll y true)
@@ -181,19 +182,21 @@
   (s32 MOUSE-X x) (s32 MOUSE-Y y)
   (cond
     (= (m32 DRAG) 1)
-      (do
+      (let [top (first-row) left (m32 LEFT) before (m32 EXTENT)]
         (cond (< y (m32 CODE-Y)) (scroll (- (first-row) 1) (m32 LEFT))
               (>= y (code-bottom)) (scroll (+ (first-row) 1) (m32 LEFT))
               (< x (m32 CODE-X)) (scroll (first-row) (- (m32 LEFT) 2))
               (> x (code-right)) (scroll (first-row) (+ (m32 LEFT) 2)) :else 0)
-        (s32 EXTENT (point-at x y)) (refresh-frame))
+        (s32 EXTENT (point-at x y))
+        (if (and (= top (first-row)) (= left (m32 LEFT)))
+          (refresh-selection before (m32 EXTENT)) (refresh-frame)))
     (> (m32 DRAG) 1)
       (let [vertical (= (m32 DRAG) 2)]
         (drag-thumb (if vertical y x) vertical) (refresh-frame))
     :else
       (let [slot (hit-button x y)]
-        (if (not (= slot (m32 HOVER)))
-          (do (s32 HOVER slot) (refresh-frame)) 0))))
+        (if (not (= slot (button-hover)))
+          (do (button-over slot) (refresh-frame)) 0))))
 (fn mouse-up [x y]
   (if (> (m32 DRAG) 0)
     (do (mouse-move x y) (s32 DRAG 0) (ReleaseCapture)) 0))

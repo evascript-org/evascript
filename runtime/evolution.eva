@@ -1,0 +1,65 @@
+; Only the evolution standard module may name these primitives. Its plan
+; and session discriminators live inside the opaque payload, never in a
+; public map. Identity, collection and formatting use RT-EVOLUTION.
+; The counter lives in this instance's fixed memory, outside both arenas.
+; Never recycle an ID on a collection, arena rewind or failed approval.
+(def RT-EVOLUTION-LAST 280)
+(fn p-evolution-wrap [args]
+  (rt-observe)
+  (let [last (m32 RT-EVOLUTION-LAST)]
+    (if (or (< last 0) (>= last 536870911)) (rt-fail (z "Evolution identity exhausted")) 0)
+    (let [token (rt-new-seq RT-EVOLUTION 2) id (+ last 1)]
+      (s32 RT-EVOLUTION-LAST id)
+      (rt-set token 0 (rt-a args))
+      ; The serial is diagnostic. The identity of its fresh vector is local
+      ; to this heap, never recoverable from a serialized or copied value.
+      (rt-set token 1 (rt-one (rt-small id))))))
+(fn rt-evolution [v] (rt-require v RT-EVOLUTION (z "Expected evolution value")))
+(fn p-evolution-fields [args]
+  (rt-a (rt-evolution (rt-a args))))
+(fn p-evolution-id [args] (rt-b (rt-evolution (rt-a args))))
+(fn p-evolution-issued [args]
+  ; Identity is observable only at an actual commit boundary. A
+  ; simulation must never distinguish two identical pieces of data by
+  ; asking if one would authorize a different transition.
+  (rt-observe)
+  (rt-bool (= (rt-b (rt-evolution (rt-a args))) (rt-b args))))
+(fn p-evolution-callable [args]
+  (let [f (rt-a args) n (rt-integer (rt-b args))]
+    (rt-bool (and (= (rt-kind f) RT-FN) (>= n (m32 (+ f 12)))
+                  (or (< (m32 (+ f 16)) 0) (<= n (m32 (+ f 16))))))))
+(fn p-evolution-query [args] (rt-run-query args RT-EVOLUTION-PROBE))
+
+; Closed set: new handle kinds must not be implicitly accepted as data.
+; Frozen bytes are immutable. An owner or borrow still has RT-OWNER.
+(fn rt-evolution-leaf [k]
+  (or (= k 0) (= k RT-BOOL) (= k RT-SMALL) (= k RT-DOUBLE)
+      (= k RT-KEY) (= k RT-STRING) (= k RT-SYMBOL) (= k RT-BYTES)))
+
+; Explicit cursors avoid consuming a native C stack frame for each nested
+; item. Visit keys as well as values and descend into records and sums.
+; Bound repeated visits in a shared graph even outside an active query.
+(fn rt-evolution-walk [p end base top left]
+  (cond
+    (= p end)
+      (if (= top base) 0
+        (rt-evolution-walk (m32 (- top 8)) (m32 (- top 4)) base (- top 8) left))
+    (<= left 0) (rt-fail (z "Evolution data traversal limit exceeded"))
+    :else
+      (let [v (m32 p) k (rt-kind v)]
+        (cond
+          (rt-evolution-leaf k) (rt-evolution-walk (+ p 4) end base top (- left 1))
+          (not (rt-data-items k)) (rt-fail (z "Evolution requires immutable data"))
+          (= (rt-size v) 0) (rt-evolution-walk (+ p 4) end base top (- left 1))
+          (>= (- top base) 2048) (rt-fail (z "Evolution data nesting exceeds 256"))
+          :else
+            (do (s32 top (+ p 4)) (s32 (+ top 4) end)
+                (rt-evolution-walk (rt-data v) (rt-addr v (rt-size v))
+                                   base (+ top 8) (- left 1)))))))
+(fn p-evolution-data [args]
+  (let [v (rt-a args)]
+    (if (rt-evolution-leaf (rt-kind v)) v
+      (let [mark (rt-alloc 2048)]
+        ; No user callback or allocation can escape the temporary walk.
+        (rt-evolution-walk (rt-data args) (rt-addr args 1) mark mark 1048577)
+        (s32 RT-HEAP mark) v))))

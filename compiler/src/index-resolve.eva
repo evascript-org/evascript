@@ -4,16 +4,16 @@
   (ip m 48 n)
   (cond (< n 0) (ix-issue m (cond (= n -2) (z "E_FILE_LIMIT") (= n -3) (z "E_ENCODING")
                                 :else (z "E_READ")) 1 1 1)
-        (> (+ n (ix IX-SIZE)) 16777216) (ix-bad)
+        (> (+ n (ix IX-SIZE)) 2147483647) (ix-bad)
         :else
           (let [digest (ix-digest (ix-input) n) root (ix-parse (ix-input))]
             (ix! IX-SIZE (+ (ix IX-SIZE) n)) (ip m 8 (ix IX-LINE))
+            (if (> (+ (ix-input) (+ n 8)) (ix IX-FLOOR)) (ix! IX-FLOOR (+ (ix-input) (+ n 8))) 0)
             (if digest (ip m 4 (ix-store digest)) (ix-issue m (z "E_DIGEST") 1 1 1))
             (cond
               (ix IX-PARSE-ERROR)
                 (ix-issue m (ix IX-PARSE-ERROR) (ix IX-LINE)
                           (+ 1 (- (ix IX-PARSE-AT) (ix IX-BOL))) 1)
-              (> (ix IX-LINE) 32000) (ix-issue m (z "E_LINES") 1 1 1)
               :else (do (ix-top m root (ix-child root) true)
                         (ix-walk m root (ix-child root))
                         (ip m 88 (not (ix IX-LIMIT))))))))
@@ -24,6 +24,7 @@
       (ip m 40 (ix-define m IX-ENTRY (z "<entry>") 0 0))
       (ip m 16 (ix IX-DEFS))
       (if (ig m 40) (ix-read-unit m (ix-read m)) 0)
+      (ix! IX-NEXT (ix-input))
       (ix-read-units (+ i 1)))))
 (fn ix-cycle [l]
   (if (ig l 28) 0
@@ -32,18 +33,22 @@
 (fn ix-backpath [l target]
   (if (or (not l) (= (ig l 12) target)) 0
     (do (ix-cycle l) (ix-backpath (ig (m32 l) 84) target))))
-(fn ix-traverse [m i depth]
-  (if (or (>= i (ig m 28)) (ix IX-LIMIT)) 0
-    (let [l (ix-link i) to (ig l 12)]
-      (cond (not to) 0
-            (= (ig to 72) 1) (do (ix-cycle l) (ix-backpath (ig m 84) to))
-            (= (ig to 72) 0) (do (ip to 84 l) (ix-visit to (+ depth 1)))
-            :else 0)
-      (ix-traverse m (+ i 1) depth))))
-(fn ix-visit [m depth]
-  (cond (ig m 72) 0
-        (> depth 128) (ix-issue m (z "E_DEPTH") 1 1 1)
-        :else (do (ip m 72 1) (ix-traverse m (ig m 24) depth) (ip m 72 2))))
+; Keep a link cursor and parent edge on the active path. Finish a module
+; before returning to its parent without consuming a native frame per import.
+(fn ix-visit [m]
+  (let [i (ig m 80) parent (ig m 84)]
+    (cond (ix IX-LIMIT) 0
+          (not (ig m 72)) (do (ip m 72 1) (ip m 80 (ig m 24)) (ix-visit m))
+          (>= i (ig m 28))
+            (do (ip m 72 2) (if parent (ix-visit (m32 parent)) 0))
+          :else
+            (let [l (ix-link i) to (ig l 12)]
+              (ip m 80 (+ i 1))
+              (cond (not to) (ix-visit m)
+                    (= (ig to 72) 1)
+                      (do (ix-cycle l) (ix-backpath parent to) (ix-visit m))
+                    (not (ig to 72)) (do (ip to 84 l) (ix-visit to))
+                    :else (ix-visit m))))))
 (fn ix-entries [i]
   (if (>= i (ix IX-FILES)) 0
     (let [m (ix-file i) entry (or (and (ix IX-REQUEST) (= i 0))
@@ -53,7 +58,7 @@
         (do (ip m 36 1) (ix-add IX-ROOTS)
             (if (or (not (ix IX-PRIMARY)) (same (ix-basename (m32 m)) (z "main.eva")))
               (ix! IX-PRIMARY m) 0)) 0)
-      (ix-visit m 0)
+      (if (not (ig m 72)) (ix-visit m) 0)
       (ix-entries (+ i 1)))))
 (fn ix-unresolved [u code]
   (ip u 20 IX-UNBOUND)
@@ -97,7 +102,6 @@
     (let [u (ix-use i) m (m32 (m32 u)) s (ig u 8) sep (member-slash s)]
       (cond (= (ig u 20) IX-INDIRECT) 0
             sep (ix-link-use u m s sep)
-            (not (ix-spend (- (ig m 20) (ig m 16)))) 0
             :else
               (let [target (ix-lookup m s)]
                 (if target (ix-resolve-to u target) (ix-unresolved u 0))))

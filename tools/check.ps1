@@ -55,7 +55,7 @@ try {
     foreach ($script in 'examples/hello.eva', 'examples/intent.eva', 'examples/modules/main.eva',
              'examples/server/check.eva', 'tests/aot/binary.eva', 'tests/aot/serialization.eva',
              'tests/aot/sequence.eva', 'tests/aot/json.eva', 'tests/aot/router.eva', 'tests/aot/library.eva',
-             'tests/aot/intents.eva', 'tests/aot/optimizer.eva', 'tests/aot/parallel.eva',
+             'tests/aot/intents.eva', 'tests/aot/evolution.eva', 'tests/aot/policy.eva', 'tests/aot/optimizer.eva', 'tests/aot/parallel.eva',
              'tests/aot/review.eva', 'tests/aot/review-api.eva', 'tests/aot/guard-protocol.eva',
              'tests/aot/repair-core.eva', 'tests/aot/viewer-session.eva', 'tests/aot/trace.eva') {
         Invoke-EvaCheck $eva @('run', $script)
@@ -91,7 +91,7 @@ try {
     if ($Full) {
         # Node runs independent test hosts. It is never part of an EvaScript application.
         $node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-        foreach ($test in 'apps', 'suite', 'x64-expr', 'json', 'shapes', 'language', 'catalog', 'docs', 'http', 'workers', 'review', 'guard', 'repair', 'timeline') {
+        foreach ($test in 'apps', 'evolution', 'evolution-models', 'policy-models', 'evolution-android/run', 'suite', 'x64-expr', 'json', 'shapes', 'language', 'catalog', 'docs', 'http', 'workers', 'review', 'guard', 'repair', 'timeline') {
             Invoke-EvaCheck $node @("tests/aot/$test.cjs", $eva)
         }
         Invoke-EvaCheck $node @('tests/aot/android.cjs', $eva)

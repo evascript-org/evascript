@@ -1,0 +1,38 @@
+; Loaded in the same private unit as evolution.eva. Persist the data, never
+; an executable callback, a process-local approval, or a pending notification.
+(fn checkpoint-error [reason]
+  {:status :invalid :reason reason :session nil :effects []})
+(fn evolve-save [session]
+  (let [s (fields session :session) error (session-error s) port (if s (get s :handoff) nil)]
+    (cond error (checkpoint-error error)
+          (not port) (checkpoint-error :handoff)
+          :else
+          (let [v (get s :active) state (get s :state) view (project v state)
+                bytes (__evolution-store [(get port 1) (label v) (get s :revision)
+                                          state view (get s :sent)])]
+            (if bytes
+              {:status :saved :bytes bytes :version (label v) :revision (get s :revision) :effects []}
+              (checkpoint-error :nonportable))))))
+(fn resume-check [plan port values]
+  (let [v (get plan :active) state (get values 3) revision (get values 2)
+        sent (get values 5) admit (get port 2)]
+    (cond (not (= (get port 1) (get values 0))) (checkpoint-error :channel)
+          (not (= (label v) (get values 1))) (checkpoint-error :version)
+          (not (integer-in? revision 0 536870911)) (checkpoint-error :revision)
+          (not (__evolution-ledger? sent)) (checkpoint-error :ledger)
+          (not (= true (__evolution-query (lambda [] (admit state))))) (checkpoint-error :state)
+          (not (__evolution-same? (project v state) (get values 4))) (checkpoint-error :projection)
+          :else
+            {:status :resumed :effects [] :revision revision :version (label v)
+             :session (__evolution-wrap (assoc plan :kind :session :revision revision
+                                               :committed false :state state :sent sent))})))
+(fn evolve-resume [plan bytes]
+  (let [p (fields plan :plan) port (if p (get p :handoff) nil)]
+    (cond (or (not p) (get p :error)) (checkpoint-error :plan)
+          (not port) (checkpoint-error :handoff)
+          :else
+          (let [values (__evolution-load bytes)]
+            (if (and (= (type values) :vector) (= (count values) 6))
+              (resume-check p port values)
+              (checkpoint-error :frame))))))
+(export evolve-save evolve-resume)

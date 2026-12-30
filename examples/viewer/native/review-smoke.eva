@@ -3,7 +3,7 @@
 (fn test-control [name value i]
   (if (>= i (m32 BUTTON-COUNT)) 0
     (let [slot (button-slot i)]
-      (if (and (equal-z name (m32 slot)) (= value (int-at slot 1))) slot
+      (if (and (equal-z name (button-command slot)) (= value (button-argument slot))) slot
         (test-control name value (+ i 1))))))
 (fn test-press [name value]
   (let [slot (test-control name value 0)]
@@ -123,7 +123,7 @@
             r (ix-attr (- choice 1)) m (m32 (m32 r)) line (ig r 12)]
         (test-press (z ":fd-row") choice)
         (check-view (= choice (pg FD-SELECTED)) (z "select field"))
-        (test-press (z ":fd-source") (+ (* 32768 (ig m 64)) line))
+        (test-press (z ":fd-source") (+ (* FD-LINE-BASE (ig m 64)) line))
         (check-view (and (not (graphing)) (= (m32 MODE) RAW)
                          (= (m32 SELECTED) (- line 1)) (same (m32 NAME) (pg-short m)))
                     (z "field declaration location"))

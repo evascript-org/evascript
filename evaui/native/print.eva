@@ -1,0 +1,66 @@
+; Trusted Win32 x64 hosts, include after input.eva. Displaying the common
+; dialog is separate from starting a job. No silent default printer.
+(extern PaperDialog "comdlg32.dll" "PrintDlgW" 1)
+(extern PaperBegin "gdi32.dll" "StartDocW" 2)
+(extern PaperStart "gdi32.dll" "StartPage" 1)
+(extern PaperFinish "gdi32.dll" "EndPage" 1)
+(extern PaperEnd "gdi32.dll" "EndDoc" 1)
+(extern PaperCancel "gdi32.dll" "AbortDoc" 1)
+(extern PaperPixels "gdi32.dll" "GetDIBits" 7)
+(extern PaperDraw "gdi32.dll" "StretchDIBits" 13)
+(fn paper-close [job]
+  (if (m64 job) (DeleteDC (m64 job)) 0)
+  (s64 job 0))
+(fn paper-range [job dc first last pages]
+  (if (and dc (>= first 1) (>= last first) (<= last pages))
+    (do (s64 job dc) (set-int job 2 first) (set-int job 3 last) 1) -1))
+; Return 0 on user cancellation. Caller owns the DC only after success.
+(fn paper-choose [owner job pages]
+  (if (or (not owner) (not (within pages 1 65536))) -1
+    (let [p (rt-alloc 120)]
+      (mem-fill p 0 120)
+      (s32 p 120) (s64 (+ p 8) owner)
+      ; Returned DC, copies handled by driver, no selection or print-to-file.
+      (s32 (+ p 40) 3932420) (s32 (+ p 44) (+ 1 (* pages 65536)))
+      (s32 (+ p 48) (+ 1 (* pages 65536))) (s32 (+ p 52) 1)
+      (let [chosen (PaperDialog (ptr p)) err (if chosen 0 (DialogError))
+            dc (m64 (+ p 32)) use (band 2 (int-at p 10))
+            first (if use (band (int-at p 11) 65535) 1) last (if use (shr (int-at p 11) 16) pages)
+            ready (if chosen (paper-range job dc first last pages) (if err -1 0))]
+        (if (and (not (= ready 1)) dc) (DeleteDC dc) 0)
+        (if (m64 (+ p 16)) (GlobalDelete (m64 (+ p 16))) 0)
+        (if (m64 (+ p 24)) (GlobalDelete (m64 (+ p 24))) 0)
+        ready))))
+(fn paper-begin [job label]
+  (let [p (rt-alloc 40)]
+    (mem-fill p 0 40) (s32 p 40) (s64 (+ p 8) (to-wide label))
+    (and (m64 job) (within (PaperBegin (m64 job) (ptr p)) 1 2147483648))))
+; Fit an unselected source HBITMAP in the printable rectangle, preserving
+; physical aspect ratio on devices with unequal X/Y resolutions.
+(fn paper-fit [out width height dx dy w h]
+  (if (not (and (within width 1 1000001) (within height 1 1000001)
+                (within dx 1 20001) (within dy 1 20001)
+                (within w 1 8193) (within h 1 8193))) 0
+    (let [a (* dx w) b (* dy h)
+          x (n-min width (quot (* height a) b)) y (n-min height (quot (* width b) a))]
+      (s32 out (quot (- width x) 2)) (set-int out 1 (quot (- height y) 2))
+      (set-int out 2 x) (set-int out 3 y) (and (> x 0) (> y 0)))))
+(fn paper-blit [dc width height dx dy bmp w h]
+  (let [info (rt-alloc 56) target (rt-alloc 16)]
+    (if (not (and dc bmp (paper-fit target width height dx dy w h) (<= (* w h) 16777216))) 0
+      (let [p (client-block (* 4 (* w h))) source (CreateCompatibleDC 0)]
+        (mem-fill info 0 56) (s32 info 40) (set-int info 1 w) (set-int info 2 (- 0 h))
+        (set-int info 3 2097153)
+        (let [ok (and p source (= h (PaperPixels source bmp 0 h (ptr p) (ptr info) 0))
+                      (SetStretchBltMode dc 4)
+                      (do (SetBrushOrgEx dc 0 0 0)
+                          (within (PaperDraw dc (m32 target) (int-at target 1) (int-at target 2) (int-at target 3)
+                                        0 0 w h (ptr p) (ptr info) 0 13369376) 1 2147483648)))]
+          (if source (DeleteDC source) 0) (client-release-block p) ok)))))
+(fn paper-sheet [job bmp w h]
+  (let [dc (m64 job)]
+    (and dc (within (PaperStart dc) 1 2147483648)
+         (paper-blit dc (GetCaps dc 8) (GetCaps dc 10) (GetCaps dc 88) (GetCaps dc 90) bmp w h)
+         (within (PaperFinish dc) 1 2147483648))))
+(fn paper-end [job success]
+  (if success (within (PaperEnd (m64 job)) 1 2147483648) (do (PaperCancel (m64 job)) 0)))

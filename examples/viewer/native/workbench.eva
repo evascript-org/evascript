@@ -192,7 +192,10 @@
         (same cmd (z ":wb-extra")) (pg! WB-EXTRA arg)
         (same cmd (z ":wb-source"))
           (do (fd-verify) (if (and (= (wb-state) 1) (> arg 0)
-                                   (or (= arg (pg WB-LINK)) (= arg (pg WB-CALL)))) (fd-source arg) 0))
+                                   (or (= arg (pg WB-LINK)) (= arg (pg WB-CALL))))
+                ; workbench/model.eva reserves 15 bits for the line.
+                ; fd-source now expects a full-width file/line pair.
+                (fd-source (+ (* (quot arg 32768) FD-LINE-BASE) (% arg 32768))) 0))
         (same cmd (z ":wb-first")) (wb-step -32768)
         (same cmd (z ":wb-last")) (wb-step 32768)
         (or (same cmd (z ":wb-next")) (same cmd (z ":page-down"))) (wb-step (pg WB-SPAN))

@@ -1,0 +1,19 @@
+; Layout 1. Two contiguous [length, a, b, c, d] blocks.
+; Moving the live suffix keeps the oldest ticket at the first position.
+(fn layout [] 1)
+(fn base [lane] (+ 128 (* 20 lane)))
+(fn reset-storage [] (mem-fill 128 0 40))
+(fn size [lane] (m32 (base lane)))
+(fn head [lane] 0)
+(fn slot [lane index] (+ (+ (base lane) 4) (* 4 index)))
+(fn item [lane index] (m32 (slot lane index)))
+(fn append-ticket [lane ticket]
+  (let [n (size lane)]
+    (s32 (slot lane n) ticket)
+    (s32 (base lane) (+ n 1))))
+(fn pop-ticket [lane]
+  (let [first (item lane 0) count (- (size lane) 1)]
+    (mem-copy (slot lane 0) (slot lane 1) (* count 4))
+    (s32 (slot lane count) 0)
+    (s32 (base lane) count)
+    first))

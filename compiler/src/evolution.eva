@@ -1,0 +1,227 @@
+; A finite replacement contract is a value. The compiler owns the clause
+; grammar, lexical binders and callback ABIs. The bundled solver owns the
+; search and the runtime enforces data-only state and effect isolation.
+(def EVOLUTION-NS 2928)
+; A solver lookup never grants access to a live plan. Only lowering an
+; actual declaration or expression can cross a resource boundary.
+(def EVOLUTION-PLAN 2940)
+(fn evo-error [n msg item] (diag-problem n (z "E_EVOLUTION") msg item))
+(fn evo-api [n]
+  (or (word-is n (z "evolve-start")) (word-is n (z "evolve-step"))
+      (word-is n (z "evolve-check")) (word-is n (z "evolve-commit"))
+      (word-is n (z "evolve-save")) (word-is n (z "evolve-resume"))
+      (word-is n (z "evolve-observe")) (word-is n (z "evolve-merge"))
+      (word-is n (z "evolve-accept"))))
+(fn evo-named [n] (= (tag (second n)) SYMBOL))
+(fn evo-rows [n] (if (evo-named n) (third n) (second n)))
+
+; A clause head is syntax, even if a macro has the same spelling. Expand
+; only the argument expressions, respecting names introduced by a rule.
+(fn mx-evo-rows [row locals depth level parent]
+  (if row
+    (do
+      (cond
+        (or (form-is row (z "preserve")) (form-is row (z "handoff")))
+          (mx-function row (third row) locals depth level parent)
+        (or (form-is row (z "current")) (form-is row (z "candidate")))
+          (mx-after (second row) locals depth level parent)
+        (= (tag row) LIST) (mx-after (child row) locals depth level parent)
+        :else 0)
+      (mx-evo-rows (next row) locals depth level parent)) 0))
+(fn mx-evolution [n locals depth level parent]
+  (mx-evo-rows (evo-rows n) locals (+ 1 depth) level parent) n)
+
+(fn evo-unique [names n msg]
+  (let [key (token n)]
+    (if (lookup names key) (evo-error n msg key) (bind-name names key n))))
+(fn evo-label [n]
+  (if (and (= (tag n) SYMBOL) (= (m8 (token n)) 58) (> (at n 28) 1))
+    n (evo-error n (z "Expected a keyword label") 0)))
+(fn evo-arity [row size]
+  (if (= (length (second row)) size) 0
+    (evo-error row (z "Wrong number of arguments in evolution clause") (head row))))
+(fn evo-limit [n low high]
+  ; Reject overflow before atoi. A data-dependent limit is deliberately
+  ; disallowed so a reader can determine the bound without executing code.
+  (let [s (if (= (tag n) SYMBOL) (token n) (z "")) p (raw-significant s)]
+    (if (or (not (= (tag n) SYMBOL)) (not (digit (m8 s))) (m8 (after-digits s))
+            (> (z-len p) 7) (< (atoi p) low) (> (atoi p) high))
+      (evo-error n (if low (z "Expected a depth literal from 1 to 16")
+                           (z "Expected a budget literal from 0 to 1000000")) s) 0)))
+(fn evo-rule [row labels]
+  (evo-arity row 3)
+  (evo-unique labels (evo-label (second row)) (z "Duplicate preservation rule"))
+  (let [params (third row) a (child params) b (next a) c (next b)]
+    (if (or (not (= (tag params) VECTOR)) (< (length a) 2) (> (length a) 3))
+      (evo-error params (z "preserve requires [before after] or [history before after]") 0) 0)
+    (if (same (check-name a) (check-name b))
+      (evo-error b (z "Duplicate preservation parameter") (token b)) 0)
+    (if (and c (or (same (check-name c) (token a)) (same (token c) (token b))))
+      (evo-error c (z "Duplicate preservation parameter") (token c)) 0)))
+(fn evo-must [n slots key]
+  (if (lookup slots key) 0 (evo-error n (z "Missing evolution clause") key)))
+(fn evo-input-literals [item seen]
+  (if item
+    (do (if (scalar-pattern item)
+          (let [key (literal-key item)]
+            (if (lookup seen key) (evo-error item (z "Duplicate evolution input") (token item))
+              (bind-name seen key item))) 0)
+        (evo-input-literals (next item) seen)) 0))
+(fn evo-collect [n row slots versions labels count rules]
+  (if (not row)
+    (do
+      (evo-must n slots (z "current"))
+      ; A receiver only needs its own implementation and a state guard.
+      (if (and (= 2 (length (evo-rows n))) (lookup slots (z "handoff"))) 0
+        (do
+          (evo-must n slots (z "initial"))
+          (evo-must n slots (z "inputs")) (evo-must n slots (z "depth"))
+          (evo-must n slots (z "budget"))
+          (if (not count) (evo-error n (z "Missing evolution clause") (z "candidate")) 0)
+          (if (not rules) (evo-error n (z "Missing evolution clause") (z "preserve")) 0))))
+    (let [key (head row) item (second row) alt (form-is row (z "candidate"))
+          rule (form-is row (z "preserve"))]
+      (if (or (not (= (tag row) LIST)) (not (= (tag (child row)) SYMBOL)))
+        (evo-error row (z "Expected an evolution clause") 0) 0)
+      (if (not (or alt rule))
+        (evo-unique slots (child row) (z "Duplicate evolution clause")) 0)
+      (cond
+        (or alt (same key (z "current")))
+          (do
+            (if (and alt (>= count 32)) (evo-error row (z "At most 32 candidates") 0) 0)
+            (evo-arity row (if alt 4 3))
+            (evo-unique versions (evo-label item) (z "Duplicate version label")))
+        rule (do (if (>= rules 64) (evo-error row (z "At most 64 preservation rules") 0) 0)
+                 (evo-rule row labels))
+        (same key (z "handoff"))
+          (do (evo-arity row 3) (evo-label item)
+              (let [param (third row)]
+                (if (and (= (tag param) VECTOR) (= (length (child param)) 1))
+                  (check-name (child param))
+                  (evo-error param (z "handoff requires [state]") 0))))
+        (same key (z "initial")) (evo-arity row 1)
+        (same key (z "inputs"))
+          (do (evo-arity row 1)
+            (if (and (= (tag item) VECTOR)
+                     (or (not (child item)) (> (length (child item)) 16)))
+              (evo-error item (z "Expected 1 to 16 distinct inputs") 0) 0)
+            (if (= (tag item) VECTOR) (evo-input-literals (child item) (table 32)) 0))
+        (same key (z "depth")) (do (evo-arity row 1) (evo-limit item 1 16))
+        (same key (z "budget")) (do (evo-arity row 1) (evo-limit item 0 1000000))
+        :else (evo-error row (z "Unknown evolution clause") key))
+      (evo-collect n (next row) slots versions labels
+                   (if alt (+ count 1) count) (if rule (+ rules 1) rules)))))
+
+; Preserve the original expression nodes and source spans. Only the tags,
+; the closure around each predicate and the constructor call are generated.
+(fn evo-lower-rows [row]
+  (if row
+    (let [label (child row) args (second row) params (third row)]
+      (if (or (form-is row (z "preserve")) (form-is row (z "handoff")))
+        (let [f (synthetic row LIST 0 (followed (symbol-at row (z "lambda")) params))]
+          (if (= 3 (length (child params))) (put f 12 (symbol-at row (z "true"))) 0)
+          (put args 12 f)) 0)
+      (s32 row VECTOR)
+      (put row 8 (followed (symbol-at label (cat (z ":") (token label))) args))
+      (evo-lower-rows (next row))) 0))
+(fn evo-transform [n top]
+  (s32 EVOLUTION-PLAN 1)
+  (let [named (evo-named n) name (second n) rows (evo-rows n)]
+    (if named
+      (do (if (not top) (evo-error n (z "Named evolution must be at module level") 0) 0)
+          (check-name name)) 0)
+    (evo-collect n rows (table 16) (table 64) (table 128) 0 0)
+    (evo-lower-rows rows)
+    (let [call (followed (symbol-at n (z "evolution constructor")) (vector-at n rows))]
+      (if named
+        (put n 8 (followed (symbol-at n (z "def")) (followed name (synthetic n LIST 0 call))))
+        (put n 8 call)))))
+(fn expand-evolutions [n top]
+  (if n
+    (do
+      (if (form-is n (z "evolution")) (evo-transform n top) 0)
+      (if (and (child n) (not (form-is n (z "quote")))) (expand-evolutions (child n) false) 0)
+      (expand-evolutions (next n) top)) 0))
+
+; Resolve direct function names, lambdas and immutable top-level aliases.
+; A local or computed target remains subject to the dynamic call guard.
+(fn evo-invalid-target [n]
+  (or (scalar-pattern n) (= (tag n) VECTOR) (= (tag n) MAP) (form-is n (z "quote"))))
+(fn evo-target [n b depth]
+  (cond (evo-invalid-target n) -1
+        (form-is n (z "lambda")) (at n 28)
+        (or (not b) (not (= (m32 b) SLOT))) b
+        (>= depth 64) 0
+        :else
+        (let [init (at b 20)
+              target (if (and (= (tag init) SYMBOL) (not (scalar-pattern init)))
+                       (resolve-binding init) 0)]
+          (evo-target init target (+ depth 1)))))
+
+; Record call edges after lexical resolution, not by scanning spellings.
+; Calls through computed values still pass through the runtime barrier.
+(def EVOLUTION-ROOTS 2936)
+(fn evo-effect [b]
+  (let [name (at (at b 4) 4)]
+    (or (same name (z "p-print")) (same name (z "p-args"))
+        (same name (z "p-read-bytes")) (same name (z "p-read-text"))
+        (same name (z "p-write-bytes")) (same name (z "p-write-text"))
+        (same name (z "p-size")) (same name (z "p-file")) (same name (z "p-dir"))
+        (same name (z "p-exists")) (same name (z "p-absolute"))
+        (same name (z "p-mkdir")) (same name (z "p-list-dir"))
+        (same name (z "p-compile")) (same name (z "p-compiler-step"))
+        (same name (z "p-tool-env")) (same name (z "p-guard-create"))
+        (same name (z "p-guard-directory")) (same name (z "p-guard-read")))))
+(fn evo-add-edge [list b source]
+  (if (or (<= b 0) (and (= (m32 b) PRIM) (not (evo-effect b)))) 0
+    (let [edge (alloc 12)]
+      (s32 edge b) (put edge 4 source) (put edge 8 (m32 list)) (s32 list edge))))
+(fn evo-call-edge [op b]
+  (let [f (m32 CURRENT)]
+    (if (= (at f 32) BODY-USER)
+      (evo-add-edge (+ (at f 36) 40) (evo-target op b 0) op) 0)))
+(fn evo-walk-edges [edge]
+  (if edge
+    (let [b (m32 edge) n (at edge 4)]
+      (cond (= (m32 b) PRIM)
+              (evo-error n (z "I/O in evolution callback. Return effect data instead") (token n))
+            (not (at b 44))
+              (do (put b 44 1) (evo-walk-edges (at b 40)))
+            :else 0)
+      (evo-walk-edges (at edge 8))) 0))
+(fn evo-parameter [n required]
+  (let [b (evo-target n (known-binding n) 0)]
+    (if (or (< b 0) (and b (or (< required (at b 12))
+                                 (and (>= (at b 16) 0) (> required (at b 16))))))
+      (evo-error n (if (= required 2) (z "A step must accept state and input")
+                        (z "A migration or projection must accept one state")) (token n))
+      (evo-add-edge EVOLUTION-ROOTS b n))))
+(fn evo-check-calls [row]
+  (if row
+    (let [tag (child row) alt (word-is tag (z ":candidate")) a (third row)]
+      (cond (or alt (word-is tag (z ":current")))
+              (let [step (if alt (next a) a)]
+                (if alt (evo-parameter a 1) 0)
+                (evo-parameter step 2) (evo-parameter (next step) 1))
+            (or (word-is tag (z ":preserve")) (word-is tag (z ":handoff")))
+              (evo-add-edge EVOLUTION-ROOTS (at a 28) a)
+            :else 0)
+      (evo-check-calls (next row))) 0))
+(fn evo-source [u file] (parse-memory file u (sdk-source file)))
+(fn include-evolution []
+  (if (not (m32 INTENT-NS)) (include-intent) 0)
+  (let [name (z "stdlib/evolution.eva") u (new-sdk-unit name)]
+    (s32 EVOLUTION-NS u) (put u 24 1)
+    (sdk-include (z "runtime/evolution.eva"))
+    (sdk-include (z "runtime/evolution-codec.eva"))
+    (primitive-file (z "runtime/evolution.def"))
+    (primitive-file (z "runtime/evolution-codec.def"))
+    (finish-unit u (append-chain (evo-source u name)
+                     (append-chain (evo-source u (z "stdlib/evolution-checkpoint.eva"))
+                                   (evo-source u (z "stdlib/evolution-decisions.eva")))))))
+(fn evolution-built-in [name]
+  (let [u (m32 EVOLUTION-NS)]
+    (cond
+      (not u) 0
+      (same name (z "evolution constructor")) (lookup (m32 u) (z "evolution-create"))
+      :else (lookup (at u 8) name))))

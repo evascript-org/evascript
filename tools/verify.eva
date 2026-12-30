@@ -22,6 +22,7 @@
                          (and (or (= app "BookingService.exe") (= app "ReadOnlyService.exe"))
                               (or (= name "ws2_32.dll") (= name "winsqlite3.dll")))
                          (and (= app "EvaView.exe") (or (= name "gdiplus.dll") (= name "comdlg32.dll")
+                                                       (= name "dwrite.dll")
                                                        (= name "ole32.dll") (= name "bcrypt.dll"))))
                      (str "Unexpected library " name))
             (libraries data (+ pos 20) delta (assoc seen name true) (cons name names) app)))))))
@@ -88,7 +89,7 @@
                    [".exe" ".wasm" ".html"])]
     (require (= original (zip/archive files)) "ZIP differs from current artifacts")
     (print (str (path-name base) ".zip") (count original) "bytes, three matching entries")))
-(let [folder (get (args) 0 "bin/v4.0.0") name (get (args) 1 "FluxDrop")
+(let [folder (get (args) 0 "bin/v5.0.0-preview.1") name (get (args) 1 "FluxDrop")
       base (path-join folder name)
       compiler (path-join folder "eva.exe")]
   (let [parent (path-join (path-dir folder) "eva.exe")]

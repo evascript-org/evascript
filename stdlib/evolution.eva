@@ -1,0 +1,320 @@
+; Finite, side-effect-free replacement contracts. The compiler checks clause
+; structure and static arities. Only the wrapped plan and session hold code.
+(fn flip [xs] (reduce (lambda [out x] (cons x out)) () xs))
+(fn ordered [back] (apply vector (flip back)))
+(fn integer-in? [n low high]
+  (and (= (type n) :number) (<= low n high) (= 0 (% n 1))))
+(fn distinct-items? [xs i j]
+  (cond (>= i (count xs)) true
+        (= i j) (distinct-items? xs (+ i 1) 0)
+        (__evolution-same? (get xs i) (get xs j)) false
+        :else (distinct-items? xs i (+ j 1))))
+(fn tagged [parts tag] (filter (lambda [p] (= (first p) tag)) parts))
+(fn single [parts tag] (get (first (tagged parts tag)) 1))
+(fn version [row]
+  (let [candidate (= (first row) :candidate) i (if candidate 3 2)]
+    {:name (get row 1) :migrate (if candidate (get row 2) nil)
+     :step (get row i) :project (get row (+ i 1))}))
+(fn label [v] (get v :name))
+(fn usable? [v]
+  (and (__evolution-callable? (get v :step) 2) (__evolution-callable? (get v :project) 1)))
+(fn bad-plan [current candidates inputs depth budget]
+  (cond (not (and (= (type inputs) :vector) (<= 1 (count inputs) 16)
+                  (distinct-items? inputs 1 0))) :inputs
+        (not (integer-in? depth 1 16)) :depth
+        (not (integer-in? budget 0 1000000)) :budget
+        (not (usable? current)) :current
+        (not (and (<= 1 (count candidates) 32)
+                  (reduce (lambda [ok v] (and ok (usable? v) (__evolution-callable? (get v :migrate) 1)))
+                          true candidates))) :candidate
+        :else nil))
+(fn evolution-create [parts]
+  (if (= (count parts) 2)
+    (let [v (version (first (tagged parts :current)))]
+      (__evolution-wrap
+        (if (usable? v)
+          {:kind :plan :receiver true :active v :handoff (first (tagged parts :handoff))}
+          {:kind :plan :error :current})))
+    (replacement-plan parts)))
+(fn replacement-plan [parts]
+  (let [initial (__evolution-data (single parts :initial))
+        current (version (first (tagged parts :current)))
+        candidates (map version (tagged parts :candidate)) rules (tagged parts :preserve)
+        inputs (__evolution-data (single parts :inputs))
+        depth (single parts :depth) budget (single parts :budget)
+        issue (bad-plan current candidates inputs depth budget)]
+    (__evolution-wrap
+      (if issue {:kind :plan :error issue}
+        {:kind :plan :active current :state initial :candidates candidates :rules rules
+         :inputs inputs :depth depth :budget budget :handoff (first (tagged parts :handoff))}))))
+(fn fields [handle kind]
+  (if (= (type handle) :evolution)
+    (let [m (__evolution-fields handle)] (if (= (get m :kind) kind) m nil)) nil))
+(fn evolve-start [plan]
+  (let [p (fields plan :plan)]
+    (__evolution-wrap
+      (cond (not p) {:kind :session :error :plan}
+            (get p :receiver) {:kind :session :error :receiver}
+            :else (assoc p :kind :session :revision 0 :sent {} :committed false)))))
+(fn session-error [s] (if s (get s :error) :session))
+
+; Keep nil and false distinct from absent fields. Never publish a prefix
+; of an invalid batch. IDs are checked both against history and this batch.
+(fn present? [m key] (= (get m key true) (get m key false)))
+(fn event? [e]
+  (and (= (type e) :map) (= (count e) 2) (present? e :value)
+       (= (type (get e :id)) :string) (not (empty? (get e :id)))))
+(fn reserve [events i sent]
+  (if (= i (count events)) {:sent sent}
+    (let [e (get events i)]
+      (cond (not (event? e)) {:error :invalid-effect :index i}
+            (get sent (get e :id)) {:error :duplicate-effect :id (get e :id) :index i}
+            :else (reserve events (+ i 1) (assoc sent (get e :id) true))))))
+(fn transition [version state input sent]
+  (let [step (get version :step)
+        out (__evolution-data (__evolution-query (lambda [] (step state input))))]
+    (if (not (and (= (type out) :map) (= 3 (count out))
+                  (present? out :state) (present? out :reply)
+                  (= :vector (type (get out :effects)))))
+      {:error :invalid-step}
+      (let [events (get out :effects)]
+        (if (empty? events) (assoc out :sent sent)
+          (let [batch (reserve events 0 sent)]
+            (if (get batch :error) batch (assoc out :sent (get batch :sent)))))))))
+(fn problem [kind side name path]
+  {:kind kind :side side :candidate name :history (ordered path)})
+(fn step-problem [out side name path]
+  (let [w (problem (get out :error) side name path)]
+    (cond (get out :id) (assoc w :id (get out :id) :index (get out :index))
+          (present? out :index) (assoc w :index (get out :index))
+          :else w)))
+(fn refused [session witness]
+  {:status :invalid :session session :reply nil :effects [] :witness witness})
+(fn evolve-step [session input]
+  (let [s (fields session :session) error (session-error s)]
+    (cond error (refused session (problem error :session nil []))
+          (>= (get s :revision) 536870911) (refused session (problem :revision :session nil []))
+          :else
+      (let [current (get s :active)
+            result (transition current (get s :state) (__evolution-data input) (get s :sent))]
+        (if (get result :error)
+          (refused session (step-problem result :current nil [input]))
+          {:session (__evolution-wrap (assoc s :state (get result :state) :sent (get result :sent)
+                                              :revision (+ 1 (get s :revision))))
+           :reply (get result :reply) :effects (get result :effects)})))))
+
+; Projections are compared at the cut and after every input. A predicate
+; that does not return a Boolean is an invalid contract, never a pass.
+(fn project [v state]
+  (let [read (get v :project)] (__evolution-data (__evolution-query (lambda [] (read state))))))
+(fn compare-rules [rules name before after path i]
+  (if (= i (count rules)) nil
+    (let [r (get rules i) predicate (get r 2)
+          value (if (get r 3)
+                  (let [history (ordered path)] (__evolution-query (lambda [] (predicate history before after))))
+                  (__evolution-query (lambda [] (predicate before after))))]
+      (cond (not (= (type value) :bool))
+            {:invalid (assoc (problem :invalid-predicate :preserve name path) :rule (get r 1))}
+            (not value)
+            {:reject (assoc (problem :preserve :candidate name path)
+                            :rule (get r 1) :before before :after after)}
+            :else (compare-rules rules name before after path (+ i 1))))))
+(fn compare-state [s v before state path]
+  (let [after (project v state) name (label v)]
+    (or (compare-rules (get s :rules) name before after path 0)
+        (and (get s :observations) (compare-claims (get s :observations) name (ordered path) after 0))
+        {:state state :projection after})))
+(fn migrate [s v before]
+  (let [convert (get v :migrate) state (get s :state)
+        target (__evolution-data (__evolution-query (lambda [] (convert state))))]
+    (compare-state s v before target [])))
+(fn mismatch [name path kind old new]
+  {:reject (assoc (problem kind :candidate name path) :before (get old kind) :after (get new kind))})
+(fn compare-move [s frame input left before path v]
+  (let [name (label v) state (get (get frame :states) name)
+        right (transition v state input (get frame :sent))]
+    (cond (= (get right :error) :duplicate-effect)
+          {:reject (step-problem right :candidate name path)}
+          (get right :error) {:invalid (step-problem right :candidate name path)}
+          (not (__evolution-same? (get left :reply) (get right :reply))) (mismatch name path :reply left right)
+          (not (__evolution-same? (get left :effects) (get right :effects))) (mismatch name path :effects left right)
+          :else (compare-state s v before (get right :state) path))))
+
+; Only the prefix stack needs successor states. All surviving versions
+; have exactly the same ordered effects, so one reservation set suffices.
+(fn probe-group [s frame input left before path live limit leaf acc i]
+  (if (= i limit) acc
+    (let [v (get live i) name (label v)
+          reply (if frame (compare-move s frame input left before path v) (migrate s v before))
+          issue (get reply :invalid) rejected (get reply :reject)]
+      (if issue (assoc acc :invalid issue :attempted (+ i 1))
+        (let [next (cond rejected
+                          (assoc acc :rejected (assoc (get acc :rejected) name rejected)
+                                     :first (or (get acc :first) rejected))
+                          leaf acc
+                          :else (assoc acc :states (assoc (get acc :states) name (get reply :state))))
+              views (get acc :views)
+              observed (if (and views (not rejected))
+                         (assoc next :views (assoc views name (get reply :projection))) next)]
+          (probe-group s frame input left before path live limit leaf observed (+ i 1)))))))
+(fn examine [s frame input path live limit leaf acc]
+  (let [left (if frame (transition (get s :active) (get frame :state) input (get frame :sent))
+               {:state (get s :state) :sent (get s :sent)})]
+    (if (get left :error)
+      (assoc acc :invalid (step-problem left :current nil path) :attempted 1)
+      (let [before (project (get s :active) (get left :state))]
+        (probe-group s frame input left before path live limit leaf
+          (if leaf acc (assoc acc :state (get left :state) :sent (get left :sent))) 0)))))
+(fn unknown [acc v path]
+  (assoc acc :missing (problem :budget :candidate (label v) path)))
+
+; Record only histories which first separate a group of indistinguishable
+; candidates. There can be at most N-1 such histories. Keep values by name:
+; the original representative may fail a later preservation check.
+(fn together? [names views]
+  (let [v (get views (first names))]
+    (reduce (lambda [same name] (and same (__evolution-same? v (get views name)))) true names)))
+(fn partition-views [names views out]
+  (if (< (count names) 2) out
+    (let [v (get views (first names))
+          peers (filter (lambda [name] (__evolution-same? v (get views name))) names)
+          rest-names (filter (lambda [name] (not (__evolution-same? v (get views name)))) names)]
+      (partition-views rest-names views (if (< (count peers) 2) out (cons peers out))))))
+(fn surviving-groups [groups rejected]
+  (filter (lambda [names] (> (count names) 1))
+    (map (lambda [names] (filter (lambda [k] (not (get rejected k))) names)) groups)))
+(fn refine [result path changed]
+  (let [views (get result :views) prior (get result :groups)
+        groups (if changed (surviving-groups prior (get result :rejected)) prior)]
+    (if (reduce (lambda [same names] (and same (together? names views))) true groups)
+      (if changed (assoc result :groups groups) result)
+      (let [split {:history (ordered path) :views views}
+            next (reduce (lambda [out names] (partition-views names views out)) () groups)]
+        (assoc result :groups next :splits (cons split (get result :splits)))))))
+(fn ambiguity [eligible splits]
+  (let [summary {:kind :ambiguous :candidates eligible}]
+    (if (empty? splits)
+      (assoc summary :distinguishable false :history nil
+                     :left nil :right nil :leftValue nil :rightValue nil)
+      (let [row (first splits) views (get row :views) left (first eligible) value (get views left)
+            right (first (filter (lambda [k] (not (__evolution-same? value (get views k)))) eligible))]
+        (if right
+          (assoc summary :distinguishable true :history (get row :history)
+                         :left left :right right :leftValue value :rightValue (get views right))
+          (ambiguity eligible (rest splits)))))))
+(fn inspect [s frame input path leaf progress]
+  (let [live (get progress :live) n (count live) spent (get progress :examined)
+        remaining (- (get s :budget) spent) limit (if (and leaf (< remaining n)) remaining n)
+        prior (get progress :rejected) groups (get progress :groups)
+        ; No observations for replayed prefixes, incomplete comparisons,
+        ; or groups already distinguished on a shorter history.
+        record (and (> n 1) (or leaf (not frame)) (= limit n) (not (empty? groups)))
+        start {:states {} :rejected prior :first (get progress :first)
+               :groups groups :splits (get progress :splits) :views (if record {} nil)}
+        batch (examine s frame input path live limit leaf start)
+        rejected (get batch :rejected)
+        survivors (if (= (count prior) (count rejected)) live
+                    (filter (lambda [v] (not (get rejected (label v)))) live))
+        total (if leaf (+ spent (get batch :attempted limit)) spent)
+        result (assoc batch :live survivors :examined total)]
+    (cond (get batch :invalid) result
+          (< limit n) (unknown result (get live limit) path)
+          (and record (> (count survivors) 1)) (refine result path (< (count survivors) n))
+          :else result)))
+
+; Visit one target length at a time. For that length, a depth-first cursor
+; shares its common prefixes while retaining at most 'depth' parent frames.
+; No powers, history numbers or unbounded work queue are needed. Only leaf
+; comparisons charge the budget. The cut and replayed prefixes cost zero.
+(fn branch [result parent path]
+  {:state (get result :state) :states (get result :states) :sent (get result :sent)
+   :parent parent :path path :cursor 0})
+(fn leftmost [path depth input]
+  (if (= (count path) depth) path (leftmost (cons input path) depth input)))
+(fn walk [s root depth frame progress]
+  (let [inputs (get s :inputs) cursor (get frame :cursor)]
+    (cond (or (get progress :invalid) (get progress :missing) (empty? (get progress :live))) progress
+          (= cursor (count inputs))
+          (cond (get frame :parent) (walk s root depth (get frame :parent) progress)
+                (= depth (get s :depth)) progress
+                :else (walk s root (+ depth 1) root progress))
+          :else
+          (let [input (get inputs cursor) path (cons input (get frame :path))]
+            (if (>= (get progress :examined) (get s :budget))
+              (unknown progress (first (get progress :live)) (leftmost path depth (first inputs)))
+              (let [leaf (= (count path) depth) next (inspect s frame input path leaf progress)
+                    parent (assoc frame :cursor (+ 1 cursor))]
+                (walk s root depth (if leaf parent (branch next parent path)) next)))))))
+
+; A receipt contains only immutable data. No functions, live handles or
+; simulated effects are returned as executable capabilities.
+(fn snapshot [s]
+  {:binding (get s :binding) :version (label (get s :active)) :revision (get s :revision)
+   :state (get s :state) :sent (get s :sent) :inputs (get s :inputs)
+   :depth (get s :depth) :budget (get s :budget)
+   :candidates (map label (get s :candidates))
+   :preserve (map (lambda [r] (get r 1)) (get s :rules))
+   :observations (get s :observations [])})
+(fn candidate-row [v result finished]
+  (let [name (label v) rejected (get (get result :rejected) name)
+        bad (get result :invalid) missing (get result :missing)]
+    (cond rejected {:name name :status :conflict :witness rejected}
+          (and bad (= name (get bad :candidate))) {:name name :status :invalid :witness bad}
+          (and missing (= name (get missing :candidate))) {:name name :status :unknown :witness missing}
+          :else {:name name :status (if finished :ready :unknown) :witness nil})))
+(fn report [s root result]
+  (let [live (get result :live) bad (get result :invalid) missing (get result :missing)
+        finished (not (or bad missing)) eligible (if finished (map label live) [])
+        status (cond bad :invalid missing :unknown (empty? eligible) :conflict
+                     (= 1 (count eligible)) :ready :else :ambiguous)
+        chosen (if (= status :ready) (first eligible) nil)
+        witness (cond bad bad missing missing (= status :conflict) (get result :first)
+                      (= status :ambiguous) (ambiguity eligible (flip (get result :splits)))
+                      :else nil)]
+    {:status status :chosen chosen :snapshot (snapshot s) :examined (get result :examined)
+     :eligible eligible :candidates (map (lambda [v] (candidate-row v result finished))
+                                         (get s :candidates))
+     :witness witness :migrated (if chosen (get (get root :states) chosen) nil)}))
+(fn invalid-check [why snap]
+  {:status :invalid :chosen nil :snapshot snap :examined 0 :eligible [] :candidates []
+   :witness (problem why :session nil []) :migrated nil})
+(fn assess [s]
+  (cond (session-error s) (invalid-check (session-error s) nil)
+        (get s :receiver) (invalid-check :receiver nil)
+        (>= (get s :revision) 536870911) (invalid-check :revision (snapshot s))
+        (get s :committed) (invalid-check :already-committed (snapshot s))
+        :else
+        (let [versions (get s :candidates)
+              progress {:live versions :examined 0 :rejected {} :first nil :splits ()
+                        :groups (if (> (count versions) 1) [(map label versions)] [])}
+              handoff (inspect s nil nil [] false progress)
+              root (branch handoff nil [])]
+          (report s root (walk s root 1 root handoff)))))
+; Identity belongs to this exact opaque session, even when two different
+; implementations use the same version names and project the same state.
+(fn review-session [session s]
+  (let [binding (if s (__evolution-id session) nil)
+        result (assess (if s (assoc s :binding binding) nil))]
+    (__evolution-data (assoc result :binding binding))))
+(fn evolve-check [session] (review-session session (review-fields session)))
+
+; The supplied value is only an expectation. Always select the callback
+; and migrated state from the current session and the fresh computation.
+(fn unchanged [session status] {:status status :session session :effects []})
+(fn reviewed-commit [session s expected fresh]
+  (cond (not (__evolution-same? expected fresh)) (unchanged session :stale)
+        (not (= (get fresh :status) :ready)) (unchanged session (get fresh :status))
+        :else
+        (let [chosen (get fresh :chosen)
+              v (first (filter (lambda [c] (= chosen (label c))) (get s :candidates)))
+              next (assoc s :active v :state (get fresh :migrated)
+                            :committed true :revision (+ (get s :revision) 1))]
+          {:status :committed :session (__evolution-wrap next) :effects []})))
+(fn evolve-commit [session expected]
+  (let [s (fields session :session)]
+    (cond (session-error s) (unchanged session :invalid)
+          ; Reject foreign approvals before invoking any callback.
+          (not (and (= (type expected) :map) (__evolution-issued? session (get expected :binding))))
+          (unchanged session :stale)
+          :else (reviewed-commit session s expected (review-session session s)))))
+(export evolve-start evolve-step evolve-check evolve-commit)

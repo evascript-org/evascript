@@ -58,3 +58,34 @@
     (let [pane (new-folder-pane) path (if pane (show-folder-pane pane title start) -1)]
       (if pane (com-release pane) 0)
       (ComEnd) path)))
+
+; Select files as an IShellItemArray. Unlike a packed filename buffer,
+; this collection does not require a guess at the combined name length.
+; It belongs to this calling apartment. Close it before opening a viewer
+; that may require another COM apartment, including the Windows PDF API.
+(def CLIENT-FILE-OPTIONS 34609736)
+(fn client-many-options [pane title]
+  (let [slot (rt-alloc 8)]
+    (and (com-ok (win-call (com-method pane 10) pane (ptr slot)))
+         (com-ok (win-call (com-method pane 9) pane (bor CLIENT-FILE-OPTIONS (m32 slot))))
+         (com-ok (win-call (com-method pane 17) pane (to-wide title))))))
+(fn client-many-result [pane]
+  (let [slot (rt-alloc 8)]
+    (if (com-ok (win-call (com-method pane 27) pane (ptr slot))) (m64 slot) -1)))
+(fn client-many-open [title]
+  (if (not (com-ok (ComInit 0 6))) -1
+    (let [pane (new-folder-pane)
+          hr (if (and pane (client-many-options pane title))
+               (band (win-call (com-method pane 3) pane (hwnd)) -1) -1)
+          items (cond (= hr DIALOG-CANCELLED) 0 (com-ok hr) (client-many-result pane) :else -1)]
+      (if pane (com-release pane) 0)
+      (if (or (= items 0) (= items -1)) (ComEnd) 0) items)))
+(fn client-many-count [items]
+  (let [slot (rt-alloc 8)]
+    (if (com-ok (win-call (com-method items 7) items (ptr slot))) (m32 slot) -1)))
+(fn client-many-path [items i]
+  (let [slot (rt-alloc 8)]
+    (if (com-ok (win-call (com-method items 8) items i (ptr slot)))
+      (let [item (m64 slot) s (shell-name item)]
+        (com-release item) s) -1)))
+(fn client-many-close [items] (com-release items) (ComEnd))

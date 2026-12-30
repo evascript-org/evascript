@@ -102,8 +102,16 @@
   (route-key 49 true false false)
   (test-point 513 (+ (m32 CODE-X) 2) (+ (m32 CODE-Y) 12))
   (test-point 512 (+ (m32 CODE-X) 105) (+ (m32 CODE-Y) 12))
-  (test-point 514 (+ (m32 CODE-X) 105) (+ (m32 CODE-Y) 12))
+  (let [count (m32 REPAINTS)]
+    (test-point 514 (+ (m32 CODE-X) 105) (+ (m32 CODE-Y) 12))
+    (check-view (= count (m32 REPAINTS)) (z "unchanged selection does not repaint")))
   (check-view (has-selection) (z "drag selection"))
+  (let [bytes (* 4 (* (m32 WIN-CX) (m32 WIN-CY))) mark (m32 RT-HEAP)]
+    (if (and (client-live) (< bytes 25165824))
+      (let [data (offset (m64 WIN-PIXELS)) saved (rt-alloc bytes)]
+        (GdiFlush) (mem-copy saved data bytes) (render-frame) (GdiFlush)
+        (check-view (rt-eq-bytes saved data bytes) (z "partial selection equals full frame"))) 0)
+    (s32 RT-HEAP mark))
   (route-key 65 true false false)
   (check-view (and (= (m32 ANCHOR) (doc-text (active))) (= (m32 EXTENT) (doc-end (active)))) (z "select all"))
   (route-key 187 true false false)

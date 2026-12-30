@@ -62,6 +62,7 @@
       (ij-string (cond (= k IX-FUNCTION) (z "fn") (= k IX-VALUE) (z "def")
                        (= k IX-MACRO) (z "defmacro")
                        (= k IX-INTENT) (z "intent") (= k IX-ENTRY) (z "entry")
+                       (= k IX-EVOLUTION) (z "evolution")
                        (= k IX-RECORD) (z "record") :else (z "host")))
       (ij (z ",\"exported\":")) (ij-bool (ig d 24))
       (ij-location (ig d 12) (ig d 16) (ig d 56))

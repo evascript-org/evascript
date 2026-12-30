@@ -1,6 +1,7 @@
 ; Optional Windows adapter. All native pointers stay inside this module.
-; A public handle is a generation number. No statement outlives a call,
-; and an escaped handle cannot be reused by a later connection.
+; Existing applications use their original immediate generation numbers.
+; With evolution linked, a tagged ID carries the generation for numeric
+; presentation, never a native pointer. Only the exact token is active.
 (extern SqOpen "winsqlite3.dll" "sqlite3_open_v2" 4)
 (extern SqClose "winsqlite3.dll" "sqlite3_close_v2" 1)
 (extern SqTimeout "winsqlite3.dll" "sqlite3_busy_timeout" 2)
@@ -45,18 +46,24 @@
                     (= n 18) (z ":limit") (= n 20) (z ":parameter-type")
                     (or (= n 11) (= n 26)) (z ":corrupt")
                     (= n 10) (z ":io") :else (z ":sql")))))
-(fn sq-id [] (rt-small (m32 SQL-GENERATION)))
+(fn sq-id []
+  (if (m32 RT-EVOLUTION-LINKED) (+ (m32 SQL-CURRENT) 32) (rt-small (m32 SQL-GENERATION))))
 (fn sq-db [] (m64 (m32 SQL-CURRENT)))
 (fn sq-in-tx [] (+ (m32 SQL-CURRENT) 16))
 (fn sq-active [id] (and (m32 SQL-CURRENT) (= id (sq-id))))
 (fn sq-call [v]
   (let [result (rt-call (rt-a v) (rt-one (sq-id)))]
     (rt-set v 1 (rt-require result RT-RESULT (z "Storage callback must return a Result")))))
+; A failed query can unwind past rt-run-query into either SQLite guard.
+; Restore the enclosing scope before a caller can observe or use it again.
+(fn sq-guard [slot]
+  (let [probe (m32 RT-PROBE) budget (m32 RT-BUDGET) err (guard-call sq-call slot)]
+    (s32 RT-PROBE probe) (s32 RT-BUDGET budget) err))
 (fn sq-final []
   (let [p (+ (m32 SQL-CURRENT) 8) stmt (m64 p)]
     (if stmt (do (s64 p 0) (SqFinalize stmt)) 0)))
 (fn sq-protected [f]
-  (let [slot (rt-two f 0) mark (m32 RT-HEAP) err (guard-call sq-call slot)]
+  (let [slot (rt-two f 0) mark (m32 RT-HEAP) err (sq-guard slot)]
     (sq-final)
     (if err
       (do (sq-retire) (s32 RT-HEAP mark) (sq-error (z ":callback")))
@@ -94,13 +101,17 @@
   (SqLimit db 7 0) (SqLimit db 9 256)
   (let [rc (SqTimeout db 3000)]
     (if rc rc (sq-command (z "PRAGMA foreign_keys=ON")))))
-; The scope owns an independent 32-byte frame. Prepare the callback roots
-; before taking a handle so even an arena failure has a cleanup path.
+; The scope owns a 32-byte frame and, when needed, a tagged generation.
+; Only the latter is reachable from a callback. Allocate before opening.
 (fn sq-session [slot roots cell fresh]
   (s32 SQL-CURRENT slot) (s32 SQL-GENERATION (+ 1 (m32 SQL-GENERATION)))
+  (if (m32 RT-EVOLUTION-LINKED)
+    (let [token (sq-id)]
+      (s32 token RT-SQL-ID) (s32 (+ token 4) 1)
+      (rt-set token 0 (rt-small (m32 SQL-GENERATION)))) 0)
   (s32 (+ slot 28) cell)
   (let [db (sq-db) rc (if fresh (sq-init db) 0)
-        mark (m32 RT-HEAP) err (if rc 0 (guard-call sq-call roots))
+        mark (m32 RT-HEAP) err (if rc 0 (sq-guard roots))
         done (sq-final) abandoned (not (SqAuto db)) undo (sq-rollback)
         keep (and cell (m32 (+ (m32 SQL-POOL) 4)) (not rc) (not err) (not done) (not abandoned)
                   (not undo) (not (m32 (+ slot 20))) (SqAuto db))
@@ -118,7 +129,7 @@
           (>= (m32 SQL-GENERATION) 536870911) (sq-error (z ":limit"))
           (not (sq-file? file)) (sq-error (z ":invalid-path"))
           :else
-            (let [slot (rt-alloc 32) roots (rt-two (rt-c a) 0)
+            (let [slot (rt-alloc (if (m32 RT-EVOLUTION-LINKED) 48 32)) roots (rt-two (rt-c a) 0)
                   cell (sq-cell-for file read) held (if cell (m64 cell) 0)]
               (mem-fill slot 0 32)
               (let [rc (if held (do (s64 cell 0) (s64 slot held) 0)
@@ -149,7 +160,7 @@
 (fn sq-param [stmt i v]
   (let [k (rt-kind v)]
     (cond (not v) (SqNull stmt i)
-          (= k RT-SMALL) (SqInt stmt i (rt-unpack v))
+          (rt-integer-kind k) (SqInt stmt i (rt-integer v))
           (= k RT-BOOL) (SqInt stmt i (= v 6))
           (and (= k RT-STRING) (= (rt-size v) (rt-zlen (rt-data v))))
             (SqText stmt i (ptr (rt-data v)) (rt-size v) -1)

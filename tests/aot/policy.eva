@@ -1,0 +1,38 @@
+(import "std/policy" :as plan)
+(def spec {"schema" "evascript.policy/v1" "states" ["live" "checked" "new" "old"]
+  "initial" "live" "mustReach" ["new" "old"]
+  "actions" [{"id" "test" "from" ["live"] "on" {"ok" "checked" "fail" "old"}}
+             {"id" "deploy" "from" ["live" "checked"] "on" {"ok" "new" "fail" "old"} "once" "route"}]
+  "rules" [{"id" "check-first" "at" ["live"] "forbid" ["deploy"]}]})
+(def solution (plan/solve spec))
+(def proof (get solution :proof))
+(fn check [actual expected]
+  (if (= actual expected) true (fail (str actual " differs from " expected))))
+(fn status [model] (get (plan/solve model) :status))
+(check (get solution :status) :ready)
+(check (get (plan/verify spec proof) :verified) true)
+(check (get (plan/next spec proof []) :action) "test")
+(check (get (plan/next spec proof [["test" "fail"]]) :state) "old")
+(check (get (plan/next spec proof [["test" "ok"]]) :once) "route")
+(check (get (plan/next spec proof [["test" "ok"]]) :usedAfter) ["route"])
+(check (get (plan/next spec proof [["test" "ok"] ["deploy" "fail"]]) :used) ["route"])
+(check (get (plan/next spec proof [["test" "ok"] ["deploy" "ok"]]) :state) "new")
+(check (get (plan/next spec proof [["deploy" "ok"]]) :status) :invalid)
+(check (get (plan/next spec proof [["test" "ignored"]]) :status) :invalid)
+(check (get (plan/next spec proof [["test" "fail"] ["deploy" "ok"]]) :status) :invalid)
+(check (get (plan/next spec proof [nil]) :status) :invalid)
+(check (get (plan/next spec proof "test") :status) :invalid)
+(check (get (plan/verify spec (assoc proof "decisions" [])) :verified) false)
+(check (get (plan/verify spec (assoc proof "used" ["route"])) :verified) false)
+(check (get (plan/verify (assoc spec "used" ["route"]) proof) :verified) false)
+(check (status (assoc spec "budget" 0)) :unknown)
+(check (status (assoc spec "used" ["route"])) :conflict)
+(check (status (assoc spec "rules" [])) :ambiguous)
+(check (status (assoc spec "initial" "absent")) :invalid)
+(check (status (assoc spec "actions" [{"id" "loop" "from" ["live"] "on" {"ok" "live"}}] "rules" [])) :conflict)
+(check (status (assoc spec "actions" [{"id" "loop" "from" ["live"]
+                                       "on" {"ok" "new" "retry" "live"}}] "rules" [])) :conflict)
+(check (status (assoc spec "actions" [{"id" "bad" "from" ["live"] "on" {"ok" (utf8 "old")}}])) :invalid)
+(check (status (assoc spec "actions" [{"id" "bad" "from" ["live"] "on" {"ok" (lambda [x] x)}}])) :invalid)
+(check (get (plan/verify spec (assoc proof "decisions" [(bytes 1)])) :verified) false)
+(print "Finite policy checks passed")

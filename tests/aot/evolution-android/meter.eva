@@ -1,0 +1,39 @@
+; Only the new implementation is needed by the standalone receiver.
+(fn pack [n] {:amount n :lane "Android"})
+(fn view [s] (get s :amount))
+(fn events [n] [{:id (str "evt-" n) :value n}])
+(fn advance [s input]
+  (let [n (+ (view s) input)]
+    {:state (pack n) :reply n :effects (events n)}))
+
+(fn rejected [r]
+  (print (json [(get r :status) (get r :reason) (get r :effects)]))
+  (bytes))
+(fn publish [session receipt effects deliver]
+  (let [r (evolve-save session)]
+    (if (= (get r :status) :saved)
+      (do (map deliver effects)
+          (print (json [receipt (get r :status) (get r :version) (get r :revision) (get r :effects)]))
+          (get r :bytes))
+      (rejected r))))
+(fn save [session receipt] (publish session receipt [] (lambda [event] nil)))
+(fn bad-ledger [] (rejected {:status :invalid :reason :ledger :effects []}))
+(fn valid-step? [r]
+  (and (not (get r :status)) (= (type (get r :reply)) :number)
+       (= (get r :effects) (events (get r :reply)))))
+
+; This meter must have recorded the event for its current amount. Probe
+; without delivery, discard the probe session, then step the ORIGINAL session.
+(fn resume-step [s input receipt deliver]
+  (let [retry (evolve-step s 0) witness (get retry :witness)]
+    (if (and (= (get retry :status) :invalid) (= (get retry :session) s)
+             (= (get retry :effects) []) (= (type witness) :map)
+             (= (get witness :kind) :duplicate-effect))
+      (let [next (evolve-step s input)]
+        (if (valid-step? next)
+          (publish (get next :session)
+                   (receipt (get witness :kind) (get retry :effects) (get next :reply))
+                   (get next :effects) deliver)
+          (bad-ledger)))
+      (bad-ledger))))
+(export pack view events advance rejected save publish valid-step? bad-ledger resume-step)

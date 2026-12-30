@@ -1,0 +1,134 @@
+; Reachable product of the environment state and irrevocably spent tokens.
+(import "std/collections" :as seq)
+(import "std/json" :as wire)
+(import "./input.eva" :as input)
+
+(def max-points 256)
+(def max-expansion 8192)
+(fn event-map [object keys]
+  (reduce (lambda [out k] (assoc out k (get object k))) {} keys))
+(fn capability [a]
+  (let [effects (get a "on") events (input/event-names effects)]
+    {:action (input/id a) :from (get a "from") :once (get a "once")
+     :events events :on (event-map effects events)}))
+(fn constraint [r]
+  (let [targets (get r "ensure" {})]
+    {:id (input/id r) :at (get r "at") :allow (get r "allow")
+     :forbid (get r "forbid" []) :prefer (get r "prefer" [])
+     :priority (get r "priority" 0) :ensure targets :events (input/event-names targets)}))
+(fn model [spec]
+  {:actions (map capability (input/by-id (get spec "actions")))
+   :rules (map constraint (input/by-id (get spec "rules" [])))
+   :goals (input/ordered (get spec "mustReach"))})
+(fn matches? [rule state]
+  (or (= nil (get rule :at)) (seq/contains? (get rule :at) state)))
+(fn denies? [rule a]
+  (let [id (get a :action) allowed (get rule :allow)]
+    (or (and allowed (not (seq/contains? allowed id)))
+        (seq/contains? (get rule :forbid) id)
+        (seq/any? (lambda [e] (not (= (get (get a :on) e) (get (get rule :ensure) e))))
+                  (get rule :events)))))
+; One sufficient inhibitor per action keeps a dense conflict proof linear
+; in the number of candidates. Rules have already been ordered by ID.
+(fn first-blocker [rules a i]
+  (cond (= i (count rules)) []
+        (denies? (get rules i) a) [(get (get rules i) :id)]
+        :else (first-blocker rules a (+ i 1))))
+(fn score [rules name]
+  (reduce (lambda [best r]
+    (if (and (> (get r :priority) best) (seq/contains? (get r :prefer) name))
+      (get r :priority) best)) 0 rules))
+(fn public-point [p] {:state (get p :state) :used (get p :used)})
+(fn step [p action event target]
+  (assoc (public-point p) :action action :event event :next (get target :state)
+         :nextUsed (get target :used)))
+(fn path-to [points index suffix]
+  (let [p (get points index) via (get p :via)]
+    (if (= via nil) suffix
+      (let [src (get via :source)
+            edge (step (get points src) (get via :action) (get via :event) p)]
+        (path-to points src (seq/concat [[edge] suffix]))))))
+(fn budget-witness [phase point cost left]
+  (assoc (public-point point) :code "BUDGET" :phase phase :needed cost :remaining left))
+(fn exhausted [game index code cost]
+  (let [p (get (get game :points) index)
+        info (if (= code "BUDGET")
+               (budget-witness "expand" p cost (- (get game :budget) (get game :spent)))
+               (assoc (public-point p) :code code :phase "expand"
+                      :limit (if (= code "STATE_LIMIT") max-points max-expansion)))]
+    (assoc game :witness (assoc info :trace (path-to (get game :points) index [])))))
+
+(fn key [state used] (wire/encode [state used]))
+(fn discover [pool state used via]
+  (let [k (key state used) prior (get (get pool :ids) k)]
+    (if (not (= prior nil)) [pool prior]
+      (let [points (get pool :points) index (count points)]
+        (if (>= index max-points)
+          [(assoc pool :overflow {:state state :used used :action (get via :action)
+                                  :event (get via :event)}) nil]
+          [(assoc pool :ids (assoc (get pool :ids) k index)
+                       :points (seq/append points {:state state :used used :via via})) index])))))
+
+; Expand every possible reply, including a refusal or a lost acknowledgement.
+; The reservation precedes all replies, so there is no retry edge that can
+; spend the same token a second time.
+(fn successors [pool source a used]
+  (reduce (lambda [pair e]
+    (if (get (first pair) :overflow) pair
+      (let [via {:source source :action (get a :action) :event e}
+            hit (discover (first pair) (get (get a :on) e) used via)]
+        [(first hit) (seq/append (get pair 1) (get hit 1))])))
+    [pool []] (get a :events)))
+(fn expand-action [row a rules used index]
+  (let [token (get a :once) name (get a :action)
+        taken (if (and token (seq/contains? used token)) token nil)
+        blockers (first-blocker rules a 0)]
+    (if (or taken (not (empty? blockers)))
+      (let [bad {:action name :rules blockers :usedToken taken}]
+        (assoc row :blocked (seq/append (get row :blocked) bad)))
+      (let [after (if token (input/ordered (seq/append used token)) used)
+            hit (successors (get row :pool) index a after)
+            action (assoc a :to (get hit 1) :priority (score rules name))]
+        (assoc row :pool (first hit) :choices (seq/append (get row :choices) action)
+               :arcs (+ (get row :arcs) (count (get a :events))))))))
+(fn expand-state [game domain i point actions cost]
+  (let [state (get point :state)
+        rules (filter (lambda [r] (matches? r state)) (get domain :rules))
+        pool {:points (get game :points) :ids (get game :ids)}
+        row (reduce (lambda [r a]
+                      (if (get (get r :pool) :overflow) r
+                        (expand-action r a rules (get point :used) i)))
+                    {:pool pool :blocked [] :choices [] :arcs 0} actions)
+        result (get row :pool)
+        node {:index i :terminal (seq/contains? (get domain :goals) state)
+              :choices (get row :choices) :blocked (get row :blocked)}]
+    (let [next (assoc game :points (get result :points) :ids (get result :ids)
+                            :spent (+ (get game :spent) cost))]
+      (if (get result :overflow)
+        (let [stopped (exhausted next i "STATE_LIMIT" cost)]
+          (assoc stopped :witness (assoc (get stopped :witness) :attempt (get result :overflow))))
+        (assoc next :nodes (seq/append (get game :nodes) node)
+               :considered (+ (get game :considered) (count actions))
+               :arcs (+ (get game :arcs) (get row :arcs))
+               :blocked (+ (get game :blocked) (count (get row :blocked))))))))
+
+(fn explore [domain game i]
+  (if (= i (count (get game :points))) game
+    (let [p (get (get game :points) i) state (get p :state)
+          actions (filter (lambda [a] (seq/contains? (get a :from) state)) (get domain :actions))
+          cost (reduce (lambda [n a] (+ n 1 (count (get a :events)))) 1 actions)]
+      (cond (> (+ (get game :spent) cost) (get game :budget))
+            (exhausted game i "BUDGET" cost)
+            (> (+ (get game :spent) cost) max-expansion)
+            (exhausted game i "EXPANSION_LIMIT" cost)
+            :else
+            (let [next (expand-state game domain i p actions cost)]
+              (if (get next :witness) next (explore domain next (+ i 1))))))))
+(fn build [spec]
+  (let [state (get spec "initial") used (input/ordered (get spec "used" []))
+        pool (first (discover {:points [] :ids {}} state used nil))
+        game (assoc pool :nodes [] :budget (get spec "budget" input/default-budget)
+                    :spent 0 :considered 0 :arcs 0 :blocked 0 :witness nil)]
+    (explore (model spec) game 0)))
+
+(export build public-point path-to step budget-witness)

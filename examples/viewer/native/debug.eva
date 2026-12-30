@@ -6,7 +6,7 @@
 (def DV-SINGLE 200)
 (def DV-STEP 204)
 (def DV-TOTAL 208)
-(def DV-SOURCE 212)
+(def DV-SOURCE 504)
 (def DV-BRANCH 216)
 (def DV-OVER 220)
 (def DV-STACK 224)
@@ -24,7 +24,7 @@
   (rt-call (cfg (z ":debug-model")) args))
 (fn dv-paint [v]
   (pg! DV-STEP (small-at v 4)) (pg! DV-TOTAL (small-at v 5))
-  (pg! DV-SOURCE (small-at v 6)) (pg! DV-BRANCH (small-at v 7))
+  (s64 (pg-addr DV-SOURCE) (fd-link (rt-nth v 6))) (pg! DV-BRANCH (small-at v 7))
   (pg! DV-OVER (small-at v 8)) (pg! DV-STACK (small-at v 9))
   (pg! DV-OFFSET (small-at v 10)) (pg! DV-STOP (small-at v 11)) (pg! DV-PIN (small-at v 12)))
 (fn dv-options []
@@ -85,7 +85,7 @@
     (same cmd (z ":dv-branch")) (if (pg DV-BRANCH) (dv-go (pg DV-BRANCH)) 0)
     (same cmd (z ":dv-frame")) (do (pg! DV-STACK arg) (pg! DV-OFFSET 0))
     (same cmd (z ":dv-vars")) (pg! DV-OFFSET arg)
-    (same cmd (z ":dv-source")) (if (pg DV-SOURCE) (fd-source (pg DV-SOURCE)) 0)
+    (same cmd (z ":dv-source")) (if (m64 (pg-addr DV-SOURCE)) (fd-source (m64 (pg-addr DV-SOURCE))) 0)
     (same cmd (z ":dv-field")) (do (pg! FD-ROW arg) (pg-change PG-FIELDS))
     (same cmd (z ":home")) (dv-go 1)
     (same cmd (z ":end")) (dv-go (pg DV-TOTAL))
@@ -114,9 +114,9 @@
           (let [at (pg DV-BRANCH)] (test-press (z ":dv-branch") 0)
             (check-view (= at (pg DV-STEP)) (z "seek next branch"))) 0)
         (command (z ":dv-go") cursor)
-        (let [link (pg DV-SOURCE)]
+        (let [link (m64 (pg-addr DV-SOURCE))]
           (test-press (z ":dv-source") 0)
-          (check-view (and (not (graphing)) (= (m32 SELECTED) (- (band link 32767) 1))) (z "source step"))
+          (check-view (and (not (graphing)) (= (m32 SELECTED) (- (% link FD-LINE-BASE) 1))) (z "source step"))
           (route-key 53 true false false)
           (check-view (and (dv-active) (= cursor (pg DV-STEP))) (z "return to replay")))) 0)
     (test-press (z ":pg-mode") PG-FIELDS)

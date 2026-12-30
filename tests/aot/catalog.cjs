@@ -2,7 +2,7 @@
 // A committed public surface and real compilation are independent checks.
 const {area,assert,read,run,compiler}=require("./workspace.cjs");
 const {write,src,clean}=area("catalog");
-const contract=read("docs/library-v4.json");
+const contract=read("docs/library-v5.json");
 const description=JSON.parse(contract);
 const check=(target,ok,flags=[])=>{
   const report=JSON.parse(run(compiler,["check","--json","--"+target,...flags,src("entry.eva")],ok?0:1));
@@ -13,7 +13,13 @@ try{
   assert.equal(run(compiler,["run","--tools","tools/library.eva"]).trim(),contract.trim());
   const expected=[...read("compiler/src/modules.eva").matchAll(/\(same name \(z "(std\/[^"]+)"\)\)/g)].map(m=>m[1]);
   assert.deepEqual(description.modules.map(m=>m.module),expected);
-  let symbols=0;
+  const api=description.evolution.flatMap(unit=>unit.exports.map(row=>row[0]));
+  assert.equal(new Set(api).size,api.length);
+  assert.deepEqual([...api].sort(),["evolve-accept","evolve-check","evolve-commit","evolve-merge",
+    "evolve-observe","evolve-resume","evolve-save","evolve-start","evolve-step"]);
+  write("entry.eva","["+api.join(" ")+"]");
+  for (const target of ["windows","linux","wasm"]) check(target,true);
+  let symbols=api.length;
   for(const {profile,source,module,exports,macros=[]} of description.modules){
     const names=[...read(source).matchAll(/^\(export ([^)]+)\)/gm)].flatMap(m=>m[1].trim().split(/\s+/));
     assert.deepEqual(exports.map(e=>e[0]),names);

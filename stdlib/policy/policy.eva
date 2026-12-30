@@ -1,0 +1,115 @@
+; A controller is issued only after a second, locked reachability proof.
+(import "std/collections" :as seq)
+(import "std/json" :as wire)
+(import "./input.eva" :as input)
+(import "./arena.eva" :as arena)
+(import "./force.eva" :as force)
+
+(def result-schema "evascript.policy-result/v1")
+(fn empty-result [status witness]
+  {:schema result-schema :status status :decisions [] :terminals []
+   :coverage {:certified false :expanded 0 :reachable 0 :branches 0 :spent 0}
+   :witness witness})
+(fn invalid [code] (empty-result "invalid" {:code code}))
+(fn stop [status spent witness] {:status status :spent spent :witness witness})
+(fn budget-stop [phase game order at result]
+  (let [spent (get result :spent) point (get order at)
+        why (arena/budget-witness phase point (get result :needed) (- (get game :budget) spent))]
+    (stop "unknown" spent (assoc why :trace (arena/path-to order at [])))))
+(fn point-at [game index via]
+  (let [p (get (get game :points) index)]
+    (assoc (arena/public-point p) :index index :via via)))
+(fn enqueue [game agenda at move k]
+  (let [index (get (get move :to) k) key (str index) seen (get agenda :seen)]
+    (if (get seen key) agenda
+      (let [via {:source at :action (get move :action) :event (get (get move :events) k)}
+            p (point-at game index via)]
+        (assoc agenda :order (seq/append (get agenda :order) p) :seen (assoc seen key true))))))
+(fn commit [game agenda at move]
+  (let [id (get (get (get agenda :order) at) :index)
+        updated (assoc agenda :fixed (assoc (get agenda :fixed) (str id) move))]
+    (reduce (lambda [a k] (enqueue game a at move k))
+            updated (seq/indices (count (get move :to))))))
+(fn describe [a]
+  {:action (get a :action) :on (get a :on) :once (get a :once) :priority (get a :priority)})
+(fn alternative [game action ranks]
+  (let [steps (seq/map-indexed (lambda [i index]
+                (assoc (arena/public-point (get (get game :points) index))
+                       :event (get (get action :events) i) :rank (get ranks index))) (get action :to))]
+    (assoc (describe action) :successors steps)))
+(fn ambiguous [game order at result]
+  (let [alts (get result :choices)
+        samples (map (lambda [a] (alternative game a (get result :ranks))) (slice alts 0 2))
+        issue (assoc (arena/public-point (get order at))
+                     :code "EQUAL_PRIORITY" :trace (arena/path-to order at [])
+                     :tied (count alts) :alternatives samples)]
+    (stop "ambiguous" (get result :spent) issue)))
+
+(fn decreases? [game fixed ranks point]
+  (let [i (get point :index) value (get ranks i) move (get fixed (str i))]
+    (and (force/known? value)
+         (if (get (get (get game :nodes) i) :terminal)
+           (and (= value 0) (= move nil))
+           (and move (> value 0) (not (empty? (get move :to)))
+                (seq/every? (lambda [j] (let [n (get ranks j)] (and (force/known? n) (< n value))))
+                            (get move :to)))))))
+(fn decision [fixed ranks point]
+  (let [i (get point :index) move (get fixed (str i))]
+    (assoc (describe move) :state (get point :state) :used (get point :used) :rank (get ranks i))))
+(fn certify [game agenda spent]
+  (let [fixed (get agenda :fixed) order (get agenda :order)
+        proof (force/solve game fixed nil spent) ranks (get proof :ranks)]
+    (cond (get proof :exhausted) (budget-stop "certify" game order 0 proof)
+          (not (seq/every? (lambda [p] (decreases? game fixed ranks p)) order))
+          (stop "unknown" (get proof :spent) {:code "UNPROVEN_DECREASE"})
+          :else
+          (let [terminal? (lambda [p] (= 0 (get ranks (get p :index))))
+                live (filter (lambda [p] (not (terminal? p))) order)]
+            {:status "ok" :spent (get proof :spent) :witness nil
+             :decisions (map (lambda [p] (decision fixed ranks p)) live)
+             :terminals (map (lambda [p] (assoc (arena/public-point p) :rank 0))
+                             (filter terminal? order))}))))
+(fn choose [game ranks agenda at spent]
+  (let [order (get agenda :order)]
+    (if (= at (count order)) (certify game agenda spent)
+      (let [index (get (get order at) :index) node (get (get game :nodes) index)]
+        (if (get node :terminal) (choose game ranks agenda (+ at 1) spent)
+          (let [result (force/options game (get agenda :fixed) index ranks spent)
+                moves (get result :choices)]
+            (cond (get result :exhausted) (budget-stop "choose" game order at result)
+                  (empty? moves) (stop "unknown" (get result :spent) {:code "UNPROVEN_CHOICE"})
+                  (> (count moves) 1) (ambiguous game order at result)
+                  :else (choose game ranks (commit game agenda at (first moves))
+                                (+ at 1) (get result :spent)))))))))
+(fn solve [game]
+  (if (get game :witness) (stop "unknown" (get game :spent) (get game :witness))
+    (let [order [(point-at game 0 nil)]
+          proof (force/solve game {} nil (get game :spent))
+          ranks (get proof :ranks) spent (get proof :spent)]
+      (cond (get proof :exhausted) (budget-stop "solve" game order 0 proof)
+            (= nil (first ranks)) (stop "conflict" spent (force/conflict game ranks))
+            :else (choose game ranks {:order order :seen {"0" true} :fixed {}} 0 spent)))))
+(fn report [spec game result]
+  (let [status (get result :status) moves (get result :decisions []) ends (get result :terminals [])
+        branches (reduce (lambda [n a] (+ n (count (get a :on)))) 0 moves)]
+    {:schema result-schema :status status :initial (get spec "initial")
+     :used (get (first (get game :points)) :used)
+     :mustReach (input/ordered (get spec "mustReach"))
+     :decisions moves :terminals ends :witness (get result :witness)
+     :coverage {:certified (= status "ok") :states (count (get spec "states"))
+                :actions (count (get spec "actions")) :expanded (count (get game :nodes))
+                :discovered (count (get game :points)) :considered (get game :considered)
+                :blocked (get game :blocked) :transitions (get game :arcs)
+                :reachable (+ (count moves) (count ends)) :branches branches
+                :budget (get game :budget) :spent (get result :spent)}}))
+(fn synthesize [spec]
+  (let [error (input/check spec)]
+    (if error (empty-result (get error :status) (get error :witness))
+      (let [game (arena/build spec)] (report spec game (solve game))))))
+(fn parse [text]
+  (let [raw (if (starts? text "\ufeff") (slice text 1) text)
+        data (wire/parse raw)]
+    (if (get data :ok) (synthesize (get data :value))
+      (empty-result "invalid" {:code "INVALID_JSON" :offset (get data :offset)
+                                :message (get data :error)}))))
+(export synthesize parse invalid empty-result)

@@ -1,0 +1,60 @@
+; Decode a bounded PNG or JPEG from a caller-owned byte range. No paths,
+; shell codecs, links, metadata actions, temporary files or child windows.
+; Include after native/input.eva. The returned HBITMAP belongs to the caller.
+(extern PicMemory "shlwapi.dll" "SHCreateMemStream" 2)
+(extern PicDecode "gdiplus.dll" "GdipLoadImageFromStream" 2)
+(extern PicBitmap "gdiplus.dll" "GdipCreateHBITMAPFromBitmap" 3)
+(extern PicWidth "gdiplus.dll" "GdipGetImageWidth" 2)
+(extern PicHeight "gdiplus.dll" "GdipGetImageHeight" 2)
+(fn picture-be16 [p] (+ (* (m8 p) 256) (m8 (+ p 1))))
+(fn picture-be32 [p] (+ (* (picture-be16 p) 65536) (picture-be16 (+ p 2))))
+(fn picture-dims [size w h budget]
+  (if (and (within w 1 8193) (within h 1 8193) (<= (* w h) (n-min 16777216 budget)))
+    (do (s32 size w) (set-int size 1 h) 1) 0))
+; Every successful step consumes at least one byte. The caller's input
+; bounds also cover legal filler runs and arbitrarily split APP segments.
+(fn picture-jpeg [p end size budget]
+  (if (or (> (+ p 4) end) (not (= (m8 p) 255))) 0
+    (let [tag (m8 (+ p 1)) len (picture-be16 (+ p 2)) next (+ (+ p 2) len)]
+      (cond (= tag 255) (picture-jpeg (+ p 1) end size budget)
+            (or (< len 2) (> next end)) 0
+            (within tag 192 195)
+              (and (>= len 8) (= (m8 (+ p 4)) 8)
+                   (picture-dims size (picture-be16 (+ p 7)) (picture-be16 (+ p 5)) budget))
+            (or (within tag 224 240) (= tag 254) (= tag 219) (= tag 196) (= tag 221))
+              (picture-jpeg next end size budget)
+            :else 0))))
+(fn picture-header [p n size budget]
+  (cond (or (not p) (not size) (< n 12) (> n 16777216) (<= budget 0)) 0
+        (and (= (m8 p) 255) (= (m8 (+ p 1)) 216))
+          (picture-jpeg (+ p 2) (+ p n) size budget)
+        (and (>= n 33) (= (m8 p) 137) (= (m8 (+ p 1)) 80) (= (m8 (+ p 2)) 78)
+             (= (m8 (+ p 3)) 71) (= (picture-be32 (+ p 4)) 218765834)
+             (= (picture-be32 (+ p 8)) 13) (= (picture-be32 (+ p 12)) 1229472850))
+          (picture-dims size (picture-be32 (+ p 16)) (picture-be32 (+ p 20)) budget)
+        :else 0))
+(fn picture-bitmap [stream size bg]
+  (let [image (rt-alloc 8) bmp (rt-alloc 8) dims (rt-alloc 8)]
+    (if (not (= (PicDecode stream (ptr image)) 0)) 0
+      (let [obj (m64 image)
+            ok (and (= (PicWidth obj (ptr dims)) 0) (= (PicHeight obj (ptr (+ dims 4))) 0)
+                    (= (m32 dims) (m32 size)) (= (int-at dims 1) (int-at size 1))
+                    (= (PicBitmap obj (ptr bmp) bg) 0))]
+        (GdipRelease obj) (if ok (m64 bmp) 0)))))
+(fn picture-open [p n size budget background]
+  (if (not (picture-header p n size budget)) 0
+    (let [mark (m32 RT-HEAP) options (rt-alloc 32) token (rt-alloc 8)]
+      (mem-fill options 0 32) (s32 options 1) (s32 (+ options 20) 1)
+      (let [ok (= (GdipStart (ptr token) (ptr options) 0) 0)
+            stream (if ok (PicMemory (ptr p) n) 0)
+            bmp (if stream (picture-bitmap stream size background) 0)]
+        (if stream (win-call (m64 (+ (offset (m64 (offset stream))) 16)) stream) 0)
+        (if ok (GdipStop (m64 token)) 0)
+        (s32 RT-HEAP mark) bmp))))
+(fn picture-draw [bmp size x y w h]
+  (if (or (not bmp) (<= w 0) (<= h 0)) 0
+    (let [dc (CreateCompatibleDC (screen))]
+      (if (not dc) 0
+        (let [old (SelectObject dc bmp) mode (SetStretchBltMode (screen) 4)
+              ok (StretchBlt (screen) (* 2 x) (* 2 y) (* 2 w) (* 2 h) dc 0 0 (m32 size) (int-at size 1) 13369376)]
+          (SetStretchBltMode (screen) mode) (SelectObject dc old) (DeleteDC dc) ok)))))

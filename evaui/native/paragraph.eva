@@ -1,0 +1,23 @@
+; A clipped, wrapping UTF-8 label for native canvases. Measure and draw with
+; the same GDI font. Large display sizes never index the 32-entry cache.
+; Coordinates are logical pixels. Horizontal and vertical alignment use
+; 0 for start, 1 for center, 2 for end. Return full text height or zero.
+(fn client-paragraph [text x y w h size bold align vertical ink draw]
+  (if (or (not text) (not (m8 text)) (< w 1) (< h 1) (not (within size 1 257))) 0
+    (let [mark (m32 RT-HEAP) dc (screen) box (rt-alloc 16) wide (to-wide text)
+          custom (> size 32) flags (+ 2064 (clamp align 0 2))
+          font (if custom
+                 (CreateFont (* -2 size) 0 0 0 (if bold 700 400) 0 0 0 1 0 0 4 0 (to-wide (z "Microsoft YaHei UI")))
+                 (win-font size bold))
+          result (if (and font (SaveDC dc))
+            (do
+              (SelectObject dc font) (SetTextColor dc ink)
+              (win-rect box 0 0 (* w 2) (* h 2))
+              (let [height (quot (+ 1 (DrawText dc wide -1 (ptr box) (+ flags 1024))) 2)
+                    offset (quot (* (n-max 0 (- h height)) (clamp vertical 0 2)) 2)]
+                (if draw
+                  (do (win-rect box (* x 2) (* (+ y offset) 2) (* (+ x w) 2) (* (+ y h) 2))
+                      (DrawText dc wide -1 (ptr box) flags)) 0)
+                (RestoreDC dc -1) height)) 0)]
+      (if (and custom font) (DeleteObject font) 0)
+      (s32 RT-HEAP mark) result)))

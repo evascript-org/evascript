@@ -1,0 +1,136 @@
+; Independent evidence reader. Only the JSON vocabulary is shared with
+; generation. This module never reads candidate rows while building the
+; universe and never chooses an action for a caller.
+(import "std/collections" :as seq)
+(import "std/json" :as wire)
+(import "./input.eva" :as input)
+
+(fn address [state used] (wire/encode [state used]))
+(fn intern [catalog state used]
+  (let [encoded (address state used) ids (get catalog :ids) key (get ids encoded)]
+    (if key [catalog key]
+      (let [queue (get catalog :queue) index (count queue) code (str index)]
+        (if (>= index 256) [(assoc catalog :error "STATE_LIMIT") nil]
+          [(assoc catalog :ids (assoc ids encoded code)
+                          :queue (seq/append queue {:state state :used used :key code})) code])))))
+
+; Compile the action-dependent part of each rule once. At a particular
+; point only the state scope and the spent tokens can still vary.
+(fn membership [names] (reduce (lambda [m k] (assoc m k true)) {} names))
+(fn prepare-rule [r]
+  (let [required (get r "ensure" {})]
+    {:id (get r "id") :scope (if (get r "at") (membership (get r "at")) nil)
+     :allow (if (input/present? r "allow") (membership (get r "allow")) nil)
+     :forbid (membership (get r "forbid" [])) :prefer (membership (get r "prefer" []))
+     :priority (get r "priority" 0)
+     :required (map (lambda [k] [k (get required k)]) (input/event-names required))}))
+(fn permits [rule name actual]
+  (and (or (= (get rule :allow) nil) (get (get rule :allow) name))
+       (not (get (get rule :forbid) name))
+       (seq/every? (lambda [pair] (= (get actual (first pair)) (get pair 1)))
+                   (get rule :required))))
+(fn prepare-action [action rules]
+  (let [name (get action "id") on (get action "on")
+        conditions (reduce (lambda [xs r]
+          (let [deny (not (permits r name on)) prefer (get (get r :prefer) name)]
+            (if (or deny prefer)
+              (cons {:scope (get r :scope) :deny (if deny (get r :id) nil)
+                     :score (if prefer (get r :priority) 0)} xs) xs))) () rules)]
+    (assoc action :conditions conditions :events (input/event-names on))))
+(fn features [state action]
+  (reduce (lambda [result rule]
+    (let [scope (get rule :scope)]
+      (cond (or (get result :denied) (and scope (not (get scope state)))) result
+            (get rule :deny) (assoc result :denied (get rule :deny))
+            (> (get rule :score) (get result :score)) (assoc result :score (get rule :score))
+            :else result)))
+    {:score 0 :denied nil} (get action :conditions)))
+(fn attach [catalog source action]
+  (let [token (get action "once") used (get source :used)
+        spent (and token (seq/contains? used token))
+        flags (features (get source :state) action) name (get action "id")
+        on (get action "on") events (get action :events)
+        offer (assoc flags :id name :source (get source :key) :spent spent
+                     :events events :on on :once token)]
+    (if (or spent (get offer :denied))
+      (assoc catalog :blocked (+ 1 (get catalog :blocked))
+                     :offers (assoc (get catalog :offers) name offer))
+      (let [after (if token (input/ordered (seq/append used token)) used)
+            linked (reduce (lambda [acc event]
+              (if (get acc :error) acc
+                (let [hit (intern acc (get on event) after)]
+                  (assoc (first hit) :children (seq/append (get acc :children) (get hit 1))))))
+              (assoc catalog :children []) events)
+            good (assoc offer :children (get linked :children))]
+        (assoc linked :legal (seq/append (get catalog :legal) good)
+                      :offers (assoc (get catalog :offers) name good)
+                      :transitions (+ (get catalog :transitions) (count events)))))))
+
+(fn scan [spec catalog n]
+  (cond (get catalog :error) catalog
+        (= n (count (get catalog :queue))) catalog
+        :else
+        (let [point (get (get catalog :queue) n) state (get point :state)
+              actions (filter (lambda [a] (seq/contains? (get a "from") state)) (get spec "actions"))
+              cost (reduce (lambda [s a] (+ s 1 (count (get a "on")))) (+ 1 (get catalog :work)) actions)]
+          (if (or (> cost 8192) (> cost (get spec "budget" input/default-budget)))
+            (assoc catalog :error "EXPANSION_BUDGET")
+            (let [row (reduce (lambda [c a] (if (get c :error) c (attach c point a)))
+                              (assoc catalog :offers {} :legal []) actions)
+                  node (assoc point :terminal (seq/contains? (get spec "mustReach") state)
+                                    :offers (get row :offers) :legal (get row :legal))]
+              (scan spec (assoc row :work cost
+                                :considered (+ (get catalog :considered) (count actions))
+                                :nodes (assoc (get catalog :nodes) (str n) node))
+                    (+ n 1)))))))
+(fn index [spec]
+  (let [start (first (intern {:queue [] :ids {} :nodes {} :work 0 :considered 0
+                               :blocked 0 :transitions 0}
+                             (get spec "initial") (input/ordered (get spec "used" []))))
+        rules (map prepare-rule (get spec "rules" []))
+        actions (map (lambda [a] (prepare-action a rules)) (get spec "actions"))]
+    (scan (assoc spec "actions" actions) start 0)))
+(fn lookup [catalog state used] (get (get catalog :ids) (address state used)))
+(fn node [catalog index] (get (get catalog :nodes) index))
+(fn point [catalog index]
+  (let [n (node catalog index)] {:state (get n :state) :used (get n :used)}))
+
+; Index predecessors once. Incoming moves are notified only when a child
+; has been settled. This is separate from the generator's forward scans.
+(fn connect [catalog]
+  (let [seed {:back {} :goals [] :known {}}]
+    (reduce (lambda [links point]
+      (let [key (get point :key) n (node catalog key)]
+        (if (get n :terminal)
+          (assoc links :known (assoc (get links :known) key 0)
+                       :goals (seq/append (get links :goals) key))
+          (let [back (reduce (lambda [table a]
+                        (reduce (lambda [out child] (assoc out child (cons a (get out child ()))))
+                                table (seq/unique (get a :children))))
+                       (get links :back) (get n :legal))]
+            (assoc links :back back))))) seed (get catalog :queue))))
+
+(fn settled? [known move]
+  (seq/every? (lambda [child] (input/present? known child)) (get move :children)))
+(fn promote [acc a fixed removed done height]
+  (let [key (get a :source) ranks (get acc :ranks) lock (get fixed key)]
+    (if (or (= key removed) (input/present? ranks key)
+            (and lock (not (= lock (get a :id)))) (not (settled? done a)))
+      acc
+      {:queue (seq/append (get acc :queue) key) :ranks (assoc ranks key (+ height 1))})))
+(fn discharge [incoming size fixed removed step acc done last]
+  (let [queue (get acc :queue)]
+    (if (= step (count queue))
+      ; One scan per nonzero level, plus a final stable scan if any vertex
+      ; cannot win. This reproduces the published work accounting separately.
+      {:ranks (get acc :ranks) :work (* size (+ last (if (= step size) 0 1)))}
+      (let [key (get queue step) height (get (get acc :ranks) key)
+            marked (assoc done key true)
+            next (reduce (lambda [state a] (promote state a fixed removed marked height))
+                         acc (get incoming key ()))]
+        (discharge incoming size fixed removed (+ step 1) next marked height)))))
+(fn evidence [links size locks removed]
+  (discharge (get links :back) size locks removed 0
+             {:queue (get links :goals) :ranks (get links :known)} {} 0))
+
+(export index lookup node point connect settled? evidence)

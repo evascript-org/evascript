@@ -12,8 +12,8 @@
 (fn add-color [index key]
   (set-int (m32 TOKEN-COLORS) index (color (text-of (m32 PALETTE) key))))
 (fn init-drawing []
-  (s32 BUTTONS (rt-alloc (* MAX-BUTTONS 24)))
-  (s32 TOKEN-COLORS (rt-alloc 32)) (s32 ROW-DX (rt-alloc 8192))
+  (s32 BUTTONS (client-table 72))
+  (s32 TOKEN-COLORS (rt-alloc 32)) (s32 ROW-DX (rt-alloc (* 4 INK-LIMIT)))
   (add-color S-BODY (z ":body")) (add-color S-SYMBOL (z ":symbol"))
   (add-color S-KEYWORD (z ":keyword")) (add-color S-STRING (z ":string"))
   (add-color S-COMMENT (z ":comment")) (add-color S-NUMBER (z ":number"))
@@ -32,10 +32,10 @@
 (fn code-end [p end col limit]
   (if (or (>= p end) (>= col limit)) p
     (code-end (+ p (rt-rune-step p)) end (+ col (cell-span p col)) limit)))
-(fn token-end [p end style wide]
-  (if (or (>= p end) (= (m8 p) 9) (not (= style (doc-style p)))
+(fn token-end [p end style wide remaining]
+  (if (or (<= remaining 0) (>= p end) (= (m8 p) 9) (not (= style (doc-style p)))
           (not (= wide (>= (m8 p) 128)))) p
-    (token-end (+ p (rt-rune-step p)) end style wide)))
+    (token-end (+ p (rt-rune-step p)) end style wide (- remaining 1))))
 (fn advances [p end col idx]
   (cond (>= p end) col
         :else
@@ -44,15 +44,15 @@
             (if (= n 4) (set-int (m32 ROW-DX) (+ idx 1) 0) 0)
             (advances (+ p n) end (+ col cells) (+ idx (if (= n 4) 2 1))))))
 (fn text-run [p end col style wide]
-  (let [dc (screen) y (row-center) size (m32 SIZE) bytes (- end p)
+  (let [mark (m32 RT-HEAP) dc (screen) y (row-center) size (m32 SIZE) bytes (- end p)
         new-col (advances p end col 0) wide-text (utf16-buffer p bytes)
         units (quot (- (win-wide-end wide-text) wide-text) 2)
         font (if wide (win-font (- size 1) false) (code-font size false))]
     (SelectObject dc font)
     (SetTextColor dc (text-color col style))
-    (TextRun dc (* 2 (col-x col)) (- (* 2 y) (+ size (if wide 1 3)))
-      0 0 (ptr wide-text) units (ptr (m32 ROW-DX)))
-    new-col))
+    (client-cells dc wide-text units (m32 ROW-DX) (* 2 (col-x col)) (* 2 y)
+      (- (* 2 y) (+ size (if wide 1 3))))
+    (s32 RT-HEAP mark) new-col))
 (fn visible-runs [p end col]
   (cond
     (>= p end) 0
@@ -60,13 +60,14 @@
       (visible-runs (+ p 1) end (+ col (cell-span p col)))
     :else
       (let [style (doc-style p) wide (>= (m8 p) 128)
-            stop (token-end p end style wide)
+            batch (if wide (quot INK-LIMIT 2) INK-LIMIT)
+            stop (token-end p end style wide batch)
             next-col (text-run p stop col style wide)]
         (visible-runs stop end next-col))))
 (fn mark-range [begin end fg]
   (let [a (n-max (m32 ROW-START) begin) b (n-min (m32 ROW-STOP) end)]
     (if (< a b)
-      (let [c (cell-column (m32 ROW-START) a 0) count (cell-column a b c)
+      (let [c (indexed-column (m32 ROW-START) a) count (indexed-column (m32 ROW-START) b)
             y (- (row-center) (quot (+ (m32 SIZE) 6) 2))]
         (box (col-x c) y (* (m32 CELL) (- count c)) (+ (m32 SIZE) 6) 3 fg)) 0)))
 (fn paint-matches [i]
@@ -124,9 +125,8 @@
 (fn draw-code-row [idx y]
   (let [d (active) source (origin idx) selected (= idx (m32 SELECTED))
         start (line-at d idx) end (line-end d idx) left (m32 LEFT)
-        p (cell-position start end 0 left) col (cell-column start p 0)
-        visible-end (rt-rune-pos p end 960)
-        stop (code-end p visible-end col (+ left (+ (m32 COLUMNS) 2)))
+        p (indexed-point start end left) col (indexed-column start p)
+        stop (code-end p end col (+ left (+ (m32 COLUMNS) 2)))
         value (trace-value source) result (and value (= (return-line (active-trial)) source))
         h (line-height) gutter (- (m32 CODE-X) NAV-WIDTH)]
     (s32 ROW-Y y) (s32 ROW-START start) (s32 ROW-END end) (s32 ROW-STOP stop)
@@ -156,12 +156,11 @@
 (fn scroll-limit [vertical] (if vertical (max-top) (max-left)))
 (fn thumb-size [vertical]
   (let [track (track-length vertical) visible (if vertical (m32 PAGE) (m32 COLUMNS))]
-    (n-max 36 (quot (* track visible) (+ (scroll-limit vertical) visible)))))
+    (client-thumb track 36 visible (+ (scroll-limit vertical) visible))))
 (fn thumb-start [vertical]
-  (let [range (- (track-length vertical) (thumb-size vertical))
-        offset (if vertical (m32 TOP) (m32 LEFT))]
+  (let [offset (if vertical (m32 TOP) (m32 LEFT))]
     (+ (if vertical (m32 CODE-Y) (m32 CODE-X))
-       (quot (* range offset) (n-max 1 (scroll-limit vertical))))))
+       (client-thumb-at (track-length vertical) (thumb-size vertical) offset (scroll-limit vertical)))))
 (fn scrollbars []
   (if (> (max-top) 0)
     (do (box (- (screen-w) 13) (m32 CODE-Y) 7 (m32 CODE-H) 4 (z "#F1F6F5"))
@@ -184,15 +183,31 @@
     (caption (label (z ":folder-hint")) left top 224 44 14 true ALIGN-CENTER (z "#083F37"))
     (box (+ left 236) top 106 44 9 (if reload (z "#D4EAE4") (z "#EAF3F0")))
     (caption (label (z ":folder-refresh")) (+ left 236) top 106 44 14 true ALIGN-CENTER (z "#28534C"))))
+(fn draw-gutter []
+  (let [gutter (- (- (m32 CODE-X) NAV-WIDTH) 12)]
+    (box NAV-WIDTH (+ TOP-H BAR-H) gutter (- (screen-h) (+ TOP-H BAR-H)) 0 (z "#F6F9F8"))
+    (box (+ NAV-WIDTH gutter) (+ TOP-H BAR-H) 1 (m32 CODE-H) 0 (z "#E5EEEB"))))
+(fn refresh-selection [before after]
+  (if (and (not (= before after)) (client-live))
+    (let [mark (m32 RT-HEAP) start (n-max (first-row) (row-of (active) (n-min before after)))
+          end (n-min (last-visible) (+ 1 (row-of (active) (n-max before after))))
+          y (+ (m32 CODE-Y) (* (- start (first-row)) (line-height)))
+          h (* (- end start) (line-height)) right (- (screen-w) 14)]
+      (if (> h 0)
+        (do (start-clip NAV-WIDTH y (- right NAV-WIDTH) h)
+            (box 0 0 (screen-w) (screen-h) 0 (z "#FFFFFF"))
+            (draw-gutter) (draw-code-rows start end y) (end-clip)
+            (client-dirty NAV-WIDTH y right (+ y h)) (increase REPAINTS)) 0)
+      (s32 RT-HEAP mark))
+    (if (not (= before after)) (refresh-frame) 0)))
 (fn render-document []
-  (let [mark (m32 RT-HEAP) gutter (- (- (m32 CODE-X) NAV-WIDTH) 12)]
+  (let [mark (m32 RT-HEAP)]
     (s32 BUTTON-COUNT 0)
     (box 0 0 (screen-w) (screen-h) 0 (z "#FFFFFF"))
     (toolbar) (sidebar)
     (if (m32 TREE-HOME) (folder-welcome)
       (do (command-bar)
-          (box NAV-WIDTH (+ TOP-H BAR-H) gutter (- (screen-h) (+ TOP-H BAR-H)) 0 (z "#F6F9F8"))
-          (box (+ NAV-WIDTH gutter) (+ TOP-H BAR-H) 1 (m32 CODE-H) 0 (z "#E5EEEB"))
+          (draw-gutter)
           (draw-code-rows (first-row) (last-visible) (m32 CODE-Y))
           (scrollbars)))
     (status-bar)

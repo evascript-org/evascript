@@ -1,0 +1,65 @@
+; Shared service contract for the two layouts. One successful operation
+; advances the clock once. A failed operation changes no state or output.
+(extern deliver "host" "deliver" 3)
+(fn main [] (mem-fill 64 0 12) (reset-storage) 0)
+(fn tick [] (m32 64))
+(fn delivered [] (m32 68))
+(fn turn [] (m32 72))
+(fn advance [] (s32 64 (+ (tick) 1)))
+(fn lane-ok [lane] (or (= lane 0) (= lane 1)))
+(fn ticket-ok [n] (and (> n 0) (<= n 9999)))
+(fn put [lane ticket]
+  (if (and (lane-ok lane) (ticket-ok ticket) (< (tick) 1000000) (< (size lane) 4))
+    (do (append-ticket lane ticket) (advance) 1) 0))
+(fn take []
+  (let [lane (if (> (size (turn)) 0) (turn) (- 1 (turn)))]
+    (if (or (= (size lane) 0) (>= (tick) 1000000)) 0
+      (let [ticket (pop-ticket lane)]
+        (s32 72 (- 1 lane))
+        (s32 68 (+ (delivered) 1))
+        (advance)
+        (deliver (delivered) lane ticket)
+        ticket))))
+
+; EEQ1 wire format: 14 little-endian i32s. Scratch space never aliases storage.
+(fn wire [] 1024)
+(fn frame-size [] 56)
+(fn at-count [lane] (+ 1040 (* lane 4)))
+(fn at-ticket [lane i] (+ (+ 1048 (* lane 16)) (* i 4)))
+(fn write-lane [lane i]
+  (if (= i 4) 0
+    (do (s32 (at-ticket lane i) (if (< i (size lane)) (item lane i) 0))
+        (write-lane lane (+ i 1)))))
+(fn save []
+  (s32 1024 827409733)
+  (s32 1028 (tick))
+  (s32 1032 (delivered))
+  (s32 1036 (turn))
+  (s32 (at-count 0) (size 0))
+  (s32 (at-count 1) (size 1))
+  (write-lane 0 0)
+  (write-lane 1 0)
+  (wire))
+(fn valid-items [lane n i]
+  (if (= i 4) true
+    (let [v (m32 (at-ticket lane i))]
+      (and (if (< i n) (ticket-ok v) (= v 0)) (valid-items lane n (+ i 1))))))
+(fn valid-lane [lane]
+  (let [n (m32 (at-count lane))]
+    (and (>= n 0) (<= n 4) (valid-items lane n 0))))
+(fn valid-frame [bytes]
+  (let [time (m32 1028) seq (m32 1032)]
+    (and (= bytes (frame-size)) (= (m32 1024) 827409733)
+         (>= time 0) (<= time 1000000) (>= seq 0) (<= seq 500000)
+         (lane-ok (m32 1036)) (or (> seq 0) (= (m32 1036) 0))
+         (valid-lane 0) (valid-lane 1)
+         (= time (+ (* 2 seq) (+ (m32 1040) (m32 1044)))))))
+(fn read-lane [lane i]
+  (if (= i (m32 (at-count lane))) 0
+    (do (append-ticket lane (m32 (at-ticket lane i))) (read-lane lane (+ i 1)))))
+(fn restore [bytes]
+  (if (valid-frame bytes)
+    (do (reset-storage)
+        (s32 64 (m32 1028)) (s32 68 (m32 1032)) (s32 72 (m32 1036))
+        (read-lane 0 0) (read-lane 1 0) 1)
+    0))

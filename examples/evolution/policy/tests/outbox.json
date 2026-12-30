@@ -1,0 +1,15 @@
+{
+  "schema": "evascript.policy/v1",
+  "states": ["pending","posted","review"],
+  "initial": "pending",
+  "mustReach": ["posted","review"],
+  "actions": [
+    {"id":"send","from":["pending"],"once":"invoice","on":{"confirmed":"posted","timeout":"pending","refused":"review"}},
+    {"id":"send-via-backup","from":["pending"],"once":"invoice","on":{"confirmed":"posted","timeout":"pending","refused":"review"}},
+    {"id":"look-up","from":["pending"],"on":{"found":"posted","missing":"review"}}
+  ],
+  "rules": [
+    {"id":"send-first","prefer":["send"],"priority":2},
+    {"id":"use-backup-before-review","prefer":["send-via-backup"],"priority":1}
+  ]
+}

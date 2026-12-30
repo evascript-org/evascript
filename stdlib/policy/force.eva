@@ -1,0 +1,82 @@
+; A strong reachability game. Terminal configurations have rank zero.
+; In wave d a configuration wins only if some legal action takes EVERY
+; outcome into an earlier wave. A self-loop cannot justify its own rank.
+(import "std/collections" :as seq)
+(import "./arena.eva" :as arena)
+
+(fn known? [rank] (not (= rank nil)))
+(fn safe? [action ranks]
+  (seq/every? (lambda [target] (known? (get ranks target))) (get action :to)))
+(fn restrict [node locks skip]
+  (let [id (get node :index) fixed (get locks (str id))]
+    (cond (= skip id) [] fixed [fixed] :else (get node :choices))))
+(fn advance [row ranks prior depth]
+  (cond (known? prior) prior
+        (seq/any? (lambda [move] (safe? move ranks)) row) depth
+        :else nil))
+(fn waves [choices ranks depth spent limit]
+  (let [cost (count choices)]
+    (cond (seq/every? known? ranks) {:ranks ranks :spent spent}
+          (> (+ spent cost) limit) {:exhausted true :spent spent :needed cost}
+          :else
+          (let [next (seq/map-indexed (lambda [i row] (advance row ranks (get ranks i) depth)) choices)
+                total (+ spent cost)]
+            (if (= ranks next) {:ranks next :spent total}
+              (waves choices next (+ 1 depth) total limit))))))
+(fn solve [game fixed skip spent]
+  (let [nodes (get game :nodes)
+        choices (map (lambda [n] (restrict n fixed skip)) nodes)
+        ranks (map (lambda [n] (if (get n :terminal) 0 nil)) nodes)]
+    (waves choices ranks 1 spent (get game :budget))))
+
+; For each legal move at a losing state, the environment can keep play in
+; the losing set by choosing one of its losing replies. This closed set is
+; the proof. A single trace through it illustrates a dead end or a cycle.
+(fn bad-edge [action ranks]
+  (let [targets (get action :to)
+        i (first (filter (lambda [k] (= nil (get ranks (get targets k))))
+                         (seq/indices (count targets))))]
+    {:action (get action :action) :event (get (get action :events) i) :target (get targets i)}))
+(fn refute [points n ranks]
+  (let [index (get n :index)]
+    (assoc (arena/public-point (get points index))
+           :index index :blocked (get n :blocked)
+           :replies (map (lambda [a] (bad-edge a ranks)) (get n :choices)))))
+(fn loop-or-dead [points trap index seen trace]
+  (let [k (str index) row (get trap k) edge (first (get row :replies)) seen-at (get seen k)]
+    (if (or (known? seen-at) (= edge nil))
+      (assoc (arena/public-point (get points index)) :code "NO_WINNING_POLICY"
+             :reason (if (known? seen-at) "cycle" "no-legal-action")
+             :repeatFrom seen-at :trace trace :blocked (get row :blocked))
+      (let [target (get edge :target)
+            line (arena/step row (get edge :action) (get edge :event) (get points target))]
+        (loop-or-dead points trap target (assoc seen k (count trace)) (seq/append trace line))))))
+(fn conflict [game ranks]
+  (let [points (get game :points)
+        losing (filter (lambda [n] (= nil (get ranks (get n :index)))) (get game :nodes))
+        proof (map (lambda [n] (refute points n ranks)) losing)
+        index (seq/index-by (lambda [row] (str (get row :index))) proof)]
+    (assoc (loop-or-dead points index 0 {} []) :trap proof)))
+
+; To test an alternative at q, disable q and keep all earlier commitments.
+; Its successors must win without ever coming back to q. Conversely their
+; decreasing ranks certify a common continuation. This admits longer valid
+; routes as well as shortest ones and does not enumerate whole controllers.
+(fn feasible [choices ranks]
+  (filter (lambda [a] (safe? a ranks)) choices))
+(fn best [choices]
+  (let [score (reduce (lambda [high a]
+                        (if (> (get a :priority) high) (get a :priority) high))
+                      0 choices)]
+    (filter (lambda [a] (= (get a :priority) score)) choices)))
+(fn options [game locks current ranks spent]
+  (let [moves (get (get (get game :nodes) current) :choices)
+        possible (feasible moves ranks)]
+    ; With a winning prefix there has to be at least one continuation. If
+    ; only one remains even before disabling q it is necessarily that move.
+    (if (<= (count possible) 1) {:choices possible :spent spent}
+      (let [without (solve game locks current spent)]
+        (if (get without :exhausted) without
+          (assoc without :choices (best (feasible possible (get without :ranks)))))))))
+
+(export solve options conflict known?)

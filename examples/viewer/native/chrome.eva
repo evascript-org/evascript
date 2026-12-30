@@ -9,14 +9,23 @@
 (def HOVER 2424)
 (def FRAME-READY 2428)
 (def HOVER-ID 2432)
-(fn button-slot [i] (+ (m32 BUTTONS) (* i 24)))
+; Stable hit records survive table growth and partial redraws. Keep only a
+; one-based index in the reader state, never a truncated native pointer.
+(fn button-slot [i] (client-table-at (m32 BUTTONS) i 0))
+(fn button-index [slot] (if slot (int-at slot 6) -1))
+(fn button-hover [] (if (m32 HOVER) (button-slot (- (m32 HOVER) 1)) 0))
+(fn button-over [slot] (s32 HOVER (+ (button-index slot) 1)))
+; Keep the full action payload separate from the inline command name.
+; Existing native controls can still read their signed 32-bit argument.
+(fn button-argument [slot] (m64 (+ slot 64)))
+(fn button-command [slot] (if (m32 slot) (m32 slot) (+ slot 28)))
 (fn button [cmd arg x y w h]
-  (let [i (m32 BUTTON-COUNT) slot (button-slot i)]
-    (if (>= i MAX-BUTTONS) (rt-fail (z "Too many toolbar controls")) 0)
-    (set-int slot 0 cmd) (set-int slot 1 arg) (set-int slot 2 x) (set-int slot 3 y)
-    (set-int slot 4 (+ x w)) (set-int slot 5 (+ y h))
-    (increase BUTTON-COUNT)
-    (= slot (m32 HOVER))))
+  (let [i (m32 BUTTON-COUNT) slot (client-table-at (m32 BUTTONS) i 1)]
+    (if (not slot) (do (s32 STATUS (label (z ":too-complex"))) 0)
+      (do (s64 (+ slot 64) arg) (set-int slot 0 cmd) (set-int slot 1 arg) (set-int slot 2 x) (set-int slot 3 y)
+          (set-int slot 4 (+ x w)) (set-int slot 5 (+ y h)) (set-int slot 6 i)
+          (increase BUTTON-COUNT)
+          (= (+ i 1) (m32 HOVER))))))
 (fn button-at [x y i]
   (if (< i 0) 0
     (let [p (button-slot i)]
@@ -186,10 +195,10 @@
   (cond
     (m32 ERROR-TEXT) (m32 ERROR-TEXT)
     (m32 STATUS) (m32 STATUS)
-    (and (m32 HOVER) (equal-z (m32 (m32 HOVER)) (z ":open-folder")))
+    (and (m32 HOVER) (equal-z (button-command (button-hover)) (z ":open-folder")))
       (if (m32 CLI-LIVE) (pg-text (z ":session")) (label (z ":folder-hint")))
-    (and (tree-active) (m32 HOVER) (equal-z (m32 (m32 HOVER)) (z ":file"))
-         (within (int-at (m32 HOVER) 1) 0 (m32 FILE-COUNT))) (tree-path (int-at (m32 HOVER) 1))
+    (and (tree-active) (m32 HOVER) (equal-z (button-command (button-hover)) (z ":file"))
+         (within (int-at (button-hover) 1) 0 (m32 FILE-COUNT))) (tree-path (int-at (button-hover) 1))
     (m32 SHOW-PROFILE) (z "本次运行    ·    只读分析    ·    Ctrl + F 查找函数或任务    ·    F5 重新读取")
     (m32 FALLBACK)
       (join3 (label (z ":fallback")) (if (>= (m32 ERROR-ROW) 0)

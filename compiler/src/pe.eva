@@ -4,10 +4,12 @@
 (def PE-IMPORT 4096)
 (def PE-THUNKS 16384)
 (def PE-RELOC 32768)
-; Worker programs reserve their own linear memory. The image only needs
+; Worker programs and opt-in desktop hosts reserve their own linear memory.
+; The image only needs
 ; its initialized pages, including the import table and static literals.
+(fn pe-dynamic [] (or (m32 WORKER-RT) (m32 HOST-PAGED)))
 (fn pe-extent []
-  (if (m32 WORKER-RT) (align (m32 DATA-END) 4096) 134217728))
+  (if (pe-dynamic) (align (m32 DATA-END) 4096) 134217728))
 (def PE-BASES 480)
 (fn pe-load-base []
   (hex (z "4c8d3d"))
@@ -23,6 +25,9 @@
       (problem n (z "Invalid Windows callback") name) 0)
     (put f 20 (pos))
     (hex (z "4157")) (pe-load-base)
+    ; Windows can re-enter WNDPROC. Restore the live arena from the image
+    ; before dispatch, even for nested callbacks. R15 is restored on return.
+    (if (m32 HOST-PAGED) (do (hex (z "4d8bbf")) (dword 368)) 0)
     (hex (z "51 52 4150 4151 e8")) (link-call target)
     (hex (z "4883c420 415f c3"))))
 ; CreateThread passes a private, initialized linear-memory base in RCX.
@@ -114,6 +119,7 @@
   (pe-load-base)
   ; Adopt the new base in R15 before touching any runtime values.
   (if (m32 WORKER-RT) (do (call-name (z "w-bootstrap")) (hex (z "415f"))) 0)
+  (if (m32 HOST-PAGED) (do (call-name (z "desktop-bootstrap")) (hex (z "415f"))) 0)
   (call-name (z "main"))
   (host-call (find-symbol (z "ExitProcess")))
   (byte 204))
@@ -130,7 +136,7 @@
     (put DATA PE-RELOC PE-TEXT) (put DATA (+ PE-RELOC 4) 12)
     (pe-imports (m32 IMPORTS) (+ DATA PE-IMPORT) rva)
     (let [dsize (align (m32 DATA-END) 512)]
-      (if (m32 WORKER-RT) (put DATA PE-STATIC-SIZE dsize) 0)
+      (if (pe-dynamic) (put DATA PE-STATIC-SIZE dsize) 0)
       (make-resources (+ rva (pe-extent)))
       (pe-header size tsize rva dsize)
       (emit-data CODE tsize)

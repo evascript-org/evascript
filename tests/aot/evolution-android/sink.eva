@@ -1,0 +1,17 @@
+(import "./meter.eva" :as m)
+; No v1 code, initial state, migration or candidate.
+(evolution receiver
+  (current :v2 m/advance m/view)
+  (handoff :meter [s]
+    (and (= (type s) :map) (= (get s :lane) "Android")
+         (= (type (m/view s)) :number) (>= (m/view s) 0))))
+(fn request [mode frame deliver]
+  (let [r (evolve-resume receiver frame) s (get r :session)]
+    (cond (not s) (m/rejected r)
+          (= mode "observe") (m/save s [(get r :status) (get r :effects)])
+          (= mode "continue")
+            (m/resume-step s 1
+              (lambda [kind effects reply]
+                [(get r :status) (get r :effects) kind effects reply]) deliver)
+          :else (fail "Unknown receiver operation"))))
+(export request)

@@ -32,6 +32,18 @@
 (fn range-is [p end s]
   (and (= (- end p) (rt-zlen s)) (rt-eq-bytes p s (- end p))))
 (fn write-z [p] (stdout p (rt-zlen p)))
+; Metadata is not an allocation. Unlike file-length, which protects the
+; generic file reader, this desktop query reports the actual 64-bit size.
+; Callers must budget their own storage and verify the subsequent read.
+(extern ClientDiskFile "kernel32.dll" "GetFileType" 1)
+(extern ClientFileInfo "kernel32.dll" "GetFileInformationByHandle" 2)
+(fn client-file-bytes [path]
+  (let [wide (win-path path) h (if wide (WCreate wide -2147483648 1 0 3 2097152 0) -1)]
+    (if (= h -1) -1
+      (let [mark (m32 RT-HEAP) info (rt-alloc 56)
+            n (if (and (= (ClientDiskFile h) 1) (ClientFileInfo h (ptr info))
+                       (not (band (m32 info) 1040)) (WFileSize h (ptr 1048))) (m64 1048) -1)]
+        (WClose h) (s32 RT-HEAP mark) n))))
 (fn lower-byte [c] (if (within c 65 91) (+ c 32) c))
 (fn utf16-buffer [p bytes]
   (let [dst (rt-alloc (+ 4 (* 2 bytes)))
@@ -46,7 +58,7 @@
 (fn is-digit [c] (within c 48 58))
 (fn unsigned-decimal [p n]
   (cond (= (m8 p) 0) n
-        (or (not (is-digit (m8 p))) (> n 1000000)) -1
+        (or (not (is-digit (m8 p))) (> n 214748364) (and (= n 214748364) (> (m8 p) 55))) -1
         :else (unsigned-decimal (+ p 1) (+ (* n 10) (- (m8 p) 48)))))
 (fn number-argument [p] (if (or (= p 0) (= (m8 p) 0)) -1 (unsigned-decimal p 0)))
 (fn key-down [vk] (> (band (GetKeyState vk) 32768) 0))

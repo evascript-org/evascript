@@ -39,13 +39,21 @@
 (fn pg-addr [off] (+ (m32 PG) off))
 (fn pg [off] (m32 (pg-addr off)))
 (fn pg! [off value] (s32 (pg-addr off) value))
-(fn pg-q [] (pg-addr 1024))
+(fn pg-q [] (pg-addr 544768))
 (fn pg-ready [] (and (tree-active) (pg PG-READY)))
 (fn graphing [] (and (pg-ready) (pg PG-MODE)))
 (fn pg-text [key] (text-of (cfg (z ":project-labels")) key))
 (fn pg-init []
-  (let [p (rt-alloc 1600000) arena (rt-alloc IX-BYTES)]
-    (s32 PG p) (mem-fill p 0 1024) (ix-clear arena) (fd-init) (wb-init)
+  (let [p (rt-alloc (+ 544776 (query-budget))) arena (client-stage-take IX-BYTES)]
+    (if (not arena) (startup-failure (label (z ":too-complex")) 1) 0)
+    (s32 PG p) (mem-fill p 0 1024) (pg! 8192 (client-vector 24))
+    (pg! PG-LIST (client-vector 4)) (pg! PG-A (client-vector 4))
+    (pg! PG-B (client-vector 4)) (pg! PG-C (client-vector 4))
+    (pg! PG-CHAINS (client-vector 8)) (pg! BH-EVENTS (client-vector 48))
+    (pg! BH-EDGES (client-vector 4)) (pg! BH-QUEUE (client-vector 4))
+    (pg! BH-LINKS (client-vector 4)) (pg! BH-SITES (client-vector 4))
+    (pg! BH-LIST (client-vector 4)) (pg! BH-CELLS (client-vector 16))
+    (ix-clear arena) (fd-init) (wb-init)
     (s32 SCRATCH-START (m32 RT-HEAP))))
 (fn pg-mode-name [mode]
   (cond (= mode PG-BEHAVIOR) (z "behavior")
@@ -93,10 +101,10 @@
     (pg! PG-FILE (if sym (m32 sym) m)) (pg! PG-DEF sym)
     (pg-reset-page) (pg-relist)
     (if (or (fd-active) (wb-active)) (fd-verify) 0)))
-(fn pg-history [i] (pg-addr (+ 8192 (* i 24))))
+(fn pg-history [i] (client-vector-at (pg 8192) i))
 (fn pg-save []
   (let [i (pg PG-DEPTH)]
-    (if (and (graphing) (< i 96))
+    (if (and (graphing) (client-vector-room (pg 8192) (+ i 1)))
       (let [slot (pg-history i)]
         (s32 slot (pg PG-MODE)) (ip slot 4 (pg PG-FILE)) (ip slot 8 (pg PG-DEF))
         (ip slot 12 (pg PG-LEFT)) (ip slot 16 (pg PG-RIGHT)) (ip slot 20 (pg PG-LOCAL))
@@ -132,6 +140,9 @@
   (print-number (z "project-imports") (ix IX-LINKS))
   (print-number (z "project-functions") (ix IX-FNS))
   (print-number (z "project-calls") (ix IX-CALLS))
+  (if (= (pg PG-MODE) PG-CALLS)
+    (do (print-number (z "project-incoming-groups") (pg PG-IN))
+        (print-number (z "project-outgoing-groups") (pg PG-OUT))) 0)
   (print-number (z "project-issues") (ix IX-ERRORS))
   (print-number (z "project-matches") (pg PG-COUNT))
   (if (pg PG-FILE) (print-pair (z "module") (m32 (pg PG-FILE))) 0)
@@ -168,7 +179,7 @@
         path (if m (piece (m32 m) (ix-len (m32 m))) 0)
         name (if d (piece (ig d 4) (ix-len (ig d 4))) 0)
         root (m32 TREE-ROOT)
-        list (if (path-dir root) (scan-folder root 0 MAX-FILES) 0)]
+        list (if (path-dir root) (scan-folder root 0) 0)]
     (if (not list) (do (ix! IX-STALE 1) (report-error (z ":folder-error")))
       (do (install-list list) (folder-home)
           (if (pg-analyze false)

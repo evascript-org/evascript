@@ -21,9 +21,11 @@
 (fn rt-eq-different [a b]
   (let [kind (rt-kind a)]
     (cond
-      (or (= kind RT-SMALL) (= kind RT-DOUBLE)) (and (rt-numeric b) (rt-num-eq a b))
+      ; An authorized SQLite scope and its printed integer are distinct.
+      (or (= kind RT-SMALL) (= kind RT-DOUBLE))
+        (and (or (rt-small? b) (= (rt-kind b) RT-DOUBLE)) (rt-num-eq a b))
       (not (= kind (rt-kind b))) false
-      (or (= kind RT-BOOL) (= kind RT-FN) (= kind RT-INTENT)) false
+      (or (= kind RT-BOOL) (rt-private-kind kind)) false
       (not (= (rt-size a) (rt-size b))) false
       (= kind RT-MAP) (rt-eq-map a b 0)
       (or (= kind RT-VEC) (= kind RT-LIST) (rt-structured kind)) (rt-eq-items a b 0)

@@ -1,0 +1,43 @@
+; Independent finite oracle, only for tests. Enumerate four tiny controllers
+; over S, T and an absorbing goal. A chosen edge is an unordered nonempty
+; multiset of two outcomes. There are 6^4 different games. No graph, ranking
+; or input helper from the synthesizer is used in the oracle.
+(import "std/collections" :as seq)
+(import "std/json" :as wire)
+(import "../../../../stdlib/policy/policy.eva" :as policy)
+
+(def edges [["S" "S"] ["S" "T"] ["S" "G"] ["T" "T"] ["T" "G"] ["G" "G"]])
+(def games 1296)
+(fn digit [n place] (% (/ (- n (% n place)) place) 6))
+(fn move [id source pair]
+  {"id" id "from" [source] "on" {"left" (first pair) "right" (get pair 1)}})
+(fn model [pairs]
+  {"schema" "evascript.policy/v1" "states" ["S" "T" "G"] "initial" "S" "mustReach" ["G"]
+   "actions" [(move "a" "S" (get pairs 0)) (move "b" "S" (get pairs 1))
+              (move "c" "T" (get pairs 2)) (move "d" "T" (get pairs 3))]})
+
+; In a two-source acyclic run from S, either both replies terminate at G
+; or S also visits T and both replies at T must terminate at G. Ignore all
+; choices at unreachable T. A single looping reply suffices to disqualify.
+(fn completions [pairs i]
+  (let [start (get pairs i) name (get ["a" "b"] i)]
+    (cond (seq/contains? start "S") []
+          (= start ["G" "G"]) [[name]]
+          :else (map (lambda [j] [name (get ["a" "b" "c" "d"] j)])
+                     (filter (lambda [j] (= (get pairs j) ["G" "G"])) [2 3])))))
+(fn comparison [number]
+  (let [pairs (map (lambda [place] (get edges (digit number place))) [1 6 36 216])
+        expected (seq/concat [(completions pairs 0) (completions pairs 1)])
+        status (match (count expected) 0 "conflict" 1 "ok" _ "ambiguous")
+        result (policy/synthesize (model pairs))
+        actual (map (lambda [r] (get r :action)) (get result :decisions))]
+    (if (and (= (get result :status) status)
+             (= actual (if (= status "ok") (first expected) [])))
+      status
+      (fail (wire/encode {:case number :outcomes pairs :expected expected :result result})))))
+(fn verify [index totals]
+  (if (= index games) totals
+    (let [key (comparison index)]
+      (verify (+ index 1) (assoc totals key (+ 1 (get totals key)))))))
+(print (wire/encode {:games games :counts (verify 0 {"ok" 0 "ambiguous" 0 "conflict" 0})
+                     :passed true}))

@@ -1,0 +1,39 @@
+# @NAME@
+
+This console project uses the evolution support built into EvaScript 5.0 preview.
+Run these commands from the project directory.
+
+```text
+eva build
+eva test
+eva pack
+eva run src/main.eva
+eva run src/decisions.eva
+eva run src/rollout.eva
+```
+
+Edit the contract and candidates in `src/dispatch.eva`. The checker compares
+surviving candidates with the running queue through four inputs. It drops
+the first candidate as soon as it calls ticket 3 before ticket 2.
+The independent proposals in `src/decisions.eva` show how to resolve a tie
+and why merging two valid observations can leave no valid implementation.
+`src/rollout.eva` verifies a finite policy for the cutover, including the
+case where a new input invalidates the original approval. The two attempts
+use separate histories starting at the same snapshot. Only the queue session
+changes. The host owns deployment and durable reservation of external resources.
+
+After building, try a handoff across two processes. Choose a new checkpoint
+path in a directory you control. The sender replaces the specified file.
+
+```text
+eva run --tools src/send.eva -- dist/service.evs
+eva run --tools src/receive.eva -- dist/service.evs
+```
+
+The receiver imports only `src/fifo.eva`. It verifies the channel, version,
+state and projection, then serves ticket 2. A checkpoint carries data and
+delivered IDs. Trust its storage and use a single writer. It is possible to
+load one twice. A checksum cannot authenticate the sender or prevent replay.
+
+Keep tests in `tests/`, resources in `assets/`, and generated output under
+`build/` and `dist/`. The portable application ZIP is in `dist/packages/`.

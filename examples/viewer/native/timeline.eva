@@ -154,7 +154,7 @@
       (s32 SCRATCH-START (m32 RT-HEAP)) true)))
 (fn tl-first-button [name i]
   (cond (>= i (m32 BUTTON-COUNT)) -1
-        (equal-z name (m32 (button-slot i))) (int-at (button-slot i) 1)
+        (equal-z name (button-command (button-slot i))) (int-at (button-slot i) 1)
         :else (tl-first-button name (+ i 1))))
 (fn tl-test-prior []
   (let [prior (tl-first-button (z "tl-prior") 0) step (tl TL-STEP)]

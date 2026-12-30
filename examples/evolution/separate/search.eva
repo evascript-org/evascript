@@ -1,0 +1,34 @@
+; Shortest, then lexicographically first distinguishing history.
+; The host resets both candidates before each probe. All ABI values are i32.
+(extern probe "host" "probe" 2)
+
+; Per-instance result slots. A positive metric commits the witness last.
+(fn examined [] (m32 64))
+(fn witness-code [] (if (> (m32 76) 0) (m32 68) -1))
+(fn witness-length [] (if (> (m32 76) 0) (m32 72) -1))
+(fn witness-metric [] (if (> (m32 76) 0) (m32 76) -1))
+(fn main [] (mem-fill 64 0 16) 0)
+
+; Multiply only after examining the entire level. A completed level has
+; width <= budget <= 1,000,000, so even the next width fits in signed i32.
+; Finish the level before testing the budget to accept exact exhaustion.
+(fn scan [alphabet horizon budget length width code count]
+  (cond (= code width)
+        (if (= length horizon) 0
+          (scan alphabet horizon budget (+ length 1) (* width alphabet) 0 count))
+        (= count budget) -1
+        :else
+        (let [next (+ count 1)]
+          (s32 64 next)
+          (let [metric (probe code length)]
+            (cond (< metric 0) -2
+                  (> metric 0) (do (s32 68 code) (s32 72 length) (s32 76 metric) 1)
+                  :else (scan alphabet horizon budget length width (+ code 1) next))))))
+
+(fn search [alphabet horizon budget]
+  (main)
+  (if (and (>= alphabet 1) (<= alphabet 16)
+           (>= horizon 1) (<= horizon 16)
+           (>= budget 0) (<= budget 1000000))
+    (scan alphabet horizon budget 1 alphabet 0 0)
+    -2))

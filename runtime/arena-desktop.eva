@@ -1,0 +1,24 @@
+; A native desktop host can opt in to a reserved address range with separate
+; growth of the application heap and a retained document. Only touched
+; regions are committed. A host with no retained document can assign the
+; reserve to two equal copying arenas. Other hosts keep the usual layout.
+; The old image is only used to load initial data and re-enter from Windows.
+(extern DesktopAlloc "kernel32.dll" "VirtualAlloc" 4)
+(fn desktop-bootstrap []
+  (let [reserve 805306368 extended (* reserve 2) large (DesktopAlloc 0 extended 8192 4)
+        base (if large large (DesktopAlloc 0 reserve 8192 4)) size (m32 364)]
+    (if (or (not base) (> size RT-FIRST) (not (DesktopAlloc base RT-FIRST 4096 4))) (stop 1) 0)
+    (mem-copy (offset base) 0 size)
+    (s32 (+ (offset base) RT-COMMITTED) RT-FIRST)
+    ; Optional staging area. File import never overlaps live tagged values or
+    ; the current document. Address space only, no initial physical pages.
+    (s32 (+ (offset base) 3056) (if large extended reserve))
+    (s32 (+ (offset base) 3060) reserve)
+    (s32 (+ (offset base) 3064) RT-SECOND)
+    ; Only the original PE image owns the callback pointer at 368.
+    (s64 368 base)
+    base))
+(fn rt-grow [end]
+  (let [from (m32 RT-COMMITTED) to (band (+ end 65535) -65536)]
+    (if (and (> end from) (<= to (m32 3060)) (DesktopAlloc (ptr from) (- to from) 4096 4))
+      (s32 RT-COMMITTED to) (rt-fail (z "Cannot commit desktop memory")))))

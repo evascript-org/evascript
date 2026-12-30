@@ -19,6 +19,7 @@
 (extern WRemoveTemp "kernel32.dll" "DeleteFileW" 1)
 (extern WFullPath "kernel32.dll" "GetFullPathNameW" 4)
 (extern WCompare "kernel32.dll" "CompareStringOrdinal" 5)
+(def RT-HOST-WRITE 0)
 (fn stop [status] (ExitProcess status) 0)
 (fn win-wide [p buffer cap]
   (if (= (WDecode 65001 8 (ptr p) -1 (ptr buffer) cap) 0) 0 (ptr buffer)))

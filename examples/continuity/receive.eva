@@ -1,0 +1,12 @@
+; eva run --tools receive.eva -- path/to/session.evs
+(import "./fifo.eva" :as fifo)
+(evolution service
+  (current :fifo fifo/step fifo/view)
+  (handoff :service [state] (fifo/valid? state)))
+(let [restored (evolve-resume service (read-bytes (first (args))))]
+  (if (= :resumed (get restored :status))
+    (let [result (evolve-step (get restored :session) :serve)]
+      (print :resumed (get restored :version) :revision (get restored :revision)
+             :resume-effects (get restored :effects))
+      (print :after (get result :reply) (get result :effects)))
+    (fail (str "Cannot resume " (get restored :reason)))))

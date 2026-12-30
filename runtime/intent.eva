@@ -7,19 +7,26 @@
 (fn rt-intent-answer [v depth]
   (let [kind (rt-kind v)]
     (cond (> depth 256) (rt-fail (z "Answer nesting exceeds 256"))
-          (or (= kind RT-FN) (= kind RT-INTENT)) (rt-fail (z "Intent answers must be data"))
-          (and (>= kind RT-VEC) (<= kind RT-MAP)) (rt-intent-items v 0 depth)
+          (rt-private-kind kind) (rt-fail (z "Intent answers must be data"))
+          (rt-data-items kind) (rt-intent-items v 0 depth)
           :else v)))
 (fn p-intent-answer [args] (rt-intent-answer (rt-a args) 0))
 (fn p-intent-wrap [args] (rt-set (rt-new-seq RT-INTENT 1) 0 (rt-a args)))
 (fn p-intent-fields [args] (rt-a (rt-require (rt-a args) RT-INTENT (z "Expected intent"))))
 (fn rt-query-step []
   (if (> (m32 RT-PROBE) 0)
-    (if (<= (m32 RT-BUDGET) 0) (rt-fail (z "Intent query budget exceeded"))
+    (if (<= (m32 RT-BUDGET) 0)
+      (rt-fail (if (rt-evolution-probe)
+                 (z "Evolution query budget exceeded") (z "Intent query budget exceeded")))
       (s32 RT-BUDGET (- (m32 RT-BUDGET) 1))) 0))
-(fn p-intent-query [args]
-  (let [depth (m32 RT-PROBE)]
-    (if (= depth 0) (s32 RT-BUDGET 1000000) 0)
-    (s32 RT-PROBE (+ depth 1))
+; One guard for intent, evolution and nested queries. A nested call must
+; neither refill the caller's budget nor clear its effect barrier.
+(fn rt-run-query [args mode]
+  (let [outer (m32 RT-PROBE) saved (m32 RT-BUDGET)]
+    (if (= outer 0) (s32 RT-BUDGET 1000000) 0)
+    (s32 RT-PROBE (if (or (= outer 0) (= mode RT-EVOLUTION-PROBE)) mode outer))
     (let [result (rt-call (rt-a args) (rt-new-seq RT-VEC 0))]
-      (s32 RT-PROBE depth) result)))
+      (s32 RT-PROBE outer)
+      (if (= outer 0) (s32 RT-BUDGET saved) 0)
+      result)))
+(fn p-intent-query [args] (rt-run-query args 1))

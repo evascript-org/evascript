@@ -1,0 +1,319 @@
+; DirectWrite for single-line text on opaque desktop DIBs. The GDI font,
+; advances, selection model and clip remain owned by the caller. The native
+; painter can decline a run without changing the destination.
+(extern InkFactory "dwrite.dll" "DWriteCreateFactory" 3)
+(extern InkObject "gdi32.dll" "GetCurrentObject" 2)
+(extern InkDescribe "gdi32.dll" "GetObjectW" 3)
+(extern InkColor "gdi32.dll" "GetTextColor" 1)
+(extern InkGlyphs "gdi32.dll" "GetGlyphIndicesW" 5)
+(extern InkAdvances "gdi32.dll" "GetTextExtentExPointW" 7)
+(extern InkReserve "kernel32.dll" "VirtualAlloc" 4)
+(extern InkRelease "kernel32.dll" "VirtualFree" 3)
+(extern InkPoints "gdi32.dll" "LPtoDP" 3)
+(extern InkBlend "gdi32.dll" "GdiAlphaBlend" 11)
+
+; Process-local handles in the gap below the CRC table. No scratch
+; pointers survive a draw. Each trusted host has a single UI owner.
+(def INK-ENABLED 36952)
+(def INK-FACTORY 36960)
+(def INK-INTEROP 36968)
+(def INK-DC 36976)
+(def INK-BITMAP 36984)
+(def INK-PIXELS 36992)
+(def INK-FACE 37000)
+(def INK-FONT 37008)
+(def INK-HEIGHT 37016)
+(def INK-ASCENT 37020)
+(def INK-EM 37024)
+(def INK-DRAWN 37028)
+(def INK-INDEX 37032)
+(def INK-LEFT 37040)
+(def INK-TOP 37044)
+(def INK-LINE-H 37048)
+(def INK-GENERATION 37052)
+(def INK-LAST-COLOR 37056)
+(def INK-PAL-READY 37060)
+(def INK-HITS 37064)
+(def INK-W 2048)
+(def INK-H 1024)
+; 1024 entries. Each key has room for 256 UTF-16 units and either
+; no spacing array or 256 int32 cell advances. Never cache user pointers.
+(def INK-STRIDE 1600)
+(def INK-LIMIT 256)
+(def INK-FACE-COUNT 8)
+(fn client-typography [enable]
+  (s32 INK-ENABLED 0)
+  (if (and enable (SurfaceWheel 74 0 (ptr INK-ENABLED) 0) (m32 INK-ENABLED))
+    (s32 INK-ENABLED 1) (s32 INK-ENABLED 0)))
+(fn ink-method [obj i]
+  (m64 (+ (offset (m64 (offset obj))) (* 8 i))))
+(fn ink-free [object] (if object (win-call (ink-method object 2) object) 0))
+; Font changes are common in highlighted code and rich text. Keep eight
+; faces and their metrics next to the run table and the color palette.
+; The table owns each COM reference. INK-FACE only borrows the active one.
+(fn ink-face-table [] (+ (offset (m64 INK-INDEX)) (* 1024 (+ INK-STRIDE 1))))
+(fn ink-face-end [] (+ (ink-face-table) (* 32 INK-FACE-COUNT)))
+(fn ink-drop-faces [p end]
+  (if (< p end) (do (ink-free (m64 p)) (ink-drop-faces (+ p 32) end)) 0))
+(fn ink-find-face [p end font]
+  (cond (>= p end) 0 (= (m64 (+ p 8)) font) p :else (ink-find-face (+ p 32) end font)))
+(fn ink-close []
+  (if (m64 INK-INDEX) (ink-drop-faces (ink-face-table) (ink-face-end)) 0)
+  (ink-free (m64 INK-INTEROP)) (ink-free (m64 INK-FACTORY))
+  (if (m64 INK-DC) (DeleteDC (m64 INK-DC)) 0)
+  (if (m64 INK-BITMAP) (DeleteObject (m64 INK-BITMAP)) 0)
+  (if (m64 INK-INDEX) (InkRelease (m64 INK-INDEX) 0 32768) 0)
+  (mem-fill INK-FACTORY 0 108))
+(fn ink-open []
+  (let [iid (rt-alloc 16) dib (rt-alloc 40)]
+    ; IID_IDWriteFactory2. The grayscale analysis method is at slot 30.
+    (s32 iid 70909024) (set-int iid 1 1234487876)
+    (set-int iid 2 -1707413875) (set-int iid 3 -332220425)
+    (mem-fill dib 0 40) (s32 dib 40) (set-int dib 1 INK-W) (set-int dib 2 (- 0 INK-H))
+    (set-int dib 3 2097153)
+    (if (and (= 0 (InkFactory 0 (ptr iid) (ptr INK-FACTORY)))
+             (= 0 (win-call (ink-method (m64 INK-FACTORY) 17) (m64 INK-FACTORY) (ptr INK-INTEROP)))
+             (s64 INK-DC (CreateCompatibleDC 0))
+             (s64 INK-BITMAP (CreateDIBSection (m64 INK-DC) (ptr dib) 0 (ptr INK-PIXELS) 0 0))
+             (m64 INK-PIXELS) (SelectObject (m64 INK-DC) (m64 INK-BITMAP))
+             (s64 INK-INDEX (InkReserve 0 (+ (* 1024 (+ INK-STRIDE 1)) (+ 4 (* 32 INK-FACE-COUNT))) 12288 4)))
+      (s32 INK-GENERATION 1)
+      (do (ink-close) (s32 INK-ENABLED -1) 0))))
+(fn ink-create-face [dc font]
+  (let [info (rt-alloc 96) obj (m64 INK-INTEROP)]
+    (s64 INK-FACE 0) (s64 INK-FONT 0)
+    ; Keep decorated or transformed runs on the full GDI text path.
+    (if (and font (= (InkDescribe font 92 (ptr info)) 92)
+             (< (m32 info) 0) (not (int-at info 1)) (not (int-at info 2)) (not (int-at info 3))
+             (not (band (int-at info 5) 16777215))
+             (= 0 (win-call (ink-method obj 6) obj dc (ptr INK-FACE))))
+      (do (s32 INK-HEIGHT (- 0 (m32 info)))
+          (win-call (ink-method (m64 INK-FACE) 8) (m64 INK-FACE) (ptr info))
+          (s32 INK-EM (band (m32 info) 65535))
+          (s32 INK-ASCENT (- (shr (m32 info) 16) (band (int-at info 1) 65535)))
+          (s64 INK-FONT font)) 0)))
+(fn ink-select [dc font]
+  (let [p (ink-face-table) end (ink-face-end)
+        found (if font (ink-find-face p end font) 0)]
+    (cond found (do (mem-copy INK-FACE found 28) 1)
+          (ink-create-face dc font)
+            (let [i (m32 end) slot (+ p (* 32 i))]
+              (ink-free (m64 slot))
+              (mem-copy slot INK-FACE 28)
+              (s32 end (% (+ i 1) INK-FACE-COUNT)) 1)
+          :else 0)))
+; Exact binary32 representation for nonnegative small integers, written
+; to the DWRITE_GLYPH_RUN structure. Zero has no exponent bias.
+(fn ink-float [scratch n]
+  ; Drop 29 unused fraction bits and adjust the exponent bias modulo 2^32.
+  (if (> n 0) (do (d-from scratch n) (+ 1073741824 (quot (m64 scratch) 536870912))) 0))
+(fn ink-x [n] (client-map-unit n (m32 WIN-CX) (* 2 (screen-w))))
+(fn ink-y [n] (client-map-unit n (m32 WIN-CY) (* 2 (screen-h))))
+(fn ink-simple [u]
+  (or (within u 32 127) (within u 160 688)
+      (within u 8208 8232) (within u 8592 8960) (within u 9312 9728) (within u 12288 12330)
+      (within u 12353 12441) (within u 12443 12544) (within u 13312 40960) (within u 44032 55204) (within u 65281 65377)))
+(fn ink-layout [text glyphs widths n i x scratch]
+  (cond (>= i n) x
+        (not (ink-simple (band (m32 (+ text (* i 2))) 65535))) 0
+        (not (within (band (m32 (+ glyphs (* i 2))) 65535) 1 65534)) 0
+        :else (let [end (ink-x (int-at widths i))]
+           (set-int widths i (ink-float scratch (* 2 (- end x))))
+           (if (> end x) (ink-layout text glyphs widths n (+ i 1) end scratch) 0))))
+(fn ink-palette [p rgb a]
+  (if (>= a 256) 0
+    (let [r (quot (+ 127 (* (band rgb 255) a)) 255)
+          g (quot (+ 127 (* (band (shr rgb 8) 255) a)) 255)
+          b (quot (+ 127 (* (band (shr rgb 16) 255) a)) 255)]
+      (set-int p a (bor (shl a 24) (bor (shl r 16) (bor (shl g 8) b))))
+      (ink-palette p rgb (+ a 1)))))
+(fn ink-pixels [dst a b palette count]
+  (if (> count 0)
+    (let [sum (+ (+ (m8 a) (m8 (+ a 1))) (+ (m8 b) (m8 (+ b 1))))]
+      (s32 dst (int-at palette (shr (+ sum 2) 2)))
+      (ink-pixels (+ dst 4) (+ a 2) (+ b 2) palette (- count 1))) 0))
+(fn ink-rows [dst alpha palette w h]
+  (if (> h 0)
+    (do (ink-pixels dst alpha (+ alpha (* 2 w)) palette w)
+        (ink-rows (+ dst (* 4 INK-W)) (+ alpha (* 4 w)) palette w (- h 1))) 0))
+; Keep reusable, premultiplied glyphs separate from the changing document
+; background. Semi-transparent edges work over selections and search hits.
+(fn ink-hash [text n hash]
+  (if (> n 0)
+    (ink-hash (+ text 2) (- n 1) (* 16777619 (bxor hash (band (m32 text) 65535)))) hash))
+(fn ink-slot [text n color font dx]
+  (let [h (ink-hash text n (bxor (bxor (shr font 2) color) (if dx 151 0)))]
+    (+ (offset (m64 INK-INDEX)) (* INK-STRIDE (band (bxor h (shr h 11)) 1023)))))
+(fn ink-match [slot text n color font dx]
+  (and (= (m32 slot) (m32 INK-GENERATION)) (= (int-at slot 1) n)
+       (= (m64 (+ slot 8)) font) (= (int-at slot 4) color)
+       (= (int-at slot 5) (if dx 1 0))
+       (rt-eq-bytes (+ slot 64) text (* n 2))
+       (or (not dx) (rt-eq-bytes (+ slot 576) dx (* n 4)))))
+(fn ink-forget [slot count]
+  (if count (do (s32 slot 0) (ink-forget (+ slot INK-STRIDE) (- count 1))) 0))
+(fn ink-reflow []
+  ; Scales change as a unit. Invalidate the placement and glyph metrics
+  ; together, but keep the allocated DIB and DirectWrite objects alive.
+  (s32 INK-LEFT 0) (s32 INK-TOP 0) (s32 INK-LINE-H 0)
+  (if (= (m32 INK-GENERATION) 2147483647)
+    (do (ink-forget (offset (m64 INK-INDEX)) 1024) (s32 INK-GENERATION 1))
+    (increase INK-GENERATION)))
+(fn ink-place [w h]
+  (if (> (+ (m32 INK-LEFT) w) INK-W)
+    (do (advance INK-TOP (m32 INK-LINE-H)) (s32 INK-LINE-H 0) (s32 INK-LEFT 0)) 0)
+  (if (> (+ (m32 INK-TOP) h) INK-H) (ink-reflow) 0)
+  (s32 INK-LINE-H (n-max h (m32 INK-LINE-H))))
+(fn ink-store [slot x y w h texture]
+  (let [palette (+ (offset (m64 INK-INDEX)) (* 1024 INK-STRIDE)) color (int-at slot 4)]
+    (if (or (not (m32 INK-PAL-READY)) (not (= color (m32 INK-LAST-COLOR))))
+      (do (ink-palette palette color 0) (s32 INK-LAST-COLOR color) (s32 INK-PAL-READY 1)) 0)
+    (ink-place w h)
+    ; The atlas may have queued GDI reads. Synchronize only on a miss.
+    (GdiFlush)
+    (let [p (+ (offset (m64 INK-PIXELS)) (* 4 (+ (m32 INK-LEFT) (* (m32 INK-TOP) INK-W))))]
+      (ink-rows p texture palette w h))
+    (set-int slot 6 (m32 INK-LEFT)) (set-int slot 7 (m32 INK-TOP))
+    (set-int slot 8 x) (set-int slot 9 y) (set-int slot 10 w) (set-int slot 11 h)
+    (advance INK-LEFT w)
+    (s32 slot (m32 INK-GENERATION)) 1))
+(fn ink-raster [obj slot]
+  (let [bounds (rt-alloc 16)]
+    (if (= 0 (win-call (ink-method obj 3) obj 0 (ptr bounds)))
+      (let [l (band (m32 bounds) -2) t (band (int-at bounds 1) -2)
+            r (band (+ 1 (int-at bounds 2)) -2) b (band (+ 1 (int-at bounds 3)) -2)
+            w (quot (- r l) 2) h (quot (- b t) 2)]
+        (win-rect bounds l t r b)
+        (if (and (within w 1 (+ INK-W 1)) (within h 1 129))
+          (let [count (* 4 (* w h)) texture (rt-alloc count)]
+            (and (= 0 (win-call (ink-method obj 4) obj 0 (ptr bounds) (ptr texture) count))
+                 (ink-store slot (quot l 2) (quot t 2) w h texture))) 0)) 0)))
+(fn ink-analyze [slot glyphs widths em n]
+  (let [run (rt-alloc 48) out (rt-alloc 8) factory (m64 INK-FACTORY)]
+    (mem-fill run 0 48)
+    (s64 run (m64 INK-FACE)) (set-int run 2 (ink-float out (* 2 em))) (set-int run 3 n)
+    (s64 (+ run 16) (ptr glyphs)) (s64 (+ run 24) (ptr widths))
+    ; Natural symmetric rendering, disabled grid fitting, grayscale AA.
+    (if (= 0 (win-call (ink-method factory 30) factory (ptr run) 0 5 0 1 1 0 0 (ptr out)))
+      (let [obj (m64 out) ok (ink-raster obj slot)]
+        (ink-free obj) ok) 0)))
+(fn ink-fixed [widths dx n i sum]
+  (if (>= i n) 1
+    (let [x (+ sum (int-at dx i))]
+      (set-int widths i x) (ink-fixed widths dx n (+ i 1) x))))
+(fn ink-record [slot dc text n color font dx]
+  (let [scratch (rt-alloc 8) widths (rt-alloc (* n 4)) glyphs (rt-alloc (+ (* n 2) 4))]
+    (if (and (or (and font (= font (m64 INK-FONT))) (ink-select dc font))
+             (m32 INK-EM)
+             (= n (InkGlyphs dc (ptr text) n (ptr glyphs) 1))
+             (if dx (ink-fixed widths dx n 0 0) (InkAdvances dc (ptr text) n 0 0 (ptr widths) (ptr scratch))))
+      (let [em (ink-y (m32 INK-HEIGHT)) width (ink-layout text glyphs widths n 0 0 scratch)]
+        (if (and (within em 7 100) (within width 1 INK-W))
+          (do (s32 slot 0)
+              (set-int slot 1 n) (s64 (+ slot 8) font)
+              (set-int slot 4 color) (set-int slot 5 (if dx 1 0))
+              (set-int slot 12 width) (set-int slot 13 (quot (* em (m32 INK-ASCENT)) (m32 INK-EM)))
+              (mem-copy (+ slot 64) text (* n 2))
+              (if dx (mem-copy (+ slot 576) dx (* n 4)) 0)
+              (ink-analyze slot glyphs widths em n)) 0)) 0)))
+(fn ink-paint [dc slot clip align dx]
+  (let [left (m32 clip) top (int-at clip 1) rw (- (int-at clip 2) left)
+        rh (- (int-at clip 3) top) width (int-at slot 12) w (int-at slot 10) h (int-at slot 11)
+        x (+ (+ left (int-at slot 8)) (cond (= align 2) (- rw width) (= align 1) (quot (- rw width) 2) :else 0))
+        y (+ (+ top (int-at slot 9)) (quot (+ 1 (+ rh (int-at slot 13))) 2))
+        l (if dx x (n-max x left)) t (if dx y (n-max y top))
+        cw (if dx w (- (n-min (+ x w) (int-at clip 2)) l))
+        ch (if dx h (- (n-min (+ y h) (int-at clip 3)) t))]
+    ; Clip the 1:1 copy numerically and leave the existing DC region in
+    ; force. Do not allocate another clip region for every syntax token.
+    (cond (and (not dx) (> width (+ rw 1))) 0
+          (or (<= cw 0) (<= ch 0)) 1
+          (SaveDC dc)
+            (let [ok (and (SurfaceMap dc 1) (SurfaceOrigin dc 0 0 0)
+                          (InkBlend dc l t cw ch (m64 INK-DC) (+ (int-at slot 6) (- l x))
+                                    (+ (int-at slot 7) (- t y)) cw ch 33488896))]
+              (RestoreDC dc -1) ok)
+          :else 0)))
+(fn ink-line [dc text n rect align dx]
+  (let [clip (rt-alloc 16)]
+    (mem-copy clip rect 16)
+    (if (and (or (m64 INK-FACTORY) (ink-open)) (InkPoints dc (ptr clip) 2))
+      (let [font (InkObject dc 6) color (InkColor dc) slot (ink-slot text n color font dx)]
+        (and (if (ink-match slot text n color font dx) (do (increase INK-HITS) 1)
+               (ink-record slot dc text n color font dx))
+             (ink-paint dc slot clip align dx))) 0)))
+(fn ink-active [dc]
+  (and (= 1 (m32 INK-ENABLED)) (client-live) (= (screen) dc)))
+; Split only safe left-to-right runs. A pictograph, selector or combining
+; sequence should not change the weight of the preceding paragraph. Other
+; scripts and bidirectional controls retain system shaping for the whole line.
+(fn ink-unit [text i] (band (m32 (+ text (* i 2))) 65535))
+(fn ink-mark [u]
+  (or (within u 768 880) (within u 6832 6912) (within u 7616 7680)
+      (within u 8400 8448) (within u 65024 65040) (within u 65056 65072)
+      (= u 12441) (= u 12442) (= u 8205) (= u 56128)))
+(fn ink-map [text glyphs runs n i count]
+  (if (>= i n) count
+    (let [u (ink-unit text i) prev (if i (ink-unit text (- i 1)) 0)
+          plain (and (ink-simple u) (not (= prev 8205))
+                     (within (ink-unit glyphs i) 1 65534))]
+      (if (or plain (ink-simple u) (ink-mark u) (within u 55296 57344)
+              (within u 9728 10240) (within u 12330 12336))
+        (do (if (and i (ink-mark u)) (s8 (+ runs (- i 1)) 0) 0)
+            (s8 (+ runs i) (if plain 1 0))
+            (ink-map text glyphs runs n (+ i 1) (+ count (if plain 0 1)))) -1))))
+(fn ink-span-end [runs n i kind]
+  (if (and (< i n) (= kind (m8 (+ runs i)))) (ink-span-end runs n (+ i 1) kind) i))
+(fn ink-spans [dc wide n runs widths rect x i]
+  (if (>= i n) 1
+    (let [plain (m8 (+ runs i)) j (ink-span-end runs n (+ i 1) plain)
+          start (if i (int-at widths (- i 1)) 0)
+          text (+ wide (* 2 i)) mark (m32 RT-HEAP) clip (rt-alloc 16)]
+      (mem-copy clip rect 16) (s32 clip (+ x start))
+      (if (and plain (ink-line dc text (- j i) clip 0 0)) (increase INK-DRAWN)
+        (DrawText dc (ptr text) (- j i) (ptr clip) 2084))
+      (s32 RT-HEAP mark)
+      (ink-spans dc wide n runs widths rect x j))))
+(fn ink-cut [widths n max]
+  (if (and (> n 0) (> (int-at widths (- n 1)) max)) (ink-cut widths (- n 1) max) n))
+(fn ink-ellipsis [dc wide n widths rect rw align]
+  (let [dot (rt-alloc 8) size (rt-alloc 8)]
+    (s32 dot 8230)
+    (if (and (InkAdvances dc (ptr dot) 1 0 0 0 (ptr size)) (< (m32 size) rw))
+      (let [k (ink-cut widths n (- (- rw (m32 size)) 2))
+            bytes (* 2 k) tmp (rt-alloc (+ bytes 4))]
+        (mem-copy tmp wide bytes) (s32 (+ tmp bytes) 8230)
+        (and (< k n) (ink-line dc tmp (+ k 1) rect align 0))) 0)))
+(fn ink-other [dc wide n rect flags]
+  (let [widths (rt-alloc (* n 4)) glyphs (rt-alloc (+ (* n 2) 4)) runs (rt-alloc n)
+        size (rt-alloc 8) rw (- (int-at rect 2) (m32 rect)) align (band flags 3)]
+    (and (m64 INK-FACTORY)
+         ; A cache hit need not have selected a face. Do not let the last
+         ; unrelated run decide whether an ellipsis uses this text path.
+         (or (= (m64 INK-FONT) (InkObject dc 6)) (ink-select dc (InkObject dc 6)))
+         (= n (InkGlyphs dc (ptr wide) n (ptr glyphs) 1))
+         (InkAdvances dc (ptr wide) n 0 0 (ptr widths) (ptr size))
+         (let [mixed (ink-map wide glyphs runs n 0 0) gap (- rw (m32 size))]
+           (cond (and (= mixed 0) (band flags 32768) (< gap 0))
+                   (ink-ellipsis dc wide n widths rect rw align)
+                 (and (within mixed 1 n) (>= gap 0))
+                   (let [x (+ (m32 rect) (cond (= align 2) gap (= align 1) (quot gap 2) :else 0))]
+                     (ink-spans dc wide n runs widths rect x 0))
+                 :else 0)))))
+(fn client-label [dc wide rect flags]
+  (let [mark (m32 RT-HEAP)
+        ok (and (ink-active dc)
+                (let [n (quot (- (win-wide-end wide) wide) 2)]
+                  (and (within n 1 (+ INK-LIMIT 1))
+                       (or (ink-line dc wide n rect (band flags 3) 0)
+                           (ink-other dc wide n rect flags)))))]
+    (s32 RT-HEAP mark)
+    (if ok (do (increase INK-DRAWN) 1) (DrawText dc (ptr wide) -1 (ptr rect) flags))))
+(fn client-cells [dc wide n dx x center top]
+  (let [mark (m32 RT-HEAP)
+        ok (and (ink-active dc) dx (within n 1 (+ INK-LIMIT 1))
+                (let [rect (rt-alloc 16)]
+                  (win-rect rect x center x center)
+                  (ink-line dc wide n rect 0 dx)))]
+    (s32 RT-HEAP mark)
+    (if ok (do (increase INK-DRAWN) 1) (TextRun dc x top 0 0 (ptr wide) n (ptr dx)))))

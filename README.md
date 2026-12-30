@@ -6,6 +6,10 @@
 
 EvaScript is a self-hosted language with Lisp-style syntax. Write ordinary `.eva` files, compile them to Windows x64, Linux x86-64 or WebAssembly. Generate [Android native sources](docs/android-native.md) for NDK Clang. Then use the native EvaView workbench to follow an action from the UI to the decision and the data it changed.
 
+## 5.0 source preview
+
+The [module handoff guide](docs/evolution.md) uses a running queue to show how a program can compare candidate implementations, return the shortest failing input sequence and switch to the only candidate that passes. Build the preview with `pwsh -File tools/check.ps1`, then use `./bin/check/eva.exe new Relay --template evolution`. The 4.0 downloads below remain the stable release.
+
 ## Create your first app
 
 **EvaScript 4.0.0** · [Windows x64 installer](https://github.com/evascript-org/evascript/releases/download/v4.0.0/EvaScript-4.0.0-windows-x64.msi) · [Full offline SDK](https://github.com/evascript-org/evascript/releases/download/v4.0.0/EvaScript-4.0.0-x64.zip) · [Release notes and SHA-256 checksums](https://github.com/evascript-org/evascript/releases/tag/v4.0.0)

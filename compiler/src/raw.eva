@@ -9,13 +9,20 @@
                   (raw-seq (next n) tail))))
 (fn raw-args [n]
   (if (= n 0) 0 (do (raw-expr n false) (raw-args (next n)))))
+; On x64 PUSH imm32 sign-extends. Preserve the complete word for native
+; distances, timers, offsets and masks. Wasm kernels keep their i32 ABI.
+(fn raw-immediate [value]
+  (if (or (wasm) (and (>= value -2147483648) (<= value 2147483647)))
+    (c-int value)
+    (do (pair 72 184) (s64 (reserve 8) value) (byte 80))))
 (fn raw-atom [n]
   (let [s (token n) local (get-local s) f (find-symbol s)]
     (cond (> local 0) (load-local (at local 4))
-          (is-integer s) (c-int (atoi s))
+          (is-integer s) (raw-immediate (raw-integer n))
           (same s (z "true")) (c-int 1)
           (or (same s (z "false")) (same s (z "nil"))) (c-int 0)
-          (and (> f 0) (= (m32 f) CONST)) (c-int (at f 16))
+          (and (> f 0) (= (m32 f) CONST))
+            (if (wasm) (c-int (at f 16)) (raw-immediate (m64 (+ f 16))))
           :else (diag-problem n (z "E_NAME") (z "Unknown value") s))))
 (fn raw-bindings [n]
   (if (= n 0) 0
@@ -163,7 +170,7 @@
           (do (pair 11 11) (set-size patch locals) (end-size start))
           (do (hex (z "58 c9 c3")) (s32 patch (* 8 locals))))))))
 (fn emit-functions [f]
-  (if (= f 0) 0
+  (if (= f 0) (if (m32 EVOLUTION-NS) (evo-walk-edges (m32 EVOLUTION-ROOTS)) 0)
     (do (cond (= (at f 32) 4) (pe-callback f)
               (= (at f 32) 7) (pe-worker f)
               :else (raw-function f))

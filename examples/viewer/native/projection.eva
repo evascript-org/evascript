@@ -10,7 +10,7 @@
   (let [i (m32 ROW-COUNT)]
     (cond
       (m32 FALLBACK) 0
-      (>= i MAX-ROWS) (do (s32 FALLBACK (label (z ":too-complex"))) (s32 ERROR-ROW -1))
+      (>= i (m32 NODE-COUNT)) (do (s32 FALLBACK (label (z ":too-complex"))) (s32 ERROR-ROW -1))
       :else
         (do
           (set-int (m32 ORIGINS) i source) (set-int (m32 KINDS) i kind)
@@ -33,14 +33,16 @@
     (if (>= slot 0) (set-int (m32 TRIAL-ROWS) slot (row op)) 0)))
 (fn project-forms [n depth body]
   (if (or (= n 0) (m32 FALLBACK)) 0
-    (do
+    (let [mark (m32 RT-HEAP)]
       (project-node n depth 0 (if (and body (= (after n) 0)) (z "return ") (z "")) (row n))
+      (s32 RT-HEAP mark)
       (project-forms (after n) depth body))))
 (fn project-bindings [pair level]
   (if (or (= pair 0) (m32 FALLBACK)) 0
-    (let [name (readable pair) value (after pair)]
+    (let [mark (m32 RT-HEAP) name (readable pair) value (after pair)]
       (note-binding pair (row value))
       (project-node value level name (join2 name (z " = ")) (row value))
+      (s32 RT-HEAP mark)
       (project-bindings (after value) level))))
 (fn project-let [n level binding prefix source]
   (let [depth (if (or binding (form? n (z "let-ok"))) (+ 1 level) level)]
@@ -51,7 +53,7 @@
     (project-forms (third-of n) depth true)))
 (fn project-arms [pair depth match]
   (if (or (= pair 0) (m32 FALLBACK)) 0
-    (let [value (after pair) rest (after value)
+    (let [mark (m32 RT-HEAP) value (after pair) rest (after value)
           default (word? pair (if match (z "_") (z ":else")))
           key (if default (z "else") (readable pair))
           kind (cond default (z "ELSE") match (z "CASE") :else (z "WHEN"))
@@ -63,6 +65,7 @@
           (add-row (row pair) depth (join2 lead result) kind key result)))
       (if (and (= rest 0) (not default) (not match))
         (add-row (row value) depth (z "else => nil") (z "ELSE") (z "else") (z "nil")) 0)
+      (s32 RT-HEAP mark)
       (project-arms rest depth match))))
 (fn project-choice [n level binding prefix source]
   (let [match (form? n (z "match")) subject (if match (readable (second-of n)) (z ""))
@@ -84,8 +87,9 @@
     (project-side no (+ level 1) false (if no (row no) (row yes)))))
 (fn project-record [key depth]
   (if key
-    (let [name (readable key) value (readable (after key))]
+    (let [mark (m32 RT-HEAP) name (readable key) value (readable (after key))]
       (add-row (row key) depth (join3 name (z "  ") value) (z "FIELD") name value)
+      (s32 RT-HEAP mark)
       (project-record (after (after key)) depth)) 0))
 (fn project-node [n level binding prefix source]
   (let [a (second-of n) b (third-of n)]
@@ -125,21 +129,33 @@
           (add-row source level (join2 prefix value) kind
             (if binding binding value) (if binding value 0))))))
 
-(fn projection-buffer [] (doc-alloc (+ MAX-PROJECTION 8)))
+(fn projection-attempt [size max-size scratch]
+  (let [mark (m32 RT-HEAP) base (m32 DOC-FREE)]
+    (s32 ROW-COUNT 0) (s32 FALLBACK 0)
+    (s32 FORMAT-BASE (doc-alloc scratch))
+    (s32 CLEAN-BASE (doc-alloc size)) (s32 CLEAN-OUT (m32 CLEAN-BASE))
+    (s32 VISUAL-BASE (doc-alloc size)) (s32 VISUAL-OUT (m32 VISUAL-BASE))
+    (project-forms (m32 FORMS) 0 false)
+    (s32 RT-HEAP mark)
+    (cond (not (m32 FALLBACK))
+          (do (s8 (m32 CLEAN-OUT) 0) (s8 (m32 VISUAL-OUT) 0)
+              (s32 DOC-CLEAN (document (m32 CLEAN-BASE) (m32 CLEAN-OUT)))
+              (s32 DOC-VISUAL (document (m32 VISUAL-BASE) (m32 VISUAL-OUT))))
+          (< size max-size)
+          (do (s32 DOC-FREE base) (projection-attempt (n-min (* 2 size) max-size) max-size scratch))
+          :else (s32 DOC-FREE base))))
+; Each rendered row consumes at least one input node. Keep space for both
+; indexed documents, including line breaks in literals, before formatting.
 (fn project-source []
   (s32 DOC-CLEAN 0) (s32 DOC-VISUAL 0) (s32 ROW-COUNT 0)
   (s32 TRIAL-ROWS (doc-alloc 32)) (mem-fill (m32 TRIAL-ROWS) 255 32)
   (if (m32 FALLBACK) 0
-    (let [mark (m32 RT-HEAP)]
-      (s32 FORMAT-BASE (projection-buffer))
-      (s32 CLEAN-BASE (projection-buffer)) (s32 CLEAN-OUT (m32 CLEAN-BASE))
-      (s32 VISUAL-BASE (projection-buffer)) (s32 VISUAL-OUT (m32 VISUAL-BASE))
-      (s32 ORIGINS (doc-alloc (* 4 MAX-ROWS)))
-      (s32 KINDS (doc-alloc (* 4 MAX-ROWS)))
-      (s32 DEPTHS (doc-alloc (* 4 MAX-ROWS)))
-      (project-forms (m32 FORMS) 0 false)
-      (s32 RT-HEAP mark)
-      (if (m32 FALLBACK) 0
-        (do (s8 (m32 CLEAN-OUT) 0) (s8 (m32 VISUAL-OUT) 0)
-            (s32 DOC-CLEAN (document (m32 CLEAN-BASE) (m32 CLEAN-OUT)))
-            (s32 DOC-VISUAL (document (m32 VISUAL-BASE) (m32 VISUAL-OUT))))))))
+    (let [n (- (doc-end (m32 DOC-RAW)) (doc-text (m32 DOC-RAW))) nodes (m32 NODE-COUNT)
+          room (- (- (client-document-limit) (m32 DOC-FREE)) 1048576)
+          scratch (band (+ (n-min (quot (- RT-SECOND (m32 RT-HEAP)) 12) (+ 1024 (* 2 n))) 7) -8)
+          max-size (band (quot (- (- room scratch) (* nodes 12)) 13) -8)]
+      (if (< max-size 8) (do (s32 FALLBACK (label (z ":too-complex"))) (s32 ERROR-ROW -1))
+        (do (s32 ORIGINS (doc-alloc (* 4 nodes)))
+            (s32 KINDS (doc-alloc (* 4 nodes)))
+            (s32 DEPTHS (doc-alloc (* 4 nodes)))
+            (projection-attempt (n-min max-size (band (+ 4096 (+ n (* nodes 10))) -8)) max-size scratch))))))

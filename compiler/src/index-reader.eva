@@ -4,7 +4,6 @@
 ; Node: byte start, token bytes, line, byte column, next sibling boundary,
 ; atom spelling, last line, scratch binding. Children follow their parent.
 (def IX-NODE 32)
-(def IX-ATOMS 16121856)
 (fn ix-kind [n] (if n (m8 (m32 n)) 0))
 (fn ix-word [n] (if n (ig n 20) (z "")))
 (fn ix-child [n] (if (and n (< (+ n IX-NODE) (ig n 16))) (+ n IX-NODE) 0))
@@ -65,7 +64,7 @@
           :else (ix-string-end (ix-bump p)))))
 (fn ix-atom [p n]
   (let [end (ix-atom-end p) len (- end p) dst (ix IX-CHARS)]
-    (if (or (> len 1024) (>= (+ dst (+ len 1)) (ix-input)))
+    (if (or (> len 1024) (> (+ dst (+ len 1)) (ix IX-PARSE-ROOT)))
       (ix-parse-stop p (z "E_TOKEN_LIMIT"))
       (do (ip n 20 (ix-dup dst p len)) (ix! IX-CHARS (+ dst (+ len 1))) end))))
 (fn ix-group [p close depth count]
@@ -78,7 +77,7 @@
             :else (ix-group (ix-item q depth) close depth (+ count 1))))))
 (fn ix-item [p depth]
   (let [n (ix IX-NEXT) c (m8 p)]
-    (cond (or (> depth 256) (>= n (ix-base IX-ATOMS))) (ix-parse-stop p (z "E_PARSE_LIMIT"))
+    (cond (or (> depth 256) (> (+ n IX-NODE) (ix IX-STRINGS))) (ix-parse-stop p (z "E_PARSE_LIMIT"))
           (or (= c 0) (closer c)) (ix-parse-stop p (z "E_EXPRESSION"))
           :else
             (do (ix! IX-NEXT (+ n IX-NODE))
@@ -92,20 +91,25 @@
                                  :else (ix-atom p n))]
                   (ip n 4 (- end p)) (ip n 16 (ix IX-NEXT)) (ip n 24 (ix IX-LINE)) end)))))
 (fn ix-parse [src]
-  (let [root (ix-nodes)
+  (let [n (ix-len src) chars (+ (ix-input) (+ n 8))
+        spare (quot (- (ix IX-STRINGS) chars) 2)
+        root (band (+ chars (+ 7 (if (< spare (* 2 n)) spare (* 2 n)))) -8)
         start (if (and (= (m8 src) 239) (= (m8 (+ src 1)) 187) (= (m8 (+ src 2)) 191))
                 (+ src 3) src)]
-    (ix! IX-PARSE-ERROR 0) (ix! IX-CHARS (ix-base IX-ATOMS))
-    (ix! IX-LINE 1) (ix! IX-BOL start) (ix! IX-NEXT (+ root IX-NODE))
-    (ix-group start 0 0 0)
-    (ip root 16 (ix IX-NEXT)) root))
+    (ix! IX-PARSE-ERROR 0) (ix! IX-CHARS chars) (ix! IX-PARSE-ROOT root)
+    (ix! IX-LINE 1) (ix! IX-BOL start)
+    (if (or (< spare 0) (> (+ root IX-NODE) (ix IX-STRINGS)))
+      (do (ix-parse-stop start (z "E_PARSE_LIMIT")) 0)
+      (do (ix! IX-NEXT (+ root IX-NODE)) (ix-group start 0 0 0)
+          (ip root 16 (ix IX-NEXT)) root))))
 (fn ix-primitive-list [root n i]
-  (if (or (not n) (>= i 512)) i
-    (do (s32 (+ (ix-prims) (* i 4)) (ix-store (ix-head n)))
-        (ix-primitive-list root (ix-after root n) (+ i 1)))))
+  (if (or (not n) (ix IX-LIMIT)) i
+    (if (>= (+ (ix-prims) (* (+ i 1) 4)) (ix-base 409600)) (do (ix-bad) i)
+      (do (s32 (+ (ix-prims) (* i 4)) (ix-store (ix-head n)))
+          (ix-primitive-list root (ix-after root n) (+ i 1))))))
 (fn ix-primitives [text i]
   (let [root (ix-parse text) end (ix-primitive-list root (ix-child root) i)]
-    (s32 (+ (ix-prims) (* end 4)) 0) end))
+    (ix! IX-NEXT (ix-input)) (s32 (+ (ix-prims) (* end 4)) 0) end))
 (fn ix-builtin [s i]
   (let [v (m32 (+ (ix-prims) (* i 4)))]
     (cond (not v) false (same v s) true :else (ix-builtin s (+ i 1)))))

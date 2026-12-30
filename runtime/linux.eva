@@ -1,6 +1,7 @@
 ; Linux x86-64 console boundary. No libc, loader or managed host.
 (extern LxWrite "linux" "1" 3)
 (extern LxExit "linux" "231" 1)
+(def RT-HOST-WRITE 0)
 (fn stop [status] (LxExit status) 0)
 (fn stdout [p len]
   (if (<= len 0) 0

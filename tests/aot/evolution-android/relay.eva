@@ -1,0 +1,54 @@
+(import "./meter.eva" :as m)
+(fn number [n] n)
+(fn add [s input]
+  (let [n (+ s input)] {:state n :reply n :effects (m/events n)}))
+(fn plan [migrate old-step new-step]
+  (evolution
+    (initial 0) (handoff :meter [s] (and (= (type s) :number) (>= s 0)))
+    (current :v1 old-step number) (candidate :v2 migrate new-step m/view)
+    (inputs [1 2]) (depth 3) (budget 14)
+    (preserve :meter [before after] (= before after))))
+(def meter (plan m/pack add m/advance))
+
+; A valid producer can have the same channel, version, revision, state and
+; projection but no notification history. Build both frames via real steps.
+(fn silent [step]
+  (lambda [state input] (assoc (step state input) :effects [])))
+(fn empty-history [second]
+  (let [quiet (plan m/pack (silent add) (silent m/advance))
+        a (evolve-step (evolve-start quiet) 1)
+        b (evolve-step (get a :session) 2) s (get b :session)]
+    (if second
+      (let [c (evolve-commit s (evolve-check s))
+            d (evolve-step (get c :session) 2)]
+        (m/save (get d :session) [(get c :status) (get d :reply) (get d :effects)]))
+      (m/save s [(get a :reply) (get b :reply) (get a :effects) (get b :effects)]))))
+(fn start [deliver]
+  (let [a (evolve-step (evolve-start meter) 1)
+        b (evolve-step (get a :session) 2)]
+    (if (and (m/valid-step? a) (m/valid-step? b))
+      (m/publish (get b :session) [(get a :reply) (get b :reply)]
+                 [(first (get a :effects)) (first (get b :effects))] deliver)
+      (m/bad-ledger))))
+(fn transfer [restored stale deliver]
+  (let [s (get restored :session) t (evolve-check s)
+        expected (if stale (assoc t :binding [(first (get t :binding))]) t)
+        decision (evolve-commit s expected) active (get decision :session)
+        audit [(get restored :status) (get restored :effects) (get t :status)
+               (get t :examined) (get decision :status) (get decision :effects)]]
+    (if (= (get decision :status) :committed)
+      (m/resume-step active 2 (lambda [kind effects reply] [audit kind effects reply]) deliver)
+      (m/save active [audit (= s active)]))))
+(fn request [mode frame deliver]
+  (cond
+    (= mode "start") (start deliver)
+    (= mode "emptyfirst") (empty-history false)
+    (= mode "emptysecond") (empty-history true)
+    ; Computed callbacks must also pass the runtime barrier.
+    (= mode "blocked") (do (evolve-check (evolve-start (plan deliver add m/advance))) (bytes))
+    (or (= mode "bridge") (= mode "stale"))
+      (let [r (evolve-resume meter frame)]
+        (if (= (get r :status) :resumed) (transfer r (= mode "stale") deliver)
+          (m/rejected r)))
+    :else (fail "Unknown relay operation")))
+(export request)

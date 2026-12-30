@@ -1,13 +1,17 @@
 ; Side list, two paginated neighbourhoods, and all sites for a grouped edge.
 ; Membership is computed independently of the visible page.
-(def PG-LIST 16384)
-(def PG-A 120000)
-(def PG-B 520000)
-(def PG-C 920000)
-(def PG-DAG 1320000)
-(fn pg-item [array i] (int-at (pg-addr array) i))
+(def PG-LIST 8200)
+(def PG-A 8204)
+(def PG-B 8208)
+(def PG-C 8212)
+(def PG-CHAINS 8216)
+(def PG-BUCKETS 16384)
+(def PG-DAG 540672)
+(fn pg-item [array i] (int-at (m64 (pg array)) i))
 (fn pg-append [array count item]
-  (let [i (pg count)] (set-int (pg-addr array) i item) (pg! count (+ i 1))))
+  (let [i (pg count) v (pg array)]
+    (if (client-vector-room v (+ i 1))
+      (do (set-int (m64 v) i item) (pg! count (+ i 1))) (ix-bad))))
 (fn pg-prefix [s q]
   (cond (not (m8 q)) true (not (= (ix-lower (m8 s)) (ix-lower (m8 q)))) false
         :else (pg-prefix (+ s 1) (+ q 1))))
@@ -45,15 +49,28 @@
   (and (= (ig a 20) (ig b 20)) (= (ig a 24) (ig b 24))
        (= (pg-target a left) (pg-target b left))
        (or (pg-target a left) (same (ig a 8) (ig b 8)))))
-(fn pg-repeat [arr u left i end]
-  (cond (or (>= i end) (>= i 128)) 0
-        (pg-pair (pg-item arr i) u left) (pg-item arr i)
-        :else (pg-repeat arr u left (+ i 1) end)))
+; Keep separate incoming and outgoing chains. Do not stop grouping
+; repeated sites just because the neighbourhood spans many pages.
+(fn pg-slot [u left]
+  (let [d (pg-target u left) h (if d (ix-def-id d) (ix-hash (ig u 8) 0))
+        bucket (band (+ (* h 33) (+ (ig u 20) (* 17 (ig u 24)))) 65535)]
+    (pg-addr (+ PG-BUCKETS (* 4 (+ bucket (if left 0 65536)))))))
+(fn pg-repeat [arr u left next]
+  (if (not next) 0
+    (let [i (- next 1) node (client-vector-at (pg PG-CHAINS) i)
+          item (pg-item arr i)]
+      (if (pg-pair item u left) item (pg-repeat arr u left (ig node (if left 0 4)))))))
 (fn pg-add-use [u left]
-  (let [arr (if left PG-A PG-B) len (if left PG-IN PG-OUT)
-        first (pg-repeat arr u left 0 (pg len))]
-    (if first (ix-inc first 36)
-      (do (ip u 36 1) (pg-append arr len u)))))
+  (let [arr (if left PG-A PG-B) len (if left PG-IN PG-OUT) i (pg len)
+        slot (pg-slot u left) first (pg-repeat arr u left (m32 slot))]
+    ; A self-call shares its group record across both panes.
+    (cond first (if (and left (= (m32 u) (ig u 4))) 0 (ix-inc first 36))
+          (not (client-vector-room (pg PG-CHAINS) (+ i 1))) (ix-bad)
+          :else
+            (do (ip u 36 1)
+                (if (pg-append arr len u)
+                  (do (ip (client-vector-at (pg PG-CHAINS) i) (if left 0 4) (m32 slot))
+                      (s32 slot (+ i 1))) 0)))))
 (fn pg-uses [d i pass]
   (if (< i (ix IX-USES))
     (let [u (ix-use i) kind (ig u 20)
@@ -96,11 +113,12 @@
         (do (pg-tree-at (- (ix-basename (m32 m)) (m32 m)))
             (pg-symbols m (ig m 16) true) (pg-symbols m (ig m 16) false))
       (= mode PG-MODULES) (pg-imports m 0)
-      d (do (pg-uses d 0 0) (pg-uses d 0 1) (pg-uses d 0 2))
+      d (do (mem-fill (pg-addr PG-BUCKETS) 0 524288)
+            (pg-uses d 0 0) (pg-uses d 0 1) (pg-uses d 0 2))
       :else 0)))
 (fn pg-search [text]
   (let [len (rt-zlen text)]
-    (if (<= len MAX-QUERY)
+    (if (<= len (query-budget))
       (do (text-copy (pg-q) text len) (pg! PG-PAGE 0) (pg-filter)
           (if (m8 (pg-q)) (pg! PG-PAGE 0) 0)) 0)))
 (fn pg-bytes [s] (piece s (rt-zlen s)))

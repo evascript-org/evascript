@@ -1,6 +1,6 @@
-# Standard library 4.0
+# Standard library 5.0 preview
 
-[Machine-readable inventory](library-v4.json) · [Language](language.md) · [Local packages](packages.md) · [Portability](targets.md)
+[Current inventory](library-v5.json) · [4.0 inventory](library-v4.json) · [Language](language.md) · [Local packages](packages.md) · [Portability](targets.md)
 
 Import a module with `(import "std/collections" :as seq)` and call
 `(seq/find even? [1 2 3])` to obtain `(Some 2)`. Each function below shows
@@ -11,6 +11,22 @@ its inventory into a fresh file with `eva run --tools tools/library.eva -- catal
 The [catalog test](../tests/aot/catalog.cjs) checks the committed signatures,
 the compiler's module list, and imports on Windows, Linux and WASM. An available
 module can still require an entry profile, privileges or a host.
+
+## Module handoff
+
+The compiler provides the [session API](evolution.md) without an import.
+Use `evolve-start`, `evolve-step`, `evolve-check` and `evolve-commit` for a single
+owner. Use `evolve-observe`, `evolve-merge` and `evolve-accept` for joint requirements.
+`evolve-save` and `evolve-resume` transfer state between processes.
+
+## std/policy
+
+Choose an action that works for every declared outcome in a finite model.
+Review the independently verified proof before applying a [policy](evolution.md#plan-a-switch).
+
+`(solve spec)`, `(verify spec proof)`, `(next spec proof history)`
+
+[Source](../stdlib/policy.eva)
 
 ## std/date
 
@@ -144,7 +160,9 @@ Compare prior, observed and expected behavior. Keep an unanswered question separ
 
 `parse` returns a map with `:ok` and either `:value` or error details. `decode` fails on malformed input. `encode` emits portable JSON. [Wire rules](http.md) include numeric and input limits.
 
-`(parse input)`, `(decode input)`, `(encode value)`
+`(parse input)`, `(decode input)`, `(encode value)`, `(value? v)`
+
+`value?` tests that the value has a JSON representation, including string keys on nested objects.
 
 [Source](../stdlib/json.eva)
 

@@ -60,6 +60,7 @@
   (if (m32 LIBRARY-MODE)
     (do (mark-name (z "eva-input")) (mark-name (z "eva-call")) (mark-name (z "eva-output"))) 0)
   (if (and (m32 WORKER-RT) (not (linux))) (mark-name (z "w-bootstrap")) 0)
+  (if (m32 HOST-PAGED) (mark-name (z "desktop-bootstrap")) 0)
   (if (m32 DBG-ON) (dbg-link) 0)
   (if (and (m32 EVIDENCE) (same (m32 EV-PROPOSAL) (z "@timeline/v1")))
     (mark-name (z "timeline-request")) 0)

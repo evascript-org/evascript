@@ -74,12 +74,10 @@
 (def TREE-ROOT 2532)
 (def TREE-ROWS 2536)
 (def TREE-HOME 2540)
-(def TREE-STRIDE 1040)
-(def MAX-SOURCE 524288)
-(def MAX-ROWS 32000)
-(def MAX-PROJECTION 2097152)
-(def MAX-FILES 4096)
-(def MAX-QUERY 4096)
+; Allow UTF-16 input to expand to UTF-8 and keep room for KMP tables,
+; boundary lookahead and scratch buffers. No cut through a multibyte rune.
+(fn query-budget [] (quot (- RT-SECOND RT-FIRST) 256))
+(fn query-units [] (quot (query-budget) 3))
 (def RAW 0)
 (def CLEAN 1)
 (def VISUAL 2)
@@ -89,7 +87,8 @@
 (fn announce [key] (s32 STATUS (label key)))
 (fn doc-alloc [n]
   (let [p (m32 DOC-FREE) end (+ p (band (+ n 7) -8))]
-    (if (or (< n 0) (> end RT-END)) (rt-fail (z "EvaView document storage exhausted")) 0)
+    (if (or (< n 0) (> end (client-document-limit))) (rt-fail (z "EvaView document storage exhausted")) 0)
+    (client-document-grow end)
     (s32 DOC-FREE end) p))
 (fn doc-copy [p n] (text-copy (doc-alloc (+ n 1)) p n))
 (fn doc-string [p] (doc-copy p (rt-zlen p)))
@@ -103,7 +102,10 @@
   (cond (= mode RAW) (z ":eva") (= mode CLEAN) (z ":clean") :else (z ":visual")))
 (fn active-trial [] (rt-nth (m32 TRIALS) (- (m32 TRIAL) 1)))
 (fn trial-label [index] (text-at (rt-nth (m32 TRIALS) index) 0))
-(fn init-state [config]
+(fn init-state [config] (init-reader-state config 1))
+; A host that supplies its own folder index needs the shared root and
+; document state but does not use the sample viewer's fixed-stride rows.
+(fn init-reader-state [config sample-tree]
   (s32 RT-LIMIT RT-SECOND)
   (s32 CONFIG (rt-require config RT-MAP (z "Expected a viewer configuration")))
   (s32 LABELS (cfg (z ":labels"))) (s32 TRIALS (cfg (z ":trials")))
@@ -112,9 +114,11 @@
   (s32 SIZE (rt-integer (cfg (z ":font-size"))))
   (s32 WIN-W (rt-integer (cfg (z ":width"))))
   (s32 WIN-H (rt-integer (cfg (z ":height"))))
-  (s32 INCOMING (rt-alloc (+ MAX-SOURCE 8)))
-  (s32 QUERY (rt-alloc (+ MAX-QUERY 8)))
+  (s32 INCOMING 0)
+  (s32 HITS (client-vector 4))
+  (s32 QUERY (rt-alloc (+ (query-budget) 16)))
+  (s32 (match-case-flag) 0) (s32 (match-word-flag) 0)
   (s32 TREE-ROOT (rt-alloc 131072))
-  (s32 TREE-ROWS (rt-alloc (* MAX-FILES TREE-STRIDE)))
+  (s32 TREE-ROWS (if sample-tree (tree-list) 0))
   (s8 (m32 TREE-ROOT) 0)
   (s32 SCRATCH-START (m32 RT-HEAP)))

@@ -24,33 +24,22 @@
 (fn absolute-path [path]
   (let [wide (rt-alloc 65536)]
     (if (= (win-absolute path wide) 0) 0 (to-utf8 (ptr wide)))))
-(fn file-index [i] (int-at (m32 FILES) i))
-(fn list-entry [fd]
-  (let [name (to-utf8 (ptr (+ fd 44))) count (m32 FILE-COUNT)]
-    (if (and (= (band (m32 fd) 16) 0) (is-eva name))
-      (do
-        (if (or (equal-z name (m32 NAME))
-                (= (WCompare (ptr (+ fd 44)) -1 (to-wide (m32 NAME)) -1 1) 2))
-          (s32 SELECTED-FILE count) 0)
-        (set-int (m32 FILES) count (doc-string name)) (increase FILE-COUNT)) 0)))
-(fn list-files [handle fd]
-  (let [mark (m32 RT-HEAP)]
-    (list-entry fd)
-    (s32 RT-HEAP mark)
-    (cond
-      (= (ViewNext handle (ptr fd)) 0) 0
-      (>= (m32 FILE-COUNT) MAX-FILES) (s32 SHORT-LIST 1)
-      :else (list-files handle fd))))
+(fn file-index [i]
+  (if (within i 0 (m32 (m32 TREE-ROWS))) (tree-name (tree-row i)) (m32 NAME)))
+(fn sibling-index [i]
+  (if (>= i (m32 FILE-COUNT)) -1
+    (let [mark (m32 RT-HEAP) name (file-index i)
+          match (or (equal-z name (m32 NAME)) (= (WCompare (to-wide name) -1 (to-wide (m32 NAME)) -1 1) 2))]
+      (s32 RT-HEAP mark)
+      (if match i (sibling-index (+ 1 i))))))
 (fn read-directory []
-  (s32 FILES (doc-alloc (* 4 (+ MAX-FILES 1))))
-  (s32 FILE-COUNT 0) (s32 SELECTED-FILE -1) (s32 SHORT-LIST 0)
-  (if (and (= (m32 BUILTIN) 0) (not (and (m32 CLI-EXPANSION) (report-path (current-file)))))
-    (let [fd (rt-alloc 608)
-          handle (ViewFirst (to-wide (join2 (m32 DIRECTORY) (z "*.eva"))) (ptr fd))]
-      (if (= handle -1) 0 (do (list-files handle fd) (ViewClose handle)))) 0)
-  (if (< (m32 SELECTED-FILE) 0)
-    (do (set-int (m32 FILES) (m32 FILE-COUNT) (m32 NAME))
-        (s32 SELECTED-FILE (m32 FILE-COUNT)) (increase FILE-COUNT)) 0))
+  (let [local (and (not (m32 BUILTIN)) (not (and (m32 CLI-EXPANSION) (report-path (current-file)))))
+        list (if local (scan-folder (m32 DIRECTORY) -1) (tree-list))]
+    (install-list (if list list (tree-list)))
+    (if (not list) (s32 SHORT-LIST 1) 0)
+    (s32 SELECTED-FILE (sibling-index 0))
+    (if (< (m32 SELECTED-FILE) 0)
+      (do (s32 SELECTED-FILE (m32 FILE-COUNT)) (increase FILE-COUNT)) 0)))
 (fn source-ready [path src n builtin keep-tree]
   (s32 SHOW-PROFILE 0)
   (if (not keep-tree) (s8 (m32 TREE-ROOT) 0) 0)
@@ -69,18 +58,23 @@
   (read-source (m32 DOC-RAW))
   (project-source)
   (if keep-tree (s32 FOLDER (root-label)) (read-directory))
-  (s32 HITS (doc-alloc (* 4 (+ (n-max n MAX-PROJECTION) 1))))
   (select-document)
   true)
-(fn try-read [h]
-  (let [src (m32 INCOMING)]
-    (cond
-      (or (not (= (FileType h) 1)) (= (WFileSize h (ptr 1048)) 0)) -1
-      (> (m64 1048) MAX-SOURCE) -2
-      (= (WRead h (ptr src) (+ MAX-SOURCE 1) (ptr 1040) 0) 0) -1
-      (> (m32 1040) MAX-SOURCE) -2
-      (not (= (m32 1040) (m64 1048))) -1
-      :else (do (s8 (+ src (m32 1040)) 0) (m32 1040)))))
+; Allow raw source even if the optional projection cannot fit. Preflight
+; the raw line index and styles before discarding an existing document.
+(fn source-space [] (- (- (client-document-limit) RT-SECOND) 1048576))
+(fn source-limit [] (quot (source-space) 2))
+(fn source-fits [src n]
+  (let [base (+ (* n 2) (* (quot n 512) 12)) left (- (source-space) base)]
+    (and (<= n (source-limit))
+         (or (>= left (* 4 (+ n 1))) (>= left (* 4 (line-count src 1)))))))
+(fn try-read [h limit]
+  (s32 INCOMING 0)
+  (if (or (not (= (FileType h) 1)) (not (WFileSize h (ptr 1048)))) -1
+    (let [n (m64 1048) src (if (within n 0 (+ limit 1)) (client-stage-take (+ n 8)) 0)]
+      (cond (not src) -2
+            (or (not (WRead h (ptr src) (+ n 1) (ptr 1040) 0)) (not (= (m32 1040) n))) -1
+            :else (do (s32 INCOMING src) (s32 (+ src n) 0) n)))))
 ; The body is deliberately a comment-only document, so names in an
 ; untrusted profile cannot be parsed as declarations. Add appearance to
 ; the projection only, without changing the read-only text or offsets.
@@ -110,16 +104,18 @@
         display (if (and raw (within step 0 4096))
                   (if page (rt-call (cfg (z ":profile-open")) (rt-two raw (rt-small page)))
                     (rt-call (cfg (z ":expansion-open")) (rt-two raw (rt-small step)))) 0)
-        n (if display (rt-size display) 0) staging (m32 INCOMING)]
-    (if (and n (<= n MAX-SOURCE))
+        n (if display (rt-size display) 0) stage (client-stage-mark)
+        staging (if (within n 1 (+ (source-limit) 1)) (client-stage-take (+ n 8)) 0)]
+    (if staging
       (do (text-copy staging (rt-data display) n) (s8 (+ staging n) 0)) 0)
     (s32 RT-HEAP mark)
-    (cond (not raw) (report-error (z ":unreadable"))
+    (let [result (cond (not raw) (report-error (z ":unreadable"))
           (not n) (report-error (if page (z ":bad-profile") (z ":bad-expansion")))
-          (> n MAX-SOURCE) (report-error (z ":large"))
+          (not (and staging (source-fits staging n))) (report-error (z ":large"))
           :else (let [ok (source-ready absolute staging n 0 false)]
                   (if (and ok page)
-                    (do (s32 SHOW-PROFILE page) (profile-styles (m32 DOC-RAW) 0)) 0) ok))))
+                    (do (s32 SHOW-PROFILE page) (profile-styles (m32 DOC-RAW) 0)) 0) ok))]
+      (client-stage-rewind stage) result)))
 (fn profile-switch [page]
   (let [previous (m32 SHOW-PROFILE)]
     (if (and previous (within page 1 6) (not (= previous page)))
@@ -127,19 +123,22 @@
           (if (read-expansion (current-file)) true
             (do (s32 CLI-PROFILE previous) false))) 0)))
 (fn read-disk [path keep-tree]
-  (let [absolute (absolute-path path) src (m32 INCOMING)]
+  (let [absolute (absolute-path path)]
     (cond
       (and absolute (m32 CLI-EXPANSION) (not keep-tree) (report-path absolute)
            (current-file) (equal-z absolute (current-file))) (read-expansion absolute)
       (or (= absolute 0) (not (is-eva absolute))) (report-error (z ":invalid"))
       :else
-        (let [h (win-open absolute) n (if (= h -1) -1 (try-read h))]
+        (let [stage (client-stage-mark) h (win-open absolute)
+              n (if (= h -1) -1 (try-read h (source-limit))) src (m32 INCOMING)]
           (if (not (= h -1)) (WClose h) 0)
-          (cond (= n -2) (report-error (z ":large"))
+          (let [ok (cond (= n -2) (report-error (z ":large"))
                 (< n 0) (report-error (z ":unreadable"))
                 (or (not (= (rt-zlen src) n)) (not (rt-valid-utf8 src (+ src n))))
                   (report-error (z ":encoding"))
-                :else (source-ready absolute src n 0 keep-tree))))))
+                (not (source-fits src n)) (report-error (z ":large"))
+                :else (source-ready absolute src n 0 keep-tree))]
+            (s32 INCOMING 0) (client-stage-rewind stage) ok)))))
 (fn disk-open [path] (read-disk path false))
 (fn nearby [name]
   (let [base (directory (exe-path)) here (join2 base name)

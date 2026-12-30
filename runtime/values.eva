@@ -27,15 +27,31 @@
 (def RT-RECORD 13)
 (def RT-OPTION 14)
 (def RT-RESULT 15)
+(def RT-EVOLUTION 16)
+(def RT-OWNER 17)
+(def RT-SQL-ID 18)
 (fn rt-structured [kind] (and (>= kind RT-RECORD) (<= kind RT-RESULT)))
+; Only the collector may traverse opaque payloads. A live byte owner has
+; blob storage, even though its value is private until freeze.
+(fn rt-opaque [kind] (or (= kind RT-INTENT) (= kind RT-EVOLUTION) (= kind RT-SQL-ID)))
+(fn rt-private-kind [kind] (or (= kind RT-FN) (= kind RT-OWNER) (rt-opaque kind)))
+(fn rt-data-items [kind] (or (and (>= kind RT-VEC) (<= kind RT-MAP)) (rt-structured kind)))
 (fn rt-stored-items [kind]
-  (or (= kind RT-INTENT) (rt-structured kind) (and (>= kind RT-VEC) (<= kind RT-FN))))
+  (or (rt-opaque kind) (rt-structured kind) (and (>= kind RT-VEC) (<= kind RT-FN))))
 (def RT-PROBE 272)
 (def RT-BUDGET 276)
+; 280 is the instance counter in evolution.eva. The linker sets this
+; word only for applications which actually include that module.
+(def RT-EVOLUTION-LINKED 284)
+(def RT-EVOLUTION-PROBE 2)
 (def RT-GUARD 352)
 (def RT-PURE 360)
+(fn rt-evolution-probe [] (= (m32 RT-PROBE) RT-EVOLUTION-PROBE))
 (fn rt-observe []
-  (if (> (m32 RT-PROBE) 0) (rt-fail (z "Effects are disabled during an intent query")) 0))
+  (if (> (m32 RT-PROBE) 0)
+    (rt-fail (if (rt-evolution-probe)
+               (z "Effects are disabled during an evolution query")
+               (z "Effects are disabled during an intent query"))) 0))
 (fn rt-effect []
   (if (= (m32 RT-PURE) 2) (rt-fail (z "Effects are disabled during a UI preview")) 0)
   (if (m32 RT-PURE) (rt-fail (z "Effects are disabled in a parallel task")) 0)
@@ -51,7 +67,13 @@
 (fn rt-zlen [s] (- (rt-end s) s))
 (fn rt-say [s] (stdout s (rt-zlen s)))
 (fn rt-fail [s]
-  (rt-say (z "EvaScript: ")) (rt-say s) (rt-say (z "\n")) (stop 1) 0)
+  ; A query failure may stop the host but must not invoke its write hook.
+  (if (and RT-HOST-WRITE (rt-evolution-probe)) 0
+    (do (rt-say (z "EvaScript: ")) (rt-say s) (rt-say (z "\n"))))
+  (stop 1)
+  ; The Wasm host must throw from stop. If it mistakenly returns, trap
+  ; here rather than resuming the operation that failed its guard.
+  (quot 1 0))
 (fn rt-alloc [n]
   (let [p (m32 RT-HEAP) end (+ p (band (+ n 7) -8))]
     (if (or (< n 0) (> n RT-END) (> end (m32 RT-LIMIT)))
@@ -64,6 +86,7 @@
 (fn rt-truth [v] (and (not (= v 0)) (not (= v 2))))
 (fn rt-bool [condition] (if (= condition 0) 2 6))
 (fn rt-small? [v] (= (band v 3) 1))
+(fn rt-integer-kind [k] (or (= k RT-SMALL) (= k RT-SQL-ID)))
 (fn rt-small [n] (bor (shl n 2) 1))
 (fn rt-unpack [v] (quot (- v 1) 4))
 (fn rt-kind [v]

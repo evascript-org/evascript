@@ -141,7 +141,7 @@
   (let [k (rt-kind v)]
     (cond (= v 0) (rt-str (z "null"))
           (= k RT-DOUBLE) (rt-json-number v)
-          (or (= k RT-BOOL) (= k RT-SMALL)) (rt-display v false)
+          (or (= k RT-BOOL) (rt-integer-kind k)) (rt-display v false)
           (rt-key? v) (rt-quoted (rt-json-key v))
           (= k RT-RECORD) (rt-json-record (rt-c v) 0 (rt-new-seq RT-MAP (rt-size (rt-c v))) 0)
           (= k RT-OPTION) (if (= (rt-a v) 6)

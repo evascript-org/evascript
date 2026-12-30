@@ -5,8 +5,8 @@
       (> depth 64) (rt-fail (z "Byte sequence nesting exceeds 64"))
       (= kind RT-BYTES)
         (do (if (> ptr 0) (mem-copy ptr (rt-data value) (rt-size value)) 0) (rt-size value))
-      (= kind RT-SMALL)
-        (let [n (rt-unpack value)]
+      (rt-integer-kind kind)
+        (let [n (rt-integer value)]
           (if (or (< n 0) (> n 255)) (rt-fail (z "Expected byte in 0..255")) 0)
           (if (> ptr 0) (s8 ptr n) 0) 1)
       (or (= kind RT-LIST) (= kind RT-VEC)) (rt-bytes-items value 0 ptr 0 (+ depth 1))

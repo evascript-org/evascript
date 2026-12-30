@@ -1,0 +1,109 @@
+; Explicit local save. A writer can only update bytes for which it captured
+; a revision. Unknown targets are create-only. Never truncate an open file.
+; Callers choose the allowed document extensions and allocate the revision.
+(include "./input.eva")
+(include "../../runtime/integrity.eva")
+(extern SaveChoose "comdlg32.dll" "GetSaveFileNameW" 1)
+(extern SaveKind "kernel32.dll" "GetFileType" 1)
+(extern SaveInfo "kernel32.dll" "GetFileInformationByHandle" 2)
+(extern SaveFlush "kernel32.dll" "FlushFileBuffers" 1)
+(extern SaveDispose "kernel32.dll" "SetFileInformationByHandle" 4)
+(extern SaveReplace "kernel32.dll" "ReplaceFileW" 6)
+(extern SaveDrive "kernel32.dll" "GetDriveTypeW" 1)
+(def SAVE-STAMP-SIZE 96)
+(fn save-pick [owner title label suffix]
+  (let [cfg (rt-alloc 152) name (rt-alloc 65536) filters (rt-alloc 1024)]
+    (mem-fill cfg 0 152) (mem-fill filters 0 1024) (s32 name 0)
+    (if (and (win-wide label filters 384)
+             (win-wide (join2 (z "*.") suffix) (+ (win-wide-end filters) 2) 120))
+      (do (s32 cfg 152) (s64 (+ cfg 8) owner) (s64 (+ cfg 24) (ptr filters))
+          (s32 (+ cfg 44) 1) (s64 (+ cfg 48) (ptr name)) (s32 (+ cfg 56) 32768)
+          (s64 (+ cfg 88) (to-wide title)) (s32 (+ cfg 96) 526348)
+          (s64 (+ cfg 104) (to-wide suffix))
+          (cond (SaveChoose (ptr cfg)) (to-utf8 (ptr name))
+                (= (DialogError) 0) 0 :else -1)) -1)))
+(fn save-segments [p start i]
+  (let [b (m8 (+ p i))]
+    (cond (or (not b) (win-separator b))
+            (and (> i start)
+                 (not (= (m8 (+ p (- i 1))) 32)) (not (= (m8 (+ p (- i 1))) 46))
+                 (or (not b)
+                     (let [attrs (win-attributes (piece p i))]
+                       (and (not (= attrs -1)) (band attrs 16) (not (band attrs 1024))
+                            (save-segments p (+ i 1) (+ i 1))))))
+          (or (< b 32) (= b 34) (= b 58) (= b 42) (= b 63) (= b 124) (= b 60) (= b 62)) 0
+          :else (save-segments p start (+ i 1)))))
+(fn save-local [p]
+  (and p (>= (rt-zlen p) 4) (<= (rt-zlen p) 32700)
+       (within (lower-byte (m8 p)) 97 123) (= (m8 (+ p 1)) 58) (win-separator (m8 (+ p 2)))
+       (let [drive (SaveDrive (to-wide (piece p 3)))]
+         (and (or (= drive 2) (= drive 3) (= drive 6)) (save-segments p 3 3)))))
+(fn save-fingerprint [handle stamp bytes n]
+  (let [info (rt-alloc 56)]
+    (and (= (SaveKind handle) 1) (SaveInfo handle (ptr info))
+         (not (band (m32 info) 17429)) (= (int-at info 10) 1)
+         (= (int-at info 8) 0) (= (int-at info 9) n)
+         (do (mem-copy stamp (+ info 20) 12) (mem-copy (+ stamp 12) (+ info 44) 8)
+             (s32 (+ stamp 20) n) (mem-fill (+ stamp 24) 0 8)
+             (mem-copy (+ stamp 32) (rt-data (sha-buffer bytes n)) 64) 1))))
+(fn save-check [file stamp p max]
+  (let [n (rt-alloc 8) count (rt-alloc 8)]
+    (and (= (SaveKind file) 1) (WFileSize file (ptr n))
+         (>= (m64 n) 0) (<= (m64 n) max)
+         (WRead file (ptr p) (m64 n) (ptr count) 0) (= (m32 count) (m64 n))
+         (save-fingerprint file stamp p (m32 count)))))
+(fn save-lock [path]
+  (if (save-local path) (WCreate (to-wide path) -2147483648 5 0 3 2097152 0) -1))
+(fn save-revision [path stamp p max]
+  (let [file (save-lock path)]
+    (if (= file -1) -1
+      (let [ok (save-check file stamp p max)]
+        (WClose file) (if ok (int-at stamp 5) -1)))))
+(fn save-cancel [file]
+  (let [flag (rt-alloc 4)] (s32 flag 1) (SaveDispose file 4 (ptr flag) 4)))
+(fn save-write [file bytes n]
+  (let [count (rt-alloc 4)]
+    (and (= (SaveKind file) 1) (WWrite file (ptr bytes) n (ptr count) 0)
+         (= (m32 count) n) (SaveFlush file))))
+(fn save-create [path bytes n]
+  (let [file (if (save-local path) (WCreate (to-wide path) 1073807360 0 0 1 128 0) -1)]
+    (if (= file -1) 0
+      (let [ok (save-write file bytes n)]
+        (if (not ok) (save-cancel file) 0) (and (WClose file) ok)))))
+(fn save-same-id [file info]
+  (let [cur (rt-alloc 56)]
+    (and (SaveInfo file (ptr cur)) (= (int-at cur 10) 1) (not (band (m32 cur) 1040))
+         (= (int-at info 7) (int-at cur 7)) (rt-eq-bytes (+ info 44) (+ cur 44) 8))))
+(fn save-matching [name info]
+  (let [handle (WCreate name -2147483648 5 0 3 2097152 0)]
+    (if (= handle -1) 0 (let [ok (save-same-id handle info)] (WClose handle) ok))))
+(fn save-clean-stage [name info]
+  ; ReplaceFile needs the staged file closed. If it fails, remove only a
+  ; matching staged handle. Never delete a different file by its path.
+  (let [handle (WCreate name 65536 0 0 3 2097152 0)]
+    (if (not (= handle -1))
+      (do (if (save-same-id handle info) (save-cancel handle) 0) (WClose handle)) 0)))
+(fn save-stage [path bytes n original attempt]
+  (let [name (join3 path (z ".evawrite-") (join3 (digits (WProcessId)) (z "-") (digits attempt)))
+        wide (to-wide name) file (WCreate wide 1073807360 0 0 1 128 0)]
+    (cond (= file -1) (if (< attempt 6) (save-stage path bytes n original (+ attempt 1)) 0)
+          :else
+          (let [info (rt-alloc 56) target (to-wide path)
+                ok (and (save-write file bytes n) (SaveInfo file (ptr info)))]
+            (if (not ok) (save-cancel file) 0)
+            (if (and (WClose file) ok)
+              (if (and (save-matching wide info) (save-matching target original)
+                       (SaveReplace target wide 0 0 0 0)) 1
+                (do (save-clean-stage wide info) 0)) 0)))))
+; -1 means a different file or bytes, 0 means locked, unsupported or I/O
+; failure. The caller must refresh its revision after a successful publish.
+(fn save-guarded [path stamp bytes n]
+  (let [old (save-lock path)]
+    (if (= old -1) 0
+      (let [now (rt-alloc SAVE-STAMP-SIZE) size (int-at stamp 5) info (rt-alloc 56)
+            raw (if (>= size 0) (GlobalNew 0 (+ size 8)) 0)
+            ok (cond (not raw) 0
+                     (and (SaveInfo old (ptr info)) (save-check old now (offset raw) size)
+                          (rt-eq-bytes now stamp SAVE-STAMP-SIZE)) (save-stage path bytes n info 0)
+                     :else -1)]
+        (if raw (GlobalDelete raw) 0) (WClose old) ok))))

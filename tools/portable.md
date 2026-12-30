@@ -1,8 +1,18 @@
-# EvaScript 4.0.0 · 离线开发包
+# EvaScript 5.0.0-preview.1 · 离线开发包
 
 [English](README.md) · [应用工程](docs/projects.zh-CN.md) · [MIT 许可](LICENSE)
 
-### 试用 4.0
+## 试用 5.0 的模块接管
+
+在解压目录打开 PowerShell，运行以下命令。这个应用会找出让队列叫错号的最短操作序列，并把原队列交给唯一通过检查的实现。参见[中文指南](docs/evolution.zh-CN.md)。
+
+~~~powershell
+.\eva.exe new Relay --template evolution
+.\eva.exe test Relay
+.\eva.exe run Relay/src/main.eva
+~~~
+
+### 4.0 引入的性能分析
 
 在解压目录执行 `.\eva.exe --version`。运行 `.\eva.exe run --profile sample.json examples/profile.eva`，再用 `.\EvaView.exe --profile sample.json` 查看函数、回收和并发任务。每次运行请换一个新的记录文件名。[中文指南](docs/v4.md#简体中文)介绍了自动并行、独占缓冲区、离线依赖和跨平台库的用法。
 
@@ -59,7 +69,7 @@ pwsh -NoProfile -File ./android/Build.ps1 -Source examples/pocket/page.eva -Appl
 
 ## 对比五个预约服务（3.1 实测）
 
-打开 `bin/v4.0.0/EvaBench.exe`，或离线打开 `bin/v4.0.0/EvaBench.html`。按 **1–5** 切换分组，用左右方向键换场景，点列名切换指标。先看 128 路查询和重试，再按 **3** 看真实提交，按 **4** 对比只改变数据库连接复用的两组。看板读取[已核验的汇总数据](docs/performance-v3.1.md)，打开时不会启动压测。
+打开 `bin/v5.0.0-preview.1/EvaBench.exe`，或离线打开 `bin/v5.0.0-preview.1/EvaBench.html`。按 **1–5** 切换分组，用左右方向键换场景，点列名切换指标。先看 128 路查询和重试，再按 **3** 看真实提交，按 **4** 对比只改变数据库连接复用的两组。看板读取[已核验的汇总数据](docs/performance-v3.1.md)，打开时不会启动压测。
 
 ## 先看懂一笔预约
 
@@ -67,7 +77,7 @@ pwsh -NoProfile -File ./android/Build.ps1 -Source examples/pocket/page.eva -Appl
 
 要检查这些记录，在解压根目录运行 `.\eva.exe run --tools tools/recheck-appointments.eva -- bin/review`。它会重新执行 2,882 项检查两遍，复现 59 处反例并核对 7 份报告。再次运行时选择新目录。
 
-双击 `bin/v4.0.0/appointments/OpenAppointments.exe` 运行桌面应用。按 **1、R、2、←、3**，确认余位没有增加。再按 **→、3**，确认余位恢复。关窗会停止本机服务，重新打开会读取原有记录。要使用新数据库，执行 `.\bin\v4.0.0\appointments\OpenAppointments.exe --session second`。仅用于合成预约。详见[服务重启和只读回退](examples/appointments/README.md)。
+双击 `bin/v5.0.0-preview.1/appointments/OpenAppointments.exe` 运行桌面应用。按 **1、R、2、←、3**，确认余位没有增加。再按 **→、3**，确认余位恢复。关窗会停止本机服务，重新打开会读取原有记录。要使用新数据库，执行 `.\bin\v5.0.0-preview.1\appointments\OpenAppointments.exe --session second`。仅用于合成预约。详见[服务重启和只读回退](examples/appointments/README.md)。
 
 要核对另一套业务规则，运行 `.\EvaView.exe --folder examples/loans`。这是设备借还的内部接入示例。[独立团队接入与真人试用](docs/study.md)仍待开展。
 
@@ -83,7 +93,7 @@ pwsh -NoProfile -File ./android/Build.ps1 -Source examples/pocket/page.eva -Appl
 
 运行 `.\eva.exe debug --at policy.eva:15 examples/booking/main.eva`，按 → 查看变量，再点「继续执行」比较下一笔预约。只查看合成案例时，执行 `.\EvaView.exe --folder examples/booking --graph debug --case 2 --step 24 --compare 1`。见[调试指南](docs/debug.md)和[预约示例](examples/booking/README.md)。
 
-使用 `EvaView.exe` 查看脚本，或直接启动 `bin/v4.0.0/EvaCalc.exe` 和 `bin/v4.0.0/FluxDrop.exe`。也可打开离线网页 `bin/v4.0.0/FluxDrop.html`。本开发包采用 MIT 许可，详见根目录的 `LICENSE`。
+使用 `EvaView.exe` 查看脚本，或直接启动 `bin/v5.0.0-preview.1/EvaCalc.exe` 和 `bin/v5.0.0-preview.1/FluxDrop.exe`。也可打开离线网页 `bin/v5.0.0-preview.1/FluxDrop.html`。本开发包采用 MIT 许可，详见根目录的 `LICENSE`。
 
 第一条命令打开项目目录。也可在查看器中按 Ctrl+Shift+O 选择文件夹，按 Ctrl+O 打开单个文件。选择「计算器示例」可试算 `200 + 10%` 和 `100 ÷ 0`，按 Ctrl+1、Ctrl+2、Ctrl+3 切换源码、简洁视图和图解。
 
@@ -100,11 +110,11 @@ pwsh -NoProfile -File ./android/Build.ps1 -Source examples/pocket/page.eva -Appl
 
 执行 `.\EvaView.exe --review` 打开运费审查，或在源码窗口按 Ctrl+4。默认隐藏源码。选中会员 40 元的订单，比较两轮修改，再试试「需求追问」或「无源码盲测」。支持打开本机 `eva repair` 的完整运费修复目录中的 `result.json`。详见[操作说明](examples/viewer/README.md)。
 
-打开 `bin/v4.0.0/EvaRepair.exe` 或 `bin/v4.0.0/EvaRepair.html` 查看一次本机 AI 修复运费 API 的记录。切换普通用户和会员，比较同一金额的实际收费与规则，再查看模型修改的每一行。[复现指南](examples/shipping-repair/README.md)分别介绍了离线复核和实时推理。开发包不附带模型或推理服务。
+打开 `bin/v5.0.0-preview.1/EvaRepair.exe` 或 `bin/v5.0.0-preview.1/EvaRepair.html` 查看一次本机 AI 修复运费 API 的记录。切换普通用户和会员，比较同一金额的实际收费与规则，再查看模型修改的每一行。[复现指南](examples/shipping-repair/README.md)分别介绍了离线复核和实时推理。开发包不附带模型或推理服务。
 
-打开 `bin/v4.0.0/EvaGuard.exe` 或 `bin/v4.0.0/EvaGuard.html`，对比偷改规则、删除用例和缩小检查范围后的验收结果。点击 #160 和 #162 对照错误版和修正版的报价。[运费演示](examples/shipping-guard/README.md)介绍了如何自己重放一笔订单，并使用独立保存的批准摘要完成全量验收。更多信息见[保护机制与报告格式](docs/guard.md)。
+打开 `bin/v5.0.0-preview.1/EvaGuard.exe` 或 `bin/v5.0.0-preview.1/EvaGuard.html`，对比偷改规则、删除用例和缩小检查范围后的验收结果。点击 #160 和 #162 对照错误版和修正版的报价。[运费演示](examples/shipping-guard/README.md)介绍了如何自己重放一笔订单，并使用独立保存的批准摘要完成全量验收。更多信息见[保护机制与报告格式](docs/guard.md)。
 
-启动 `bin/v4.0.0/EvaReview.exe` 或打开 `bin/v4.0.0/EvaReview.html`，对照两种实现给同一笔订单的报价。第一条命令会拒绝故意写错的候选版本，退出码为 1。第二条检查当前的运费接口，退出码为 0。
+启动 `bin/v5.0.0-preview.1/EvaReview.exe` 或打开 `bin/v5.0.0-preview.1/EvaReview.html`，对照两种实现给同一笔订单的报价。第一条命令会拒绝故意写错的候选版本，退出码为 1。第二条检查当前的运费接口，退出码为 0。
 
 ```powershell
 .\eva.exe review examples/shipping-review/api-regression.eva
@@ -127,8 +137,8 @@ pwsh -NoProfile -File ./android/Build.ps1 -Source examples/pocket/page.eva -Appl
 在两个终端分别执行下面两行。服务启动后，客户端会先发送 GET 再提交 JSON，分别返回运费 0 元和 8 元。
 
 ```powershell
-.\bin\v4.0.0\EvaLocal.exe 8787 2 60 0
-.\bin\v4.0.0\EvaClient.exe
+.\bin\v5.0.0-preview.1\EvaLocal.exe 8787 2 60 0
+.\bin\v5.0.0-preview.1\EvaClient.exe
 ```
 
 第四个参数设置工作线程数，`0` 自动选择，`1` 到 `32` 用于手动调节。服务监听本机回环，运费示例最多保持 128 条已接纳的连接。
@@ -143,13 +153,13 @@ pwsh -NoProfile -File ./android/Build.ps1 -Source examples/pocket/page.eva -Appl
 
 ```powershell
 .\eva.exe run --tools tools/build-server.eva
-.\eva.exe run --tools tools/verify.eva -- bin/v4.0.0 EvaLocal
+.\eva.exe run --tools tools/verify.eva -- bin/v5.0.0-preview.1 EvaLocal
 .\eva.exe run --tools tools/build-viewer.eva
-.\eva.exe run --tools tools/verify.eva -- bin/v4.0.0 EvaView
+.\eva.exe run --tools tools/verify.eva -- bin/v5.0.0-preview.1 EvaView
 .\eva.exe run --tools tools/build.eva
 .\eva.exe run --tools tools/verify.eva
-.\eva.exe run --tools tools/build.eva -- examples/calculator/eva06.eva bin/v4.0.0/EvaCalc
-.\eva.exe run --tools tools/build.eva -- examples/shipping-review/demo.eva bin/v4.0.0/EvaReview
+.\eva.exe run --tools tools/build.eva -- examples/calculator/eva06.eva bin/v5.0.0-preview.1/EvaCalc
+.\eva.exe run --tools tools/build.eva -- examples/shipping-review/demo.eva bin/v5.0.0-preview.1/EvaReview
 .\eva.exe run --tools examples/shipping-guard/build.eva
 .\eva.exe self --sdk . -o rebuilt.exe
 Get-FileHash .\eva.exe, .\rebuilt.exe

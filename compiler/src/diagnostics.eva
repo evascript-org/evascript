@@ -66,7 +66,8 @@
         :else (diag-simple (+ p 1) (- left 1))))
 (fn diag-item [kind item]
   (if (and item (or (same kind (z "E_NAME")) (same kind (z "E_TYPE"))
-                    (same kind (z "E_ARITY")) (same kind (z "E_MATCH")))
+                    (same kind (z "E_ARITY")) (same kind (z "E_MATCH"))
+                    (same kind (z "E_EVOLUTION")))
            (diag-simple item 128)) item 0))
 (fn diag-report [path ln msg item]
   ; This is a terminal action. No image is saved, so the serializer may reuse

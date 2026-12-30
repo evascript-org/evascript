@@ -1,6 +1,129 @@
 ; Native EDIT keeps Windows IME, selection and ordinary text editing.
 ; Local paths and clipboard data cross the platform boundary as UTF-16.
 (include "./canvas.eva")
+
+; A shared UTF-16 prefix table works for a continuous document as well
+; as independent records. No global query, per-record heap or HWND state.
+(extern LowerWide "user32.dll" "CharLowerBuffW" 2)
+(fn wide-unit [p index] (band (m32 (+ p (* index 2))) 65535))
+(fn kmp-step [query table index ch]
+  (cond (= (wide-unit query index) ch) (+ index 1)
+        (= index 0) 0
+        :else (kmp-step query table (int-at table (- index 1)) ch)))
+(fn kmp-table [query table n pos index]
+  (if (>= pos n) 0
+    (let [next (kmp-step query table index (wide-unit query pos))]
+      (set-int table pos next) (kmp-table query table n (+ pos 1) next))))
+(fn input-contains-wide [query table n text length pos index]
+  (cond (or (<= n 0) (< length n) (>= pos length)) 0
+        :else
+        (let [next (kmp-step query table index (wide-unit text pos))]
+          (if (= next n) 1 (input-contains-wide query table n text length (+ pos 1) next)))))
+; Fold the validated UTF-8 record into the caller's scratch buffer. Keep
+; two extra UTF-16 units available for the unaligned 32-bit reader.
+(fn input-contains-record [query table n p bytes buffer units]
+  (if (and (> n 0) (>= bytes n) (> units 2))
+    (let [length (WDecode 65001 8 (ptr p) bytes (ptr buffer) (- units 2))]
+      (and (>= length n) (= (LowerWide (ptr buffer) length) length)
+           (input-contains-wide query table n buffer length 0 0))) 0))
+
+; UTF-8 selection helpers for native hosts. Caller supplies a validated
+; run, its equivalent UTF-16 display text, and the selected font. Preserve
+; source offsets across UTF-16 surrogate pairs and common joined clusters.
+(extern SurfaceAdvances "gdi32.dll" "GetTextExtentExPointW" 7)
+(extern SurfaceMeasure "gdi32.dll" "GetTextExtentPoint32W" 4)
+; All three operations use the same selected font and logical coordinates.
+; "units" is a UTF-16 count, never a byte count.
+(fn client-text-width [wide units]
+  (if (not (within units 1 65536)) 0
+    (let [mark (m32 RT-HEAP) size (rt-alloc 8)
+          result (if (SurfaceMeasure (screen) (ptr wide) units (ptr size)) (quot (+ 1 (m32 size)) 2) 0)]
+      (s32 RT-HEAP mark) result)))
+(fn client-text-fit [wide units width]
+  (if (or (<= width 0) (not (within units 1 65536))) 0
+    (let [mark (m32 RT-HEAP) info (rt-alloc 16)
+          fit (if (SurfaceAdvances (screen) (ptr wide) units (* 2 (n-min width 1073741823))
+                                   (ptr info) 0 (ptr (+ info 8))) (m32 info) 0)]
+      (s32 RT-HEAP mark) fit)))
+(fn client-rune [p]
+  (let [a (m8 p)]
+    (cond (< a 128) a
+          (< a 224) (+ (* (band a 31) 64) (band (m8 (+ p 1)) 63))
+          (< a 240) (+ (+ (* (band a 15) 4096) (* (band (m8 (+ p 1)) 63) 64)) (band (m8 (+ p 2)) 63))
+          :else (+ (+ (* (band a 7) 262144) (* (band (m8 (+ p 1)) 63) 4096))
+                   (+ (* (band (m8 (+ p 2)) 63) 64) (band (m8 (+ p 3)) 63))))))
+(fn client-scalar-start [a p]
+  (if (and (> p a) (= (band (m8 p) 192) 128)) (client-scalar-start a (- p 1)) p))
+(fn client-mark [u]
+  (or (within u 768 880) (within u 6832 6912) (within u 7616 7680) (within u 8400 8448)
+      (within u 65024 65040) (within u 65056 65072) (within u 127995 128000)
+      (within u 917760 918000) (= u 8205)))
+(fn client-flag [u] (within u 127462 127488))
+(fn client-pair [u v]
+  (or (and (= u 13) (= v 10))
+      (and (>= u 32) (>= v 32) (or (client-mark v) (= u 8205)))))
+(fn client-run-end [p end u]
+  (if (>= p end) end
+    (let [v (client-rune p)]
+      (if (client-pair u v) (client-run-end (+ p (rt-rune-step p)) end v) p))))
+(fn client-next [p end]
+  (if (>= p end) end
+    (let [q (+ p (rt-rune-step p)) u (client-rune p)]
+      (if (and (client-flag u) (< q end) (client-flag (client-rune q)))
+        (+ q 4) (client-run-end q end u)))))
+(fn client-flag-start [a p]
+  ; Consecutive regional indicators pair from the start of the run.
+  (if (and (>= (- p a) 4) (= (m8 (- p 4)) 240) (client-flag (client-rune (- p 4))))
+    (client-flag-start a (- p 4)) p))
+(fn client-back [a p]
+  (if (<= p a) a
+    (let [q (client-scalar-start a (- p 1)) u (client-rune q) v (client-rune p)]
+      (cond (and (client-flag u) (client-flag v))
+              (if (= (% (- p (client-flag-start a q)) 8) 4) q p)
+            (client-pair u v) (client-back a q)
+            :else p))))
+(fn client-prev [a p]
+  (if (<= p a) a (client-back a (client-scalar-start a (- p 1)))))
+(fn client-snap [a p end]
+  (if (or (<= p a) (>= p end)) (clamp p a end) (client-back a (client-scalar-start a p))))
+; Avoid leaving a closing mark at the start of a wrapped line or an
+; opening mark at the end. Always keep a complete cluster on the line.
+(fn client-closing [u]
+  (or (= u 44) (= u 46) (= u 59) (= u 58) (= u 33) (= u 63) (= u 41) (= u 93)
+      (= u 125) (= u 12289) (= u 12290) (= u 65292) (= u 65294) (= u 65311) (= u 65281)
+      (= u 65306) (= u 65307) (= u 65289) (= u 12305) (= u 12299) (= u 12297) (= u 8221)
+      (= u 8217) (= u 12301) (= u 12303) (= u 8230) (= u 65341) (= u 65285)))
+(fn client-opening [u]
+  (or (= u 40) (= u 91) (= u 123) (= u 65288) (= u 12304) (= u 12298) (= u 12296)
+      (= u 8220) (= u 8216) (= u 12300) (= u 12302) (= u 65339)))
+(fn client-wrap-before [a p end budget]
+  (if (or (<= p a) (>= p end) (not budget)) p
+    (let [q (client-prev a p)]
+      (if (and (> q a) (or (client-closing (client-rune p)) (client-opening (client-rune q))))
+        (client-wrap-before a q end (- budget 1)) p))))
+(fn client-wrap [a fit end]
+  (let [p (client-snap a fit end)]
+    (if (> p a) (client-wrap-before a p end 6) (client-next a end))))
+(fn client-wide-count [a end units]
+  (if (>= a end) units
+    (client-wide-count (+ a (rt-rune-step a)) end (+ units (if (>= (m8 a) 240) 2 1)))))
+(fn client-hit-run [p end advances units i left x]
+  (if (>= p end) end
+    (let [q (client-next p end) j (client-wide-count p q i)
+          right (if (<= j units) (int-at advances (- j 1)) left)]
+      (cond (> j units) p
+            (< x right) (if (< (- x left) (- right x)) p q)
+            :else (client-hit-run q end advances units j right x)))))
+(fn client-text-hit [a end wide units x]
+  ; GetTextExtentExPointW reports an advance for each UTF-16 unit. The
+  ; native DC maps twice-logical pixels. Clamp before allocating scratch.
+  (if (or (<= x 0) (<= units 0) (>= a end) (> units 65535)) a
+    (let [mark (m32 RT-HEAP) advances (rt-alloc (* 4 units)) info (rt-alloc 16)
+          ok (SurfaceAdvances (screen) (ptr wide) units 2147483647 (ptr info)
+                              (ptr advances) (ptr (+ info 8)))
+          pos (if (and ok (= (m32 info) units)) (client-hit-run a end advances units 0 0 (* 2 x)) a)]
+      (s32 RT-HEAP mark) pos)))
+
 (extern OpenDialog "comdlg32.dll" "GetOpenFileNameW" 1)
 (extern DialogError "comdlg32.dll" "CommDlgExtendedError" 0)
 (extern AcceptDrop "shell32.dll" "DragAcceptFiles" 2)
@@ -21,6 +144,7 @@
 (extern SetCursor "user32.dll" "SetCursor" 1)
 (extern SetText "user32.dll" "SetWindowTextW" 2)
 (extern GetText "user32.dll" "GetWindowTextW" 3)
+(extern ClientTextUnits "user32.dll" "GetWindowTextLengthW" 1)
 (extern SendMessage "user32.dll" "SendMessageW" 4)
 (extern MoveWindow "user32.dll" "MoveWindow" 6)
 (extern SetBkColor "gdi32.dll" "SetBkColor" 2)
@@ -50,9 +174,10 @@
             (SendMessage (edit) 48 (m64 EDIT-FONT) 1)
             (if prev (DeleteObject prev) 0)) 0)
       (MoveWindow (edit) (pixel-x x) (pixel-y y) (pixel-x w) (pixel-y h) 1))))
-(fn field-value []
-  (let [buffer (rt-alloc 2056)]
-    (s32 buffer 0) (GetText (edit) (ptr buffer) 1025) (to-utf8 (ptr buffer))))
+(fn client-field-value [control]
+  (let [units (ClientTextUnits control) buffer (rt-alloc (+ 8 (* 2 units)))]
+    (s32 buffer 0) (GetText control (ptr buffer) (+ units 1)) (to-utf8 (ptr buffer))))
+(fn field-value [] (client-field-value (edit)))
 (fn set-field [text]
   (if (and (edit) (not (equal-z text (field-value))))
     (do (s32 EDIT-LOCK 1)
@@ -65,31 +190,44 @@
   (display-field 1) (SetFocus (edit)) (SendMessage (edit) 177 0 -1))
 (fn edit-colors [dc]
   (SetTextColor dc (color (z "#203E45"))) (SetBkColor dc 16777215) (GetStockObject 0))
-(fn pick-document [title description pattern extension]
-  (let [options (rt-alloc 152) name (rt-alloc 65536) filter (rt-alloc 160)]
-    (mem-fill options 0 152) (mem-fill filter 0 160) (s32 name 0)
+; Return a scratch offset into the native UTF-16 result. Explorer returns
+; one path, or a directory followed by leaf names and a second terminator.
+; Cancellation is 0. A dialog error (including buffer exhaustion) is -1.
+(fn pick-file-buffer [title description pattern extension multi]
+  (let [units (if multi 1048576 32768) bytes (+ 8 (* units 2))
+        options (rt-alloc 152) name (rt-alloc bytes) filter (rt-alloc 160)]
+    (mem-fill options 0 152) (mem-fill filter 0 160) (mem-fill name 0 bytes)
     (win-wide description filter 64)
     (win-wide pattern (+ (win-wide-end filter) 2) 12)
     (s32 options 152) (s64 (+ options 8) (hwnd)) (s64 (+ options 24) (ptr filter))
     (s32 (+ options 44) 1) (s64 (+ options 48) (ptr name))
-    (s32 (+ options 56) 32768) (s64 (+ options 88) (to-wide title))
-    (s32 (+ options 96) 34084876) (s64 (+ options 104) (to-wide extension))
-    (cond (OpenDialog (ptr options)) (to-utf8 (ptr name))
+    (s32 (+ options 56) units) (s64 (+ options 88) (to-wide title))
+    (s32 (+ options 96) (bor 34084876 (if multi 512 0))) (s64 (+ options 104) (to-wide extension))
+    (cond (OpenDialog (ptr options)) name
           (= (DialogError) 0) 0 :else -1)))
+(fn pick-document [title description pattern extension]
+  (let [name (pick-file-buffer title description pattern extension 0)]
+    (if (> name 0) (to-utf8 (ptr name)) name)))
 (fn pick-source [title]
   (pick-document title (z "EvaScript (*.eva)") (z "*.eva") (z "eva")))
+; The caller owns the drop handle and must finish it exactly once.
+(fn dropped-file [handle i]
+  (let [n (DropQuery handle i 0 0)]
+    (if (within n 1 32768)
+      (let [name (rt-alloc (+ 8 (* n 2)))]
+        (if (= (DropQuery handle i (ptr name) (+ n 1)) n) (to-utf8 (ptr name)) 0)) 0)))
 (fn dropped-path [handle]
-  (let [name (rt-alloc 65536) count (DropQuery handle 0 (ptr name) 32768)]
-    (EndDrop handle)
-    (if (within count 1 32768) (to-utf8 (ptr name)) 0)))
+  (let [p (dropped-file handle 0)] (EndDrop handle) p))
 (fn deliver-clipboard [handle]
   (if (= (OpenClip (hwnd)) 0) false
     (let [ok (and (EmptyClip) (SetClip 13 handle))]
       (CloseClip) ok)))
 (fn copy-utf8 [start end]
-  (let [bytes (- end start) wide (utf16-buffer start bytes)
-        length (+ (- (win-wide-end wide) wide) 2)
-        buffer (GlobalNew 66 length) dst (if buffer (GlobalAcquire buffer) 0)]
-    (if dst (do (mem-copy (offset dst) wide length) (GlobalRelease buffer)) 0)
-    (if (and dst (deliver-clipboard buffer)) true
+  ; Decode directly into the transferable allocation, including a trailing
+  ; zero unit. Invalid bytes must leave the clipboard untouched.
+  (let [bytes (- end start) units (if (> bytes 0) (WDecode 65001 8 (ptr start) bytes 0 0) 0)
+        buffer (if units (GlobalNew 66 (* 2 (+ units 1))) 0) dst (if buffer (GlobalAcquire buffer) 0)
+        ok (and dst (= units (WDecode 65001 8 (ptr start) bytes dst units)))]
+    (if dst (GlobalRelease buffer) 0)
+    (if (and ok (deliver-clipboard buffer)) true
       (do (if buffer (GlobalDelete buffer) 0) false))))

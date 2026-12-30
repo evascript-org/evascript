@@ -1,0 +1,44 @@
+; Read both files once. A pin is a digest from an independent trusted
+; channel, never a value read back from the submitted record.
+(import "std/json" :as wire)
+(import "../../../stdlib/policy/input.eva" :as input)
+(import "../../../stdlib/policy/certificate.eva" :as cert)
+
+(def max-result 1048576)
+(fn normalize [s]
+  (reduce (lambda [v p] (replace v (first p) (get p 1))) s
+          [["A" "a"] ["B" "b"] ["C" "c"] ["D" "d"] ["E" "e"] ["F" "f"]]))
+(fn options [args i pins]
+  (cond (= i (count args)) pins
+        (>= (+ i 1) (count args)) nil
+        :else
+        (let [flag (get args i) value (normalize (get args (+ i 1)))]
+          (if (and (or (= flag "--pin") (= flag "--result-pin"))
+                   (not (get pins flag)) (cert/digest? value))
+            (options args (+ i 2) (assoc pins flag value)) nil))))
+(fn read-json [path limit pin kind]
+  (let [text (read-limited path limit)]
+    (if (= text nil)
+      {:error (cert/reject (str "UNREADABLE_" kind) {:maxBytes limit})}
+      (let [hash (sha256 text)]
+        (if (and pin (not (= pin hash)))
+          {:error (cert/reject (str kind "_PIN_MISMATCH") {})}
+          (let [data (wire/parse (if (starts? text "\ufeff") (slice text 1) text))]
+            (if (get data :ok) {:value (get data :value) :hash hash}
+              {:error (cert/reject (str "INVALID_" kind "_JSON")
+                                   {:reason (get data :error) :offset (get data :offset)})})))))))
+(fn audit [argv pins]
+  (let [a (get pins "--pin") b (get pins "--result-pin")
+        spec (read-json (get argv 0) input/max-bytes a "SPEC")]
+    (if (get spec :error) (get spec :error)
+      (let [result (read-json (get argv 1) max-result b "RESULT")]
+        (if (get result :error) (get result :error)
+          (assoc (cert/verify (get spec :value) (get result :value) (get spec :hash))
+                 :specSha256 (get spec :hash) :resultSha256 (get result :hash)
+                 :specPinned (not (= a nil)) :resultPinned (not (= b nil))))))))
+(fn main [argv]
+  (let [pins (and (<= 2 (count argv) 6) (options argv 2 {}))]
+    (if pins (audit argv pins)
+      (cert/reject "EXPECTED_SPEC_AND_RESULT"
+                   {:usage "spec.json result.json [--pin spec-sha256] [--result-pin result-sha256]"}))))
+(print (wire/encode (main (args))))

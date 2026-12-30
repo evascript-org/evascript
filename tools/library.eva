@@ -3,7 +3,7 @@
 (import "std/json" :as wire)
 (import "std/collections" :as seq)
 (def modules
-  [["date" "portable"] ["time" "portable"] ["path" "portable"] ["test" "portable"]
+  [["date" "portable"] ["policy" "portable"] ["time" "portable"] ["path" "portable"] ["test" "portable"]
    ["ui" "ui"] ["ui/preview" "preview"] ["insight" "portable"] ["cli" "native"]
    ["store" "portable"] ["memory" "portable"] ["buffer" "portable"] ["compute" "portable"]
    ["extension" "library"] ["sqlite" "storage"]
@@ -38,7 +38,10 @@
   (let [fields (body line)]
     [(first fields) (wire/decode (get fields 2)) (wire/decode (get fields 3))]))
 (fn primitives [file] (map primitive (filter (lambda [s] (starts? s "(")) (lines file))))
-(def result {:schema "evascript.library/v1" :language "4.0"
+(def evolution-api
+  (map (lambda [file] (catalog "evolution" "implicit" file))
+       ["stdlib/evolution.eva" "stdlib/evolution-checkpoint.eva" "stdlib/evolution-decisions.eva"]))
+(def result {:schema "evascript.library/v1" :language "5.0-preview" :evolution evolution-api
              :core (primitives "runtime/core.def") :binary (primitives "runtime/binary.def")
              :tools (primitives "runtime/files.def") :intent (catalog "intent" "implicit" "stdlib/intent.eva")
              :modules (map describe modules)})

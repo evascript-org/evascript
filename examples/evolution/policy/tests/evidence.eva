@@ -1,0 +1,145 @@
+; Only the fixture factory calls the producer. The checker receives ordinary
+; external JSON data and independently recomputes every claim being tested.
+(import "std/collections" :as seq)
+(import "std/json" :as wire)
+(import "std/test" :as test)
+(import "../../../../stdlib/policy/policy.eva" :as policy)
+(import "../../../../stdlib/policy/certificate.eva" :as cert)
+
+(def dir (get (args) 0 "examples/evolution/policy/tests"))
+(fn read-model [name] (wire/decode (read-limited (path-join dir name) 131072)))
+(fn digest [spec] (sha256 (wire/encode spec)))
+(fn bind [spec data] (assoc data "specSha256" (digest spec)))
+(fn generate [spec] (bind spec (wire/decode (wire/encode (policy/synthesize spec)))))
+(fn audit [spec r] (cert/verify spec r (digest spec)))
+(fn verdict [v] [(get v :verified) (get v :code)])
+(fn check [label spec r code]
+  (let [v (audit spec r) flags (get v :checks)]
+    (test/expect label [(verdict v) (get flags :runtime) (get flags :signature)]
+                 [[(= code "VERIFIED") code] false false])))
+(fn accept [label spec] (check label spec (generate spec) "VERIFIED"))
+(fn edit [r table i k v]
+  (let [rows (get r table) row (assoc (get rows i) k v)]
+    (assoc r table (seq/concat [(slice rows 0 i) [row] (slice rows (+ i 1))]))))
+(fn move [r i k v] (edit r "decisions" i k v))
+(fn with-rule [spec rule] (assoc spec "rules" [rule]))
+(def take (read-model "takeover.json"))
+(def outbox (read-model "outbox.json"))
+(def merge (read-model "merged.json"))
+(def plan (generate take))
+(def mail (generate outbox))
+(def rows (get plan "decisions"))
+(def ends (get plan "terminals"))
+(def totals (get plan "coverage"))
+(fn bad [label r code] (check label take r code))
+(def lower (move (move plan 2 "action" "restore-fast") 2 "priority" 0))
+(def no-order (assoc take "rules" (slice (get take "rules") 0 2)))
+(def low (audit take lower))
+(def tied (audit no-order (bind no-order lower)))
+(def cheap (assoc take "budget" (- (get totals "spent") 1)))
+(def cycle (move (move plan 4 "action" "restart") 4 "once" nil))
+(def spin (move cycle 4 "on" {"ok" "live" "fail" "old"}))
+
+; T cannot use the highly ranked back edge. The earlier decision at S
+; is fixed. Changing S after revisiting it would not be this policy.
+(def prefix
+  {"schema" "evascript.policy/v1" "states" ["S" "T" "G"] "initial" "S" "mustReach" ["G"]
+   "actions" [{"id" "via" "from" ["S"] "on" {"go" "T"}}
+              {"id" "direct" "from" ["S"] "on" {"go" "G"}}
+              {"id" "back" "from" ["T"] "on" {"go" "S"}}
+              {"id" "exit" "from" ["T"] "on" {"go" "G"}}]
+   "rules" [{"id" "longer" "prefer" ["via"] "priority" 1}
+            {"id" "circular" "prefer" ["back"] "priority" 99}]})
+
+(def positives
+  [(check "takeover" take plan "VERIFIED")
+   (check "uncertain delivery" outbox mail "VERIFIED")
+   (accept "reservation already durable" (assoc outbox "used" ["invoice"]))
+   (accept "zero-step policy" (assoc take "initial" "new" "budget" 1))
+   (accept "committed prefix" prefix)
+   (accept "forbid filter" (with-rule merge (first (get merge "rules"))))
+   (accept "allow filter" (with-rule merge (get (get merge "rules") 1)))
+   (accept "exact budget" (assoc take "budget" (get totals "spent")))
+   (accept "declaration order" (assoc take "actions" (seq/reverse (get take "actions"))))
+   (check "row order is not authority" take
+          (assoc plan "decisions" (seq/reverse rows) "terminals" (seq/reverse ends)) "VERIFIED")
+   (test/expect "counter reconstruction" (wire/encode (get (audit take plan) :coverage))
+                (wire/encode totals))])
+(def envelope
+  [(bad "malformed" nil "INVALID_RESULT")
+   (bad "unsupported" (assoc plan "schema" "other") "RESULT_SCHEMA")
+   (bad "not issued" (assoc plan "status" "unknown") "NOT_CERTIFIED")
+   (bad "unbound evidence" (assoc plan "specSha256" nil) "SPEC_DIGEST_MISMATCH")
+   (test/expect "missing expected digest"
+                (verdict (cert/verify take (assoc plan "specSha256" nil) nil))
+                [false "SPEC_DIGEST_MISMATCH"])
+   (check "different model" no-order plan "SPEC_DIGEST_MISMATCH")
+   (check "invalid model" (assoc take "extra" true) plan "INVALID_SPEC")
+   (bad "injected approval" (assoc plan "verified" true) "RESULT_FIELDS")
+   (bad "unexpected witness" (assoc plan "witness" {}) "UNEXPECTED_WITNESS")
+   (bad "change start" (assoc plan "initial" "paused") "INITIAL_MISMATCH")
+   (bad "erase initial reservations" (assoc plan "used" []) "INITIAL_MISMATCH")
+   (bad "change goal" (assoc plan "mustReach" ["new"]) "GOALS_MISMATCH")
+   (bad "malformed rows" (assoc plan "decisions" {}) "ROW_SHAPE")
+   (bad "invent dispatch" (move plan 1 "extra" true) "ROW_FIELDS")
+   (check "merged conflict" merge (generate merge) "NOT_CERTIFIED")
+   (check "unresolved tie" no-order (generate no-order) "NOT_CERTIFIED")
+   (check "exhausted" cheap (generate cheap) "NOT_CERTIFIED")])
+(fn diagnostic [altered]
+  (let [w (get (audit take altered) :witness)]
+    [(get w :state) (get w :action) (get w :event) (get w :reason) (get w :required)]))
+(def hard
+  [(bad "wrong source" (move plan 0 "action" "check") "ACTION_NOT_OFFERED")
+   (bad "bypass gate" (move plan 0 "action" "switch") "RULE_VIOLATION")
+   (bad "discard on error" (move plan 1 "action" "discard") "RULE_VIOLATION")
+   (bad "resend" (move plan 3 "action" "reissue") "TOKEN_ALREADY_USED")
+   (check "resend via alias" outbox (move mail 1 "action" "send-via-backup") "TOKEN_ALREADY_USED")
+   (bad "forget token" (move plan 4 "once" nil) "TOKEN_MISMATCH")
+   (bad "invent token" (move plan 0 "once" "route") "TOKEN_MISMATCH")
+   (bad "erase a failure" (move plan 0 "on" {"ok" "paused"}) "OUTCOMES_MISMATCH")
+   (bad "redirect a failure" (move plan 0 "on" {"ok" "paused" "fail" "new"}) "OUTCOMES_MISMATCH")
+   (bad "invent a reply" (move plan 0 "on" {"ok" "paused" "fail" "old" "x" "old"}) "OUTCOMES_MISMATCH")
+   (test/expect "missing outcome location" (diagnostic (move plan 0 "on" {"ok" "paused"}))
+                ["live" "freeze" "fail" "missing" "old"])
+   (test/expect "redirected failure location" (diagnostic (move plan 4 "on" {"ok" "new" "fail" "new"}))
+                ["verified" "switch" "fail" "redirected" "old"])
+   (test/expect "missing target location" (diagnostic (assoc plan "terminals" (slice ends 1)))
+                ["live" "freeze" "fail" nil nil])
+   (bad "self-supporting loop" spin "RANK_MISMATCH")
+   (bad "zero nonterminal" (move plan 1 "rank" 0) "INVALID_RANK")
+   (bad "inflate rank" (move plan 0 "rank" 9) "RANK_MISMATCH")
+   (bad "nonzero terminal" (edit plan "terminals" 0 "rank" 1) "INVALID_RANK")
+   (bad "unauthorized terminal" (edit (assoc plan "decisions" (slice rows 1))
+                                     "terminals" 0 "state" "live") "WRONG_TABLE")
+   (bad "unspent at child" (move plan 1 "used" []) "UNKNOWN_POINT")
+   (bad "malformed token set" (move plan 1 "used" ["notify" "notify"]) "INVALID_POINT")
+   (bad "wrong reservation on refusal" (edit plan "terminals" 1 "used" ["notify"]) "DUPLICATE_POINT")
+   (bad "missing initial" (assoc plan "decisions" (slice rows 1)) "MISSING_START")
+   (bad "missing intermediate" (assoc plan "decisions" (slice rows 0 4)) "MISSING_BRANCH")
+   (bad "missing failure" (assoc plan "terminals" (slice ends 1)) "MISSING_BRANCH")
+   (bad "duplicate row" (assoc plan "decisions" (seq/append rows (first rows))) "DUPLICATE_POINT")
+   (check "orphaned valid point" outbox
+          (assoc mail "terminals" (seq/append (get mail "terminals")
+                                            {"state" "posted" "used" [] "rank" 0})) "UNREACHABLE_ROW")])
+(def priority
+  [(bad "fabricate score" (move plan 2 "priority" 6) "PRIORITY_MISMATCH")
+   (bad "lower priority" lower "LOWER_PRIORITY")
+   (test/expect "lower is still safe"
+                [(get (get low :checks) :hardConstraints) (get (get low :checks) :uniqueLocalBest)
+                 (get (get low :witness) :alternative)] [true false "restore"])
+   (test/expect "safe does not mean unique" [(verdict tied) (get (get tied :checks) :hardConstraints)]
+                [[false "EQUAL_PRIORITY"] true])
+   (check "insufficient budget" cheap (bind cheap plan) "PROOF_OVER_BUDGET")
+   (bad "exaggerate evidence" (assoc plan "coverage" (assoc totals "extra" 1)) "COVERAGE_FIELDS")])
+(def counts
+  (map (lambda [key]
+    (let [fake (assoc plan "coverage" (assoc totals key (if (= key "certified") false -1)))
+          v (audit take fake) flags (get v :checks)]
+      (test/expect (str "counter " key)
+        [(verdict v) (get (get v :witness) :field) (get flags :hardConstraints)
+         (get flags :uniqueLocalBest) (get flags :coverage) (get v :coverage)]
+        [[false "COVERAGE_MISMATCH"] key true true false nil])))
+    ["certified" "states" "actions" "expanded" "discovered" "considered" "blocked"
+     "transitions" "reachable" "branches" "budget" "spent"]))
+(def checks (test/run (seq/concat [positives envelope hard priority counts])))
+(print (wire/encode {:checks checks :lowerPriority low :tie tied}))

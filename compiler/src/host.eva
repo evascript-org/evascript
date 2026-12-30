@@ -3,6 +3,7 @@
 ; to the application, and the normal reachability pass removes unused code.
 (def DESKTOP-HOST 704)
 (def HOST-UNITS 708)
+(def HOST-PAGED 968)
 (fn host-file [n arg suffix]
   (let [name (token arg)]
     (if (or (not (= (tag arg) STRING)) (= (m8 name) 0)
@@ -51,7 +52,14 @@
                 (bind-name (m32 HOST-UNITS) path 2)))))
 (fn load-desktop-host []
   (s32 HOST-UNITS (table 128))
-  (host-unit (canonical (m32 DESKTOP-HOST)) 0))
+  (host-unit (canonical (m32 DESKTOP-HOST)) 0)
+  ; Resolve only the trusted host's opt-in, before loading any application.
+  ; Existing hosts may use absolute offsets in both fixed arenas.
+  (let [flag (find-symbol (z "HOST-DEMAND-PAGED"))]
+    (if flag
+      (if (and (= (m32 flag) CONST) (= (at flag 16) 1))
+        (s32 HOST-PAGED 1)
+        (die (z "Expected (def HOST-DEMAND-PAGED 1) in a desktop host") 0)) 0)))
 
 ; Resolve a sibling executable, never the shell or the current directory.
 ; Pass a source name as one literal argument, even if it starts with '-'.

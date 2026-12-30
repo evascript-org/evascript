@@ -28,7 +28,10 @@
               :else (out-char (m8 p)))
         (out-literal (+ p 1) end))))
 (fn begin-format [base pos]
-  (s32 FORMAT-POS pos) (s32 FORMAT-LIMIT (+ base MAX-PROJECTION)))
+  (s32 FORMAT-POS pos)
+  ; Leave room for the terminating zero inside every reserved extent.
+  (s32 FORMAT-LIMIT (- (+ base (if (= base (m32 FORMAT-BASE))
+    (- (m32 CLEAN-BASE) base) (- (m32 VISUAL-BASE) (m32 CLEAN-BASE)))) 1)))
 (fn format-result []
   (let [start (m32 FORMAT-BASE)] (piece start (- (m32 FORMAT-POS) start))))
 (fn precedence [op]

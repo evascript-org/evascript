@@ -169,7 +169,7 @@ try {
   put("bad/valid.eva","(fn fine [] 7)\n(fine)");
   put("bad/dup.eva","(fn repeated [] 2) (fn repeated [] 3) (repeated)");
   put("bad/escaping.eva",'(import "../booking/guest/policy.eva" :as outside)\n(outside/free 0)');
-  put("bad/large.eva"," ".repeat(524289));
+  fs.truncateSync(put("bad/large.eva",""),68<<20);
   put("bad/depth.eva","(".repeat(300)+")".repeat(300));
   put("bad/binary.eva",Buffer.from([0,255,254]));
   const bad=index(local("bad"),1);
@@ -185,16 +185,32 @@ try {
   const args=["--folder",local("bad"),"--graph","issues"];
   run(view,[...args,"--snapshot",local("issues.png")]);
   assert.match(run(view,[...args,"--window-test"]),/project window passed/);
-  // The last legal slot must remain navigable and rechecking it must not
-  // allocate another record. One more file leaves a usable partial index.
+  // Cross page boundaries in discovery, static analysis and source navigation.
   for(let n=0;n<1024;n++) put("limit/f"+String(n).padStart(4,"0")+".eva","(fn item [] 1) (item)");
   const exact=index(local("limit"));
   assert.deepEqual([exact.files.length,exact.functions,exact.directCalls,exact.truncated],[1024,1024,1024,false]);
   const atCap=run(view,["--folder",local("limit"),"--graph","calls","--focus","f1023.eva::item","--window-test"]);
   assert.match(atCap,/definition=item/);
-  put("limit/extra.eva","(fn item [] 2) (item)");
-  const capped=index(local("limit"),1);
-  assert.deepEqual([capped.files.length,capped.functions,capped.directCalls,capped.truncated],[1024,1024,1024,true]);
+  put("limit/last.eva"," ".repeat(524289)+"\n".repeat(32001)+"(fn item [] 2) (item)");
+  const grown=index(local("limit"));
+  assert.deepEqual([grown.files.length,grown.functions,grown.directCalls,grown.truncated],[1025,1025,1025,false]);
+  assert.equal(grown.files.at(-1).lines,32002);
+  assert.match(run(view,["--folder",local("limit"),"--graph","calls","--focus","last.eva::item","--window-test"]),/definition=item\s+line=32002/);
+  put("symbols/main.eva",Array.from({length:26000},(_,i)=>"(fn item"+i+" [] 0)").join("\n")+"\n(item25999)");
+  const symbols=index(local("symbols"));
+  assert.equal(symbols.functions,26000);
+  assert.equal(symbols.directCalls,1);
+  assert.match(run(view,["--folder",local("symbols"),"--graph","calls","--focus","main.eva::item25999","--window-test"]),/definition=item25999/);
+  {
+    const names=Array.from({length:750},(_,i)=>"leaf"+i);
+    const calls=names.map(name=>"("+name+")").join(" ");
+    put("wide/main.eva",names.map(name=>"(fn "+name+" [] 0)").join("\n")+"\n(fn fan [] "+calls+" "+calls+")");
+    const wide=run(view,["--folder",local("wide"),"--graph","calls","--focus","main.eva::fan","--inspect"]);
+    assert.match(wide,/project-calls=1500\b/);
+    assert.match(wide,/project-outgoing-groups=750\b/);
+  }
+  for (let n=0;n<140;n++) put("chain/m"+n+".eva",n===139?"(fn last [] 1)":'(import "./m'+(n+1)+'.eva" :as child)');
+  assert.equal(index(local("chain")).imports.length,139);
   assert(!fs.existsSync(marker));
   console.log("Project checks passed:",checks,"including two entry points, shadowed bindings, partial results and zero side effects");
 } finally {

@@ -21,7 +21,14 @@
 (fn par-copy [base v start]
   (if (or (< v start) (band v 3)) v
     (let [p (+ base v) k (m32 p) n (m32 (+ p 4))]
-      (if (= k -1) n
+      (cond
+        (= k -1) n
+        ; Workers have independent counters. A session minted by a worker
+        ; cannot be adopted by the parent. Pre-existing parent references
+        ; retain their original offsets and take the fast path above.
+        (= k RT-EVOLUTION) (rt-fail (z "Cannot transfer a worker evolution value"))
+        (or (= k RT-SQL-ID) (= k RT-OWNER)) (rt-fail (z "Cannot transfer a worker resource"))
+        :else
         (let [seq (rt-stored-items k)
               size (cond seq (* n 4) (= k RT-DOUBLE) 8 :else (+ n 1))
               dst (rt-object k n size)]

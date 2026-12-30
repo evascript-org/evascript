@@ -1,4 +1,9 @@
-# EvaScript 3.6 preview language contract
+# EvaScript language contract
+
+The original 3.6 contract below remains a reference for ordinary programs.
+See [4.0 additions](v4.md) and the [5.0 preview](evolution.md) for the
+`evolution` declaration, the nine session operations, and the finite policy solver.
+The preview also reserves the `evolution` form and reports `E_EVOLUTION` for malformed contracts.
 
 This document covers ordinary `.eva` programs. The compiler, EvaView and trusted
 platform adapters also use a restricted systems dialect with integer addresses,

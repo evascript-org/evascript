@@ -16,7 +16,6 @@
       (same s (z "guard-call")) (same s (z "d-from")) (same s (z "d-int"))
       (same s (z "d-add")) (same s (z "d-sub")) (same s (z "d-mul")) (same s (z "d-div"))
       (same s (z "d-eq")) (same s (z "d-lt")) (same s (z "d-le")) (same s (z "d-neg"))))
-(def IX-MAX-SITES 32768)
 (def IX-RULE 1)
 (def IX-FAILURE 2)
 (def IX-READ 3)
@@ -25,14 +24,14 @@
 (def IX-UNKNOWN 6)
 ; Starts after the field table and ends at byte 20,709,376 of 20 MiB.
 ; Owner, category, operation, optional label, line, column, length, SQL target.
-(fn ix-site [i] (+ (ix-base 19660800) (* 32 i)))
+(fn ix-site [i] (ix-record 7 i 32 9))
 (fn ix-category [kind]
   (cond (= kind IX-RULE) (z "rules") (= kind IX-FAILURE) (z "failures")
         (= kind IX-READ) (z "reads") (= kind IX-EFFECT) (z "effects")
         (= kind IX-OUTCOME) (z "results") :else (z "unknown")))
 (fn ix-note [d kind op label line col size]
   (let [i (ix IX-BEHAVIOR)]
-    (if (>= i IX-MAX-SITES) (ix! IX-PARTIAL 1)
+    (if (not (ix-site i)) (ix! IX-PARTIAL 1)
       (let [p (ix-site i)]
         (ix-add IX-BEHAVIOR)
         (s32 p d) (ip p 4 kind) (ip p 8 op) (ip p 12 label)
@@ -102,6 +101,10 @@
     :else 0))
 (fn ix-primitive-site [d n s]
   (cond
+    (ix-evo-api s)
+      (ix-token-site d n (if (or (same s (z "evolve-check")) (same s (z "evolve-observe"))
+                                 (same s (z "evolve-merge"))) IX-RULE IX-OUTCOME)
+                     (ix-store s) 0)
     (same s (z "fail")) (ix-token-site d n IX-FAILURE (z "fail") 0)
     (same s (z "print")) (ix-token-site d n IX-EFFECT (z "print") 0)
     (or (same s (z ">")) (same s (z ">=")) (same s (z "<")) (same s (z "<=")) (same s (z "=")))

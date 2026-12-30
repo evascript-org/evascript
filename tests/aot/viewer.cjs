@@ -92,6 +92,30 @@ function sourceList(folder) {
   });
 }
 try {
+  const raster = local("surface.exe");
+  run(compiler,["build","--host","tests/aot/surface-host.eva","tests/aot/surface.eva","-o",raster],0,root);
+  const surfaceReport = run(raster,[]);
+  assert.match(surfaceReport,/PASS grayscale glyphs, clipping, mixed text and atlas lifetime/);
+  assert.match(surfaceReport,/PASS growable client storage and release/);
+  assert.match(surfaceReport,/PASS integral row boundaries under fractional scaling/);
+  assert.match(surfaceReport,/PASS paged arenas and nested callbacks/);
+  assert.match(surfaceReport,/PASS native multiline editor/);
+  assert.match(surfaceReport,/PASS bounded memory picture/);
+  assert.match(surfaceReport,/PASS retained surface, 75 cycles/);
+  for (const [i, source] of ["(def OUT 9223372036854775808)\n(fn out [args] OUT)", "(fn out [args] -9223372036854775809)"].entries()) {
+    const host = put("overflow-" + i + ".eva", source + "\n(expose test-surface out 0)\n");
+    const target = local("overflow-" + i + ".exe");
+    assert.match(run(compiler,["build","--host",host,"tests/aot/surface.eva","-o",target],1,root),
+      /outside signed 64-bit range/);
+    assert.equal(fs.existsSync(target),false);
+  }
+  const publish = local("revision.exe"), editFile = local("Unicode revision 文件.txt");
+  run(compiler,["build","--host","tests/aot/save-host.eva","tests/aot/save.eva","-o",publish],0,root);
+  assert.match(run(publish,[editFile]),/PASS local revision and atomic replace/);
+  assert.equal(fs.readFileSync(editFile,"utf8"),"new text\n");
+  run(publish,[editFile],2);
+  assert.equal(fs.readFileSync(editFile,"utf8"),"new text\n");
+  assert.equal(fs.readdirSync(dir).some(x => x.includes(".evawrite-")), false);
   const desktop = path.join(root,"examples/viewer/desktop.eva");
   const entry = path.join(root,"examples/viewer/viewer.eva");
   const arithmetic = path.join(root,"examples/calculator/arithmetic.eva");
@@ -143,7 +167,8 @@ try {
   verifyPNG("folder",1280,832,["--folder",project]);
   verifyPNG("empty-folder",1280,832,["--folder",empty]);
   fs.writeFileSync(path.join(empty,"big.eva"),Buffer.alloc(524289,65));
-  assert.equal(inspect(empty)["folder-home"],"1");
+  assert.equal(inspect(empty)["folder-home"],"0");
+  assert.equal(inspect(empty).file,"big.eva");
   invoke(["--inspect","--folder",local("no such directory")],1);
   invoke(["--inspect","--folder",direct],1);
   invoke(["--inspect","--folder"],2);
@@ -212,22 +237,27 @@ try {
   }
   verifyPNG("incomplete",1280,832,["--view","clean",put("draft.eva",damaged[3])]);
   for (const data of [Buffer.from([0xff,0x80]), Buffer.from([0x41,0,0x42]),
-                      Buffer.from([0xef,0xbf]), Buffer.alloc(524289,65)]) {
+                      Buffer.from([0xef,0xbf])]) {
     invoke(["--inspect",put("invalid.eva",data)],1);
   }
+  const oversized=put("oversized.eva","");
+  fs.truncateSync(oversized,384<<20);
+  invoke(["--inspect",oversized],1);
+  fs.unlinkSync(oversized);
   invoke(["--inspect",put("not-source.txt","(print 1)")],1);
   invoke(["--inspect",local("missing.eva")],1);
   for (const args of [["--trial","6"],["--demo","--self"],["--view","unknown"],
                       ["--snapshot","sample.eva"],["--line","0"],["--find"],["a.eva","b.eva"]])
     invoke(["--inspect",...args],2);
-  const big=put("large.eva","a".repeat(524288));
-  assert.equal(inspect("--find","aaa",big).hits, "174762");
+  const big=put("large.eva","a".repeat(524289));
+  assert.equal(inspect("--find","aaa",big).hits, "174763");
   assert.equal(inspect("--view","visual",big).view,"visual");
   verifyPNG("wide-line",1280,832,["--find","aa",big]);
   fs.writeFileSync(big,"\n".repeat(524288));
   assert.equal(inspect("--line","524289",big)["source-line"],"524289");
   fs.writeFileSync(big,"()\n".repeat(32001));
-  assert.equal(inspect("--view","visual",big).view,"eva");
+  assert.equal(inspect("--view","visual",big).view,"visual");
+  assert.equal(inspect("--view","visual",big).rows,"32001");
   fs.writeFileSync(big,"(print \""+"\u0301".repeat(5000)+"\")");
   verifyPNG("combining",1280,832,[big]);
   console.log("Window events, 15 traces, UTF-8, read-only projections, PNG and limits passed");

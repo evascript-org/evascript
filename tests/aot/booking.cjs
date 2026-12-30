@@ -144,6 +144,18 @@ try {
   fallback("invalid",modify(r=>r.cases[1].run.events[0][5][1]=32001));
   fallback("invalid",modify(r=>r.cases[1].input.minutes=7));
   fallback("limit"," ".repeat(65537));
+
+  // The button must carry both the nonzero file ID and a row beyond
+  // 15 bits. This deliberately exercises the actual native click path.
+  const deep=path.join(dir,"deep fields");
+  fs.mkdirSync(deep);
+  fs.writeFileSync(path.join(deep,"a.eva"),"(def before 1)");
+  fs.writeFileSync(path.join(deep,"z.eva"),"\n".repeat(33000)+"(record Far\n {:one Int\n  :last String})");
+  assert.match(run(viewer,flags(deep,"--window-test")),/field window passed/);
+  // Many indexed source files are stale evidence, not an unreadable view.
+  for (let i=0;i<260;i++) fs.writeFileSync(path.join(deep,"lib"+i+".eva"),"(def x 0)");
+  fs.writeFileSync(path.join(deep,"fields.json"),original);
+  assert.equal(JSON.parse(run(viewer,flags(deep,"--dump"))).evidence,"stale");
   fallback("stale",modify(r=>r.sources[0]=r.sources[1]));
   const policy=fs.readFileSync(file("policy.eva"),"utf8");
   fs.writeFileSync(file("policy.eva"),policy.replace("720","719"));

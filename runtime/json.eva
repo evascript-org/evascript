@@ -23,6 +23,27 @@
   (if (>= p end) end
     (let [next (+ p (rt-rune-step p))]
       (if (or (> next end) (not (rt-valid-utf8 p next))) p (j-utf8-error next end)))))
+; Validate the in-memory subset consumed by the policy solver without
+; attempting serialization. The ordinary JSON encoder accepts additional
+; EvaScript types, including keyword-keyed maps. Models need string keys.
+(fn j-model-items [v i depth remaining]
+  (cond (not remaining) 0
+        (>= i (rt-size v)) remaining
+        (and (= (rt-kind v) RT-MAP) (= (band i 1) 0)
+             (not (= (rt-kind (rt-nth v i)) RT-STRING))) 0
+        :else (j-model-items v (+ i 1) depth
+                             (j-model-data (rt-nth v i) depth remaining))))
+(fn j-model-data [v depth remaining]
+  (let [k (rt-kind v)]
+    (cond (or (<= remaining 1) (> depth JSON-MAX-DEPTH)) 0
+          (or (= v 0) (= k RT-BOOL) (= k RT-SMALL) (= k RT-DOUBLE)) (- remaining 1)
+          (= k RT-STRING) (if (<= (rt-size v) JSON-MAX-BYTES) (- remaining 1) 0)
+          (= k RT-VEC) (j-model-items v 0 (+ depth 1) (- remaining 1))
+          (and (= k RT-MAP) (<= (rt-size v) (* 2 JSON-MAX-KEYS)))
+            (j-model-items v 0 (+ depth 1) (- remaining 1))
+          :else 0)))
+(fn p-json-value [args] (rt-bool (j-model-data (rt-a args) 0 (+ 1 JSON-MAX-NODES))))
+
 (fn p-json-parse [args]
   (let [v (rt-a args) kind (rt-kind v)]
     (cond

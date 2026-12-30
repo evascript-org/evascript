@@ -56,11 +56,18 @@ Locations use one-based lines and UTF-8 byte columns, excluding the initial BOM.
 
 The index shares [syntax rules](../compiler/src/syntax.eva) with the compiler and uses a tolerant reader to preserve unaffected files. It tracks local bindings, imports, exports and statically visible calls. Higher-order calls may remain unresolved. Counts describe code locations. Execution order, actual branch choices and runtime frequencies require a trace.
 
-The scan is bounded by 1,024 files, 4,096 directories, 48 directory levels, 512 KiB and 32,000 lines per source, 16 MiB of total source, 8,192 imports, 24,576 symbols, 24,576 record fields, 98,304 uses and 2,048 diagnostics. Reader depth, string storage and work budgets can stop analysis earlier. Narrow the folder or inspect an entry to focus a large project.
+In the 5.0 preview, a named [handoff plan](evolution.md) has symbol kind
+`evolution`. Run `eva inspect examples/continuity/main.eva --json` on Windows.
+Find the exported symbol `dispatch`, then select `behavior.sites` whose `from`
+matches its ID. The `current`, `candidate`, `preserve` and `handoff` operations
+carry their declared tags in `detail` and have source locations. These sites
+describe the contract. Call `evolve-check` on a session to learn which candidates pass.
+
+The CLI and EvaView share a 64 MiB static index arena. Files, directories, imports, declarations, fields, uses, behavior sites and diagnostics allocate pages as needed. Source bytes and parser scratch space are reused between modules. A folder of small scripts can fit even when a single densely nested file cannot. Reader depth, path length, token length, available index memory and work budgets still apply. Check diagnostic codes and completeness before relying on a negative result. If memory runs out, narrow the folder or inspect an entry.
 
 ## Behavior sites
 
-`eva inspect examples/appointments --json` and `EvaView --folder examples/appointments --project-json` add a `behavior` object to `evascript.project/v1`. Check both the project status and `behavior.truncated`. The behavior table has its own limit of 32,768 sites. A complete call index may coexist with an incomplete behavior table.
+`eva inspect examples/appointments --json` and `EvaView --folder examples/appointments --project-json` add a `behavior` object to `evascript.project/v1`. Check both the project status and `behavior.truncated`. Behavior sites grow in the shared arena. A complete call index may coexist with an incomplete behavior table.
 
 | Field | Meaning |
 | --- | --- |

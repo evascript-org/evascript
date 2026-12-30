@@ -1,0 +1,37 @@
+; A finite controller decides when a cutover may be attempted. The
+; evolution contract separately checks the two actual implementations.
+(import "std/policy" :as policy)
+(import "./dispatch.eva" :as service)
+(def rollout
+  {"schema" "evascript.policy/v1" "states" ["live" "checked" "new" "old"]
+   "initial" "live" "mustReach" ["new" "old"] "budget" 128
+   "actions" [{"id" "compare" "from" ["live"] "on" {"ok" "checked" "fail" "old"}}
+              {"id" "switch" "from" ["live" "checked"] "once" "route"
+               "on" {"ok" "new" "fail" "old"}}]
+   "rules" [{"id" "check-first" "at" ["live"] "forbid" ["switch"]}
+            {"id" "fallback" "ensure" {"fail" "old"}}]})
+(fn require-action [move action]
+  (if (and (= :action (get move :status)) (= action (get move :action))) true
+    (fail (str "Controller refused " action))))
+(fn try-switch [proof live review]
+  (let [move (policy/next rollout proof [["compare" "ok"]])]
+    (require-action move "switch")
+    ; Reserve :once durably before dispatching an external operation.
+    ; This example changes only an immutable in-process session.
+    (let [attempt (evolve-commit live review)
+          outcome (if (= (get attempt :status) :committed) "ok" "fail")
+          terminal (policy/next rollout proof [["compare" "ok"] ["switch" outcome]])]
+      (print (get attempt :status) (get terminal :state) :used (get terminal :used))
+      (get attempt :session))))
+(let [solution (policy/solve rollout) proof (get solution :proof)
+      first-action (policy/next rollout proof [])]
+  (require-action first-action "compare")
+  (let [live (evolve-start service/dispatch) review (evolve-check live)]
+    (if (= :ready (get review :status))
+      (do
+        ; Two independent runs. A live input invalidates the first review.
+        (print "Run 1, after a new arrival")
+        (try-switch proof (get (evolve-step live :join) :session) review)
+        (print "Run 2, from the original snapshot")
+        (try-switch proof live review))
+      (print (policy/next rollout proof [["compare" "fail"]])))))

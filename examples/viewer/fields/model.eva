@@ -31,7 +31,7 @@
 (fn derivations [steps field]
   (filter (lambda [e] (and (= (first e) "derive") (= (get e 4) field))) steps))
 (fn loc-id [s loc]
-  (+ (* (first (get (get s :files) (first loc))) 32768) (get loc 1)))
+  [(first (get (get s :files) (first loc))) (get loc 1)])
 (fn model [raw state files rows wanted only requested]
   (let [data (if (= state 1) (json/decode raw) {})
         cases (get data "cases" []) errors (ids cases true (count cases) ())

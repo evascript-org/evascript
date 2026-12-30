@@ -1,0 +1,140 @@
+; Validate JSON before any search. Unknown fields are never ignored.
+(import "std/collections" :as seq)
+(import "std/json" :as wire)
+
+(def schema "evascript.policy/v1")
+(def default-budget 65536)
+(def max-bytes 131072)
+(def max-items 256)
+(def max-events 16)
+
+(fn present? [m k] (not (= :absent (get m k :absent))))
+(fn object? [v] (= (type v) :map))
+(fn array? [v] (= (type v) :vector))
+(fn natural? [n]
+  (and (= (type n) :number) (<= 0 n 536870911) (= 0 (% n 1))))
+(fn closed? [m names]
+  (= (count m) (count (filter (lambda [k] (present? m k)) names))))
+(fn issue [kind field code]
+  {:status kind :witness {:field field :code code}})
+(fn invalid [field code] (issue "invalid" field code))
+(fn too-many [field limit]
+  {:status "unknown" :witness {:field field :code "MODEL_LIMIT" :limit limit}})
+(fn printable? [b i]
+  (if (= i (count b)) true
+    (let [v (get b i)]
+      (if (or (< v 32) (= v 127)) false (printable? b (+ i 1))))))
+(fn name? [v]
+  (and (= (type v) :string) (<= 1 (count v) 96)
+       (not (starts? v " ")) (not (ends? v " "))
+       (printable? (utf8 v) 0)))
+(fn unique? [xs] (= (count xs) (count (seq/unique xs))))
+(fn names? [xs]
+  (and (array? xs) (<= (count xs) max-items) (seq/every? name? xs) (unique? xs)))
+(fn subset? [xs domain]
+  (and (array? xs) (<= (count xs) (count domain))
+       (seq/every? (lambda [x] (seq/contains? domain x)) xs) (unique? xs)))
+(fn nonempty-subset? [xs domain]
+  (and (subset? xs domain) (not (empty? xs))))
+
+; Canonical UTF-8 ordering is for reproducible evidence, never a tie-breaker.
+(fn less-bytes [a b i]
+  (cond (= i (count b)) false (= i (count a)) true
+        (not (= (get a i) (get b i))) (< (get a i) (get b i))
+        :else (less-bytes a b (+ i 1))))
+(fn insert-index [xs key i]
+  (if (or (= i (count xs)) (less-bytes key (first (get xs i)) 0)) i
+    (insert-index xs key (+ i 1))))
+(fn insert [xs x]
+  (let [k (utf8 x) i (insert-index xs k 0)]
+    (seq/concat [(slice xs 0 i) [[k x]] (slice xs i)])))
+(fn ordered [xs]
+  (map (lambda [pair] (get pair 1)) (reduce insert [] xs)))
+(fn id [row] (get row "id"))
+(fn by-id [items]
+  (let [index (seq/index-by id items)]
+    (map (lambda [key] (get index key)) (ordered (map id items)))))
+
+; 4.0 exposes map lookup but no public key iterator. Only an unescaped event
+; name is allowed. Every candidate must be an actual key and the distinct
+; count must cover the complete object. Values come from the parsed map.
+(fn event-names [m]
+  (ordered (seq/unique (filter (lambda [k] (present? m k))
+                           (split (wire/encode m) "\"")))))
+(fn valid-event? [k]
+  (and (name? k) (= 1 (count (split k "\\"))) (= 1 (count (split k "\"")))))
+(fn check-outcomes [m states field]
+  (cond (or (not (object? m)) (empty? m)) (invalid field "EXPECTED_OUTCOMES")
+        (> (count m) max-events) (too-many field max-events)
+        :else
+        (let [keys (event-names m)]
+          (cond (or (not (= (count keys) (count m))) (not (seq/every? valid-event? keys)))
+                (invalid field "INVALID_EVENT")
+                (not (seq/every? (lambda [k] (seq/contains? states (get m k))) keys))
+                (invalid field "UNKNOWN_TARGET")
+                :else nil))))
+(fn check-action [a states ends field]
+  (cond (not (and (object? a) (closed? a ["id" "from" "on" "once"])))
+        (invalid field "INVALID_ACTION")
+        (not (name? (id a))) (invalid (str field ".id") "INVALID_ID")
+        (not (nonempty-subset? (get a "from") states))
+        (invalid (str field ".from") "INVALID_SOURCES")
+        (seq/any? (lambda [s] (seq/contains? ends s)) (get a "from"))
+        (invalid (str field ".from") "TERMINAL_SOURCE")
+        (and (present? a "once") (not (name? (get a "once"))))
+        (invalid (str field ".once") "INVALID_TOKEN")
+        :else (check-outcomes (get a "on") states (str field ".on"))))
+(fn check-rule [r states actions field]
+  (cond (not (and (object? r)
+                  (closed? r ["id" "at" "allow" "forbid" "ensure" "prefer" "priority"])))
+        (invalid field "INVALID_RULE")
+        (not (name? (id r))) (invalid (str field ".id") "INVALID_ID")
+        (not (seq/any? (lambda [k] (present? r k)) ["allow" "forbid" "ensure" "prefer"]))
+        (invalid field "MISSING_CONSTRAINT")
+        (and (present? r "at") (not (nonempty-subset? (get r "at") states)))
+        (invalid (str field ".at") "INVALID_SCOPE")
+        (not (subset? (get r "allow" []) actions))
+        (invalid (str field ".allow") "INVALID_ACTION_SET")
+        (not (subset? (get r "forbid" []) actions))
+        (invalid (str field ".forbid") "INVALID_ACTION_SET")
+        (and (present? r "prefer") (not (nonempty-subset? (get r "prefer") actions)))
+        (invalid (str field ".prefer") "INVALID_ACTION_SET")
+        (or (not (= (present? r "prefer") (present? r "priority")))
+            (and (present? r "priority")
+                 (not (and (natural? (get r "priority")) (> (get r "priority") 0)))))
+        (invalid (str field ".priority") "EXPECTED_POSITIVE_PRIORITY")
+        (present? r "ensure") (check-outcomes (get r "ensure") states (str field ".ensure"))
+        :else nil))
+(fn check-rows [items field check i seen]
+  (if (= i (count items)) nil
+    (let [row (get items i) loc (str field "[" i "]") err (check row loc)]
+      (cond err err
+            (get seen (id row)) (invalid (str loc ".id") "DUPLICATE_ID")
+            :else (check-rows items field check (+ 1 i) (assoc seen (id row) true))))))
+(fn check-body [spec]
+  (let [states (get spec "states") goals (get spec "mustReach")
+        actions (get spec "actions") rules (get spec "rules" [])]
+    (cond (and (array? states) (> (count states) max-items)) (too-many "states" max-items)
+          (not (and (names? states) (not (empty? states)))) (invalid "states" "INVALID_STATES")
+          (not (seq/contains? states (get spec "initial"))) (invalid "initial" "UNKNOWN_INITIAL")
+          (not (nonempty-subset? goals states)) (invalid "mustReach" "INVALID_GOALS")
+          (not (array? actions)) (invalid "actions" "EXPECTED_ARRAY")
+          (not (array? rules)) (invalid "rules" "EXPECTED_ARRAY")
+          (> (count actions) max-items) (too-many "actions" max-items)
+          (> (count rules) max-items) (too-many "rules" max-items)
+          :else
+          (or (check-rows actions "actions" (lambda [a p] (check-action a states goals p)) 0 {})
+              (let [tokens (filter name? (map (lambda [a] (get a "once")) actions))
+                    ids (map id actions)]
+                (if (not (subset? (get spec "used" []) tokens)) (invalid "used" "INVALID_USED")
+                  (check-rows rules "rules" (lambda [r p] (check-rule r states ids p)) 0 {})))))))
+(fn check [spec]
+  (cond (not (object? spec)) (invalid "$" "EXPECTED_OBJECT")
+        (not (= (get spec "schema") schema)) (invalid "schema" "UNSUPPORTED_SCHEMA")
+        (not (closed? spec ["schema" "states" "initial" "mustReach" "actions" "rules" "used" "budget"]))
+        (invalid "$" "UNKNOWN_FIELD")
+        (not (natural? (get spec "budget" default-budget))) (invalid "budget" "INVALID_BUDGET")
+        :else (check-body spec)))
+
+(export schema max-bytes default-budget check invalid present? event-names ordered by-id id
+        name? names? natural? object? array? closed?)

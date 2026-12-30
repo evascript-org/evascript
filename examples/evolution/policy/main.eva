@@ -1,0 +1,23 @@
+; Trusted tools entry. The model is untrusted JSON, never executable source.
+(import "std/json" :as wire)
+(import "../../../stdlib/policy/input.eva" :as input)
+(import "../../../stdlib/policy/policy.eva" :as policy)
+
+(fn main [argv]
+  (if (not (= (count argv) 1)) (policy/invalid "EXPECTED_ONE_SPEC")
+    (let [path (first argv) text (read-limited path input/max-bytes)]
+      (cond text (assoc (policy/parse text) :specSha256 (sha256 text))
+            (and (file? path) (plain-path? path) (> (file-size path) input/max-bytes))
+            (policy/empty-result "unknown" {:code "INPUT_LIMIT" :maxBytes input/max-bytes})
+            :else (policy/invalid "UNREADABLE_SPEC")))))
+; A separate verifier must be able to read the whole certificate. Leave
+; room for an optional UTF-8 BOM and a CRLF when redirecting the JSON line.
+(fn emit [result]
+  (let [text (wire/encode result)
+        check (if (> (count (utf8 text)) 1048571)
+                {:ok false :error "Result exceeds the evidence byte limit"} (wire/parse text))]
+    (if (get check :ok) text
+      (wire/encode (assoc (policy/empty-result "unknown"
+                            {:code "EVIDENCE_LIMIT" :reason (get check :error)})
+                          :specSha256 (get result :specSha256))))))
+(print (emit (main (args))))

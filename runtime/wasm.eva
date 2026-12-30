@@ -1,3 +1,5 @@
 ; Minimal host interface for WebAssembly. All evaluation stays in the module.
+; Shared by native library and Android AOT. A write invokes user code.
+(def RT-HOST-WRITE 1)
 (extern stdout "eva" "write" 2)
 (extern stop "eva" "stop" 1)

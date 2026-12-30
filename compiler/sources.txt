@@ -20,6 +20,7 @@ compiler/src/macro-expand.eva
 compiler/src/macro-show.eva
 compiler/src/validate.eva
 compiler/src/intent.eva
+compiler/src/evolution.eva
 compiler/src/shapes.eva
 compiler/src/patterns.eva
 compiler/src/check-types.eva

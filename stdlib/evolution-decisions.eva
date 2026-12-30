@@ -1,0 +1,64 @@
+; An observation is a proposed constraint on one exact future from a live
+; session. It carries no approval. Independent proposals can be combined
+; only at that same cut. Review handles cannot be stepped or checkpointed.
+(fn review-value [session claims error]
+  (__evolution-wrap {:kind :review :origin session :claims claims :error error}))
+(fn has-input? [items value i]
+  (cond (= i (count items)) false
+        (__evolution-same? value (get items i)) true
+        :else (has-input? items value (+ 1 i))))
+(fn covered? [inputs history i]
+  (or (= i (count history))
+      (and (has-input? inputs (get history i) 0)
+           (covered? inputs history (+ 1 i)))))
+(fn evolve-observe [session rule history expected]
+  (let [s (fields session :session)]
+    (cond (session-error s) (review-value nil [] :session)
+          (get s :receiver) (review-value session [] :receiver)
+          (get s :committed) (review-value session [] :already-committed)
+          (not (= (type rule) :keyword)) (review-value session [] :observation-name)
+          (not (and (= (type history) :vector) (<= (count history) (get s :depth))
+                    (covered? (get s :inputs) (__evolution-data history) 0)))
+            (review-value session [] :uncovered)
+          :else (review-value session [{:rule rule :history history
+                                        :expected (__evolution-data expected)}] nil))))
+(fn union-claims [left right i]
+  (if (= i (count right)) {:claims left}
+    (let [claim (get right i) id (get claim :rule)
+          found (first (filter (lambda [c] (= id (get c :rule))) left))]
+      (cond found (if (__evolution-same? found claim) (union-claims left right (+ i 1)) {:error :duplicate-observation})
+            (>= (count left) 64) {:error :observation-limit}
+            :else (union-claims (apply vector (flip (cons claim (flip left)))) right (+ i 1))))))
+(fn evolve-merge [left right]
+  (let [a (fields left :review) b (fields right :review)]
+    (cond (not (and a b)) (review-value nil [] :review)
+          (or (get a :error) (get b :error)) (review-value nil [] (or (get a :error) (get b :error)))
+          (not (= (get a :origin) (get b :origin)))
+            (review-value nil [] :different-origin)
+          :else
+            (let [both (union-claims (get a :claims) (get b :claims) 0)]
+              (review-value (get a :origin) (get both :claims []) (get both :error))))))
+
+(fn review-fields [handle]
+  (let [r (fields handle :review)]
+    (cond (not r) (fields handle :session)
+          (get r :error) {:error (get r :error)}
+          :else (assoc (fields (get r :origin) :session) :observations (get r :claims)))))
+(fn compare-claims [claims name path actual i]
+  (if (= i (count claims)) nil
+    (let [claim (get claims i) history (get claim :history) expected (get claim :expected)]
+      (if (and (__evolution-same? path history) (not (__evolution-same? expected actual)))
+        {:reject {:kind :observation :side :candidate :candidate name
+                  :rule (get claim :rule) :history history :expected expected :actual actual}}
+        (compare-claims claims name path actual (+ 1 i))))))
+; Bind both the review and the live session. Never let an old review move
+; forward after an intervening input, even if the resulting data is equal.
+(fn evolve-accept [session review expected]
+  (let [r (fields review :review) s (fields session :session)]
+    (cond (or (session-error s) (not r) (get r :error)) (unchanged session :invalid)
+          (or (not (= session (get r :origin)))
+              (not (= (type expected) :map))
+              (not (__evolution-issued? review (get expected :binding))))
+            (unchanged session :stale)
+          :else (reviewed-commit session s expected (evolve-check review)))))
+(export evolve-observe evolve-merge evolve-accept)

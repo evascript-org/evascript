@@ -16,7 +16,8 @@
 ; Fixed 48-byte rows. Retain source IDs, lines and Boolean flags, with
 ; optional short numeric comparisons. Never persist free text or operands
 ; from arbitrary trace events. All JSON-decoder storage is transient.
-(fn bh-event [i] (pg-addr (+ 1452000 (* i 48))))
+(def BH-EVENTS 8220)
+(fn bh-event [i] (client-vector-at (pg BH-EVENTS) i))
 (fn bh-numeric [p end seen]
   (if (= p end) seen
     (let [c (m8 p)]
@@ -39,7 +40,7 @@
   (if (and (= (fd-state) 1) (pg DV-SINGLE))
     (let [raw (m32 FD-BYTES) value (rt-nth (p-json-parse (rt-one raw)) 3)
           steps (rt-lookup value (rt-str (z "steps")) 0)]
-      (if (or (not (= (rt-kind steps) RT-VEC)) (> (rt-size steps) 2048))
+      (if (or (not (= (rt-kind steps) RT-VEC)) (not (client-vector-room (pg BH-EVENTS) (rt-size steps))))
         (rt-fail (z "Invalid steps")) 0)
       (mem-copy (pg-addr BH-DIGEST) (rt-data (sha-value raw)) 65)
       (bh-events steps 0)
@@ -73,13 +74,14 @@
         (if (and (= (fd-state) 1) (pg DV-SINGLE)
                  (rt-text-eq (sha-value (m32 FD-BYTES)) (pg-addr BH-DIGEST))) 0
           (do (pg! BH-TRACE 2) (pg! FD-STATE 3) (pg-back)))) 0))
-(def BH-EDGES 520000)
-(def BH-QUEUE 920000)
-(def BH-LINKS 1020000)
-(def BH-SITES 1160000)
-(def BH-LIST 1320000)
+(def BH-EDGES 8224)
+(def BH-QUEUE 8228)
+(def BH-LINKS 8232)
+(def BH-SITES 8236)
+(def BH-LIST 8240)
+(def BH-CELLS 8244)
 (fn bh-active [] (and (graphing) (= (pg PG-MODE) PG-BEHAVIOR)))
-(fn bh-cell [d] (+ (pg-addr PG-A) (* (ix-def-id d) 16)))
+(fn bh-cell [d] (client-vector-at (pg BH-CELLS) (ix-def-id d)))
 (fn bh-depth [d] (ig (bh-cell d) 8))
 (fn bh-via [d] (ig (bh-cell d) 4))
 (fn bh-symbol [m]
@@ -89,12 +91,12 @@
     (let [u (ix-use i) d (m32 u) target (ig u 4) kind (ig u 20)]
       (if (and target (or (= kind IX-DIRECT) (= kind IX-CALLBACK) (= kind IX-REFERENCE)))
         (let [cell (bh-cell d)]
-          (set-int (pg-addr BH-EDGES) i (m32 cell)) (s32 cell (+ i 1))) 0)
+          (set-int (m64 (pg BH-EDGES)) i (m32 cell)) (s32 cell (+ i 1))) 0)
       (bh-edge (- i 1))) 0))
 (fn bh-link [i]
   (if (>= i 0)
     (let [cell (bh-cell (m32 (ix-site i)))]
-      (set-int (pg-addr BH-LINKS) i (ig cell 12)) (ip cell 12 (+ i 1))
+      (set-int (m64 (pg BH-LINKS)) i (ig cell 12)) (ip cell 12 (+ i 1))
       (bh-link (- i 1))) 0))
 (fn bh-push [d edge level]
   (let [cell (bh-cell d)]
@@ -133,12 +135,15 @@
   (pg! PG-LEFT kind) (pg! BH-SHOWN 0)
   (bh-visible kind 0) (bh-select index))
 (fn bh-load [d]
-  (mem-fill (pg-addr PG-A) 0 (* (ix IX-DEFS) 16))
   (mem-fill (pg-addr BH-TOTALS) 0 28)
   (pg! BH-SEEN 0) (pg! BH-ALL 0)
   (if d
-    (do (bh-edge (- (ix IX-USES) 1)) (bh-link (- (ix IX-BEHAVIOR) 1))
-        (bh-push d 0 1) (bh-walk 0)) 0)
+    (if (and (client-vector-room (pg BH-CELLS) (ix IX-DEFS))
+             (client-vector-room (pg BH-EDGES) (ix IX-USES))
+             (client-vector-room (pg BH-LINKS) (ix IX-BEHAVIOR)))
+      (do (mem-fill (m64 (pg BH-CELLS)) 0 (* (ix IX-DEFS) 16))
+          (bh-edge (- (ix IX-USES) 1)) (bh-link (- (ix IX-BEHAVIOR) 1))
+          (bh-push d 0 1) (bh-walk 0)) (ix-bad)) 0)
   (bh-recording)
   (bh-filter (pg PG-LEFT) (pg PG-RIGHT)))
 (fn bh-category [s i]

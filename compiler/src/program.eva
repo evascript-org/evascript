@@ -151,8 +151,11 @@
     (if (and tail (= (m32 CURRENT) f)) (restart-fn (at f 12)) (call-fn f))
     T-ANY))
 (fn high-call [n tail piped]
+  (if (and (m32 EVOLUTION-NS) (form-is n (z "evolution constructor")))
+    (evo-check-calls (child (second n))) 0)
   (let [op (child n) args (next op)
         b (known-binding op)]
+    (if (m32 EVOLUTION-NS) (evo-call-edge op b) 0)
     (if (or (= b 0) (= (m32 b) SLOT))
       (let [arity (+ (length args) (if (< piped 0) 0 1))]
         (cond (and (not (wasm)) (<= arity 32)) (x-indirect-call op args piped arity)
@@ -290,6 +293,9 @@
     (= (at f 32) BODY-INIT)
       (do (if (m32 DBG-OUT) (dbg-start) 0)
           (if (m32 PF-PATH) (pf-config) 0)
+          ; Set RT-EVOLUTION-LINKED before any top-level expression can
+          ; open a database, including code in an earlier imported unit.
+          (if (m32 EVOLUTION-PLAN) (do (c-int 284) (c-int 1) (memory-store 54) (discard)) 0)
           (high-init (m32 INIT-FIRST))
           (if (m32 DBG-OUT) (dbg-save) 0)
           (cond (m32 EVIDENCE) (emit-measure)
@@ -313,7 +319,7 @@
       (diag-problem n (z "E_TARGET") (z "End a library with a named two-argument handler") 0) 0)))
 (fn setup-program [src]
   (s32 INBOUND (array 33))
-  (s32 MODULES (table 256)) (s32 PRIMITIVES (table 256))
+  (s32 MODULES (table 256)) (s32 SDK-UNITS (table 32)) (s32 PRIMITIVES (table 256))
   (s32 DISPATCH (array 8192)) (s32 ROOT-TOP 40960) (s32 TEXT-POOL (table 1024))
   (if (wasm) (sdk-include (z "runtime/wasm.eva")) 0)
   (sdk-include (z "runtime/values.eva"))
@@ -351,7 +357,9 @@
   (if (m32 DBG-OUT) (do (ty-include) (dbg-enable) (dbg-install)) 0)
   (if (m32 REVIEW-MODE) (load-unit (z "std/review") 0) 0)
   (s32 APP-ENTRY (load-unit (canonical src) 0))
-  (if (and (m32 WORKER-RT) (not (linux))) 0 (sdk-include (z "runtime/arena-flat.eva")))
+  (cond (and (m32 WORKER-RT) (not (linux))) 0
+        (m32 HOST-PAGED) (sdk-include (z "runtime/arena-desktop.eva"))
+        :else (sdk-include (z "runtime/arena-flat.eva")))
   ; Link the optional bridge after resolving every import, in either order.
   (if (and (m32 HTTP-NS) (not (linux)))
     (sdk-include (if (m32 SQL-NS) (z "runtime/http-sqlite.eva") (z "runtime/http-no-storage.eva"))) 0)

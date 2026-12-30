@@ -50,7 +50,7 @@
       (same s (z "let")) (same s (z "do")) (same s (z "if"))
       (same s (z "and")) (same s (z "or")) (same s (z "cond"))
       (same s (z "match")) (same s (z "quote")) (same s (z "->"))
-      (same s (z "intent")) (same s (z "import")) (same s (z "export"))))
+      (same s (z "intent")) (same s (z "evolution")) (same s (z "import")) (same s (z "export"))))
 (fn number-sign [c] (or (= c 43) (= c 45)))
 (fn after-sign [p] (if (number-sign (m8 p)) (+ p 1) p))
 (fn member-slash [name]

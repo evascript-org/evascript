@@ -119,6 +119,23 @@ function exercise() {
   rejects(["build","Counter","--target","unknown"], /Unknown build target/);
   rejects(["build","Counter","--web","--windows"], /Repeated/);
   rejects(["pack","Counter","--no-tests"], /Unknown option/);
+  // The evolution template is an ordinary console app. Its contract,
+  // migration and tests must come from the embedded SDK, even offline.
+  assert.match(help, /--template [^\]]*evolution/);
+  fs.mkdirSync(at("examples/continuity"), {recursive:true});
+  write("examples/continuity/main.eva", "(fail \"Wrong example\")");
+  invoke(["new","Dispatch","--template","evolution"]);
+  assert.equal(manifest("Dispatch").kind, "console");
+  assert.match(read("Dispatch/src/dispatch.eva").toString(), /\(evolution dispatch/);
+  assert.match(invoke(["test","Dispatch"]), /Evolution checks passed/);
+  invoke(["build","Dispatch"]);
+  const image = win ? "windows/Dispatch.exe" : "linux/Dispatch.elf";
+  const output = invoke([], "Dispatch", false, at("Dispatch/dist", image));
+  assert.match(output, /:history \[:join :join :serve\]/);
+  assert.match(output, /:selected :fifo/);
+  invoke(["pack","Dispatch"]);
+  const archive = entries("Dispatch/dist/packages/Dispatch.zip");
+  matches(archive.get(path.basename(image)).bytes, read("Dispatch/dist/"+image), "wrong evolution app");
   invoke(["new","Worker","--template","console"]);
   fs.mkdirSync(at("Worker/build"));
   write("Worker/build/keep","existing");
@@ -182,7 +199,7 @@ function exercise() {
   } finally {
     fs.unlinkSync(link);
   }
-  console.log("Standalone project commands passed with all four templates, five targets and an empty PATH.");
+  console.log("Standalone project commands passed with all five templates, five targets and an empty PATH.");
 }
 try {
   exercise();

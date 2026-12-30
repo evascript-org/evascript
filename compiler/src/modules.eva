@@ -1,5 +1,7 @@
 ; Namespaces, static values and closure descriptors for ordinary programs.
 (def MODULES 440)
+; Embedded support files cannot collide with a project's stdlib/ directory.
+(def SDK-UNITS 2932)
 (def PRIMITIVES 444)
 (def FUNCTION-IDS 448)
 (def DISPATCH 452)
@@ -75,8 +77,9 @@
 (def ABI-DIRECT 1)
 (def ABI-CLOSURE 2)
 (fn callable [kind f low high]
-  (let [b (alloc 40) id (m32 FUNCTION-IDS)]
-    (mem-fill b 0 40)
+  ; Extra slots hold resolved evolution call edges and the visit flag.
+  (let [b (alloc 48) id (m32 FUNCTION-IDS)]
+    (mem-fill b 0 48)
     (if (>= id 8192) (die (z "Too many functions") 0) 0)
     (s32 b kind) (put b 4 f) (put b 8 (make-closure id low high))
     (put b 12 low) (put b 16 high) (put b 20 id)
@@ -112,10 +115,10 @@
       (if (and (> (child n) 0) (not (form-is n (z "quote"))))
         (discover (child n)) 0)
       (discover (next n)))))
-(fn global-slot []
+(fn global-slot [init]
   (let [b (alloc 24) slot (m32 ROOT-TOP)]
     (if (>= slot 65536) (die (z "Too many global bindings") 0) 0)
-    (s32 b SLOT) (put b 8 0) (put b 4 slot) (s32 ROOT-TOP (+ slot 4)) b))
+    (s32 b SLOT) (put b 8 0) (put b 20 init) (put b 4 slot) (s32 ROOT-TOP (+ slot 4)) b))
 (fn unit-defs [scope n]
   (if (= n 0) 0
     (do
@@ -127,7 +130,7 @@
               (diag-problem n (z "E_NAME") (z "Duplicate name") name) 0)
             (if (form-is n (z "fn"))
               (bind-name table name (user-fn n (third n)))
-              (do (arity-check n 2) (bind-name table name (global-slot)))))
+              (do (arity-check n 2) (bind-name table name (global-slot (third n))))))
         (form-is n (z "import")) (diag-problem n (z "E_IMPORT") (z "Imports must precede declarations") 0)
         :else 0)
       (unit-defs scope (next n)))))
@@ -156,11 +159,13 @@
       (import-units scope (next n)))))
 ; Module: names, aliases, exports, body, next, complete, SDK, macros, public
 ; macros and the first/last leading import for the read-only display.
-(fn new-unit [path]
+(fn new-unit [path] (make-unit (m32 MODULES) path))
+(fn new-sdk-unit [path] (make-unit (m32 SDK-UNITS) path))
+(fn make-unit [units path]
   (let [u (alloc 44)]
     (mem-fill u 0 44)
     (s32 u (table 128)) (put u 4 (table 16)) (put u 8 (table 64))
-    (bind-name (m32 MODULES) path u)))
+    (bind-name units path u)))
 (fn finish-unit [u parsed]
   (let [forms (mx-unit u parsed)]
     (validate-tree forms false)
@@ -169,6 +174,8 @@
       (mx-show u forms) 0)
     (finish-expanded u forms)))
 (fn finish-expanded [u forms]
+  (if (and (not (m32 EVOLUTION-NS)) (evolution-usage forms)) (include-evolution) 0)
+  (if (m32 EVOLUTION-NS) (expand-evolutions forms true) 0)
   (if (and (= (m32 INTENT-NS) 0) (intent-usage forms)) (include-intent) 0)
   (if (> (m32 INTENT-NS) 0) (expand-intents forms true) 0)
   (unit-defs u forms) (unit-exports u forms) (ty-unit forms) (discover forms)
@@ -201,6 +208,7 @@
   (let [file
     (cond
       (same name (z "std/date")) (z "stdlib/date.eva")
+      (same name (z "std/policy")) (z "stdlib/policy.eva")
       (same name (z "std/time")) (z "stdlib/time.eva")
       (same name (z "std/path")) (z "stdlib/path.eva")
       (same name (z "std/test")) (z "stdlib/test.eva")
@@ -299,17 +307,28 @@
         (cat3 (z "(import \"std/json\" :as wire)\n") (sdk-source file)
           (cat (z "\n") (sdk-source (z "stdlib/measure.eva"))))
         (sdk-source file)))))
+; Resolve a relative import from an embedded standard module against the
+; same SDK. A user import still uses the ordinary project module table.
+(fn sdk-submodule [path owner u]
+  (if (not (has-prefix path (z "stdlib/")))
+    (diag-problem owner (z "E_IMPORT") (z "Expected an SDK implementation module") path) 0)
+  (put u 24 1)
+  (parse-memory path u (sdk-source path)))
 (fn load-unit [path owner]
-  (let [old (lookup (m32 MODULES) path)]
+  (let [internal (and owner (at (node-module owner) 24) (has-suffix path (z ".eva")))
+        units (if internal (m32 SDK-UNITS) (m32 MODULES))
+        old (lookup units path)]
     (cond
       (> old 0) (if (= (at old 20) 0) (diag-problem owner (z "E_IMPORT") (z "Circular import") path) old)
       (> (m32 MODULE-DEPTH) 128) (diag-problem owner (z "E_IMPORT") (z "Too many imports") path)
       :else
-        (let [u (new-unit path)]
+        (let [u (make-unit units path)]
           (inc MODULE-DEPTH)
           (let [forms (import-units u
-                         (if (and (or owner (m32 REVIEW-MODE)) (has-prefix path (z "std/")) (not (has-suffix path (z ".eva"))))
-                           (standard-unit path owner u) (host-forms path u)))]
+                         (cond internal (sdk-submodule path owner u)
+                               (and (or owner (m32 REVIEW-MODE)) (has-prefix path (z "std/"))
+                                    (not (has-suffix path (z ".eva")))) (standard-unit path owner u)
+                               :else (host-forms path u)))]
             (dec MODULE-DEPTH)
             (finish-unit u forms))))))
 (fn api-member [n name]
@@ -332,8 +351,10 @@
           (let [member (lookup (at mod 8) (+ sep 1))]
             (if (= member 0) (diag-problem n (z "E_IMPORT") (z "Member is not exported") name) member)))
       :else
-        (let [primitive (lookup (m32 PRIMITIVES) name) solver (intent-built-in n name)]
+        (let [primitive (lookup (m32 PRIMITIVES) name) solver (intent-built-in n name)
+              evolution-api (evolution-built-in name)]
           (cond (> solver 0) solver
+                evolution-api evolution-api
                 (or (= primitive 0)
                     (and (has-prefix name (z "__sequence-")) (not (= scope (m32 SEQUENCE-NS))))
                     (and (has-prefix name (z "__sqlite-")) (not (= scope (m32 SQL-NS))))
@@ -343,6 +364,7 @@
                     (and (has-prefix name (z "__extension-")) (not (= scope (m32 EXTENSION-NS))))
                     (and (has-prefix name (z "__preview-")) (not (= scope (m32 PREVIEW-NS))))
                     (and (has-prefix name (z "__intent-")) (not (= scope (m32 INTENT-NS))))
+                    (and (has-prefix name (z "__evolution-")) (not (= scope (m32 EVOLUTION-NS))))
                     (and (has-prefix name (z "__review-")) (not (= scope (m32 REVIEW-NS))))
                     (and (has-prefix name (z "__json-")) (not (= scope (m32 JSON-NS))))
                     (and (has-prefix name (z "__url-")) (not (= scope (m32 ROUTER-NS))))
