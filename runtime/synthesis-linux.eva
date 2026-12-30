@@ -1,0 +1,58 @@
+; Isolated Linux host for the embedded contract controller. No application
+; module receives these primitives. Only read a bounded regular file and
+; create a new output. O_NOFOLLOW and O_EXCL reject links and collisions.
+(extern SynOpen "linux" "2" 3)
+(extern SynClose "linux" "3" 1)
+(extern SynRead "linux" "0" 3)
+(extern SynStat "linux" "5" 2)
+(extern SynLstat "linux" "6" 2)
+(extern SynRemove "linux" "87" 1)
+(fn syn-argv [v i n]
+  (if (>= i n) v
+    (let [p (arg-at i) len (rt-zlen p)]
+      (if (not (rt-valid-utf8 p (+ p len))) (rt-fail (z "Invalid argument")) 0)
+      (rt-set v i (rt-str p))
+      (syn-argv v (+ i 1) n))))
+(fn syn-args [args]
+  (rt-effect)
+  (let [n (arg-count)] (if (= n 4) (syn-argv (rt-new-seq RT-VEC n) 0 n) (rt-new-seq RT-VEC 0))))
+(fn syn-path [x]
+  (rt-effect)
+  (let [s (rt-text x) p (rt-data s)]
+    (if (or (= (rt-size s) 0) (not (= (rt-size s) (rt-zlen p))))
+      (rt-fail (z "Invalid file path")) p)))
+(fn syn-exists [args]
+  (let [path (syn-path (rt-a args)) info (rt-alloc 144)]
+    (rt-bool (= (SynLstat (ptr path) (ptr info)) 0))))
+(fn syn-io [fd p left writing]
+  (if (= left 0) true
+    (let [n (if writing (LxWrite fd (ptr p) left) (SynRead fd (ptr p) left))]
+      (cond (= n -4) (syn-io fd p left writing)
+            (and (> n 0) (<= n left)) (syn-io fd (+ p n) (- left n) writing)
+            :else false))))
+(fn syn-input [fd limit]
+  (let [info (rt-alloc 144)]
+    (if (and (= 0 (SynStat fd (ptr info))) (= (band (m32 (+ info 24)) 61440) 32768))
+      (let [n (m64 (+ info 48))]
+        (if (or (< n 0) (> n limit)) 0
+          (let [s (rt-blob RT-STRING n) p (rt-data s)]
+            (if (and (syn-io fd p n false) (= 0 (SynRead fd (ptr info) 1))
+                     (= (rt-zlen p) n) (rt-valid-utf8 p (+ p n))) s 0))))
+      0)))
+(fn syn-read [args]
+  (let [p (syn-path (rt-a args)) limit (rt-integer (rt-b args)) fd (SynOpen (ptr p) 133120 0)]
+    (if (< fd 0) 0 (let [v (syn-input fd limit)] (SynClose fd) v))))
+(fn syn-create [args]
+  (let [path (syn-path (rt-a args)) s (rt-text (rt-b args)) fd (SynOpen (ptr path) 193 384)]
+    (if (< fd 0) 2
+      (let [ok (syn-io fd (rt-data s) (rt-size s) true) closed (SynClose fd)]
+        (if (and ok (= closed 0)) 6 (do (SynRemove (ptr path)) 2))))))
+(fn syn-json [args] (p-timeline-json args))
+(fn syn-entry [unused]
+  (let [result (rt-init) message (rt-text (rt-b result))]
+    (rt-say (rt-data message)) (rt-say (z "\n")) (stop (rt-integer (rt-a result)))))
+(fn main []
+  (rt-memory 0)
+  (guard-call syn-entry 0)
+  (rt-say (z "{\"schema\":\"evascript.synthesis-result/v1\",\"status\":\"incomplete\",\"reason\":\"controller_aborted\"}\n"))
+  3)

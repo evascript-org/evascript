@@ -208,6 +208,7 @@
   (let [file
     (cond
       (same name (z "std/date")) (z "stdlib/date.eva")
+      (same name (z "std/synthesis")) (z "stdlib/synthesis.eva")
       (same name (z "std/policy")) (z "stdlib/policy.eva")
       (same name (z "std/time")) (z "stdlib/time.eva")
       (same name (z "std/path")) (z "stdlib/path.eva")

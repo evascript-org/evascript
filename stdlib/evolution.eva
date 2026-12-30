@@ -18,12 +18,15 @@
 (fn label [v] (get v :name))
 (fn usable? [v]
   (and (__evolution-callable? (get v :step) 2) (__evolution-callable? (get v :project) 1)))
-(fn bad-plan [current candidates inputs depth budget]
+(fn bad-plan [current candidates inputs depth budget rebuild scenarios]
   (cond (not (and (= (type inputs) :vector) (<= 1 (count inputs) 16)
                   (distinct-items? inputs 1 0))) :inputs
         (not (integer-in? depth 1 16)) :depth
         (not (integer-in? budget 0 1000000)) :budget
         (not (usable? current)) :current
+        (not (and (= (type scenarios) :vector) (<= (count scenarios) 16))) :scenarios
+        rebuild (if (and (= (type (get rebuild 3)) :vector)
+                         (<= (count (get rebuild 3)) 128)) nil :examples)
         (not (and (<= 1 (count candidates) 32)
                   (reduce (lambda [ok v] (and ok (usable? v) (__evolution-callable? (get v :migrate) 1)))
                           true candidates))) :candidate
@@ -42,10 +45,14 @@
         candidates (map version (tagged parts :candidate)) rules (tagged parts :preserve)
         inputs (__evolution-data (single parts :inputs))
         depth (single parts :depth) budget (single parts :budget)
-        issue (bad-plan current candidates inputs depth budget)]
+        row (first (tagged parts :rebuild))
+        rebuild (if row (do (__evolution-data (get row 3)) row) nil)
+        extra (first (tagged parts :scenarios))
+        scenarios (if extra (__evolution-data (get extra 1)) [])
+        issue (bad-plan current candidates inputs depth budget rebuild scenarios)]
     (__evolution-wrap
       (if issue {:kind :plan :error issue}
-        {:kind :plan :active current :state initial :candidates candidates :rules rules
+        {:kind :plan :active current :state initial :candidates candidates :rules rules :rebuild rebuild :scenarios scenarios
          :inputs inputs :depth depth :budget budget :handoff (first (tagged parts :handoff))}))))
 (fn fields [handle kind]
   (if (= (type handle) :evolution)
@@ -121,7 +128,9 @@
             :else (compare-rules rules name before after path (+ i 1))))))
 (fn compare-state [s v before state path]
   (let [after (project v state) name (label v)]
-    (or (compare-rules (get s :rules) name before after path 0)
+    (or (and (get s :rebuild) (not (__evolution-same? before after))
+             {:reject (assoc (problem :projection :candidate name path) :before before :after after)})
+        (compare-rules (get s :rules) name before after path 0)
         (and (get s :observations) (compare-claims (get s :observations) name (ordered path) after 0))
         {:state state :projection after})))
 (fn migrate [s v before]
@@ -283,6 +292,7 @@
         (get s :receiver) (invalid-check :receiver nil)
         (>= (get s :revision) 536870911) (invalid-check :revision (snapshot s))
         (get s :committed) (invalid-check :already-committed (snapshot s))
+        (and (get s :rebuild) (empty? (get s :candidates))) (synthesize s)
         :else
         (let [versions (get s :candidates)
               progress {:live versions :examined 0 :rejected {} :first nil :splits ()
@@ -306,9 +316,13 @@
         (not (= (get fresh :status) :ready)) (unchanged session (get fresh :status))
         :else
         (let [chosen (get fresh :chosen)
-              v (first (filter (lambda [c] (= chosen (label c))) (get s :candidates)))
-              next (assoc s :active v :state (get fresh :migrated)
-                            :committed true :revision (+ (get s :revision) 1))]
+              spec (get s :rebuild)
+              v (if spec (generated-version spec (executable spec (get fresh :program)))
+                  (first (filter (lambda [c] (= chosen (label c))) (get s :candidates))))
+              ; The new live session needs neither the oracle nor its examples.
+              base (if (get s :rebuild) (assoc s :rebuild nil :scenarios [] :rules [] :candidates []) s)
+              next (assoc base :active v :state (get fresh :migrated)
+                               :committed true :revision (+ (get s :revision) 1))]
           {:status :committed :session (__evolution-wrap next) :effects []})))
 (fn evolve-commit [session expected]
   (let [s (fields session :session)]

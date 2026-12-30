@@ -71,6 +71,15 @@ function frontEnd() {
     [":new keep", ":old keep"], [":new keep", "V2 keep"],
     ["(depth 2)", "(length 2)"], ["[x y]", "[x x]"], ["[x y]", "[x y x]"],
     ["[x y]", "[x]"], ["(initial 0)", "(initial 0) (handoff :p [s t] true)"],
+    ["(depth 2)", "(depth 2) (scenarios [1])"],
+    ["(depth 2)", "(depth 2) (rebuild :v3 :numeric [] 200)"],
+    ...["(rebuild :new :numeric [])", "(rebuild :new :neural [] 99)",
+        "(rebuild :old :actions [] 500)", "(rebuild 42 :numeric [] 500)",
+        "(rebuild :new :machine [] 1000001)", "(rebuild :new :machine [] (+ 1 1))",
+        "(rebuild :new :actions [] 25) (rebuild :x :actions [] 25)",
+        "(rebuild :new :actions [] 25) (scenarios []) (scenarios [])",
+        "(rebuild :new :actions [] 25) (scenarios ["+"0 ".repeat(17)+"])"]
+       .map(clause=>["(candidate :new keep move keep)",clause]),
     ["(budget 6)", ""], ["(candidate :new keep move keep)", ""],
     ["(preserve :n [x y] (= x y))", ""],
     ["(depth 2)", "(depth 2) (preserve :n [a b] true)"],
@@ -101,6 +110,11 @@ function frontEnd() {
 (defmacro agrees [x y] (list '= x y))
 `+counter.replace("(= x y)","(agrees x y)"));
   assert.equal(pair(viaMacro,"macros").trim(),":ready");
+  const automatic=write("automatic.eva",`(defmacro rebuild [x] (list '+ x 1))
+(defmacro seeds [x] (list 'vector x))
+`+counter.replace("(candidate :new keep move keep)",
+    "(rebuild :new :numeric [] 500) (scenarios (seeds 7))").replace("(budget 6)","(budget 60)"));
+  assert.equal(pair(automatic,"automatic").trim(),":ready");
   const shadow = write("shadow.eva",`(fn evolve-check [n] (+ n 1))
 (let [evolve-start (lambda [x] (evolve-check x))] (print (evolve-start 4)))
 (print (quote (evolution (bogus 0))))`);
@@ -122,6 +136,10 @@ function frontEnd() {
   }
   // The source index is part of the Windows workbench.
   if (!win) return cases.length+11;
+  const regen = JSON.parse(cli(["inspect",path.join(root,"examples/continuity/rebuild.eva"),"--json"]));
+  assert.deepEqual(regen.diagnostics,[]);
+  assert(regen.behavior.sites.some(s=>s.operation==="rebuild" && s.detail===":stock-v2"));
+  assert(regen.behavior.sites.some(s=>s.operation==="evolve-rebuild"));
   const index = JSON.parse(cli(["inspect",path.join(root,"examples/continuity/main.eva"),"--json"]));
   assert.deepEqual(index.diagnostics,[]);
   const decl = index.symbols.find(s=>s.kind==="evolution" && s.name==="dispatch");
@@ -321,9 +339,9 @@ function crossTarget() {
 }
 try {
   const diagnostics=frontEnd();
-  for(const name of ["evolution","policy"])
+  for(const name of ["evolution","policy","synthesis-expressions","synthesis"])
     assert.match(pair(path.join(root,"tests/aot",name+".eva"),name),/checks passed/);
-  for(const name of ["main","decisions","rollout"])
+  for(const name of ["main","decisions","rollout","rebuild"])
     assert.match(pair(path.join(root,"examples/continuity",name+".eva"),name),/:fifo|:committed/);
   isolation();
   const frames=framing(), comparisons=limits();

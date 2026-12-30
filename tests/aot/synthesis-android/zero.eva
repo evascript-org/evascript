@@ -1,0 +1,18 @@
+; No training file. The old process has already announced number 13.
+; Starting at 1, even three increments of 3 cannot reach that number.
+(import "./legacy.eva" :as old)
+(import "./meter.eva" :as meter)
+(import "./handoff.eva" :as handoff)
+(fn step [s action]
+  (let [result (old/step s action)]
+    (if (and result (= (old/view s) 0))
+      (assoc result :effects [(first (get result :effects)) (first (meter/events 13))])
+      result)))
+(evolution counter
+  (initial (old/initial 0))
+  (current :v1 step old/view)
+  (rebuild :v2 :actions [] 50000)
+  (inputs [1 2]) (depth 3) (budget 500)
+  (preserve :count [before after] (= before after))
+  (handoff :meter [s] (= (type s) :map)))
+(handoff/run counter)

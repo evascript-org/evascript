@@ -1,5 +1,6 @@
 (import "../src/dispatch.eva" :as service)
 (import "../src/fifo.eva" :as fifo)
+(import "../src/reservations.eva" :as stock)
 (evolution receiver
   (current :fifo fifo/step fifo/view)
   (handoff :service [state] (fifo/valid? state)))
@@ -19,3 +20,13 @@
   (check :ticket (get delivered :reply) 2)
   (check :delivery (get delivered :effects) [{:id "ticket/2" :value [:called 2]}])
   (print "Evolution checks passed"))
+(let [change (stock/rebuild) decision (get change :decision)
+      first-order (evolve-step (get change :session) 5)
+      next-order (evolve-step (get first-order :session) 5)]
+  (check :automatic (get change :status) :committed)
+  (check :rechecked (get decision :scenarios) 2)
+  (check :refined (> (get decision :rounds) 1) true)
+  (check :switch-effects (get change :effects) [])
+  (check :available (get next-order :reply) 3)
+  (check :notification (get next-order :effects) [{:id "reservation-43" :value 3}])
+  (print "Rebuild checks passed"))

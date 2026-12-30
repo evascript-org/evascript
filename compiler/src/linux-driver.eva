@@ -10,7 +10,11 @@
   (let [raw (arg-at i) n (z-len raw)]
     (if (not (rt-valid-utf8 raw (+ raw n))) (die (z "Expected UTF-8 argument") 0) 0)
     (copy-text raw n)))
-(fn host-forms [path scope] (parse path scope))
+(fn host-forms [path scope]
+  (if (= (m32 GUARD-CLI) 6)
+    (if (same path (z "stdlib/synthesis-cli.eva")) (parse-memory path scope (sdk-source path))
+      (die (z "Unexpected synthesis module") 0))
+    (parse path scope)))
 (fn host-evidence [dst] (die (z "Evidence probes require the Windows controller") dst))
 (fn lx-directory [base i]
   (if (>= i 64) (die (z "Cannot reserve a temporary directory") base)
@@ -49,6 +53,7 @@
   (version)
   (app-usage)
   (say (z "  eva self [--linux|--windows] [--sdk directory] -o eva.elf|eva.exe\n"))
+  (say (z "  eva synth contract.json -o generated.eva\n"))
   (say (z "  eva sdk -o new-directory\n"))
   (say (z "  eva run file.eva [-- arguments...]\n"))
   (say (z "  eva expand [--json] file.eva\n"))
@@ -67,6 +72,9 @@
     (or (= (arg-count) 0) (same (arg-at 0) (z "--help"))) (usage)
     (same (arg-at 0) (z "--version")) (do (version) 0)
     (app-operation (arg-at 0)) (app-command)
+    (same (arg-at 0) (z "synth"))
+      (do (s32 GUARD-CLI 6) (s32 RUN 1) (s32 RUN-ARGS 0)
+          (s32 INPUT (z "stdlib/synthesis-cli.eva")) (finish-command))
     :else (do (options 0) (finish-command))))
 
 ; Linux host operations for the built-in app commands.

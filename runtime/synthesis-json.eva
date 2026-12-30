@@ -1,0 +1,25 @@
+; A file contract describes exact integers. The common JSON reader accepts
+; binary64, so an out-of-domain decimal can otherwise round to an integer.
+; Run only over an already parsed document. Skip quoted strings verbatim.
+; For a negative decimal scale, the significand must end in that many
+; zeroes. An all-zero significand is integral at every scale.
+(fn syn-zero-tail [start end needed]
+  (cond (or (<= needed 0) (<= end start)) true
+        (= (m8 (- end 1)) 46) (syn-zero-tail start (- end 1) needed)
+        (= (m8 (- end 1)) 48) (syn-zero-tail start (- end 1) (- needed 1))
+        :else false))
+(fn syn-integral [p end]
+  (let [whole (jn-digits p end) dot (and (< whole end) (= (m8 whole) 46))
+        last (if dot (jn-digits (+ whole 1) end) whole)
+        places (if dot (- last (+ whole 1)) 0)]
+    (syn-zero-tail p last (- places (jn-exp last end)))))
+(fn syn-numbers [p end]
+  (cond (>= p end) true
+        (= (m8 p) 34) (syn-numbers (+ (j-string-end (+ p 1) end) 1) end)
+        (rt-digit (m8 p))
+          (let [q (j-number-end p end)]
+            (if (syn-integral p q) (syn-numbers q end) false))
+        :else (syn-numbers (+ p 1) end)))
+(fn p-syn-integers [args]
+  (let [s (rt-text (rt-a args)) p (rt-data s)]
+    (rt-bool (syn-numbers p (+ p (rt-size s))))))

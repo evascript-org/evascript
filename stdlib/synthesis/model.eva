@@ -1,0 +1,120 @@
+; The closed program is the migration stamp. Equal version labels alone
+; cannot make different transition functions accept one another's state.
+(import "std/collections" :as seq)
+(import "./domain.eva" :as d)
+(import "./expressions.eva" :as math)
+
+(fn pair? [v] (and (= (type v) :vector) (= (count v) 2)))
+(fn extent [n] (if (= n 0) 1 n))
+(fn scalar? [t size depth]
+  (and (= (type t) :vector)
+       (let [op (first t) n (count t)]
+         (cond (= n 2)
+                 (let [k (get t 1)]
+                   (and (d/integer? k)
+                        (or (= op :lit) (and (= op :var) (<= 0 k) (< k size)))))
+               (and (= n 3) (> depth 0) (seq/contains? [:add :sub :mul :min :max] op))
+                 (and (scalar? (get t 1) size (- depth 1))
+                      (scalar? (get t 2) size (- depth 1)))
+               :else false))))
+(fn shape [t size]
+  (cond (not (= (type t) :vector)) -1
+        (and (pair? t) (= :tuple (first t)))
+          (let [xs (get t 1)]
+            (if (and (= (type xs) :vector) (<= 1 (count xs) 16)
+                     (seq/every? (lambda [x] (scalar? x size 4)) xs)) (count xs) -1))
+        (scalar? t size 4) 0
+        :else -1))
+(fn fixed? [t] (and (pair? t) (= (first t) :fixed)))
+(fn output? [mode width size i t]
+  (cond (and (>= i 2) (= 0 (% i 2)))
+          (or (and (fixed? t) (d/text? (get t 1)) (not (empty? (get t 1))))
+              (and (not (= mode :machine)) (= (type t) :vector) (= (count t) 3)
+                   (= (first t) :text) (d/text? (get t 1)) (scalar? (get t 2) size 4)))
+        (= mode :machine)
+          (and (fixed? t) (if (= i 0) (d/value? (get t 1)) (d/reply? (get t 1))))
+        (= i 0) (= (shape t size) width)
+        (fixed? t) (d/reply? (get t 1))
+        :else (>= (shape t size) 0)))
+(fn branch? [mode width size b]
+  (and (= (type b) :vector) (= (count b) 3)
+       (let [k (first b) ts (get b 1) order (get b 2)]
+         (and (cond (= mode :numeric) (= k nil) (= mode :actions) (d/value? k)
+                    :else (and (pair? k) (seq/every? d/value? k)))
+              (= (type ts) :vector) (<= 2 (count ts) 18) (= (% (count ts) 2) 0)
+              (= (type order) :vector) (= (+ 2 (* 2 (count order))) (count ts))
+              (seq/every? (lambda [flag] (= (type flag) :bool)) order)
+              (seq/every? (lambda [i] (output? mode width size i (get ts i)))
+                          (seq/indices (count ts)))))))
+(fn program? [p]
+  (and (= (type p) :vector) (= (count p) 5) (= (first p) :synthesis-v1)
+       (let [mode (get p 1) w (get p 2) a (get p 3) bs (get p 4)]
+         (and (d/mode? mode) (d/integer? w) (d/integer? a)
+              (= (type bs) :vector) (<= 1 (count bs) 128)
+              (if (= mode :machine) (= w -1) (<= 0 w 16))
+              (if (= mode :numeric)
+                (and (= (count bs) 1) (<= 0 a 16) (<= (+ (extent w) (extent a)) 16))
+                (= a -1))
+              (let [size (if (= mode :numeric) (+ (extent w) (extent a)) (extent w))]
+                (and (seq/every? (lambda [b] (branch? mode w size b)) bs)
+                     (= (count bs) (count (seq/unique (map first bs))))))))))
+(fn result [t xs]
+  (let [op (first t) v (get t 1)]
+    (cond (= op :fixed) v
+          (= op :text)
+            (let [n (math/evaluate (get t 2) xs)]
+              (if (and (d/integer? n) (>= n 0)) (str v n) nil))
+          (= op :tuple) (map (lambda [x] (math/evaluate x xs)) v)
+          :else (math/evaluate t xs))))
+(fn valid-result? [t v] (or (fixed? t) (d/value? v)))
+(fn events [vs order i out]
+  (if (= i (count vs)) out
+    (let [id (get vs i) v (get vs (+ i 1))
+          e (if (get order (count out)) {:value v :id id} {:id id :value v})]
+      (events vs order (+ i 2) (seq/append out e)))))
+(fn execute [b xs]
+  (let [ts (get b 1) vs (map (lambda [t] (result t xs)) ts)]
+    (if (seq/every? (lambda [i] (valid-result? (get ts i) (get vs i))) (seq/indices (count ts)))
+      (let [es (events vs (get b 2) 2 [])]
+        (if (d/effects? es) {:state (first vs) :reply (get vs 1) :effects es} nil))
+      nil)))
+(fn select [bs key i]
+  (cond (= i (count bs)) nil
+        (= (first (get bs i)) key) (get bs i)
+        :else (select bs key (+ i 1))))
+(fn state? [p s]
+  (if (= (get p 1) :machine)
+    (seq/any? (lambda [b] (or (= s (first (first b))) (= s (get (first (get b 1)) 1)))) (get p 4))
+    (= (d/dimension s) (get p 2))))
+(fn dispatch [p s i]
+  (let [mode (get p 1)]
+    (if (and (state? p s) (if (= mode :numeric) (= (get p 3) (d/dimension i)) (d/value? i)))
+      (let [key (cond (= mode :numeric) nil (= mode :actions) i :else [s i])
+            b (select (get p 4) key 0)]
+        (if b (execute b (d/features mode s i)) nil))
+      nil)))
+(fn step [p s i] (if (program? p) (dispatch p s i) nil))
+(fn stamp [p s] (if (state? p s) [p s] nil))
+(fn admits? [p w] (and (pair? w) (= p (first w)) (state? p (get w 1))))
+(fn wrap [p s] (if (program? p) (stamp p s) nil))
+(fn accepts? [p w] (and (program? p) (admits? p w)))
+(fn view [w] (if (pair? w) (get w 1) nil))
+(fn next-wrapped [p w i]
+  (if (admits? p w)
+    (let [r (dispatch p (view w) i)]
+      (if r (assoc r :state [p (get r :state)]) nil))
+    nil))
+(fn advance [p w i] (if (program? p) (next-wrapped p w i) nil))
+; The validated tree is immutable. The compiled receiver and a bound
+; interpreter both check the input and state on every transition.
+(fn bind [p]
+  (if (program? p)
+    {:step (lambda [s i] (dispatch p s i)) :wrap (lambda [s] (stamp p s))
+     :view view :accepts? (lambda [w] (admits? p w))
+     :advance (lambda [w i] (next-wrapped p w i))}
+    nil))
+(fn matches? [p r]
+  (let [out (dispatch p (first r) (get r 1))]
+    (and (= out {:state (get r 2) :reply (get r 3) :effects (get r 4)})
+         (= (d/layout (get out :effects)) (d/layout (get r 4))))))
+(export program? bind matches? step wrap accepts? view advance)

@@ -6,9 +6,20 @@
 
 EvaScript is a self-hosted language with Lisp-style syntax. Write ordinary `.eva` files, compile them to Windows x64, Linux x86-64 or WebAssembly. Generate [Android native sources](docs/android-native.md) for NDK Clang. Then use the native EvaView workbench to follow an action from the UI to the decision and the data it changed.
 
-## 5.0 source preview
+## 5.0.0-preview.2 · Rebuilding a running module
 
-The [module handoff guide](docs/evolution.md) uses a running queue to show how a program can compare candidate implementations, return the shortest failing input sequence and switch to the only candidate that passes. Build the preview with `pwsh -File tools/check.ps1`, then use `./bin/check/eva.exe new Relay --template evolution`. The 4.0 downloads below remain the stable release.
+The [inventory example](docs/synthesis.md) starts without a candidate or training rows.
+Four counterexamples teach it to handle stock limits and issue consecutive receipts.
+Only a candidate that passes the live contract and both independent starts can take over.
+The [queue example](docs/evolution.md) compares handwritten versions.
+
+Use the verified SDK artifact from a successful [main build](https://github.com/evascript-org/evascript/actions/workflows/verify.yml) or build locally on Windows x64 with `pwsh -File tools/check.ps1` and run the compiler under `bin/check/`. The 4.0 downloads below remain stable.
+
+```text
+eva new Depot --template evolution
+eva test Depot
+eva run Depot/src/rebuild.eva
+```
 
 ## Create your first app
 

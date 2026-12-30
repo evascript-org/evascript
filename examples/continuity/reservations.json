@@ -1,0 +1,12 @@
+{
+  "schema": "evascript.synthesis/v1",
+  "mode": "numeric",
+  "budget": 50000,
+  "cases": [
+    [[8, 41], 1, [7, 42], 1, [{"id":"reservation-42", "value":1}]],
+    [[8, 41], 3, [5, 42], 3, [{"id":"reservation-42", "value":3}]],
+    [[7, 42], 1, [6, 43], 1, [{"id":"reservation-43", "value":1}]],
+    [[5, 42], 1, [4, 43], 1, [{"id":"reservation-43", "value":1}]],
+    [[3, 42], 5, [0, 43], 3, [{"id":"reservation-43", "value":3}]]
+  ]
+}

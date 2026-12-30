@@ -1,0 +1,20 @@
+; A busy inventory module. Only stock and the next receipt number are
+; observable. The proposed implementation, migration and examples are absent.
+(fn reserve [s n]
+  (let [available (get s :stock)
+        units (if (< n available) n available) ticket (+ (get s :serial) 1)]
+    {:state {:stock (- available units) :serial ticket}
+     :reply units :effects [{:id (str "reservation-" ticket) :value units}]}))
+(fn view [s] [(get s :stock) (get s :serial)])
+(evolution reservations
+  (initial {:stock 10 :serial 40})
+  (current :stock-v1 reserve view)
+  (rebuild :stock-v2 :numeric [] 50000)
+  (scenarios [{:stock 2 :serial 9} {:stock 14 :serial 88}])
+  (inputs [1 3 5]) (depth 3) (budget 500)
+  (preserve :inventory [before after] (= before after))
+  (handoff :depot [s] (= (type s) :map)))
+(fn rebuild []
+  (let [order (evolve-step (evolve-start reservations) 2)]
+    (evolve-rebuild (get order :session))))
+(export reservations rebuild)

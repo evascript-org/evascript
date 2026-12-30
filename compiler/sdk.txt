@@ -1,6 +1,10 @@
 runtime/windows.eva
 runtime/linux.eva
 runtime/linux-files.eva
+runtime/synthesis-linux.eva
+runtime/synthesis-linux.def
+runtime/synthesis-json.eva
+runtime/synthesis-json.def
 compiler/src/linux-driver.eva
 runtime/http-linux.eva
 runtime/wasm.eva
@@ -25,6 +29,13 @@ stdlib/date.eva
 stdlib/time.eva
 stdlib/path.eva
 stdlib/collections.eva
+stdlib/synthesis.eva
+stdlib/synthesis/domain.eva
+stdlib/synthesis/expressions.eva
+stdlib/synthesis/learner.eva
+stdlib/synthesis/model.eva
+stdlib/synthesis/emit.eva
+stdlib/synthesis-cli.eva
 stdlib/policy.eva
 stdlib/policy/input.eva
 stdlib/policy/arena.eva
@@ -93,6 +104,7 @@ runtime/evolution-codec.eva
 runtime/evolution-codec.def
 stdlib/evolution-checkpoint.eva
 stdlib/evolution-decisions.eva
+stdlib/evolution-synthesis.eva
 runtime/review.eva
 runtime/review-native.eva
 runtime/review-wasm.eva
@@ -195,3 +207,6 @@ examples/continuity/send.eva
 examples/continuity/receive.eva
 examples/continuity/decisions.eva
 examples/continuity/rollout.eva
+examples/continuity/reservations.eva
+examples/continuity/rebuild.eva
+examples/continuity/reservations.json

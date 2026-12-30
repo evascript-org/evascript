@@ -51,7 +51,7 @@ in total. Windows device names are reserved on both hosts.
 | Command | Default output inside the new project |
 | --- | --- |
 | `eva new Counter` or `eva new Counter --template web` | `dist/web/Counter.html` with embedded WebAssembly |
-| `eva new Relay --template evolution` | [5.0 preview](evolution.md) console project with a live queue, tests and handoff programs |
+| `eva new Relay --template evolution` | [5.0 preview](evolution.md) console project with [automatic inventory reconstruction](synthesis.md), a live queue, tests and handoff programs |
 | `eva new Tool --template console` | `dist/windows/Tool.exe` or `dist/linux/Tool.elf` on the current host |
 | `eva new Desk --template desktop` | `dist/windows/Desk.exe`, a native Windows UI |
 | `eva new Phone --template android` | `dist/android/eva_native.c` and `eva_native.h` |

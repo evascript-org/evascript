@@ -1,0 +1,42 @@
+; No old code, contract, solver or fallback. All actions go to the generated step.
+(import "./generated.eva" :as g)
+(evolution receiver
+  (current :v2 g/advance g/view)
+  (handoff :meter [s] (g/accepts? s)))
+(fn input [mode]
+  (cond (= mode "next") 1 (= mode "route") 2 (= mode "retry") 0
+        (= mode "missing") 9 :else (fail "Unknown transport method")))
+(fn refuse [receipt] (print (json receipt)) (bytes))
+(fn recorded? [s retry]
+  (and (= :invalid (get retry :status)) (= (get retry :session) s)
+       (= (get retry :effects) []) (= (type (get retry :witness)) :map)
+       (= :duplicate-effect (get (get retry :witness) :kind))))
+(fn continue-with [r mode step deliver]
+  (cond (= :invalid (get step :status))
+          (let [w (get step :witness)]
+            (refuse [:invalid (get w :kind) (get w :id)
+                     (= (get r :session) (get step :session)) (get step :effects)]))
+        ; An accepted unknown action must fail the assertion without delivery.
+        (or (= mode "missing") (= mode "retry")) (refuse [:invalid :unexpected-success []])
+        :else
+          (let [saved (evolve-save (get step :session))]
+            (if (= :saved (get saved :status)) nil (fail "Checkpoint failed"))
+            (map deliver (get step :effects))
+            (print (json [(get r :status) (get r :revision) (get r :effects)
+                          (get step :reply) (get saved :version) (get saved :revision)
+                          (get saved :effects)]))
+            (get saved :bytes))))
+(fn receive [mode frame deliver has-retry]
+  (let [r (evolve-resume receiver frame) s (get r :session)]
+    (cond (not s) (refuse [(get r :status) (get r :reason) (get r :effects)])
+          ; With no supplied rows only actions 1 and 2 are learned. The
+          ; original evt-13 is tested by ordinary advances, never by action 0.
+          (not has-retry) (continue-with r mode (evolve-step s (input mode)) deliver)
+          :else
+            (let [retry (evolve-step s 0)]
+              (if (recorded? s retry)
+                (continue-with r mode (if (= mode "retry") retry (evolve-step s (input mode))) deliver)
+                (refuse [:invalid :ledger []]))))))
+(fn request [mode frame deliver] (receive mode frame deliver true))
+(fn unseeded [mode frame deliver] (receive mode frame deliver false))
+(export request unseeded)

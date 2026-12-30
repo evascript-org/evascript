@@ -6,9 +6,17 @@
 
 EvaScript 是一门采用 Lisp 风格语法的自举语言，能把 `.eva` 文件编译为 Windows x64、Linux x86-64 原生程序或 WebAssembly 模块。也能为 Android 生成交给 NDK Clang 编译的原生源码。用 EvaView 点开一次操作，就能沿着界面、判断、数据和验收记录，查清它为什么成功或失败。
 
-## 5.0 源码预览
+## 5.0.0-preview.2 · 从行为重建运行中的模块
 
-[模块接管指南](docs/evolution.zh-CN.md)用一个正在叫号的队列演示如何比较实现、找到最短反例，再把当前状态交给唯一合格的候选。运行 `pwsh -File tools/check.ps1` 构建预览版，再运行 `./bin/check/eva.exe new Relay --template evolution` 创建工程。下方的 4.0 下载仍是稳定版。
+[库存示例](docs/synthesis.zh-CN.md)从空样本开始，通过 4 个反例学会限库存、按实际数量回复和连续开收据。同一候选通过当前会话和两个独立起点的检查后才能接管。[队列示例](docs/evolution.zh-CN.md)演示如何比较手写候选。
+
+可从成功的 [main 构建](https://github.com/evascript-org/evascript/actions/workflows/verify.yml)下载经过复验的 SDK，也可在 Windows x64 运行 `pwsh -File tools/check.ps1` 后使用 `bin/check/` 下的编译器。下方的 4.0 下载仍为稳定版。
+
+```text
+eva new Depot --template evolution
+eva test Depot
+eva run Depot/src/rebuild.eva
+```
 
 ## 创建第一个应用
 

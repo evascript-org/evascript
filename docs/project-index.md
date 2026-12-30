@@ -1,5 +1,9 @@
 # Exploring an EvaScript project
 
+For a [rebuilding contract](synthesis.md), inspect `examples/continuity/rebuild.eva`.
+The behavior index lists the `rebuild` clause with its destination version and
+the `evolve-rebuild` call. The index does not run the learner or emit its rows.
+
 EvaView 3.6 preview and `eva inspect` use the same [read-only index](../compiler/src/index.eva) on Windows x64. Opening a project reads source locally. It never evaluates top-level forms, launches the application or loads its host extensions. There is no registration step or model service. The [debugger](debug.md) checks recorded locations against this index.
 
 Macro definitions have kind `defmacro`. A direct macro site is a reference with role `macro`. The index skips transformer bodies and scans the caller's syntax without invoking a transformer. This can include arguments that a macro discards. A repeated argument has only its original source site. Use [`eva expand`](macros.md) for actual expansion steps.

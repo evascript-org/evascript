@@ -1,0 +1,46 @@
+; Embedded synthesis driver. This controller sees only a data contract.
+; It never imports application code and never overwrites an existing path.
+(import "std/json" :as wire)
+(import "std/synthesis" :as sy)
+(fn message [code result]
+  [code (json (assoc result :schema "evascript.synthesis-result/v1"))])
+(fn bad [reason] (message 3 {:status "invalid" :reason reason :examined 0}))
+(fn event [e]
+  (if (and (= (type e) :map) (= (count e) 2) (= (get e "value" true) (get e "value" false)))
+    (if (starts? (json e) "{\"value\":")
+      {:value (get e "value") :id (get e "id")}
+      {:id (get e "id") :value (get e "value")}) nil))
+(fn sample [row]
+  (if (and (= (type row) :vector) (= (count row) 5)
+           (= (type (get row 4)) :vector) (<= (count (get row 4)) 8))
+    [(first row) (get row 1) (get row 2) (get row 3) (map event (get row 4))]
+    nil))
+(fn mode [name] (match name "actions" :actions "numeric" :numeric "machine" :machine _ nil))
+(fn generate [doc path]
+  (if (not (and (= (type doc) :map) (= (count doc) 4)
+                (= (get doc "schema") "evascript.synthesis/v1")
+                (= (type (get doc "cases")) :vector) (<= 1 (count (get doc "cases")) 128)))
+    (bad "contract")
+    (let [rows (map sample (get doc "cases")) m (mode (get doc "mode"))
+          r (sy/fit m rows (get doc "budget")) p (get r :program)]
+      (if p
+        ; Prepare both receipts before performing the one external write.
+        (let [src (sy/source p)
+              failed (message 3 {:status "incomplete" :reason "new_file_required"
+                                 :examined (get r :examined)})
+              done (if src (message 0 {:status "ready" :examined (get r :examined)
+                          :mode m :cases (count rows) :branches (count (get p 4))
+                          :bytes (count (utf8 src))}) nil)]
+          (if (and done (create-text path src)) done failed))
+        (message 3 r)))))
+(fn command [xs]
+  (let [src (get xs 1) dst (get xs 3)]
+    (cond (not (and (= (count xs) 4) (= (get xs 2) "-o")
+                    (not (empty? src)) (ends? dst ".eva"))) (bad "usage")
+          (exists? dst) (bad "new_file_required")
+          :else
+            (let [text (read-limited src 1048576) parsed (if text (__guard-read-json text) nil)]
+              (cond (not (and parsed (get parsed :ok))) (bad (if text "json" "input"))
+                    (not (__synthesis-integers? text)) (bad "domain")
+                    :else (generate (get parsed :value) dst))))))
+(command (args))

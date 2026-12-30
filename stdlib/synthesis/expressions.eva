@@ -1,0 +1,242 @@
+; Bounded integer expression synthesis. No user callback or source evaluation.
+; fit takes 1..128 [features target] rows of width 1..16 and a 0..1000000
+; expression budget. A ready tree fits these samples, not all future inputs.
+; Try terminals and one operator first, then sparse affine and range
+; proposals, then the general two- and three-operator layers. This is
+; deterministic but does not assert a unique or globally minimal program.
+; :examined counts trials against the rows, including failed trials.
+; :conflict proves inconsistent targets for the same feature vector.
+; :unknown distinguishes budget, retained frontier and grammar limits.
+; Zero-based variable indices. Features, targets, literals and intermediate
+; results must be integers in [-536870912, 536870911]. evaluate returns
+; nil for malformed trees, more than eight nested operators or overflow.
+; Equal output columns need only one representative for further composition.
+(import "std/collections" :as seq)
+
+(def low -536870912)
+(def high 536870911)
+(fn fits? [x] (<= low x high))
+(fn integer? [x] (and (= (type x) :number) (fits? x) (= (% x 1) 0)))
+(fn features? [xs]
+  (and (= (type xs) :vector) (<= 1 (count xs) 16) (seq/every? integer? xs)))
+(fn bounded [x] (if (fits? x) x nil))
+(fn lower [x y] (if (< x y) x y))
+(fn upper [x y] (if (> x y) x y))
+(fn apply-op [op x y]
+  (cond (= op :add) (bounded (+ x y))
+        (= op :sub) (bounded (- x y))
+        (= op :min) (lower x y)
+        (= op :max) (upper x y)
+        (= op :mul)
+          ; 23171^2 is out of range. All products we actually form are
+          ; smaller than 2^44 in magnitude and thus exact even if boxed.
+          (if (or (<= -23170 x 23170) (<= -23170 y 23170)) (bounded (* x y)) nil)
+        :else nil))
+
+; Reject malformed trees, unsafe intermediates and missing variables. Bound
+; recursion even for a caller-supplied shared tree, not just synthesized ones.
+(fn read-expr [expr xs depth]
+  (if (not (= (type expr) :vector)) nil
+    (let [op (first expr) n (count expr)]
+      (cond (= n 2)
+              (let [v (get expr 1)]
+                (cond (not (integer? v)) nil
+                      (= op :lit) v
+                      (and (= op :var) (<= 0 v) (< v (count xs))) (get xs v)
+                      :else nil))
+            (and (= n 3) (> depth 0))
+              (let [x (read-expr (get expr 1) xs (- depth 1))
+                    y (read-expr (get expr 2) xs (- depth 1))]
+                (if (or (= x nil) (= y nil)) nil (apply-op op x y)))
+            :else nil))))
+(fn evaluate [expr features]
+  (if (features? features) (read-expr expr features 8) nil))
+
+(fn row? [row]
+  (and (= (type row) :vector) (= (count row) 2)
+       (features? (first row)) (integer? (get row 1))))
+(fn valid? [rows budget]
+  (and (integer? budget) (<= 0 budget 1000000)
+       (= (type rows) :vector) (<= 1 (count rows) 128)
+       (seq/every? row? rows)
+       (let [width (count (first (first rows)))]
+         (seq/every? (lambda [row] (= (count (first row)) width)) rows))))
+(fn contradictory? [rows i seen]
+  (if (= i (count rows)) false
+    (let [row (get rows i) key (json (first row)) y (get row 1) previous (get seen key)]
+      (if (and (not (= previous nil)) (not (= previous y))) true
+        (contradictory? rows (+ i 1) (assoc seen key y))))))
+
+; Infer a small literal vocabulary from extrema and integral secants. Ties
+; are broken by target value, so changing row order never changes the search.
+; These are only terminals. Any proposed expression still pays for a trial.
+(fn earlier? [a b i]
+  (let [x (get (first a) i) y (get (first b) i)]
+    (or (< x y) (and (= x y) (< (get a 1) (get b 1))))))
+(fn endpoints [rows i]
+  (let [left (reduce (lambda [a b] (if (earlier? a b i) a b)) (first rows) rows)
+        right (reduce (lambda [a b] (if (earlier? a b i) b a)) (first rows) rows)
+        x (get (first left) i) y (get left 1)
+        dx (- (get (first right) i) x) dy (- (get right 1) y)]
+    (let [slope (if (= dx 0) nil (/ dy dx))
+          term (if (integer? slope) (apply-op :mul slope x) nil)]
+      {:column i :slope slope :bias (if (= term nil) nil (bounded (- y term)))
+       :offsets [(bounded (- y x)) (bounded (- (get right 1) (get (first right) i)))]})))
+(fn terminals [ids lines ys]
+  (let [lo (reduce lower (first ys) ys) hi (reduce upper (first ys) ys)
+        hints (seq/flat-map (lambda [line]
+                (if (integer? (get line :slope)) [(get line :bias) (get line :slope)]
+                  (get line :offsets))) lines)
+        literals (seq/unique (filter integer? (seq/concat [[lo hi 0 1] hints [-1 2]])))]
+    (seq/concat [(map (lambda [i] [:var i]) ids) (map (lambda [v] [:lit v]) literals)])))
+
+; Sparse affine proposals. Subtract one sample to eliminate the intercept,
+; then solve two independent difference equations by determinants. A third
+; non-collinear point is necessary. No free coefficient is guessed here.
+(fn scale [i a] (if (= a 1) [:var i] [:mul [:var i] [:lit a]]))
+(fn shift [expr b] (if (= b 0) expr [:add expr [:lit b]]))
+(fn line-tree [line]
+  (let [a (get line :slope) b (get line :bias)]
+    (if (and (integer? a) (not (= a 0)) (integer? b))
+      (shift (scale (get line :column) a) b) nil)))
+(fn before? [a b]
+  (cond (not b) true
+        (not (= (first a) (first b))) (< (first a) (first b))
+        (not (= (get a 1) (get b 1))) (< (get a 1) (get b 1))
+        :else (< (get a 2) (get b 2))))
+(fn delta [p q]
+  [(- (first p) (first q)) (- (get p 1) (get q 1)) (- (get p 2) (get q 2))])
+(fn small-delta? [d] (seq/every? (lambda [x] (<= -67108863 x 67108863)) d))
+(fn det [p q a b] (- (* (get p a) (get q b)) (* (get p b) (get q a))))
+(fn plane-tree [i j start p q]
+  (let [d (det p q 0 1) a (/ (det p q 2 1) d) b (/ (det p q 0 2) d)]
+    (if (and (integer? a) (integer? b) (not (= a 0)) (not (= b 0)))
+      (let [x (apply-op :mul a (first start)) y (apply-op :mul b (get start 1))]
+        (if (or (= x nil) (= y nil)) nil
+          (let [c (- (get start 2) x y)]
+            (if (fits? c)
+              (shift (cond (= b -1) [:sub (scale i a) [:var j]]
+                           (= a -1) [:sub (scale j b) [:var i]]
+                           :else [:add (scale i a) (scale j b)]) c) nil)))) nil)))
+(fn plane [rows i j]
+  (let [points (map (lambda [r] [(get (first r) i) (get (first r) j) (get r 1)]) rows)
+        start (reduce (lambda [a b] (if (before? a b) a b)) (first points) points)
+        end (reduce (lambda [a b] (if (before? a b) b a)) (first points) points)
+        p (delta end start)]
+    ; Each product is below 2^52 and each determinant below 2^53.
+    (if (not (small-delta? p)) nil
+      (let [third (reduce (lambda [best row]
+                     (let [q (delta row start)]
+                       (if (and (before? q best) (small-delta? q) (not (= (det p q 0 1) 0)))
+                         q best))) nil points)]
+        (if third (plane-tree i j start p third) nil)))))
+(fn cost [tree]
+  (if (= (count tree) 2) 0 (+ 1 (cost (get tree 1)) (cost (get tree 2)))))
+(fn affine [rows ids lines]
+  (let [planes (seq/flat-map (lambda [i]
+                 (map (lambda [j] (plane rows i j)) (slice ids (+ i 1)))) ids)
+        trees (filter (lambda [x] (not (= x nil))) (seq/concat [(map line-tree lines) planes]))]
+    ; Cost 0 and 1 were already covered by the terminal and pair scans.
+    (seq/flat-map (lambda [n] (filter (lambda [x] (= (cost x) n)) trees)) [2 3 4])))
+(fn fits-rows? [expr rows i]
+  (or (= i (count rows))
+      (let [r (get rows i)]
+        (and (= (read-expr expr (first r) 8) (get r 1)) (fits-rows? expr rows (+ i 1))))))
+(fn propose [rows trees i s]
+  (cond (= i (count trees)) s
+        (= (get s :examined) (get s :budget)) (assoc s :reason :budget)
+        :else
+          (let [tree (get trees i) paid (assoc s :examined (+ 1 (get s :examined)))]
+            (if (fits-rows? tree rows 0) (assoc paid :expr tree)
+              (propose rows trees (+ 1 i) paid)))))
+
+; A clipped column must span the target interval before clipping. Only
+; consider an endpoint if a sample exceeds it: an unobserved cap would
+; silently change extrapolation. Each proposed tree is still tested in full.
+(fn clip [entry lo hi]
+  (let [tree (first entry) values (get entry 1)
+        a (reduce lower (first values) values) b (reduce upper (first values) values)]
+    (if (and (<= a lo) (<= hi b) (or (< a lo) (< hi b)))
+      (let [base (if (< a lo) [:max tree [:lit lo]] tree)]
+        (if (< hi b) [:min base [:lit hi]] base)) nil)))
+(fn ranges [ys atoms pairs]
+  (let [lo (reduce lower (first ys) ys) hi (reduce upper (first ys) ys)
+        trees (map (lambda [entry] (clip entry lo hi)) (seq/concat [atoms pairs]))]
+    (filter (lambda [tree] (and tree (> (cost tree) 1))) trees)))
+
+; A frontier entry is [tree output-column]. Columns contain only small
+; integers, so JSON arrays give exact, unambiguous map keys. Limiting the
+; cache bounds retained space even for a very large search budget.
+(def max-frontier 2048)
+(fn remember [s expr values]
+  (let [key (json values) seen (get s :seen) next (get s :next)]
+    (cond (get seen key) s
+          (>= (count next) max-frontier) (assoc s :limited true)
+          :else (assoc s :seen (assoc seen key true) :next (seq/append next [expr values])))))
+(fn stopped? [s] (or (get s :expr) (get s :reason)))
+(fn seed [rows ys terms i s]
+  (cond (or (stopped? s) (= i (count terms))) s
+        (= (get s :examined) (get s :budget)) (assoc s :reason :budget)
+        :else
+          (let [expr (get terms i) v (get expr 1)
+                values (if (= (first expr) :var) (map (lambda [row] (get (first row) v)) rows)
+                          (map (lambda [row] v) rows))
+                paid (assoc s :examined (+ 1 (get s :examined)))]
+            (if (= values ys) (assoc paid :expr expr)
+              (seed rows ys terms (+ i 1) (remember paid expr values))))))
+
+; Stop on the first mismatching row when no parent will need this column.
+(fn matches? [op a b ys i]
+  (or (= i (count ys))
+      (and (= (apply-op op (get a i) (get b i)) (get ys i))
+           (matches? op a b ys (+ i 1)))))
+(fn combine [ctx s op left right]
+  (let [a (get left 1) b (get right 1) ys (get ctx :ys)
+        paid (assoc s :examined (+ 1 (get s :examined)))]
+    (if (or (get ctx :final)
+            (and (get s :limited) (>= (count (get s :next)) max-frontier)))
+      (if (matches? op a b ys 0) (assoc paid :expr [op (first left) (first right)]) paid)
+      (let [values (map (lambda [i] (apply-op op (get a i) (get b i))) (get ctx :indices))]
+        (cond (= values ys) (assoc paid :expr [op (first left) (first right)])
+              (seq/contains? values nil) paid
+              :else (remember paid [op (first left) (first right)] values))))))
+
+; Walk one ordered pair once for commutative operations. Subtraction has
+; two orientations. Skip constant-only trees and trivial self operations.
+(def operations [:add :mul :sub :sub :min :max])
+(fn scan [ctx left right symmetric i j k s]
+  (cond (or (stopped? s) (= i (count left))) s
+        (or (= j (count right)) (= (first (first (get left i))) :lit))
+          (scan ctx left right symmetric (+ i 1) (if symmetric (+ i 1) 0) 0 s)
+        (= k (if (and symmetric (= i j)) 2 (count operations)))
+          (scan ctx left right symmetric i (+ j 1) 0 s)
+        (= (get s :examined) (get s :budget)) (assoc s :reason :budget)
+        :else
+          (let [a (get left i) b (get right j) op (get operations k)
+                batch (if (= k 3) (combine ctx s op b a) (combine ctx s op a b))]
+            (scan ctx left right symmetric i j (+ k 1) batch))))
+(fn search [rows budget]
+  (let [ys (map (lambda [row] (get row 1)) rows)
+        ids (seq/indices (count (first (first rows))))
+        lines (map (lambda [i] (endpoints rows i)) ids)
+        ctx {:ys ys :indices (seq/indices (count rows))}
+        zero (seed rows ys (terminals ids lines ys) 0 {:budget budget :examined 0 :seen {} :next []})
+        atoms (get zero :next)
+        one (scan ctx atoms atoms true 0 0 0 (assoc zero :next []))
+        pairs (get one :next)
+        linear (if (stopped? one) one (propose rows (affine rows ids lines) 0 one))
+        guided (if (stopped? linear) linear (propose rows (ranges ys atoms pairs) 0 linear))
+        two (scan ctx pairs atoms false 0 0 0 (assoc guided :next []))
+        last (assoc ctx :final true)
+        balanced (scan last pairs pairs true 0 0 0 two)]
+    (scan last (get two :next) atoms false 0 0 0 balanced)))
+(fn stopped [status reason examined] {:status status :expr nil :reason reason :examined examined})
+(fn fit [rows budget]
+  (cond (not (valid? rows budget)) (stopped :invalid :domain 0)
+        (contradictory? rows 0 {}) (stopped :conflict :inconsistent 0)
+        (= budget 0) (stopped :unknown :budget 0)
+        :else
+          (let [out (search rows budget) expr (get out :expr) n (get out :examined)]
+            (if expr {:status :ready :expr expr :examined n}
+              (stopped :unknown (or (get out :reason) (if (get out :limited) :frontier :grammar)) n)))))
+(export fit evaluate)

@@ -1,0 +1,11 @@
+; No authored replacement. Step the new implementation after the cut.
+(import "./reservations.eva" :as stock)
+(let [change (stock/rebuild) check (get change :decision)]
+  (if (not (= (get change :status) :committed)) (fail (str "Cannot switch " check)) nil)
+  (print :refinements (get check :refinements))
+  (print :rounds (get check :rounds) :comparisons (get check :examined))
+  (print :committed (get check :chosen) :effects (get change :effects))
+  (let [first-order (evolve-step (get change :session) 5)
+        next-order (evolve-step (get first-order :session) 5)]
+    (print :reserved (get first-order :reply) (get next-order :reply))
+    (print :delivered (get first-order :effects) (get next-order :effects))))

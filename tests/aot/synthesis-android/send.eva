@@ -1,0 +1,12 @@
+; Windows sender with explicit observations.
+(import "./legacy.eva" :as old)
+(import "./handoff.eva" :as handoff)
+(def samples (old/rows (read-text "contract.json")))
+(evolution counter
+  (initial (old/initial 0))
+  (current :v1 old/step old/view)
+  (rebuild :v2 :actions samples 50000)
+  (inputs [1 2]) (depth 3) (budget 500)
+  (preserve :count [before after] (= before after))
+  (handoff :meter [s] (= (type s) :map)))
+(handoff/run counter)

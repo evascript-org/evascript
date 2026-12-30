@@ -4,9 +4,11 @@
 
 一个队列已经叫过 1 号。旧实现用一个向量保存待办，新实现把读写分开存储。交接时两者的队列都是空的，光看这一刻无法发现谁会叫错号。给出允许的操作和必须保留的行为后，EvaScript 可以自己找到能区分它们的输入。
 
+要从观测自动生成实现，请参阅[重建指南](synthesis.zh-CN.md)。下面的队列演示如何比较手写候选。
+
 ## 先跑一次
 
-使用 `eva --version` 显示为 `5.0.0-preview.1` 的编译器。单个编译器已内置模板和求解器，创建工程和编译不需要联网、Node.js 或额外下载库。下面的命令在可写目录中创建一个新应用。
+使用 `eva --version` 显示为 `5.0.0-preview.2` 的编译器。单个编译器已内置模板和求解器，创建工程和编译不需要联网、Node.js 或额外下载库。下面的命令在可写目录中创建一个新应用。
 
 ```text
 eva new Relay --template evolution
@@ -57,6 +59,8 @@ eva run src/rollout.eva
 | 子句 | 含义 |
 | --- | --- |
 | `initial`、`current` | 初始状态、当前版本名、两参步进函数和单参投影函数。 |
+| `rebuild` | 用一个新版本名、模式、样本和表达式预算代替所有手写候选。可用 `evolve-rebuild` 自动复核并提交。 |
+| `scenarios` | 配合 `rebuild` 检验最多 16 个附加起点，各自有独立账本。 |
 | `candidate` | 1 至 32 个候选。每个候选声明版本名、迁移、步进和投影。迁移只在交接点把旧状态转换成新表示。 |
 | `inputs`、`depth`、`budget` | 1 至 16 个不同的输入。深度为 1 至 16，预算为 0 至 1,000,000，后两者是整数字面量。 |
 | `preserve` | 1 至 64 条布尔规则。参数可为 `[before after]` 或 `[history before after]`。前后值是双方投影。规则覆盖空历史及每个后续前缀。 |
@@ -84,7 +88,7 @@ eva run src/rollout.eva
 
 `(evolve-observe live :rule history expected)` 把一段确切历史对应的预期投影绑定到当前会话。`(evolve-merge a b)` 合并来自同一会话的要求，不改变任一实现。重复且完全相同的要求只计一次。同名异义、不同起点、超过 64 条或超出输入范围都会被拒绝。用 `(evolve-check merged)` 重新审查全部候选，再用 `(evolve-accept live merged receipt)` 复算并提交。要求只针对本次起点。希望长期保留的约束应写入 `preserve`。
 
-求解器在已提供的实现中选择。两项要求合并后无解时，可加入一个同时满足它们的新候选再检查。参见[双人决策](../examples/continuity/decisions.eva)。
+使用手写候选时，求解器在已提供的实现中选择。两项要求合并后无解时，可加入一个同时满足它们的新候选再检查。参见[双人决策](../examples/continuity/decisions.eva)。
 
 ## 交给另一个进程
 

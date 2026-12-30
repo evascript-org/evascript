@@ -1,0 +1,119 @@
+; Counterexample-guided rebuilding. Only immutable observations cross
+; into the learner. The old callbacks stay on the verification side.
+(fn executable [spec p] (let [build (get spec 6)] (build p)))
+(fn generated-version [spec methods]
+  {:name (get spec 1) :project (get methods :view) :step (get methods :advance)})
+(fn prepare [s methods remaining]
+  (let [spec (get s :rebuild) wrap (get methods :wrap) read (get (get s :active) :project)
+        v (generated-version spec methods)
+        candidate (assoc v :migrate (lambda [state] (wrap (read state))))]
+    (assoc s :candidates [candidate] :budget remaining)))
+
+; Re-run only the failing path. Field, reply, event and successor
+; comparisons all describe one transition at its last edge.
+(fn observe-edge [active state sent path i]
+  (let [input (get path i) out (transition active state input sent)]
+    (cond (get out :error) {:error (step-problem out :current nil (flip path))}
+          (= (+ i 1) (count path))
+            {:row [(project active state) input (project active (get out :state))
+                   (get out :reply) (get out :effects)]}
+          :else (observe-edge active (get out :state) (get out :sent) path (+ i 1)))))
+(fn sample-edge [s path] (observe-edge (get s :active) (get s :state) (get s :sent) path 0))
+; Requirements attached to a live session apply at that cut only. Each
+; independent simulation starts in a separate world with an empty ledger.
+; A successful check always returns the migration for the live cut (0).
+(fn simulation [s index]
+  (if (= index 0) s
+    (assoc s :state (get (get s :scenarios) (- index 1)) :sent {} :observations [])))
+(fn check-worlds [s methods index remaining used live]
+  (let [origin (simulation s index)
+        r (assess (prepare origin methods remaining)) n (get r :examined)
+        total (+ used n) first-result (or live r)]
+    (cond (not (= (get r :status) :ready))
+            (let [w (assoc (get r :witness) :scenario index)]
+              (assoc r :examined total :witness w
+                :candidates (map (lambda [c] (if (get c :witness) (assoc c :witness w) c))
+                                 (get r :candidates))))
+          (= index (count (get s :scenarios))) (assoc first-result :examined total)
+          :else (check-worlds s methods (+ 1 index) (- remaining n) total first-result))))
+(fn progress-report [s r progress]
+  (let [p (get progress :program)]
+    (assoc r :snapshot (assoc (snapshot s) :candidates [(get (get s :rebuild) 1)])
+             :scenarios (count (get s :scenarios)) :examined (get progress :examined)
+             :searched (get progress :searched) :rounds (get progress :rounds)
+             :refinements (get progress :refinements) :examples (count (get progress :rows))
+             :program (if (= (get r :status) :ready) p nil))))
+(fn no-model [s progress status witness]
+  (progress-report s (assoc (invalid-check :synthesis nil) :status status :witness witness) progress))
+(fn synth-issue [s why path]
+  (problem why :synthesis (get (get s :rebuild) 1) (flip path)))
+(fn limit-at [s reason w]
+  (assoc (synth-issue s reason (get w :history)) :scenario (get w :scenario)))
+(fn retry? [w]
+  (and w (= :candidate (get w :side)) (not (empty? (get w :history)))
+       (let [k (get w :kind)]
+         (or (= k :projection) (= k :uncovered-state) (= k :reply) (= k :effects)
+             (= k :invalid-step) (= k :duplicate-effect)))))
+(fn refine-program [s progress check]
+  (let [failure (get check :witness)
+        ; A machine with no guard for this world's initial state cannot
+        ; even migrate it. Ask for its first edge, then check the cut again.
+        missing (and failure (= (get (get s :rebuild) 2) :machine)
+                     (= (get failure :kind) :projection) (empty? (get failure :history))
+                     (= (get failure :after) nil))
+        w (if missing (assoc failure :kind :uncovered-state :history [(first (get s :inputs))]) failure)
+        path (if w (get w :history) [])
+        rows (get progress :rows) history (get progress :refinements)]
+    (cond (not (retry? w)) (progress-report s check progress)
+          (>= (get progress :examined) (get s :budget))
+            (no-model s progress :unknown (limit-at s :budget w))
+          (>= (get progress :rounds) 32)
+            (no-model s progress :unknown (limit-at s :round-limit w))
+          :else
+          (let [probe (sample-edge (simulation s (get w :scenario)) path) row (get probe :row)]
+            (cond (get probe :error)
+                    (no-model s progress :invalid (assoc (get probe :error) :scenario (get w :scenario)))
+                  (has-input? rows row 0) (no-model s progress :conflict w)
+                  (>= (count rows) 128) (no-model s progress :unknown (limit-at s :example-limit w))
+                  :else
+                    (try-program s (assoc progress :rows (ordered (cons row (flip rows)))
+                        :refinements (ordered (cons w (flip history))))))))))
+(fn try-program [s progress]
+  (let [spec (get s :rebuild) fit (get spec 5) rounds (get progress :rounds)
+        allowance (- (get spec 4) (get progress :searched))
+        result (fit (get spec 2) (get progress :rows) allowance)
+        p (get result :program)
+        next (assoc progress :rounds (+ rounds 1) :program p
+                    :searched (+ (get progress :searched) (get result :examined)))]
+    (if p
+      (let [spent (get next :examined) check (check-worlds s (executable spec p) 0 (- (get s :budget) spent) 0 nil)]
+        (refine-program s (assoc next :examined (+ spent (get check :examined))) check))
+      (let [reason (get result :reason)
+            failure (if (= reason :budget) :search-budget reason)
+            trails (get progress :refinements)
+            where (if (empty? trails) (synth-issue s failure [])
+                    (limit-at s failure (get trails (- (count trails) 1))))
+            w (assoc where
+                     :detail (get result :witness) :field (get result :field))]
+        (no-model s next (get result :status) w)))))
+(fn synthesize [s]
+  (let [spec (get s :rebuild) rows (get spec 3)
+        start {:rows rows :examined 0 :searched 0 :rounds 0 :refinements []}]
+    (cond (= 0 (get spec 4)) (no-model s start :unknown (synth-issue s :search-budget []))
+          (= 0 (get s :budget)) (no-model s start :unknown (synth-issue s :budget []))
+          (not (empty? rows)) (try-program s start)
+          :else
+            (let [seed (sample-edge s [(first (get s :inputs))])]
+              (if (get seed :error) (no-model s start :invalid (get seed :error))
+                (try-program s (assoc start :rows [(get seed :row)])))))))
+; An explicit one-shot operation on the actual live session. Independent
+; observations use evolve-check and evolve-accept as for authored versions.
+(fn evolve-rebuild [session]
+  (let [s (fields session :session)]
+    (if (and s (get s :rebuild))
+      (let [r (evolve-check session) committed (evolve-commit session r)]
+        (assoc committed :decision r
+               :program (if (= :committed (get committed :status)) (get r :program) nil)))
+      (let [why (or (session-error s) (if (get s :committed) :already-committed :rebuild))]
+        (assoc (unchanged session :invalid) :decision (invalid-check why nil) :program nil)))))
+(export evolve-rebuild)

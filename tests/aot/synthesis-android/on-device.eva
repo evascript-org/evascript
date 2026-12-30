@@ -1,0 +1,28 @@
+; Library adapter for zero.eva. The target receives no examples, program,
+; or foreign snapshot. Both the generated source and EVS1 leave this process.
+(import "std/synthesis" :as sy)
+(import "std/extension" :as host)
+(fn deliver [e] (host/call "effect" (json e)))
+(fn rebuild [plan]
+  (let [first-step (evolve-step (evolve-start plan) 1)
+        live (get first-step :session) before (evolve-save live)]
+    (if (= :saved (get before :status)) nil (fail "Cannot checkpoint the old version"))
+    (map deliver (get first-step :effects))
+    (let [r (evolve-rebuild live) check (get r :decision)]
+      (if (= :committed (get r :status)) nil (fail (str "Rebuild failed " check)))
+      (let [after (evolve-save (get r :session)) program (get r :program)]
+        (if (= :saved (get after :status)) nil (fail "Cannot checkpoint the generated version"))
+        (if (= nil (sy/step program (get first-step :reply) 9)) nil (fail "Unknown action"))
+        (print (json {:old (base64 (get before :bytes)) :source (sy/source program)
+                      :receipt [(get first-step :reply) (get before :version) (get before :revision)
+                                (get before :effects) (get check :status) (get r :status)
+                                (get r :effects) (get after :version) (get after :revision)
+                                (get after :effects)
+                                {:examples (get check :examples) :rounds (get check :rounds)
+                                 :refinements (get check :refinements) :searched (get check :searched)
+                                 :examined (get check :examined)}]}))
+        (get after :bytes)))))
+(fn run [plan method data]
+  (if (and (= method "rebuild") (= 0 (count data)))
+    (rebuild plan) (fail "Expected rebuild with no input")))
+(export run)

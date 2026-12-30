@@ -1,0 +1,19 @@
+; Windows only. An explicit marker makes leakage of the private layout testable.
+(import "std/json" :as wire)
+(import "./meter.eva" :as meter)
+(def increment (wire/decode (first (args))))
+(def marker "EVASCRIPT_TEST_LEGACY_ONLY")
+(fn initial [n] {:origin marker :counter n})
+(fn view [s] (get s :counter))
+(fn step [s action]
+  (if (and (= marker (get s :origin)) (or (= action 0) (= action 1) (= action 2)))
+    (let [n (+ (view s) (if (= action 2) increment action))]
+      {:state (initial n) :reply n :effects (meter/events n)})
+    nil))
+
+; The compiler CLI takes JSON keys and the language API takes keyword keys.
+(fn event [e] {:id (get e "id") :value (get e "value")})
+(fn example [row]
+  [(first row) (get row 1) (get row 2) (get row 3) (map event (get row 4))])
+(fn rows [text] (map example (get (wire/decode text) "cases")))
+(export initial view step rows)

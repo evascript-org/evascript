@@ -1,5 +1,16 @@
 # Changelog
 
+## 5.0.0-preview.2 · Rebuild from behavior
+
+* Declare a `rebuild` target and optional `scenarios` in [a live contract](docs/synthesis.md). Feed failing transitions back into the search and require a fresh check before committing.
+* Generate a standalone Eva module from observations with `eva synth` on Windows and Linux x64. Use `std/synthesis` directly on portable targets.
+* Use `eva new Depot --template evolution` for a zero-sample inventory example. Check generated receivers on native Windows, Wasm and Android C.
+
+## 5.0.0-preview.1 · Module handoff
+
+* Compare explicit candidates, preserve state and ordered notifications, combine requirements and transfer a live session across processes with [EVS1](docs/evolution.md).
+* Add a finite policy solver, project indexing, compiler diagnostics and the queue template.
+
 ## 4.0.0 · Libraries, profiling and replay
 
 * Build a two-argument EvaScript handler with `eva build --library` for a C99 host or add `--wasm`. [ABI 1](docs/extensions.md) uses borrowed UTF-8 and byte slices, explicit instance lifetimes and optional host callbacks.

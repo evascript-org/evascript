@@ -1,0 +1,89 @@
+; Data accepted by synthesis is also safe to print as a closed Eva module.
+; Rows are observations, never syntax. Limit both the shape and total work.
+(import "std/collections" :as seq)
+
+(fn integer? [v]
+  (and (= (type v) :number) (<= -536870912 v 536870911) (= (% v 1) 0)))
+(fn budget? [n] (and (integer? n) (<= 0 n 1000000)))
+(fn text-tail? [bytes i]
+  (or (= i (count bytes))
+      (and (>= (get bytes i) 32) (text-tail? bytes (+ i 1)))))
+(fn text? [v]
+  (and (= (type v) :string) (<= (count (utf8 v)) 128) (text-tail? (utf8 v) 0)))
+(fn simple-name? [bytes i]
+  (if (= i (count bytes)) true
+    (let [b (get bytes i)]
+      (and (or (<= 65 b 90) (<= 97 b 122) (<= 48 b 57) (= b 45) (= b 95))
+           (simple-name? bytes (+ i 1))))))
+(fn tag? [v]
+  (and (= (type v) :keyword)
+       (let [b (utf8 (str v))]
+         (and (<= 2 (count b) 64) (simple-name? b 1)))))
+(fn tuple? [v]
+  (and (= (type v) :vector) (<= 1 (count v) 16) (seq/every? integer? v)))
+(fn value? [v]
+  (or (= (type v) :bool) (integer? v) (text? v) (tag? v) (tuple? v)))
+(fn reply? [v] (or (= v nil) (value? v)))
+(fn dimension [v] (cond (integer? v) 0 (tuple? v) (count v) :else -1))
+(fn as-vector [v] (if (= (type v) :vector) v [v]))
+(fn features [mode state input]
+  (if (= mode :numeric) (seq/concat [(as-vector state) (as-vector input)]) (as-vector state)))
+(fn event? [e]
+  (and (= (type e) :map) (= 2 (count e))
+       (text? (get e :id)) (not (empty? (get e :id)))
+       (= (get e :value true) (get e :value false)) (reply? (get e :value))))
+(fn effects? [xs]
+  (and (= (type xs) :vector) (<= (count xs) 8) (seq/every? event? xs)
+       (= (count xs) (count (seq/unique (map (lambda [e] (get e :id)) xs))))))
+(fn mode? [mode] (or (= mode :numeric) (= mode :actions) (= mode :machine)))
+(fn row? [r]
+  (and (= (type r) :vector) (= (count r) 5)
+       (value? (first r)) (value? (get r 1)) (value? (get r 2))
+       (reply? (get r 3)) (effects? (get r 4))))
+(fn shaped? [mode width arity r]
+  (or (= mode :machine)
+    (and (>= width 0) (= (dimension (first r)) width) (= (dimension (get r 2)) width)
+         (or (= mode :actions)
+             (and (>= arity 0) (= (dimension (get r 1)) arity)
+                  (<= (count (features mode (first r) (get r 1))) 16))))))
+(fn domain? [mode rows budget]
+  (and (mode? mode) (budget? budget)
+       (= (type rows) :vector) (<= 1 (count rows) 128) (seq/every? row? rows)
+       (let [s (dimension (first (first rows))) a (dimension (get (first rows) 1))]
+         (seq/every? (lambda [r] (shaped? mode s a r)) rows))))
+(fn stimulus [r] [(first r) (get r 1)])
+; Evolution compares observable map order, even when ordinary equality
+; considers two maps equal. Record the presentation of each event as data.
+(fn layout [effects]
+  (map (lambda [e] (starts? (json e) "{\"value\":")) effects))
+(fn identical-row? [a b]
+  (and (= a b) (= (layout (get a 4)) (layout (get b 4)))))
+(fn contradiction [rows i seen]
+  (if (= i (count rows)) nil
+    (let [r (get rows i) k (literal (stimulus r)) old (get seen k)]
+      (if (and old (not (identical-row? r (get old 1))))
+        {:kind :conflicting-rows :first (first old) :second i :input (stimulus r)}
+        (contradiction rows (+ i 1) (if old seen (assoc seen k [i r])))))))
+(fn join [parts]
+  ; Build one output buffer. A left fold copies the entire accumulated module per branch.
+  (apply str (seq/map-indexed (lambda [i s] (if (= i 0) s (str " " s))) parts)))
+; Only call this on checked numbers, keywords, strings and vectors.
+(fn literal [x]
+  (cond (= x nil) "nil"
+        (= (type x) :vector) (str "[" (join (map literal x)) "]")
+        (= (type x) :keyword) (str x)
+        :else (json x)))
+(fn before? [a b i]
+  (cond (= (count b) i) false (= (count a) i) true
+        (= (get a i) (get b i)) (before? a b (+ i 1))
+        :else (< (get a i) (get b i))))
+(fn insert [xs entry i]
+  (if (or (= i (count xs)) (before? (first entry) (first (get xs i)) 0))
+    (seq/concat [(slice xs 0 i) [entry] (slice xs i (count xs))])
+    (insert xs entry (+ i 1))))
+; Feature and clause order are canonical even if the input file was shuffled.
+(fn ordered [rows]
+  (let [pairs (reduce (lambda [acc r] (insert acc [(utf8 (literal (stimulus r))) r] 0)) [] rows)]
+    (map (lambda [v] (get v 1)) pairs)))
+(export integer? budget? text? tag? tuple? value? reply? dimension as-vector features event? effects? mode?
+        domain? stimulus layout contradiction join literal ordered)

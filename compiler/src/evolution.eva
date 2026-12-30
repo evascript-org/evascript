@@ -5,13 +5,14 @@
 ; A solver lookup never grants access to a live plan. Only lowering an
 ; actual declaration or expression can cross a resource boundary.
 (def EVOLUTION-PLAN 2940)
+(def SYNTHESIS-NS 2944)
 (fn evo-error [n msg item] (diag-problem n (z "E_EVOLUTION") msg item))
 (fn evo-api [n]
   (or (word-is n (z "evolve-start")) (word-is n (z "evolve-step"))
       (word-is n (z "evolve-check")) (word-is n (z "evolve-commit"))
       (word-is n (z "evolve-save")) (word-is n (z "evolve-resume"))
       (word-is n (z "evolve-observe")) (word-is n (z "evolve-merge"))
-      (word-is n (z "evolve-accept"))))
+      (word-is n (z "evolve-accept")) (word-is n (z "evolve-rebuild"))))
 (fn evo-named [n] (= (tag (second n)) SYMBOL))
 (fn evo-rows [n] (if (evo-named n) (third n) (second n)))
 
@@ -77,7 +78,11 @@
           (evo-must n slots (z "initial"))
           (evo-must n slots (z "inputs")) (evo-must n slots (z "depth"))
           (evo-must n slots (z "budget"))
-          (if (not count) (evo-error n (z "Missing evolution clause") (z "candidate")) 0)
+          (if (lookup slots (z "rebuild"))
+            (if count (evo-error n (z "rebuild and candidate are mutually exclusive") 0) 0)
+            (if (not count) (evo-error n (z "Missing evolution clause") (z "candidate")) 0))
+          (if (and (lookup slots (z "scenarios")) (not (lookup slots (z "rebuild"))))
+            (evo-error n (z "scenarios requires a rebuild clause") 0) 0)
           (if (not rules) (evo-error n (z "Missing evolution clause") (z "preserve")) 0))))
     (let [key (head row) item (second row) alt (form-is row (z "candidate"))
           rule (form-is row (z "preserve"))]
@@ -99,7 +104,19 @@
                 (if (and (= (tag param) VECTOR) (= (length (child param)) 1))
                   (check-name (child param))
                   (evo-error param (z "handoff requires [state]") 0))))
+        (same key (z "rebuild"))
+          (do (evo-arity row 4)
+              (evo-unique versions (evo-label item) (z "Duplicate version label"))
+              (let [mode (third row)]
+                (if (or (word-is mode (z ":numeric")) (word-is mode (z ":actions"))
+                        (word-is mode (z ":machine"))) 0
+                  (evo-error mode (z "Expected :numeric, :actions or :machine") 0))
+                (evo-limit (next (next mode)) 0 1000000)))
         (same key (z "initial")) (evo-arity row 1)
+        (same key (z "scenarios"))
+          (do (evo-arity row 1)
+              (if (and (= (tag item) VECTOR) (> (length (child item)) 16))
+                (evo-error item (z "Expected at most 16 additional starting states") 0) 0))
         (same key (z "inputs"))
           (do (evo-arity row 1)
             (if (and (= (tag item) VECTOR)
@@ -114,6 +131,13 @@
 
 ; Preserve the original expression nodes and source spans. Only the tags,
 ; the closure around each predicate and the constructor call are generated.
+; Only a rebuild clause links the learner. These names contain spaces and
+; cannot be captured by lexical aliases or created as source identifiers.
+(fn evo-link-synthesis [row]
+  (if (not (m32 SYNTHESIS-NS)) (s32 SYNTHESIS-NS (load-unit (z "std/synthesis") row)) 0)
+  (put (next (next (third row))) 12
+    (followed (symbol-at row (z "synthesis fit"))
+      (symbol-at row (z "synthesis bind")))))
 (fn evo-lower-rows [row]
   (if row
     (let [label (child row) args (second row) params (third row)]
@@ -121,6 +145,7 @@
         (let [f (synthetic row LIST 0 (followed (symbol-at row (z "lambda")) params))]
           (if (= 3 (length (child params))) (put f 12 (symbol-at row (z "true"))) 0)
           (put args 12 f)) 0)
+      (if (form-is row (z "rebuild")) (evo-link-synthesis row) 0)
       (s32 row VECTOR)
       (put row 8 (followed (symbol-at label (cat (z ":") (token label))) args))
       (evo-lower-rows (next row))) 0))
@@ -218,10 +243,13 @@
     (primitive-file (z "runtime/evolution-codec.def"))
     (finish-unit u (append-chain (evo-source u name)
                      (append-chain (evo-source u (z "stdlib/evolution-checkpoint.eva"))
-                                   (evo-source u (z "stdlib/evolution-decisions.eva")))))))
+                                   (append-chain (evo-source u (z "stdlib/evolution-decisions.eva"))
+                                                 (evo-source u (z "stdlib/evolution-synthesis.eva"))))))))
 (fn evolution-built-in [name]
   (let [u (m32 EVOLUTION-NS)]
     (cond
       (not u) 0
       (same name (z "evolution constructor")) (lookup (m32 u) (z "evolution-create"))
+      (and (m32 SYNTHESIS-NS) (has-prefix name (z "synthesis ")))
+        (lookup (at (m32 SYNTHESIS-NS) 8) (+ name 10))
       :else (lookup (at u 8) name))))

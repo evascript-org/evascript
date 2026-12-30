@@ -10,7 +10,22 @@ eva pack
 eva run src/main.eva
 eva run src/decisions.eva
 eva run src/rollout.eva
+eva run src/rebuild.eva
+eva synth assets/reservations.json -o build/recovered.eva
+eva check build/recovered.eva
 ```
+
+In `src/reservations.eva` the stock service starts with no replacement and
+no training examples. The compiler supplies a learner. On each failed
+comparison it receives just the observed transition and tries again.
+Verification covers three starting states and orders of sizes 1, 3 and 5
+through depth three. The switch is silent. Two orders for five units then
+reserve five and three, with consecutive receipts.
+
+The separate `synth` command uses the five recorded transitions in
+`assets/reservations.json` to produce a standalone module. Use a fresh file
+under `build/` each time. A fit alone cannot authorize a switch. Verification
+is finite and the host must enforce the intended input domain.
 
 Edit the contract and candidates in `src/dispatch.eva`. The checker compares
 surviving candidates with the running queue through four inputs. It drops

@@ -60,13 +60,20 @@ try {
   }
   assert(programs>=20);
 }finally{clean()}
-// This small checker implements the subset used by both checked-in schemas.
+// This small checker implements the subset used by the checked-in schemas.
 // Fail on new keywords until this independent test can exercise them.
 const supported=new Set(["$schema","title","required","type","properties","const","enum","pattern",
-  "minimum","maximum","minLength","maxLength","minItems","maxItems","items","prefixItems","if","then","else"]);
-function matches(schema,v){
+  "minimum","maximum","minLength","maxLength","minItems","maxItems","items","prefixItems","if","then","else",
+  "$ref","$defs","allOf","anyOf","additionalProperties"]);
+function matches(schema,v,root=schema){
   if(typeof schema==="boolean")return schema;
   for(const k of Object.keys(schema))assert(supported.has(k),"Unhandled schema field "+k);
+  if(schema.$ref){
+    assert.match(schema.$ref,/^#\/\$defs\/\w+$/);
+    return matches(root.$defs[schema.$ref.split("/").at(-1)],v,root);
+  }
+  if(schema.anyOf&&!schema.anyOf.some(s=>matches(s,v,root)))return false;
+  if(schema.allOf&&!schema.allOf.every(s=>matches(s,v,root)))return false;
   const kind=Array.isArray(v)?"array":v===null?"null":Number.isInteger(v)?"integer":typeof v;
   if(schema.type&&![].concat(schema.type).includes(kind))return false;
   if("const" in schema&&schema.const!==v)return false;
@@ -76,15 +83,26 @@ function matches(schema,v){
      (schema.pattern&&!new RegExp(schema.pattern,"u").test(v))))return false;
   if(kind==="object"){
     if(schema.required?.some(k=>!Object.hasOwn(v,k)))return false;
+    if(schema.additionalProperties===false&&Object.keys(v).some(k=>!Object.hasOwn(schema.properties,k)))return false;
     for(const [k,s] of Object.entries(schema.properties||{}))
-      if(Object.hasOwn(v,k)&&!matches(s,v[k]))return false;
+      if(Object.hasOwn(v,k)&&!matches(s,v[k],root))return false;
   }
   if(kind==="array"&&(v.length<schema.minItems||v.length>schema.maxItems||
-    v.some((x,i)=>!matches(schema.prefixItems?.[i]??schema.items??true,x))))return false;
-  return !schema.if||matches((matches(schema.if,v)?schema.then:schema.else)??true,v);
+    v.some((x,i)=>!matches(schema.prefixItems?.[i]??schema.items??true,x,root))))return false;
+  return !schema.if||matches((matches(schema.if,v,root)?schema.then:schema.else)??true,v,root);
 }
 const check=JSON.parse(text("docs/schemas/check-v1.json"));
 const trace=JSON.parse(text("docs/schemas/trace-v1.json"));
+const synthesis=JSON.parse(text("docs/schemas/synthesis-v1.json"));
+const sample=JSON.parse(text("examples/continuity/reservations.json"));
+assert(matches(synthesis,sample));
+assert(matches(synthesis,JSON.parse(text("tests/aot/synthesis-android/contract.json"))));
+assert(matches(synthesis,{...sample,mode:"machine",cases:[["idle","start","running",null,[]]]}));
+for (const bad of [{mode:"code"},{extra:1},{budget:1000001},{cases:[]},
+    {cases:[[0,1,2]]},{cases:[[0,1,2,3,[{id:"a"}]]]},{cases:[[0,1,2,3,[{id:"",value:4}]]]},
+    {cases:[[0,1,2,3,[{id:"a",value:4,other:true}]]]},{cases:[[0,"act",0,null,[]]]},
+    {cases:[[false,1,2,3,[]]]},{cases:[[0,1,536870912,0,[]]]}])
+  assert(!matches(synthesis,{...sample,...bad}),JSON.stringify(bad));
 for(const [target,ok] of [["windows",true],["wasm",false],["web",false],["linux",false],["android",false]]){
   const actual=JSON.parse(run(compiler,["check","--json","--"+target,"examples/appointments/desktop.eva"],ok?0:1));
   assert(matches(check,actual),JSON.stringify(actual));
@@ -97,4 +115,4 @@ for(const project of ["appointments","loans"]){
   actual.steps[0].push("extra");
   assert(!matches(trace,actual));
 }
-console.log(documents.length+" guides, "+links+" local links, "+programs+" programs, diagnostic and trace examples checked.");
+console.log(documents.length+" guides, "+links+" local links, "+programs+" programs, diagnostic, trace and synthesis examples checked.");

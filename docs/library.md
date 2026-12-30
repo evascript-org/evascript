@@ -19,6 +19,25 @@ Use `evolve-start`, `evolve-step`, `evolve-check` and `evolve-commit` for a sing
 owner. Use `evolve-observe`, `evolve-merge` and `evolve-accept` for joint requirements.
 `evolve-save` and `evolve-resume` transfer state between processes.
 
+Use `evolve-rebuild` to infer and verify a replacement for a contract with a
+`rebuild` clause. The [synthesis guide](synthesis.md) describes its bounds.
+
+## std/synthesis
+
+[Source](../stdlib/synthesis.eva)
+
+`fit mode rows budget` produces a proposal. `bind program` validates it once
+and returns the five executable methods below, already bound to the program.
+`source program` emits an independent module implementing those same methods.
+
+| Function | Result |
+| --- | --- |
+| `step program state input` | Transition on a bare projection or `nil` |
+| `wrap program state` | State stamped with its program or `nil` |
+| `accepts? program wrapped` | Whether the stamp and projected state match |
+| `view wrapped` | Bare projection. Validate incoming data before using it. |
+| `advance program wrapped input` | Transition carrying stamped successor state or `nil` |
+
 ## std/policy
 
 Choose an action that works for every declared outcome in a finite model.

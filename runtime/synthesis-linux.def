@@ -1,0 +1,5 @@
+(args syn-args 0 0)
+(exists? syn-exists 1 1)
+(read-limited syn-read 2 2)
+(create-text syn-create 2 2)
+(__guard-read-json syn-json 1 1)

@@ -1,0 +1,20 @@
+; Model construction is deliberately separate from behavioral verification.
+; A fit is a proposal. evolution checks the live boundary before adoption.
+(import "std/collections" :as seq)
+(import "./synthesis/learner.eva" :as trainer)
+(import "./synthesis/model.eva" :as model)
+(import "./synthesis/emit.eva" :as emit)
+
+(fn fit [mode rows budget]
+  (let [r (trainer/fit mode rows budget) p (get r :program)]
+    (if (or (not p) (and (model/program? p)
+                         (seq/every? (lambda [row] (model/matches? p row)) rows)))
+      r {:status :unknown :reason :replay :examined (get r :examined)})))
+(fn bind [program] (model/bind program))
+(fn step [program state input] (model/step program state input))
+(fn wrap [program state] (model/wrap program state))
+(fn view [wrapped] (model/view wrapped))
+(fn accepts? [program wrapped] (model/accepts? program wrapped))
+(fn advance [program wrapped input] (model/advance program wrapped input))
+(fn source [program] (emit/source program))
+(export fit bind step wrap view accepts? advance source)

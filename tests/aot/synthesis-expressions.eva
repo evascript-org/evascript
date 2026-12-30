@@ -1,0 +1,99 @@
+; Pure contract tests. Compile the same entry for native code and Wasm.
+(import "../../stdlib/synthesis/expressions.eva" :as expr)
+(import "std/collections" :as seq)
+
+(fn expect [actual wanted]
+  (if (= actual wanted) true (fail (str "Expected " wanted ", got " actual))))
+(fn verify [tree rows]
+  (map (lambda [r] (expect (expr/evaluate tree (first r)) (get r 1))) rows))
+(fn learn [rows budget unseen]
+  (let [out (expr/fit rows budget) n (get out :examined) tree (get out :expr)]
+    (expect (get out :status) :ready)
+    (expect (<= 1 n budget) true)
+    (verify tree rows)
+    (verify tree unseen)
+    out))
+(fn decline [rows budget status reason]
+  (let [out (expr/fit rows budget)]
+    (expect (get out :status) status)
+    (expect (get out :expr) nil)
+    (expect (get out :reason) reason)
+    (get out :examined)))
+
+; No held-out feature vector is passed to fit.
+(def sum-rows [[[2 7] 9] [[-3 9] 6] [[5 1] 6] [[0 -8] -8]])
+(def plus (learn sum-rows 128 [[[10 -5] 5] [[0 0] 0] [[8 8] 16]]))
+(expect (get plus :expr) [:add [:var 0] [:var 1]])
+(learn [[[2 7] -5] [[-3 9] -12] [[5 1] 4]] 128 [[[8 -7] 15] [[1 8] -7]])
+(learn [[[2 7] 5] [[-3 9] 12] [[5 1] -4]] 128 [[[8 -7] -15]])
+(learn [[[2 7] 14] [[-3 9] -27] [[5 1] 5]] 128 [[[12 -4] -48]])
+(learn [[[5] 25] [[-3] 9] [[0] 0]] 64 [[[-12] 144] [[23] 529]])
+(learn [[[2 7] 2] [[9 -3] -3] [[5 5] 5]] 128 [[[12 -4] -4] [[-7 -1] -7]])
+(learn [[[2 7] 7] [[9 -3] 9] [[5 5] 5]] 128 [[[12 -4] 12] [[-7 -1] -1]])
+(learn [[[-80] -3] [[-1] -1] [[0] 0] [[4] 4] [[50] 9]] 1000
+       [[[-30] -3] [[-3] -3] [[8] 8] [[9] 9] [[123] 9]])
+(learn [[[0 0] 0] [[1 2] 3] [[10 -1] 9] [[1 19] 10] [[-4 3] 0] [[100 10] 10]]
+       512 [[[-100 20] 0] [[12 -4] 8] [[15 17] 10]])
+; Only the lower limit is supported by evidence. Do not infer an upper
+; limit from the largest output when the raw difference already fits it.
+(learn [[[5 1] 4] [[2 8] 0] [[-3 4] 0] [[7 8] 0] [[7 5] 2]]
+       512 [[[40 2] 38] [[7 9] 0] [[-2 -5] 3]])
+
+; Use independently varied columns and an offset outside the small seed set.
+(def samples [[0 0 1 3] [3 -1 4 7] [2 1 11 2] [9 -2 -3 4] [-4 8 0 1] [11 3 7 -6]])
+(fn rows [f] (map (lambda [x] [x (f x)]) samples))
+(def identity (learn (rows (lambda [x] (get x 2))) 3 [[[-6 0 123 7] 123]]))
+(expect (get identity :expr) [:var 2])
+(def constant (learn (rows (lambda [x] 109)) 5 [[[88 0 1 99] 109]]))
+(expect (get constant :expr) [:lit 109])
+(learn (rows (lambda [x] (+ (get x 1) 37))) 512 [[[-5 992 80 9] 1029]])
+(learn (rows (lambda [x] (+ (get x 3) 1))) 512 [[[-5 992 80 9] 10]])
+(learn [[[-8] 59] [[1] 5] [[2] -1] [[6] -25]] 128 [[[10] -49] [[-11] 77]])
+(def affine-rows (rows (lambda [x] (+ (* -7 (get x 0)) (* 5 (get x 2)) 13))))
+(def plane (learn affine-rows 1000 [[[40 1 -2 33] -277] [[-11 0 6 0] 120]]))
+(learn (rows (lambda [x] (- (+ (* (get x 3) 11) (get x 1)) 8)))
+       1000 [[[0 20 1 8] 100] [[1 -14 100 -1] -33]])
+
+; Composition beyond the guided forms, with a non-linear term on each side.
+(learn [[[1 5] 26] [[-7 0] 49] [[2 -4] 20] [[-3 9] 90] [[-5 -2] 29] [[0 0] 0] [[9 4] 97]]
+       20000 [[[7 -3] 58] [[-8 6] 100] [[0 12] 144]])
+
+; A budget is a count of attempted trees, including unsuccessful matches.
+(fn boundary [out training]
+  (let [n (get out :examined)]
+    (expect (expr/fit training n) out)
+    (expect (expr/fit (seq/reverse training) n) out)
+    (expect (decline training (- n 1) :unknown :budget) (- n 1))))
+(boundary plus sum-rows)
+(boundary plane affine-rows)
+(expect (decline sum-rows 0 :unknown :budget) 0)
+(expect (decline [[[1] 0] [[1] 1]] 0 :conflict :inconsistent) 0)
+(learn [[[4] 4] [[4] 4]] 1 [[[99] 99]])
+(def outside [[[2] 3] [[3] 9] [[5] 11] [[6] 17]])
+(expect (decline outside 1000 :unknown :budget) 1000)
+(expect (< (decline outside 1000000 :unknown :grammar) 1000000) true)
+(def full-width (seq/indices 16))
+(def full-size (map (lambda [i] [(seq/append (slice full-width 0 15) i) i]) (seq/indices 128)))
+(expect (expr/fit full-size 16) {:status :ready :expr [:var 15] :examined 16})
+
+; Only exact small integers are accepted, including at intermediate nodes.
+(fn invalid [x] (expect (decline x 10 :invalid :domain) 0))
+(map invalid [nil [] [nil] [{}] [[[] 1]] [[[1] 2 3]] [[[1] 2] [[2 3] 4]]
+              [[[1.5] 2]] [[[false] 1]] [[[1] nil]] [[[1] 0.25]]
+              [[[-536870913] 0]] [[[1] 536870912]] [[(seq/indices 17) 0]]])
+(invalid (map (lambda [x] [[x] x]) (seq/indices 129)))
+(map (lambda [n] (expect (decline sum-rows n :invalid :domain) 0)) [-1 1.5 nil false 1000001])
+(expect (expr/evaluate [:mul [:var 0] [:var 0]] [23170]) 536848900)
+(expect (expr/evaluate [:mul [:var 0] [:var 0]] [23171]) nil)
+(expect (expr/evaluate [:mul [:var 0] [:lit 0]] [-536870912]) 0)
+(expect (expr/evaluate [:add [:var 0] [:lit 1]] [536870910]) 536870911)
+(expect (expr/evaluate [:sub [:var 0] [:lit 1]] [-536870911]) -536870912)
+(expect (expr/evaluate [:min [:add [:var 0] [:lit 1]] [:lit 7]] [536870911]) nil)
+(expect (expr/evaluate [:var 0] [1.5]) nil)
+(def deep (reduce (lambda [x i] [:add x [:lit 1]]) [:var 0] (seq/indices 8)))
+(expect (expr/evaluate deep [1]) 9)
+(expect (expr/evaluate [:sub deep [:lit 1]] [1]) nil)
+(map (lambda [bad] (expect (expr/evaluate bad [7]) nil))
+     [nil [] {} [:var] [:var 1] [:var -1] [:var 0.25] [:lit false] [:lit 536870912]
+      [:lit 1 2] [:call [:var 0] [:lit 0]] [:add [:var 0]] [:add [:var 0] 1]])
+(print "Expression synthesis checks passed")

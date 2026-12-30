@@ -1,0 +1,86 @@
+; Compile observation columns to a closed program. The budget is shared
+; across all branches, state/reply fields and outbox entries.
+(import "std/collections" :as seq)
+(import "./domain.eva" :as d)
+(import "./expressions.eva" :as math)
+
+(fn same? [vs] (seq/every? (lambda [v] (= v (first vs))) vs))
+(fn column [vs k] (map (lambda [v] (get v k)) vs))
+(fn unknown [why used] {:status :unknown :reason why :examined used})
+(fn ready [expr n] {:status :ready :expr expr :examined n})
+(fn number-column [xs ys budget] (math/fit (seq/zip xs ys) budget))
+(fn tuple-columns [xs ys n i out used limit]
+  (if (= i n) (ready [:tuple out] used)
+    (let [f (number-column xs (column ys i) (- limit used))
+          total (+ used (get f :examined))]
+      (if (= (get f :status) :ready)
+        (tuple-columns xs ys n (+ i 1) (seq/append out (get f :expr)) total limit)
+        (assoc f :examined total)))))
+; A changing event id is a literal prefix and an unsigned decimal suffix.
+; Require a canonical encoding, so "ev-001" cannot silently become "ev-1".
+(fn digit-start [b i]
+  (if (and (> i 0) (<= 48 (get b (- i 1)) 57)) (digit-start b (- i 1)) i))
+(fn digits [b i n]
+  (if (= i (count b)) n
+    (digits b (+ i 1) (+ (* 10 n) (- (get b i) 48)))))
+(fn split-id [s]
+  (let [b (utf8 s) i (digit-start b (count b)) n (- (count b) i)]
+    (if (and (<= 1 n 9) (or (= 1 n) (not (= (get b i) 48))))
+      (let [v (digits b i 0)]
+        (if (d/integer? v) [(decode-utf8 (slice b 0 i)) v] nil))
+      nil)))
+(fn id-column [xs ys budget]
+  (let [items (map split-id ys)]
+    (if (and (not (seq/contains? items nil)) (same? (column items 0)))
+      (let [f (number-column xs (column items 1) budget)]
+        (if (= (get f :status) :ready)
+          (assoc f :expr [:text (first (first items)) (get f :expr)]) f))
+      (unknown :event-id 0))))
+(fn infer [mode xs ys id budget]
+  (cond (= budget 0) (unknown :budget 0)
+        (= mode :machine) (ready [:fixed (first ys)] 1)
+        (seq/every? d/integer? ys) (number-column xs ys budget)
+        (and (seq/every? d/tuple? ys) (same? (map count ys)))
+          (tuple-columns xs ys (count (first ys)) 0 [] 0 budget)
+        (same? ys) (ready [:fixed (first ys)] 1)
+        id (id-column xs ys budget)
+        :else (unknown :output-shape 0)))
+(fn outputs [r]
+  (seq/concat [[(get r 2) (get r 3)]
+               (seq/flat-map (lambda [e] [(get e :id) (get e :value)]) (get r 4))]))
+(fn fields [mode xs ys i out used limit]
+  (if (= i (count (first ys))) (ready out used)
+    (let [id (and (>= i 2) (= 0 (% i 2)))
+          f (infer mode xs (column ys i) id (- limit used))
+          total (+ used (get f :examined))]
+      (if (= (get f :status) :ready)
+        (fields mode xs ys (+ i 1) (seq/append out (get f :expr)) total limit)
+        (assoc f :examined total :field i)))))
+(fn branch [mode rows budget]
+  (let [xs (map (lambda [r] (d/features mode (first r) (get r 1))) rows)
+        ys (map outputs rows) orders (map (lambda [r] (d/layout (get r 4))) rows)]
+    (cond (not (same? (map count ys))) (unknown :effect-count 0)
+          (not (same? orders)) (unknown :event-order 0)
+          :else (assoc (fields mode xs ys 0 [] 0 budget) :order (first orders)))))
+(fn guard [mode r]
+  (cond (= mode :numeric) nil (= mode :actions) (get r 1) :else (d/stimulus r)))
+(fn learn [mode rows keys i branches used limit]
+  (if (= i (count keys))
+    (let [w (if (= mode :machine) -1 (d/dimension (first (first rows))))
+          a (if (= mode :numeric) (d/dimension (get (first rows) 1)) -1)]
+      {:status :ready :program [:synthesis-v1 mode w a branches] :examined used})
+    (let [k (get keys i)
+          group (filter (lambda [r] (= k (guard mode r))) rows)
+          f (branch mode group (- limit used)) total (+ used (get f :examined))]
+      (if (= (get f :status) :ready)
+        (learn mode rows keys (+ i 1) (seq/append branches [k (get f :expr) (get f :order)]) total limit)
+        (assoc f :examined total :branch k)))))
+(fn fit [mode rows budget]
+  (if (not (d/domain? mode rows budget))
+    {:status :invalid :reason :domain :examined 0}
+    (let [conflict (d/contradiction rows 0 {})]
+      (if conflict {:status :conflict :reason :inconsistent :witness conflict :examined 0}
+        (let [samples (d/ordered (seq/unique rows))
+              keys (seq/unique (map (lambda [r] (guard mode r)) samples))]
+          (learn mode samples keys 0 [] 0 budget))))))
+(export fit)

@@ -1,0 +1,24 @@
+; Shared Windows boundary. Only a committed program can issue a receiver.
+(import "std/synthesis" :as sy)
+(fn deliver [e] (print "effect" (json e)))
+(fn run [plan]
+  (let [started (evolve-step (evolve-start plan) 1)
+        live (get started :session) before (evolve-save live)]
+    (if (= :saved (get before :status)) nil (fail "Legacy checkpoint failed"))
+    (map deliver (get started :effects))
+    (let [result (evolve-rebuild live) check (get result :decision)]
+      (if (= :committed (get result :status)) nil (fail (str "Rebuild failed " check)))
+      (let [after (evolve-save (get result :session)) program (get result :program)]
+        (if (= :saved (get after :status)) nil (fail "Rebuilt checkpoint failed"))
+        (if (= nil (sy/step program (get started :reply) 9)) nil (fail "Unknown action was learned"))
+        (write-bytes "old.evs" (get before :bytes))
+        (write-bytes "live.evs" (get after :bytes))
+        (write-text "live.eva" (sy/source program))
+        (print (json [(get started :reply) (get before :version) (get before :revision)
+                      (get before :effects) (get check :status) (get result :status)
+                      (get result :effects) (get after :version) (get after :revision)
+                      (get after :effects)
+                      {:examples (get check :examples) :rounds (get check :rounds)
+                       :refinements (get check :refinements) :searched (get check :searched)
+                       :examined (get check :examined)}]))))))
+(export run)

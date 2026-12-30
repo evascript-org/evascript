@@ -152,6 +152,9 @@
 (fn main []
   (rt-memory 0)
   (guard-call guard-entry 0)
+  (if (and (= (rt-zlen (arg-at 0)) 5) (rt-eq-bytes (arg-at 0) (z "synth") 5))
+    (do (rt-say (z "{\"schema\":\"evascript.synthesis-result/v1\",\"status\":\"incomplete\",\"reason\":\"controller_aborted\"}\n"))
+        (stop 3)) 0)
   (if (and (= (rt-zlen (arg-at 0)) 8) (rt-eq-bytes (arg-at 0) (z "timeline") 8))
     (do (rt-say (z "{\"schema\":\"evascript.timeline-result/v1\",\"status\":\"incomplete\",\"error\":\"INVALID_DATA_OR_IO\",\"driverCalls\":null}\n"))
         (stop 3)) 0)
