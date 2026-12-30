@@ -1,0 +1,80 @@
+; Composition is a set of scalar state writers plus reply and outbox
+; writers. All read the same immutable feature vector. The only commit
+; point is construction of a completely checked transition below.
+(import "std/collections" :as seq)
+(import "./domain.eva" :as d)
+(import "./model.eva" :as model)
+(import "./composition-fit.eva" :as trainer)
+(import "./composition-layout.eva" :as layout)
+(import "./composition-emit.eva" :as emit)
+
+(fn program? [p] (layout/program? p))
+(fn describe [p] (if (program? p) (layout/manifest p) nil))
+(fn source [p] (emit/source p))
+(fn valid-state? [p s] (= (d/dimension s) (layout/columns p)))
+(fn find-route [keys action j]
+  (cond (= j (count keys)) nil
+        (= action (get keys j)) j
+        :else (find-route keys action (+ j 1))))
+(fn route-for [p input]
+  (if (= (get p 1) :numeric)
+    (if (= (d/dimension input) (get p 4)) 0 nil)
+    (if (d/value? input) (find-route (get p 5) input 0) nil)))
+(fn value? [expr value] (or (= (first expr) :fixed) (d/value? value)))
+(fn events [ts order xs j out]
+  (if (= j (count order)) (if (d/effects? out) out nil)
+    (let [k (* 2 j) id (model/result (get ts k) xs)
+          t (get ts (+ k 1)) v (model/result t xs)]
+      (if (and (d/text? id) (value? t v))
+        (let [event (if (get order j) {:value v :id id} {:id id :value v})]
+          (events ts order xs (+ j 1) (seq/append out event))) nil))))
+(fn execute [m features route]
+  (let [output (first m) ports (get m 1) term (get (get m 2) route)
+        ; A constant has no ports. The checked scalar evaluator still
+        ; requires a nonempty environment. Validation forbids a :var here.
+        xs (if (empty? ports) [0] (map (lambda [k] (get features k)) ports))]
+    (cond (= output :effects) (events (first term) (get term 1) xs 0 [])
+          (= output :reply)
+            (let [v (model/result term xs)] (if (value? term v) [v] nil))
+          :else (model/result term xs))))
+(fn dispatch [p s input]
+  (let [route (route-for p input)]
+    (if (and (valid-state? p s) (not (= route nil)))
+      (let [features (d/features (get p 1) s input) n (layout/columns p)
+            outputs (map (lambda [m] (execute m features route)) (get p 6))
+            next (slice outputs 0 n) reply (get outputs n) batch (get outputs (+ n 1))]
+        (if (and (valid-state? p next) reply batch)
+          {:state next :reply (first reply) :effects batch} nil)) nil)))
+(fn stamp [p s] (if (valid-state? p s) [p s] nil))
+(fn admits? [p w]
+  (and (layout/vector-of? w 2) (= p (first w)) (valid-state? p (get w 1))))
+(fn project [p w]
+  (if (admits? p w)
+    (let [visible (get p 2) s (get w 1)] (if (= visible 0) (first s) (slice s 0 visible))) nil))
+(fn next-wrapped [p w input]
+  (if (admits? p w)
+    (let [r (dispatch p (get w 1) input)]
+      (if r (assoc r :state [p (get r :state)]) nil)) nil))
+(fn step [p s input] (if (program? p) (dispatch p s input) nil))
+(fn wrap [p s] (if (program? p) (stamp p s) nil))
+(fn view [w]
+  (if (and (layout/vector-of? w 2) (program? (first w))) (project (first w) w) nil))
+(fn advance [p w i] (if (program? p) (next-wrapped p w i) nil))
+(fn accepts? [p w] (and (program? p) (admits? p w)))
+(fn bind [p]
+  (if (program? p)
+    {:step (lambda [s i] (dispatch p s i)) :wrap (lambda [s] (stamp p s))
+     :view (lambda [w] (project p w)) :accepts? (lambda [w] (admits? p w))
+     :advance (lambda [w i] (next-wrapped p w i))}
+    nil))
+(fn matches? [p row]
+  (let [out (dispatch p (first row) (get row 1)) effects (get row 4)]
+    (and (= out {:state (get row 2) :reply (get row 3) :effects effects})
+         (= (d/layout (get out :effects)) (d/layout effects)))))
+(fn assemble [mode rows budget visible hidden]
+  (let [r (trainer/fit mode rows budget visible hidden) p (get r :program)]
+    (cond (not p) r
+          (and (program? p) (seq/every? (lambda [row] (matches? p row)) rows))
+            (assoc r :modules (layout/manifest p))
+          :else {:status :unknown :reason :replay :examined (get r :examined)})))
+(export assemble program? bind step wrap view advance accepts? source describe)

@@ -1,0 +1,202 @@
+; Active discovery is private to the evolution unit. Only immutable rows
+; produced by the guarded oracle reach this implementation. No application
+; callback, heap pointer, or raw field value appears in a separating proof.
+(fn evd-keys [m out i]
+  (if (>= i (rt-size out)) out
+    (do (rt-set out i (rt-nth m (* 2 i))) (evd-keys m out (+ i 1)))))
+(fn p-evolution-keys [args]
+  (let [m (rt-a args)]
+    (if (= (rt-kind m) RT-MAP) (evd-keys m (rt-new-seq RT-VEC (quot (rt-size m) 2)) 0)
+      (rt-new-seq RT-VEC 0))))
+
+; A row is [visible input next reply events facts next-facts]. Bit i
+; names the i-th allowed field. Bit 16 denotes a public discrepancy.
+(def EVD-PUBLIC 65536)
+(def EVD-LIMIT 1000000)
+(fn evd-usable [a b i bits]
+  (cond (= i (rt-size a)) bits
+        (and (rt-nth a i) (rt-nth b i)) (evd-usable a b (+ i 1) bits)
+        :else (evd-usable a b (+ i 1) (band bits (bxor -1 (shl 1 i))))))
+(fn evd-columns [rows i bits]
+  (if (or (= bits 0) (= i (rt-size rows))) bits
+    (let [r (rt-nth rows i)]
+      (evd-columns rows (+ i 1) (evd-usable (rt-nth r 5) (rt-nth r 6) 0 bits)))))
+(fn evd-diff [a b i bits]
+  (if (= i (rt-size a)) bits
+    (evd-diff a b (+ i 1)
+       (if (ec-same (rt-nth a i) (rt-nth b i)) bits (bor bits (shl 1 i))))))
+(fn evd-pair [a b p code allow]
+  (if (and (ec-same (rt-a a) (rt-a b)) (ec-same (rt-b a) (rt-b b)))
+    (let [before (band allow (evd-diff (rt-nth a 5) (rt-nth b 5) 0 0))
+          after (if (and (ec-same (rt-c a) (rt-c b))
+                         (ec-same (rt-nth a 3) (rt-nth b 3))
+                         (ec-same (rt-nth a 4) (rt-nth b 4)))
+                  (band allow (evd-diff (rt-nth a 6) (rt-nth b 6) 0 0))
+                  EVD-PUBLIC)]
+      ; If all changed successor fields already differ at the start,
+      ; this pair cannot contradict any proposed projection.
+      (if (band after (bxor -1 before))
+        (do (s32 p before) (s32 (+ p 4) after) (s32 (+ p 8) code) (+ p 12)) p))
+    p))
+(fn evd-edges [rows i j p allow]
+  (cond (>= i (rt-size rows)) p
+        (>= j i) (evd-edges rows (+ i 1) 0 p allow)
+        :else (evd-edges rows i (+ j 1)
+                (evd-pair (rt-nth rows j) (rt-nth rows i) p (+ (* j 128) i) allow) allow)))
+
+; A set H is sufficient precisely when identical (view,H,input) implies
+; identical (next-view,next-H,reply,ordered events) on the observed edges.
+; For every violated constraint any extension MUST include a differing
+; predecessor field. Branch on just those bits, and memoize visited sets.
+; Scratch offsets: start, end, visited, best size, best, alternate, ties,
+; tested sets, remaining comparison allowance, witness when infeasible.
+(fn evd-first [p end mask]
+  (cond (>= p end) 0
+        (and (not (band mask (m32 p))) (band mask (m32 (+ p 4)))) p
+        :else (evd-first (+ p 12) end mask)))
+; Charge only inspected constraints. Bound the scan *before* reading
+; the next entry. Exactly consuming the last credit is allowed. A proof
+; must use the same allowance as search, including the last witness.
+(fn evd-scan [q mask]
+  (let [base (m32 q) end (m32 (+ q 4)) credit (m32 (+ q 32))]
+    (if (< credit 0) 0
+      (let [size (quot (- end base) 12) short (< credit size)
+            stop (if short (+ base (* credit 12)) end)
+            edge (evd-first base stop (bor mask EVD-PUBLIC))]
+        (s32 (+ q 32)
+          (cond edge (- credit (+ 1 (quot (- edge base) 12)))
+                short -1
+                :else (- credit size)))
+        edge))))
+(fn evd-update [q mask size]
+  (cond (< size (m32 (+ q 12)))
+          (do (s32 (+ q 12) size) (s32 (+ q 16) mask) (s32 (+ q 20) 0)
+              (s32 (+ q 24) 1))
+        (= size (m32 (+ q 12)))
+          (do (s32 (+ q 20) mask) (s32 (+ q 24) (+ (m32 (+ q 24)) 1)))
+        :else 0))
+(fn evd-branch [q mask size choices]
+  (if (or (= choices 0) (>= size (m32 (+ q 12))) (< (m32 (+ q 32)) 0)) 0
+    (let [bit (band choices (- 0 choices))]
+      (evd-search q (bor mask bit) (+ size 1))
+      (evd-branch q mask size (- choices bit)))))
+(fn evd-search [q mask size]
+  (let [slot (+ (m32 (+ q 8)) mask)]
+    (if (or (m8 slot) (> size (m32 (+ q 12)))) 0
+      (let [edge (evd-scan q mask)]
+        (s8 slot 1)
+        (s32 (+ q 28) (+ 1 (m32 (+ q 28))))
+        (cond (< (m32 (+ q 32)) 0) 0
+              (not edge) (evd-update q mask size)
+              (not (m32 edge)) (s32 (+ q 36) (m32 (+ edge 8)))
+              :else (evd-branch q mask size (m32 edge)))))))
+(fn evd-output [keys out proof q mask i n]
+  (cond (= i (rt-size keys))
+          (do (s32 (+ out 4) n) (if proof (s32 (+ proof 4) n) 0) out)
+        (band mask (shl 1 i))
+          (do (rt-set out n (rt-nth keys i))
+              (if proof
+                (let [p (evd-scan q (- mask (shl 1 i)))]
+                  (rt-set proof n (rt-small (if p (m32 (+ p 8)) 0)))) 0)
+              (evd-output keys out proof q mask (+ i 1) (+ n 1)))
+        :else (evd-output keys out proof q mask (+ i 1) n)))
+(fn p-evolution-select [args]
+  (let [keys (rt-a args) rows (rt-b args) m (rt-size keys) n (rt-size rows)]
+    (if (or (> m 16) (> n 128)) (rt-fail (z "Invalid discovery matrix")) 0)
+    ; Reserve all escaping values first. Release the entire constraint
+    ; table and bitset on every result, including the budget exit.
+    (let [result (rt-new-seq RT-VEC 7) a (rt-new-seq RT-VEC m)
+          b (rt-new-seq RT-VEC m) proof (rt-new-seq RT-VEC m)
+          mark (m32 RT-HEAP) q (rt-alloc 40) width (shl 1 m) seen (rt-alloc width)
+          base (rt-alloc (+ 4 (* 6 (* n (- n 1)))))
+          end (evd-edges rows 1 0 base (evd-columns rows 0 (- width 1)))]
+      (mem-fill q 0 40) (mem-fill seen 0 width)
+      (s32 q base) (s32 (+ q 4) end) (s32 (+ q 8) seen)
+      (s32 (+ q 12) 17) (s32 (+ q 32) EVD-LIMIT)
+      (evd-search q 0 0)
+      ; Only a unique minimum needs evidence. Decide the status last:
+      ; running out during evidence extraction cannot approve a result.
+      (let [single (and (= (m32 (+ q 24)) 1) (>= (m32 (+ q 32)) 0))]
+        (if (not single) (s32 (+ proof 4) 0) 0)
+        (rt-set result 1 (evd-output keys a (if single proof 0) q (m32 (+ q 16)) 0 0)))
+      (rt-set result 2 (evd-output keys b 0 q (m32 (+ q 20)) 0 0))
+      (rt-set result 3 (rt-small (m32 (+ q 28))))
+      (rt-set result 4 proof)
+      (rt-set result 5 (rt-small (m32 (+ q 36))))
+      (let [left (m32 (+ q 32))]
+        (rt-set result 0 (rt-small (if (< left 0) -1 (m32 (+ q 24)))))
+        (rt-set result 6 (rt-small (if (< left 0) EVD-LIMIT (- EVD-LIMIT left)))))
+      (s32 RT-HEAP mark) result)))
+
+; The experiment frontier consists of reachable [view facts depth] triples.
+; attempts contains [node action] pairs, not transition results. Choose an
+; unanswered edge. Paired trials that separate two remaining projections
+; outrank input coverage. Once covered, test same-view contrasts first.
+(fn evd-bits [keys subset i bits]
+  (if (= i (rt-size keys)) bits
+    (evd-bits keys subset (+ i 1)
+      (if (evd-member subset (rt-nth keys i) 0) (bor bits (shl 1 i)) bits))))
+(fn evd-member [xs k i]
+  (cond (= i (rt-size xs)) false (ec-same k (rt-nth xs i)) true
+        :else (evd-member xs k (+ i 1))))
+(fn evd-marks [xs i seen freq]
+  (if (= i (rt-size xs)) 0
+    (let [x (rt-nth xs i) p (+ seen (* 4 (rt-integer (rt-a x))))
+          k (rt-integer (rt-b x)) f (+ freq (* 4 k))]
+      (s32 p (bor (m32 p) (shl 1 k))) (s32 f (+ 1 (m32 f)))
+      (evd-marks xs (+ i 1) seen freq))))
+; q holds the current best score, node, input, comparison node and reason.
+; The first 5 words are followed by the two competing field masks and
+; the set of allowed input bits. Ties follow declaration order.
+(fn evd-offer [q freq node bits peer depth kind k]
+  (if (= bits 0) 0
+    (do
+      (if (band bits 1)
+        (let [uses (m32 (+ freq (* 4 k)))
+              rank (if (and (= uses 0) (< kind 3)) 3 kind)
+              score (- (* rank 10000) (+ (* 32 uses) depth))]
+          (if (> score (m32 q))
+            (do (s32 q score) (s32 (+ q 4) node) (s32 (+ q 8) k)
+                (s32 (+ q 12) peer) (s32 (+ q 16) rank)) 0)) 0)
+      (evd-offer q freq node (shr bits 1) peer depth kind (+ k 1)))))
+(fn evd-contrast [q freq i j a b left right]
+  (let [delta (evd-diff (rt-b a) (rt-b b) 0 0)
+        first (band delta (m32 (+ q 20))) second (band delta (m32 (+ q 24)))
+        split (and (m32 (+ q 24)) (not (= (not first) (not second))))
+        open (band (m32 (+ q 28)) (bxor -1 (bor left right)))
+        kind (cond split 5 (and (not first) delta) 2 :else 0)]
+    (if kind
+      (do
+        (evd-offer q freq i (band right (bxor -1 left)) j (rt-integer (rt-c a)) kind 0)
+        (evd-offer q freq j (band left (bxor -1 right)) i (rt-integer (rt-c b)) kind 0)
+        (if split (evd-offer q freq j open i (rt-integer (rt-c b)) 4 0) 0)) 0)))
+(fn evd-peers [q nodes seen freq i j a left]
+  (if (= j i) 0
+    (let [b (rt-nth nodes j) right (m32 (+ seen (* j 4)))]
+      (if (and (or (not (= left right)) (m32 (+ q 24))) (ec-same (rt-a a) (rt-a b)))
+        (evd-contrast q freq i j a b left right) 0)
+      (evd-peers q nodes seen freq i (+ j 1) a left))))
+(fn evd-frontier [q nodes seen freq i]
+  (if (= i (rt-size nodes)) 0
+    (let [node (rt-nth nodes i) used (m32 (+ seen (* i 4)))]
+      (evd-offer q freq i (bxor used (m32 (+ q 28))) -1 (rt-integer (rt-c node)) 1 0)
+      (evd-peers q nodes seen freq i 0 node used)
+      (evd-frontier q nodes seen freq (+ i 1)))))
+(fn p-evolution-pick [args]
+  (let [nodes (rt-a args) pairs (rt-b args) n (rt-integer (rt-c args))
+        keys (rt-nth args 3) answer (rt-nth args 4)
+        result (rt-new-seq RT-VEC 4) mark (m32 RT-HEAP)
+        size (* 4 (rt-size nodes)) q (rt-alloc (+ size 96))
+        freq (+ q 32) seen (+ q 96)]
+    (mem-fill q 0 (+ size 96))
+    (s32 (+ q 20) (evd-bits keys (rt-nth answer 1) 0 0))
+    (s32 (+ q 24) (evd-bits keys (rt-nth answer 2) 0 0))
+    (s32 (+ q 28) (- (shl 1 n) 1))
+    (evd-marks pairs 0 seen freq)
+    (evd-frontier q nodes seen freq 0)
+    (let [found (m32 q)]
+      (rt-set result 0 (rt-small (m32 (+ q 4))))
+      (rt-set result 1 (rt-small (m32 (+ q 8))))
+      (rt-set result 2 (rt-small (m32 (+ q 12))))
+      (rt-set result 3 (rt-small (m32 (+ q 16))))
+      (s32 RT-HEAP mark) (if found result 0))))

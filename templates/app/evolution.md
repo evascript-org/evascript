@@ -11,9 +11,31 @@ eva run src/main.eva
 eva run src/decisions.eva
 eva run src/rollout.eva
 eva run src/rebuild.eva
+eva run src/discover.eva
+eva run src/connect.eva
+eva synth assets/school.json -o build/connected.eva
+eva check build/connected.eva
 eva synth assets/reservations.json -o build/recovered.eva
 eva check build/recovered.eva
 ```
+
+Start with `src/discover.eva`. A packing line exposes only a shipped count
+and a clock. When the rack and its display agree, two equally small
+explanations survive. Allow a simulated display to be off by one and
+EvaScript can test which field predicts the shipment. It also discovers
+the sealing queue needed to predict the next rack. Six writers read the
+same old state. Verify 156 histories before switching, then watch three
+shipments leave in the original order. Edit `permitted` in `src/line.eva`
+to restrict the experiments or disable them with `(live false)`.
+
+Run `src/connect.eva` to recover a training service and a register
+independently. They arrive in reverse order. The first trial with zero
+students leaves several orders possible. EvaScript skips a trial with
+one student because the rival programs agree. It tries two students,
+infers the order and state columns, and checks all 39 histories before
+connecting the first program's reply to the second program's input.
+The offline contract in `assets/school.json` produces the same standalone
+module from recorded examples. It cannot approve a live switch.
 
 In `src/reservations.eva` the stock service starts with no replacement and
 no training examples. The compiler supplies a learner. On each failed

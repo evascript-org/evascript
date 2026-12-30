@@ -106,6 +106,10 @@ if ./eva check "$base/examples/appointments/preview.eva"; then fail "accepted na
 ./Relay/dist/linux/Relay.elf
 ./eva run "$tmp/Relay/src/decisions.eva"
 ./eva run "$tmp/Relay/src/rollout.eva"
+./eva run "$tmp/Relay/src/discover.eva"
+./eva run "$tmp/Relay/src/connect.eva"
+./eva synth "$tmp/Relay/assets/school.json" -o "$tmp/Relay/build/connected.eva"
+./eva check "$tmp/Relay/build/connected.eva"
 cd "$base/examples/appointments"
 "$eva" check quote.eva
 [ "$("$eva" run quote.eva)" = "$(cat "$fixtures/target-quote.txt")" ] || fail "Linux quote differs"

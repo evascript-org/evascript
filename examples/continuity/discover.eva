@@ -1,0 +1,18 @@
+(import "./line.eva" :as line)
+
+; The ordinary histories cannot distinguish a rack from its display.
+; Run again with the declared experimental invariant enabled.
+(let [baseline (evolve-probe (line/live false))
+      change (line/replace-line) check (get change :decision)]
+  (print :reachable (get baseline :status) (get baseline :witness))
+  (if (not (= (get change :status) :committed)) (fail (str "Cannot switch " (get change :status))) nil)
+  (print :experiment (first (filter (lambda [p] (= (get p :reason) :separate)) (get check :probes))))
+  (print :hidden (get check :hidden) :evidence (get check :evidence))
+  (print :modules (get check :modules))
+  (print :probes (get check :experiments) :comparisons (get check :examined))
+  (print :committed (get check :chosen) :effects (get change :effects))
+  (let [a (evolve-step (get change :session) 5)
+        b (evolve-step (get a :session) 2)
+        c (evolve-step (get b :session) 5)]
+    (print :shipped (get a :reply) (get b :reply) (get c :reply))
+    (print :last (get c :effects))))

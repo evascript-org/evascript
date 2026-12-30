@@ -6,7 +6,13 @@
 
 EvaScript is a self-hosted language with Lisp-style syntax. Write ordinary `.eva` files, compile them to Windows x64, Linux x86-64 or WebAssembly. Generate [Android native sources](docs/android-native.md) for NDK Clang. Then use the native EvaView workbench to follow an action from the UI to the decision and the data it changed.
 
-## 5.0.0-preview.2 · Rebuilding a running module
+## 5.0.0-preview.3 · Discover missing state and connect modules
+
+[What does a replacement need to remember?](docs/discovery.md)
+The packing line finds two missing state fields by testing whether its
+display can be wrong. The school rebuilds two services separately, then
+uses just two probes to learn their order and state columns. It verifies
+all 39 declared histories before switching. A tie leaves the old system running.
 
 The [inventory example](docs/synthesis.md) starts without a candidate or training rows.
 Four counterexamples teach it to handle stock limits and issue consecutive receipts.
@@ -19,6 +25,8 @@ Use the verified SDK artifact from a successful [main build](https://github.com/
 eva new Depot --template evolution
 eva test Depot
 eva run Depot/src/rebuild.eva
+eva run Depot/src/discover.eva
+eva run Depot/src/connect.eva
 ```
 
 ## Create your first app

@@ -97,7 +97,12 @@
   (app-evolution-file dir (z "rollout.eva"))
   (app-evolution-file dir (z "reservations.eva"))
   (app-evolution-file dir (z "rebuild.eva"))
+  (app-evolution-file dir (z "line.eva"))
+  (app-evolution-file dir (z "discover.eva"))
+  (app-evolution-file dir (z "school.eva"))
+  (app-evolution-file dir (z "connect.eva"))
   (app-write dir (z "assets/reservations.json") (sdk-source (z "examples/continuity/reservations.json")))
+  (app-write dir (z "assets/school.json") (sdk-source (z "examples/continuity/school.json")))
   (app-write dir (z "tests/smoke.eva") (app-template (z "evolution-test.eva") id)))
 (fn app-new []
   (if (not (m32 APP-ROOT)) (die (z "Usage: eva new <directory> [--template web|console|desktop|android|evolution]") 0) 0)

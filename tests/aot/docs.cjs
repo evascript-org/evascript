@@ -62,7 +62,7 @@ try {
 }finally{clean()}
 // This small checker implements the subset used by the checked-in schemas.
 // Fail on new keywords until this independent test can exercise them.
-const supported=new Set(["$schema","title","required","type","properties","const","enum","pattern",
+const supported=new Set(["$schema","title","description","required","type","properties","const","enum","pattern",
   "minimum","maximum","minLength","maxLength","minItems","maxItems","items","prefixItems","if","then","else",
   "$ref","$defs","allOf","anyOf","additionalProperties"]);
 function matches(schema,v,root=schema){
@@ -96,6 +96,17 @@ const trace=JSON.parse(text("docs/schemas/trace-v1.json"));
 const synthesis=JSON.parse(text("docs/schemas/synthesis-v1.json"));
 const sample=JSON.parse(text("examples/continuity/reservations.json"));
 assert(matches(synthesis,sample));
+const composition=JSON.parse(text("docs/schemas/composition-v1.json"));
+const grouped={...sample,schema:"evascript.composition/v1"};
+assert(matches(composition,grouped));
+const school=JSON.parse(text("examples/continuity/school.json"));
+assert(matches(composition,school));
+assert(!matches(composition,{...school,mode:"actions"}));
+assert(!matches(composition,{...school,components:[school.components[0]]}));
+assert(matches(composition,{...grouped,mode:"actions",cases:[[[1],"add",[3],2,[]]]}));
+for (const bad of [sample,{...grouped,mode:"machine"},{...grouped,cases:[[1,1,2,2,[]]]},
+    {...grouped,cases:[[[0],"add",[1],0,[]]]},{...grouped,extra:1}])
+  assert(!matches(composition,bad),JSON.stringify(bad));
 assert(matches(synthesis,JSON.parse(text("tests/aot/synthesis-android/contract.json"))));
 assert(matches(synthesis,{...sample,mode:"machine",cases:[["idle","start","running",null,[]]]}));
 for (const bad of [{mode:"code"},{extra:1},{budget:1000001},{cases:[]},
@@ -115,4 +126,4 @@ for(const project of ["appointments","loans"]){
   actual.steps[0].push("extra");
   assert(!matches(trace,actual));
 }
-console.log(documents.length+" guides, "+links+" local links, "+programs+" programs, diagnostic, trace and synthesis examples checked.");
+console.log(documents.length+" guides, "+links+" local links, "+programs+" programs, diagnostic, trace, synthesis and composition examples checked.");

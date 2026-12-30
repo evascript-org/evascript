@@ -1,0 +1,9 @@
+(import "./school.eva" :as school)
+(let [change (school/connect) d (get change :decision)]
+  (if (not (= (get change :status) :committed)) (fail (str "Cannot connect " (get d :witness))) nil)
+  (print :probes (get d :probes))
+  (print :order (get d :order) :wiring (get d :modules))
+  (print :comparisons (get d :examined) :committed (get d :chosen))
+  (let [today (evolve-step (get change :session) 2)
+        tomorrow (evolve-step (get today :session) 2)]
+    (print :graduates (get today :reply) (get tomorrow :reply))))

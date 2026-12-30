@@ -54,8 +54,8 @@ jobs:
         if: github.event_name == 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: EvaScript-5.0.0-preview.2-x64
-          path: bin/check/EvaScript-5.0.0-preview.2-x64.zip
+          name: EvaScript-5.0.0-preview.3-x64
+          path: bin/check/EvaScript-5.0.0-preview.3-x64.zip
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
@@ -104,6 +104,11 @@ jobs:
           node tests-source/tests/aot/apps.cjs ./eva-linux.elf
           node tests-source/tests/aot/synthesis.cjs ./eva-linux.elf
           node tests-source/tests/aot/synthesis-parity.cjs ./eva-linux.elf
+          node tests-source/tests/aot/discovery.cjs ./eva-linux.elf
+          node tests-source/tests/aot/discovery-models.cjs ./eva-linux.elf
+          node tests-source/tests/aot/composition.cjs ./eva-linux.elf
+          node tests-source/tests/aot/pipeline-models.cjs ./eva-linux.elf
+          node tests-source/tests/aot/discovery-chain.cjs ./eva-linux.elf
           ./eva-linux.elf run tests-source/tests/aot/synthesis.eva
       - name: Compare Pocket edits and recovery across native C and WebAssembly
         shell: bash

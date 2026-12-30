@@ -117,4 +117,4 @@
   (let [out (dispatch p (first r) (get r 1))]
     (and (= out {:state (get r 2) :reply (get r 3) :effects (get r 4)})
          (= (d/layout (get out :effects)) (d/layout (get r 4))))))
-(export program? bind matches? step wrap accepts? view advance)
+(export program? bind matches? step wrap accepts? view advance scalar? output? result)

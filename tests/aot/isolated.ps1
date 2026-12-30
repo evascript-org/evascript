@@ -1,5 +1,5 @@
 # Test harness only. All compilations and archive writing are done by eva.exe.
-param([string]$Release="bin/v5.0.0-preview.2")
+param([string]$Release="bin/v5.0.0-preview.3")
 $ErrorActionPreference = "Stop"
 $project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "../..")).Path
 $build = (Resolve-Path -LiteralPath $Release).Path

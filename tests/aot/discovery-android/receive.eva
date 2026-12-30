@@ -1,0 +1,31 @@
+; Only the synthesized module and the handoff ABI enter this build.
+(import "./generated.eva" :as g)
+(evolution kiosk
+  (current :v2 g/advance g/view)
+  (handoff :tickets [s] (g/accepts? s)))
+
+(fn stop [receipt] (print (json receipt)) (bytes))
+(fn advance [r action deliver]
+  (let [s (get r :session) step (evolve-step s action)]
+    (if (= :invalid (get step :status))
+      (let [w (get step :witness)]
+        (stop [:invalid (get w :kind) (get w :id) (get w :index)
+               (= s (get step :session)) (get step :effects)]))
+      (let [saved (evolve-save (get step :session))]
+        (if (or (= action 9) (not (= :saved (get saved :status))))
+          (fail "Unexpected acceptance or checkpoint failure") nil)
+        (map deliver (get step :effects))
+        (print (json [(get r :status) (get r :revision) (get r :effects)
+                      (get step :reply) (get saved :version) (get saved :revision)
+                      (get saved :effects)]))
+        (get saved :bytes)))))
+
+(fn request [method frame deliver]
+  (let [r (evolve-resume kiosk frame)]
+    (cond (not (= :resumed (get r :status)))
+            (stop [(get r :status) (get r :reason) (get r :effects)])
+          (= method "one") (advance r 1 deliver)
+          (= method "bulk") (advance r 2 deliver)
+          (= method "unknown") (advance r 9 deliver)
+          :else (fail "Unknown ticket method"))))
+(export request)

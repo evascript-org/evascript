@@ -1,0 +1,273 @@
+; Only this private unit can inspect a session. The compiler supplies the
+; learner as a data-only function. Probe receipts contain paths and field
+; names, never the oracle, additional states, or a consumable approval.
+(fn ds-add [xs item] (ordered (cons item (flip xs))))
+(fn ds-join [a b] (reduce ds-add a b))
+(fn ds-number? [x] (integer-in? x -536870912 536870911))
+(fn ds-vector [x] (if (= (type x) :vector) x [x]))
+(fn ds-dim [x]
+  (cond (ds-number? x) 0
+        (and (= (type x) :vector) (<= 1 (count x) 16)
+             (reduce (lambda [ok v] (and ok (ds-number? v))) true x)) (count x)
+        :else -1))
+(fn ds-name-bytes? [b i]
+  (if (= i (count b)) true
+    (let [x (get b i)]
+      (and (or (<= 65 x 90) (<= 97 x 122) (<= 48 x 57) (= x 45) (= x 95))
+           (ds-name-bytes? b (+ i 1))))))
+(fn ds-name? [key]
+  (and (= (type key) :keyword)
+       (let [b (utf8 (str key))]
+         (and (<= 2 (count b) 64) (ds-name-bytes? b 1)))))
+(fn ds-less? [a b i]
+  (cond (= i (count a)) true (= i (count b)) false
+        (= (get a i) (get b i)) (ds-less? a b (+ i 1))
+        :else (< (get a i) (get b i))))
+(fn ds-insert [out k]
+  (let [code (utf8 (str k)) low (filter (lambda [x] (ds-less? (utf8 (str x)) code 1)) out)]
+    (ds-join (ds-add low k) (slice out (count low)))))
+(fn ds-facts [keys state]
+  (map (lambda [k] (let [x (if (= (type state) :map) (get state k) nil)] (if (ds-number? x) x nil))) keys))
+(fn ds-read [state read hidden]
+  (ds-join (ds-vector (read state)) (ds-facts hidden state)))
+(fn ds-failure [status kind]
+  {:status status :witness {:kind kind :side :discovery :history []}})
+(fn ds-node [s keys state sent scenario history edit]
+  (let [v (project (get s :active) state)]
+    {:state state :view v :facts (ds-facts keys state) :sent sent
+     :scenario scenario :history history :edit edit}))
+(fn ds-origin [node]
+  (let [p {:scenario (get node :scenario) :history (get node :history)}]
+    (if (get node :edit) (assoc p :intervention (get node :edit)) p)))
+(fn ds-path [node input]
+  (assoc (ds-origin node) :history (ds-add (get node :history) input)))
+(fn ds-bad-state [d origin]
+  (assoc d :failure {:status :invalid :witness (assoc origin :kind :state-shape :side :current)}))
+(fn ds-known? [nodes node i]
+  (cond (= i (count nodes)) false
+        (and (<= (count (get (get nodes i) :history)) (count (get node :history)))
+             (__evolution-same? (get (get nodes i) :state) (get node :state))) true
+        :else (ds-known? nodes node (+ i 1))))
+(fn ds-enqueue [s d node]
+  (let [path (get node :history) pool (get d :nodes)]
+    (cond (not (and (= :map (type (get node :state))) (= (ds-dim (get node :view)) (get d :width))))
+            (ds-bad-state d (ds-origin node))
+          (or (>= (count path) (get s :depth)) (ds-known? pool node 0)) d
+          :else (assoc d :nodes (ds-add pool node)
+                         :frontier (ds-add (get d :frontier)
+                                     [(get node :view) (get node :facts) (count path)])))))
+(fn ds-starts [s d i]
+  (if (or (get d :failure) (> i (count (get s :scenarios)))) d
+    (let [origin (simulation s i) state (get origin :state)]
+      (if (not (= (type state) :map)) (ds-bad-state d {:scenario i :history []})
+        (ds-starts s (ds-enqueue s d (ds-node s (get d :keys) state (get origin :sent) i [] nil))
+                   (+ i 1))))))
+; Intervention is opt-in. Vary a single field by one unit at the live cut.
+; Check the declared invariant before calling the projection, and require
+; the entire public view to stay fixed. Never edit an existing session.
+(fn ds-vary [s d key delta]
+  (let [guard (get s :intervene) state (get s :state) value (+ (get state key) delta)]
+    (if (or (get d :failure) (not (ds-number? value))) d
+      (let [other (assoc state key value) valid (__evolution-query (lambda [] (guard other)))]
+        (cond (not (= (type valid) :bool)) (assoc d :failure (ds-failure :invalid :intervention))
+              (not valid) d
+              :else (let [node (ds-node s (get d :keys) other (get s :sent) 0 [] [key delta])]
+                      (if (__evolution-same? (get node :view) (get (first (get d :nodes)) :view))
+                        (ds-enqueue s d node) d)))))))
+(fn ds-extend [s d]
+  (if (or (get d :failure) (not (get s :intervene))) d
+    (reduce (lambda [acc k] (ds-vary s (ds-vary s acc k 1) k -1)) d (get d :keys))))
+(fn ds-initial [s]
+  (let [state (get s :state) request (get s :discover) allow (get request 2)]
+    (cond (= (get request 1) 0) {:failure (ds-failure :unknown :probe-budget)}
+          (not (= (type state) :map)) {:failure (ds-failure :invalid :state-shape)}
+          (and (not allow) (> (count state) 128)) {:failure (ds-failure :invalid :field-limit)}
+          :else
+          (let [eligible (lambda [k] (and (ds-name? k) (ds-number? (get state k))))
+                keys (if allow allow (filter eligible (__evolution-keys state)))
+                dim (ds-dim (project (get s :active) state))]
+            (cond (or (< dim 0) (> (count keys) 16))
+                    {:failure (ds-failure :invalid (if (< dim 0) :projection :field-limit))}
+                  (not (reduce (lambda [ok k] (and ok (eligible k))) true keys))
+                    {:failure (ds-failure :invalid :field)}
+                  :else
+                    (ds-extend s (ds-starts s
+                      {:width dim :keys (reduce ds-insert [] keys) :nodes [] :frontier []
+                       :attempts [] :rows [] :traces [] :hypotheses 0
+                       :selection [1 [] [] 0 [] 0]} 0)))))))
+
+; A separating pair is indexed into the probe transcript. The indices
+; alone suffice to reproduce it, including approved counterfactuals.
+(fn ds-pair [code]
+  (let [j (% code 128)] [(/ (- code j) 128) j]))
+(fn ds-gap [left right]
+  (cond (not (__evolution-same? (get left 2) (get right 2))) :projection
+        (not (__evolution-same? (get left 3) (get right 3))) :reply
+        (not (__evolution-same? (get left 4) (get right 4))) :effects
+        :else :successor))
+; Remove one chosen field. The witness is a pair that now agrees on all
+; remaining inputs but loses either a public output or a required successor.
+(fn ds-evidence [d]
+  (let [answer (get d :selection) fields (get answer 1) rows (get d :rows)]
+    (map (lambda [field]
+      (let [code (get (get answer 4) (ds-column fields field 0))
+            pair (ds-pair code) i (first pair) j (get pair 1)
+            a (get rows i) b (get rows j) kind (ds-gap a b)
+            record {:field field :left i :right j :kind kind}]
+        (if (= kind :successor)
+          (assoc record :predicts
+            (filter (lambda [k]
+              (let [at (ds-column (get d :keys) k 0)]
+                (and (not (= k field))
+                     (not (__evolution-same? (get (get a 6) at) (get (get b 6) at)))))) fields))
+          record))) fields)))
+(fn ds-account [d result]
+  (let [cost (get result 6) peak (get d :peak-constraints 0)]
+    (assoc d :selection result :hypotheses (+ (get d :hypotheses) (get result 3))
+             :constraints (+ (get d :constraints 0) cost)
+             :peak-constraints (if (> cost peak) cost peak))))
+(fn ds-record [d pick node input next out]
+  (let [prior (get d :selection) peer (get pick 2)
+        item [(get node :view) input (get next :view) (get out :reply) (get out :effects)
+              (get node :facts) (get next :facts)]
+        rows (ds-add (get d :rows) item) result (__evolution-select (get d :keys) rows)
+        reason (get [:none :explore :contrast :cover :prepare :separate :wire] (get pick 3))
+        entry (assoc (ds-path node input) :reason reason)
+        base (if (= reason :wire) (assoc entry :wirings (get pick 4)) entry)
+        trace (if (or (= reason :prepare) (= reason :separate))
+                (assoc base :competing [(get prior 1) (get prior 2)]) base)
+        record (if (< peer 0) trace
+                 (assoc trace :against (ds-path (get (get d :nodes) peer) input)))
+        changed (cond (< (first result) 0) (assoc record :incomplete :hypothesis-limit)
+                      (= (slice prior 0 3) (slice result 0 3)) record
+                      :else (assoc record :hypothesis (get result 1) :alternatives (first result)))]
+    (assoc (ds-account d result) :attempts (ds-add (get d :attempts) (slice pick 0 2))
+                                 :traces (ds-add (get d :traces) changed) :rows rows)))
+(fn ds-request [s d pick]
+  (let [node (get (get d :nodes) (first pick)) input (get (get s :inputs) (get pick 1))
+        path (ds-path node input) old (get s :active)
+        out (transition old (get node :state) input (get node :sent)) state (get out :state)]
+    (if (or (get out :error) (not (= (type state) :map)))
+      (assoc d :traces (ds-add (get d :traces) (assoc path :reason :invalid))
+               :failure {:status :invalid
+                         :witness (assoc path :kind (get out :error :state-shape) :side :current)})
+      (let [next (ds-node s (get d :keys) state (get out :sent)
+                          (get node :scenario) (get path :history) (get node :edit))
+            pool (ds-enqueue s d next)]
+        (if (get pool :failure)
+          (assoc pool :traces (ds-add (get d :traces) (assoc path :reason :invalid)))
+          (ds-record pool pick node input next out))))))
+(fn ds-run [s d limit]
+  (cond (get d :failure) d
+        (<= (first (get d :selection)) 0) d
+        (>= (count (get d :attempts)) limit)
+          (assoc d :exhausted (= (count (get d :attempts))
+                                 (* (count (get d :frontier)) (count (get s :inputs)))))
+        :else
+          (let [pick (__evolution-pick (get d :frontier) (get d :attempts)
+                       (count (get s :inputs)) (get d :keys) (get d :selection))]
+            (if pick
+              (let [trial (dw-plan s d pick) pool (get trial :survey) chosen (get trial :pick)]
+                (if chosen (ds-run s (ds-request s pool chosen) limit) pool))
+              (assoc d :exhausted true)))))
+(fn ds-summary [d]
+  (let [traces (get d :traces []) answer (get d :selection [0 [] [] 0 [] 0])
+        choices (first answer)
+        stats {:experiments (count traces) :probes traces :hypotheses (get d :hypotheses 0)
+               :constraints (get d :constraints 0) :peak-constraints (get d :peak-constraints 0)
+               :planning (get d :planning 0) :exhausted (get d :exhausted false)}]
+    (cond (get d :failure)
+            (assoc stats :status (get (get d :failure) :status) :witness (get (get d :failure) :witness))
+          (< choices 0) (assoc stats :status :unknown :witness {:kind :hypothesis-limit :side :discovery})
+          (= choices 0) (assoc stats :status :conflict
+                          :witness {:kind :missing-state :side :discovery :pair (ds-pair (get answer 5))})
+          (> choices 1)
+            (assoc stats :status :ambiguous :alternatives choices
+              :witness {:kind :indistinguishable-fields :side :discovery
+                        :first (get answer 1) :second (get answer 2)})
+          :else (assoc stats :status :observed :alternatives 1 :hidden (get answer 1)
+                       :evidence (ds-evidence d) :witness nil))))
+(fn ds-survey [s]
+  (ds-run s (ds-initial s) (get (get s :discover) 1)))
+(fn evolve-probe [session]
+  (let [s (fields session :session)]
+    (if (and s (not (get s :error)) (get s :discover) (not (get s :committed)))
+      (__evolution-data (ds-summary (ds-survey s)))
+      (assoc (ds-failure :invalid :discover) :experiments 0 :probes []))))
+; The public projection stays unchanged. A writer's private coordinates
+; must nevertheless match the oracle at the cut and on every successor.
+(fn ds-compare [s raw state path name]
+  (if (get s :discover)
+    (let [fields (get s :hidden) full (get state 1)
+          expected (ds-facts fields raw) actual (slice full (- (count full) (count fields)))]
+      (if (__evolution-same? expected actual) nil
+        {:reject (assoc (problem :successor :candidate name path) :fields fields)})) nil))
+(fn ds-capture [s frame input left after]
+  (let [state (get frame :state) keys (get s :columns)]
+    [(project (get s :active) state) input after (get left :reply) (get left :effects)
+     (ds-facts keys state) (ds-facts keys (get left :state))]))
+(fn ds-column [keys k i]
+  (if (= k (get keys i)) i (ds-column keys k (+ i 1))))
+(fn ds-pack [view facts indices]
+  (ds-join (ds-vector view) (map (lambda [i] (get facts i)) indices)))
+(fn ds-rows [d hidden]
+  (let [columns (map (lambda [k] (ds-column (get d :keys) k 0)) hidden)]
+    (map (lambda [row]
+      [(ds-pack (first row) (get row 5) columns)
+       (get row 1) (ds-pack (get row 2) (get row 6) columns) (get row 3) (get row 4)])
+      (get d :rows))))
+(fn ds-normalize [row width]
+  (if (and (= (type row) :vector) (= (count row) 5)
+           (= (ds-dim (first row)) width) (= (ds-dim (get row 2)) width))
+    [(ds-vector (first row)) (get row 1) (ds-vector (get row 2)) (get row 3) (get row 4)] nil))
+(fn ds-fit [s progress allowance]
+  (let [spec (get s :rebuild) assemble (get spec 7) d (get progress :survey)
+        width (if d (get d :width) (ds-dim (project (get s :active) (get s :state))))
+        rows (if d (get progress :rows) (map (lambda [row] (ds-normalize row width)) (get progress :rows)))]
+    (let [r (or (and d (get d :proposal))
+                (assemble (or (get s :bank) (get spec 2)) rows allowance width (get s :hidden [])))]
+      ; A wider bank may be waiting for another hidden coordinate. Only
+      ; blame the probe budget when the frontier still has unanswered edges.
+      (if (and d (get s :bank) (= (get r :reason) :width)
+               (not (get d :exhausted))
+               (= (count (get d :attempts)) (get (get s :discover) 1))
+               (let [w (get r :witness) required (get w :required) observed (get w :observed)]
+                 (and (<= required 15)
+                      (<= 1 (- required observed) (- (count (get d :keys)) (count (get s :hidden)))))))
+        (assoc r :status :unknown :reason :probe-budget)
+        r))))
+(fn ds-learn [s d progress]
+  (let [info (ds-summary d) hidden (get info :hidden []) status (get info :status)
+        next (assoc progress :survey d :summary info :rows (get d :rows [])
+                            :searched (if (get progress :survey) (get progress :searched)
+                                        (get d :planning 0)))]
+    (if (= status :observed)
+      (try-program (assoc s :hidden hidden :columns (get d :keys) :public-width (get d :width))
+                   (assoc next :rows (ds-rows d hidden)))
+      (no-model s next status (get info :witness)))))
+; The verifier already executed this old edge. Reuse it without another
+; oracle call. Recompute the entire distinguishing set and the dependency
+; graph because a counterexample can invalidate the previous projection.
+(fn ds-refine [s progress check]
+  (let [d (get progress :survey) w (get check :witness) row (get check :captured)
+        rows (get d :rows)]
+    (cond (not row) (progress-report s check progress)
+          (or (not (= (ds-dim (first row)) (get d :width)))
+              (not (= (ds-dim (get row 2)) (get d :width))))
+            (no-model s progress :invalid (limit-at s :projection w))
+          (has-input? rows row 0) (no-model s progress :conflict w)
+          (>= (count rows) 128) (no-model s progress :unknown (limit-at s :example-limit w))
+          :else
+            (let [all (ds-add rows row) result (__evolution-select (get d :keys) all)
+                  updated (assoc (ds-account d result) :rows all :proposal nil)]
+              (ds-learn s updated (assoc progress :refinements (ds-add (get progress :refinements) w)))))))
+(fn ds-report [r progress]
+  (let [info (get progress :summary {}) ready (= (get r :status) :ready)]
+    (assoc r :modules (if ready (get progress :modules) [])
+             :order (if ready (or (get progress :order) []) [])
+             :hidden (get info :hidden []) :evidence (get info :evidence [])
+             :probes (get info :probes []) :experiments (get info :experiments 0)
+             :constraints (get info :constraints 0) :peak-constraints (get info :peak-constraints 0)
+             :hypotheses (get info :hypotheses 0) :alternatives (get info :alternatives 0)
+             :planning (get info :planning 0) :exhausted (get info :exhausted false))))
+(export evolve-probe)

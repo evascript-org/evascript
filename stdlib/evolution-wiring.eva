@@ -1,0 +1,48 @@
+; With a bank of recovered programs, two legal routes can make different
+; predictions for an input the oracle has never seen. Try the routes in
+; isolation first. Query the running implementation only on the chosen
+; edge. No bank or no disagreement falls back to state discovery.
+(fn dw-step [s d hidden path]
+  (let [bank (get s :bank)
+        route (map (lambda [x] [(get x 1) (get bank (first x))]) path)
+        p [:pipeline-v1 :numeric (get d :width) hidden 0 route]]
+    (get (executable (get s :rebuild) p) :step)))
+(fn dw-untried [s d query i k spent]
+  (let [nodes (get d :nodes) actions (get s :inputs)
+        cost (get query :cost) charge (+ spent cost)]
+    (cond (or (>= i (count nodes)) (> charge (get query :budget)))
+            {:spent spent}
+          (= k (count actions)) (dw-untried s d query (+ i 1) 0 spent)
+          (has-input? (get d :attempts) [i k] 0) (dw-untried s d query i (+ k 1) spent)
+          :else
+            (let [node (get nodes i) input (get actions k)
+                  state (ds-pack (get node :view) (get node :facts) (get query :indices))
+                  a (get query :left) b (get query :right)]
+              (if (__evolution-same? (a state input) (b state input))
+                (dw-untried s d query i (+ k 1) charge)
+                {:spent charge :pick [i k -1 6 (get query :wires)]})))))
+(fn dw-distinguish [s d hidden wires budget]
+  (let [indices (map (lambda [k] (ds-column (get d :keys) k 0)) hidden)
+        left (dw-step s d hidden (get wires :first)) right (dw-step s d hidden (get wires :second))
+        cost (* 2 (count (get s :bank)))]
+    ; Inspect at most 64 unasked edges per planning pass. Charge both
+    ; complete chains even if one stage rejects its input early.
+    (dw-untried s d {:cost cost :budget (if (< budget (* cost 64)) budget (* cost 64)) :indices indices
+                      :left left :right right :wires wires} 0 0 0)))
+(fn dw-plan [s d fallback]
+  (let [bank (get s :bank) answer (get d :selection)]
+    (if (and bank (not (empty? (get d :rows))) (= 1 (first answer)))
+      (let [spec (get s :rebuild) link (get spec 7) hidden (get answer 1)
+            spent (get d :planning 0) allowance (- (get spec 4) spent)
+            result (link bank (ds-rows d hidden) allowance (get d :width) hidden)
+            status (get result :status) used (get result :examined)]
+        (cond (= :ambiguous status)
+                (let [trial (dw-distinguish s d hidden (get result :witness) (- allowance used))]
+                  {:pick (or (get trial :pick) fallback)
+                   :survey (assoc d :planning (+ spent used (get trial :spent)))})
+              ; A missing dimension may still be discovered. Reconsider
+              ; the field set before giving up on an apparent conflict.
+              (or (= :width (get result :reason)) (= status :conflict))
+                {:pick fallback :survey (assoc d :planning (+ spent used))}
+              :else {:survey (assoc d :proposal result)}))
+      {:pick fallback :survey d})))

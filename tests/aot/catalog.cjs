@@ -16,7 +16,7 @@ try{
   const api=description.evolution.flatMap(unit=>unit.exports.map(row=>row[0]));
   assert.equal(new Set(api).size,api.length);
   assert.deepEqual([...api].sort(),["evolve-accept","evolve-check","evolve-commit","evolve-merge",
-    "evolve-observe","evolve-rebuild","evolve-resume","evolve-save","evolve-start","evolve-step"]);
+    "evolve-observe","evolve-probe","evolve-rebuild","evolve-resume","evolve-save","evolve-start","evolve-step"]);
   write("entry.eva","["+api.join(" ")+"]");
   for (const target of ["windows","linux","wasm"]) check(target,true);
   let symbols=api.length;

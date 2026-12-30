@@ -1,0 +1,179 @@
+; Verification is independent from finding a field set or a wiring.
+(import "std/synthesis" :as sy)
+(import "../../examples/continuity/line.eva" :as line)
+(import "../../examples/continuity/school.eva" :as school)
+
+(fn expect [x y] (if (= x y) true (fail (str "Expected " y " but received " x))))
+(fn refused [live r status]
+  (expect (get r :status) status)
+  (expect (get r :effects) [])
+  (expect (get r :session) live)
+  (expect (get r :program) nil))
+(fn why [r] (get (get r :witness) :kind))
+
+; Two observed correlations, one hidden successor and one false friend.
+(let [live (line/live false) probe (evolve-probe live)]
+  (expect (get probe :status) :ambiguous)
+  (expect (get probe :alternatives) 2)
+  (expect (why probe) :indistinguishable-fields)
+  (refused live (evolve-rebuild live) :ambiguous))
+(let [live (line/live true) probe (evolve-probe live)
+      trials (get probe :probes) split (first (filter (lambda [t] (= (get t :reason) :separate)) trials))
+      evidence (get probe :evidence) proof (evolve-check live) p (get proof :program)]
+  (expect (get probe :status) :observed)
+  (expect (get probe :hidden) [:rack :sealing])
+  (expect (get probe :experiments) 48)
+  (expect (get probe :binding) nil)
+  (expect (get probe :program) nil)
+  (expect (get split :competing) [[:display] [:rack]])
+  (expect (get split :history) (get (get split :against) :history))
+  (expect (get split :intervention) [:display 1])
+  (expect (map (lambda [w] (get w :field)) evidence) [:rack :sealing])
+  (expect (map (lambda [w] (get w :kind)) evidence) [:projection :successor])
+  (expect (get (get evidence 1) :predicts) [:rack])
+  (expect (get proof :status) :ready)
+  (expect (get proof :examined) 156)
+  (expect (get proof :evidence) evidence)
+  (expect (get proof :probes) trials)
+  (expect (get proof :modules) (sy/describe p))
+  (expect (get proof :migrated) [p [12 31 4 3]])
+  (refused live (evolve-commit live probe) :stale)
+  (refused live (evolve-commit live (assoc proof :hidden [:display :sealing])) :stale)
+  (refused live (evolve-commit live (assoc proof :probes [])) :stale)
+  (refused live (evolve-commit live (assoc proof :evidence [])) :stale)
+  (let [other (line/live true) later (get (evolve-step live 1) :session)]
+    (refused other (evolve-commit other proof) :stale)
+    (refused later (evolve-commit later proof) :stale))
+  (let [review (evolve-observe live :shipping [1 3] [19 33])
+        bad (evolve-observe live :shipping [1 3] [18 33])
+        ok (evolve-check review) wrong (evolve-check bad)
+        switch (evolve-accept live review ok) target (get switch :session)]
+    (expect (get wrong :status) :conflict)
+    (expect (why wrong) :observation)
+    (refused live (evolve-accept live bad wrong) :conflict)
+    (refused live (evolve-accept live review proof) :stale)
+    (expect (get switch :status) :committed)
+    (expect (get switch :effects) [])
+    (expect (get (evolve-step target 5) :reply) 4)
+    (expect (get (evolve-probe target) :status) :invalid)
+    (expect (get (evolve-rebuild target) :status) :invalid)))
+
+; With no scenarios, two reachable histories land on the same public
+; value but leave a different increment for the next operation.
+(fn see [s] (get s :total))
+(fn advance [s x]
+  (let [n (+ (get s :increment) (get s :total))]
+    {:state (assoc s :total n :noise (+ 1 (get s :noise)) :increment x)
+     :reply n :effects []}))
+(def seed {:total 9 :increment 1 :noise 22 :audit "NOT-A-FEATURE"})
+(evolution gate (initial seed)
+  (current :v1 advance see) (rebuild :v2 :numeric [] 500000)
+  (inputs [1 2 3]) (depth 3) (budget 1000) (discover 32)
+  (preserve :total [a b] (= a b)))
+(let [live (evolve-start gate) result (evolve-rebuild live) d (get result :decision)
+      p (get result :program) moved (evolve-step (get result :session) 7)]
+  (expect (get result :status) :committed)
+  (expect (get d :hidden) [:increment])
+  (expect (get d :examined) 39)
+  (expect (get d :migrated) [p [9 1]])
+  (expect (sy/view [p [9 1]]) 9)
+  (expect (get moved :reply) 10)
+  (expect (get (evolve-step (get moved :session) 3) :reply) 17))
+
+; Exploration, expression search and history verification have separate
+; limits. Missing evidence or an invalid oracle never replaces live state.
+(fn result-of [plan status kind]
+  (let [original (evolve-start plan) r (evolve-rebuild original)]
+    (refused original r status)
+    (expect (why (get r :decision)) kind)))
+(result-of (evolution (initial seed) (current :v1 advance see) (inputs [1 2])
+  (depth 2) (budget 100) (rebuild :v2 :numeric [] 10000)
+  (discover 0) (preserve :v [x y] (= x y))) :unknown :probe-budget)
+(result-of (evolution (initial seed) (current :v1 advance see) (inputs [1 2])
+  (depth 2) (budget 100) (rebuild :v2 :numeric [] 10000)
+  (discover 16 [:noise]) (preserve :v [x y] (= x y))) :conflict :missing-state)
+(result-of (evolution (initial seed) (current :v1 advance see) (inputs [1 2])
+  (depth 2) (budget 100) (rebuild :v2 :numeric [] 10000)
+  (discover 8 [:audit]) (preserve :v [x y] (= x y))) :invalid :field)
+(result-of (evolution (initial seed) (current :v1 advance see) (inputs [1 2])
+  (depth 2) (budget 100) (rebuild :v2 :numeric [] 10000)
+  (discover 8) (intervene [s] 3) (preserve :v [x y] (= x y))) :invalid :intervention)
+(result-of (evolution (initial seed) (current :v1 advance see) (inputs [1 2])
+  (depth 2) (budget 100) (rebuild :v2 :numeric [] 0)
+  (discover 8) (preserve :v [x y] (= x y))) :unknown :search-budget)
+(result-of (evolution (initial seed) (current :v1 advance see) (inputs [1 2])
+  (depth 2) (budget 1) (rebuild :v2 :numeric [] 10000)
+  (discover 8) (preserve :v [x y] (= x y))) :unknown :budget)
+
+; No private state required. Composite reconstruction also works on a
+; public scalar with the original counterexample-guided loop.
+(fn bump [s x] {:state (+ s x) :reply s :effects []})
+(fn see-all [s] s)
+(evolution counter (initial 4) (current :old bump see-all) (inputs [1 2 3])
+  (depth 3) (budget 500) (rebuild :new :numeric [] 30000)
+  (compose) (preserve :sum [x y] (= x y)))
+(let [r (evolve-rebuild (evolve-start counter)) d (get r :decision)]
+  (expect (get r :status) :committed)
+  (expect (get d :experiments) 0)
+  (expect (get d :hidden) [])
+  (expect (count (get d :modules)) 3)
+  (expect (get (evolve-step (get r :session) 5) :reply) 4))
+
+; A view that hides a missing state must not let a short survey bypass
+; the map and projection checks. A strict reader must never receive nil.
+(fn invalid-edge [plan expected probes examined]
+  (let [s (evolve-start plan) r (evolve-rebuild s) d (get r :decision) w (get d :witness)]
+    (refused s r :invalid)
+    (expect (get w :kind) :state-shape)
+    (expect (get w :side) :current)
+    (expect (get w :scenario) 0)
+    (expect (get w :history) expected)
+    (expect (get d :experiments) probes)
+    (expect (get d :examined) examined)
+    (expect (get d :modules) [])
+    (expect (get d :refinements) [])))
+(fn tolerant [s] (if (= (type s) :map) (get s :x) 6))
+(fn strict [s] (if (= (type s) :map) (get s :x) (fail "unexpected state")))
+(fn broken [last view]
+  (let [move (lambda [s i] {:state (if (= (get s :x) 4) {:x 5} last) :reply i :effects []})]
+    (invalid-edge (evolution (initial {:x 4}) (current :old move view)
+      (rebuild :new :numeric [] 2000) (inputs [1]) (depth 2) (budget 60)
+      (discover 1) (preserve :v [a b] (= a b))) [1 1] 1 2)
+    (invalid-edge (evolution (initial {:x 4}) (current :old move view)
+      (rebuild :new :numeric [] 2000) (inputs [1]) (depth 2) (budget 60)
+      (discover 2) (preserve :v [a b] (= a b))) [1 1] 2 0)))
+(broken nil tolerant)
+(broken nil strict)
+(broken 6 tolerant)
+(broken {:x [6]} strict)
+(broken {:x 6.5} strict)
+
+; The route is unique after [0] and [2]. Input [3] is still mandatory
+; in the bounded verifier even with a large unused discovery allowance.
+(fn invalid-route [p]
+  (let [stages (get p 5) bank [(get (get stages 1) 1) (get (first stages) 1)]
+        move (lambda [s i]
+               (let [r (sy/step p (get s :x) i)]
+                 (assoc r :state (if (= i 3) nil {:x (get r :state)}))))
+        view (lambda [s] (if s (get s :x) [2 5]))]
+    (invalid-edge (evolution (initial {:x [1 4]}) (current :old move view)
+      (rebuild :new :numeric [] 100000) (inputs [0 1 2 3]) (depth 1) (budget 100)
+      (discover 128) (compose bank) (preserve :v [a b] (= a b))) [3] 2 4)))
+
+; Programs are learned independently. The second probe skips one
+; student because that trial cannot tell the two possible routes apart.
+(let [r (school/connect) d (get r :decision) probes (get d :probes)
+      p (get r :program) next (evolve-step (get r :session) 2)]
+  (expect (get r :status) :committed)
+  (expect (get d :order) [1 0])
+  (invalid-route p)
+  (expect (get d :modules) [{:stage 0 :state [0] :from :input} {:stage 1 :state [1] :from 0}])
+  (expect (map (lambda [t] (get t :history)) probes) [[0] [2]])
+  (expect (get (get probes 1) :reason) :wire)
+  (expect (> (get d :planning) 0) true)
+  (expect (< (get d :planning) (get d :searched)) true)
+  (expect (get d :examined) 39)
+  (expect (get next :reply) 1)
+  (expect (get (evolve-step (get next :session) 2) :reply) 2)
+  (expect (sy/step p [3 12] 7) {:state [6 15] :reply 3 :effects []}))
+(print "Discovery and composition checks passed")

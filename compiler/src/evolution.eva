@@ -11,7 +11,7 @@
   (or (word-is n (z "evolve-start")) (word-is n (z "evolve-step"))
       (word-is n (z "evolve-check")) (word-is n (z "evolve-commit"))
       (word-is n (z "evolve-save")) (word-is n (z "evolve-resume"))
-      (word-is n (z "evolve-observe")) (word-is n (z "evolve-merge"))
+      (word-is n (z "evolve-probe")) (word-is n (z "evolve-observe")) (word-is n (z "evolve-merge"))
       (word-is n (z "evolve-accept")) (word-is n (z "evolve-rebuild"))))
 (fn evo-named [n] (= (tag (second n)) SYMBOL))
 (fn evo-rows [n] (if (evo-named n) (third n) (second n)))
@@ -24,6 +24,7 @@
       (cond
         (or (form-is row (z "preserve")) (form-is row (z "handoff")))
           (mx-function row (third row) locals depth level parent)
+        (form-is row (z "intervene")) (mx-function row (second row) locals depth level parent)
         (or (form-is row (z "current")) (form-is row (z "candidate")))
           (mx-after (second row) locals depth level parent)
         (= (tag row) LIST) (mx-after (child row) locals depth level parent)
@@ -47,8 +48,9 @@
   (let [s (if (= (tag n) SYMBOL) (token n) (z "")) p (raw-significant s)]
     (if (or (not (= (tag n) SYMBOL)) (not (digit (m8 s))) (m8 (after-digits s))
             (> (z-len p) 7) (< (atoi p) low) (> (atoi p) high))
-      (evo-error n (if low (z "Expected a depth literal from 1 to 16")
-                           (z "Expected a budget literal from 0 to 1000000")) s) 0)))
+      (evo-error n (cond low (z "Expected a depth literal from 1 to 16")
+                             (= high 128) (z "Expected a probe limit from 0 to 128")
+                             :else (z "Expected a budget literal from 0 to 1000000")) s) 0)))
 (fn evo-rule [row labels]
   (evo-arity row 3)
   (evo-unique labels (evo-label (second row)) (z "Duplicate preservation rule"))
@@ -68,10 +70,29 @@
             (if (lookup seen key) (evo-error item (z "Duplicate evolution input") (token item))
               (bind-name seen key item))) 0)
         (evo-input-literals (next item) seen)) 0))
+(fn evo-fields [n labels]
+  (if n (do (evo-unique labels (evo-label n) (z "Duplicate discovery field"))
+            (evo-fields (next n) labels)) 0))
+(fn evo-check-discovery [n slots]
+  (let [probe (lookup slots (z "discover")) assemble (lookup slots (z "compose"))
+        rebuild (lookup slots (z "rebuild"))]
+    (if (and (lookup slots (z "intervene")) (not probe))
+      (evo-error n (z "intervene requires discover") 0) 0)
+    (if (or probe assemble)
+      (cond (not rebuild) (evo-error n (z "discover and compose require rebuild") 0)
+            (and assemble (next assemble) (not (word-is (next (next rebuild)) (z ":numeric"))))
+              (evo-error assemble (z "Linking component programs requires :numeric") 0)
+            (word-is (next (next rebuild)) (z ":machine"))
+              (evo-error rebuild (z "Discovery and composition require :numeric or :actions") 0)
+            :else
+              (let [rows (next (next (next rebuild)))]
+                (if (and probe (= (tag rows) VECTOR) (child rows))
+                  (evo-error rows (z "discover requires empty initial examples") 0) 0))) 0)))
 (fn evo-collect [n row slots versions labels count rules]
   (if (not row)
     (do
       (evo-must n slots (z "current"))
+      (evo-check-discovery n slots)
       ; A receiver only needs its own implementation and a state guard.
       (if (and (= 2 (length (evo-rows n))) (lookup slots (z "handoff"))) 0
         (do
@@ -113,6 +134,24 @@
                   (evo-error mode (z "Expected :numeric, :actions or :machine") 0))
                 (evo-limit (next (next mode)) 0 1000000)))
         (same key (z "initial")) (evo-arity row 1)
+        (same key (z "compose"))
+          (do (evo-arity row (if item 1 0))
+              (if (and item (= (tag item) VECTOR)
+                       (or (< (length (child item)) 2) (> (length (child item)) 6)))
+                (evo-error item (z "Expected two to six component programs") 0) 0))
+        (same key (z "discover"))
+          (let [fields (third row)]
+            (evo-arity row (if fields 2 1))
+            (evo-limit item 0 128)
+            (if fields
+              (if (and (= (tag fields) VECTOR) (<= (length (child fields)) 16))
+                (evo-fields (child fields) (table 16))
+                (evo-error fields (z "Expected a vector of up to 16 field names") 0)) 0))
+        (same key (z "intervene"))
+          (do (evo-arity row 2)
+              (if (and (= (tag item) VECTOR) (= (length (child item)) 1))
+                (check-name (child item))
+                (evo-error item (z "intervene requires [state]") 0)))
         (same key (z "scenarios"))
           (do (evo-arity row 1)
               (if (and (= (tag item) VECTOR) (> (length (child item)) 16))
@@ -133,30 +172,37 @@
 ; the closure around each predicate and the constructor call are generated.
 ; Only a rebuild clause links the learner. These names contain spaces and
 ; cannot be captured by lexical aliases or created as source identifiers.
-(fn evo-link-synthesis [row]
+(fn evo-link-synthesis [row group]
   (if (not (m32 SYNTHESIS-NS)) (s32 SYNTHESIS-NS (load-unit (z "std/synthesis") row)) 0)
   (put (next (next (third row))) 12
     (followed (symbol-at row (z "synthesis fit"))
-      (symbol-at row (z "synthesis bind")))))
-(fn evo-lower-rows [row]
+      (followed (symbol-at row (z "synthesis bind"))
+        (if group (symbol-at row (if (= group 2)
+                                  (z "synthesis link") (z "synthesis assemble"))) 0)))))
+(fn evo-lower-rows [row group]
   (if row
     (let [label (child row) args (second row) params (third row)]
       (if (or (form-is row (z "preserve")) (form-is row (z "handoff")))
         (let [f (synthetic row LIST 0 (followed (symbol-at row (z "lambda")) params))]
           (if (= 3 (length (child params))) (put f 12 (symbol-at row (z "true"))) 0)
           (put args 12 f)) 0)
-      (if (form-is row (z "rebuild")) (evo-link-synthesis row) 0)
+      (if (form-is row (z "intervene"))
+        (do (put label 12 (synthetic row LIST 0 (followed (symbol-at row (z "lambda")) args)))) 0)
+      (if (form-is row (z "rebuild")) (evo-link-synthesis row group) 0)
       (s32 row VECTOR)
-      (put row 8 (followed (symbol-at label (cat (z ":") (token label))) args))
-      (evo-lower-rows (next row))) 0))
+      (put row 8 (followed (symbol-at label (cat (z ":") (token label))) (next label)))
+      (evo-lower-rows (next row) group)) 0))
 (fn evo-transform [n top]
   (s32 EVOLUTION-PLAN 1)
   (let [named (evo-named n) name (second n) rows (evo-rows n)]
     (if named
       (do (if (not top) (evo-error n (z "Named evolution must be at module level") 0) 0)
           (check-name name)) 0)
-    (evo-collect n rows (table 16) (table 64) (table 128) 0 0)
-    (evo-lower-rows rows)
+    (let [slots (table 16)]
+      (evo-collect n rows slots (table 64) (table 128) 0 0)
+      (let [group (lookup slots (z "compose"))]
+        (evo-lower-rows rows (cond (and group (next group)) 2
+                                   (or group (lookup slots (z "discover"))) 1 :else 0))))
     (let [call (followed (symbol-at n (z "evolution constructor")) (vector-at n rows))]
       (if named
         (put n 8 (followed (symbol-at n (z "def")) (followed name (synthetic n LIST 0 call))))
@@ -228,6 +274,7 @@
               (let [step (if alt (next a) a)]
                 (if alt (evo-parameter a 1) 0)
                 (evo-parameter step 2) (evo-parameter (next step) 1))
+            (word-is tag (z ":intervene")) (evo-add-edge EVOLUTION-ROOTS (at (second row) 28) (second row))
             (or (word-is tag (z ":preserve")) (word-is tag (z ":handoff")))
               (evo-add-edge EVOLUTION-ROOTS (at a 28) a)
             :else 0)
@@ -239,12 +286,15 @@
     (s32 EVOLUTION-NS u) (put u 24 1)
     (sdk-include (z "runtime/evolution.eva"))
     (sdk-include (z "runtime/evolution-codec.eva"))
+    (sdk-include (z "runtime/discovery.eva"))
     (primitive-file (z "runtime/evolution.def"))
     (primitive-file (z "runtime/evolution-codec.def"))
     (finish-unit u (append-chain (evo-source u name)
                      (append-chain (evo-source u (z "stdlib/evolution-checkpoint.eva"))
                                    (append-chain (evo-source u (z "stdlib/evolution-decisions.eva"))
-                                                 (evo-source u (z "stdlib/evolution-synthesis.eva"))))))))
+                                     (append-chain (evo-source u (z "stdlib/evolution-synthesis.eva"))
+                                                   (append-chain (evo-source u (z "stdlib/evolution-discovery.eva"))
+                                                     (evo-source u (z "stdlib/evolution-wiring.eva"))))))))))
 (fn evolution-built-in [name]
   (let [u (m32 EVOLUTION-NS)]
     (cond

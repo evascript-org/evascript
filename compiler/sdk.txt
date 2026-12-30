@@ -35,6 +35,13 @@ stdlib/synthesis/expressions.eva
 stdlib/synthesis/learner.eva
 stdlib/synthesis/model.eva
 stdlib/synthesis/emit.eva
+stdlib/synthesis/composition.eva
+stdlib/synthesis/composition-fit.eva
+stdlib/synthesis/composition-layout.eva
+stdlib/synthesis/composition-emit.eva
+stdlib/synthesis/pipeline.eva
+stdlib/synthesis/pipeline-fit.eva
+stdlib/synthesis/pipeline-emit.eva
 stdlib/synthesis-cli.eva
 stdlib/policy.eva
 stdlib/policy/input.eva
@@ -101,10 +108,13 @@ runtime/evolution.eva
 runtime/evolution.def
 stdlib/evolution.eva
 runtime/evolution-codec.eva
+runtime/discovery.eva
 runtime/evolution-codec.def
 stdlib/evolution-checkpoint.eva
 stdlib/evolution-decisions.eva
 stdlib/evolution-synthesis.eva
+stdlib/evolution-discovery.eva
+stdlib/evolution-wiring.eva
 runtime/review.eva
 runtime/review-native.eva
 runtime/review-wasm.eva
@@ -209,4 +219,9 @@ examples/continuity/decisions.eva
 examples/continuity/rollout.eva
 examples/continuity/reservations.eva
 examples/continuity/rebuild.eva
+examples/continuity/line.eva
+examples/continuity/discover.eva
+examples/continuity/school.eva
+examples/continuity/connect.eva
 examples/continuity/reservations.json
+examples/continuity/school.json

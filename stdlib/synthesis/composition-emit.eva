@@ -1,0 +1,77 @@
+; Emit direct calls with the inferred ports as arguments. The generated
+; module carries only the program stamp and its own transition functions.
+(import "std/collections" :as seq)
+(import "./domain.eva" :as d)
+(import "./composition-layout.eva" :as layout)
+(import "./emit.eva" :as emit)
+
+(fn variable [i] (str "x" i))
+(fn local [i] (str "y" i))
+(fn event [j reverse]
+  (let [id (local (* 2 j)) value (local (+ (* 2 j) 1))]
+    (if reverse (str "{:value " value " :id " id "}")
+      (str "{:id " id " :value " value "}"))))
+(fn unique-id [j]
+  (let [id (local (* j 2))]
+    (d/join (map (lambda [k] (str "(not (= " id " " (local (* k 2)) "))")) (seq/indices j)))))
+(fn events [b args]
+  (let [ts (first b) order (get b 1)]
+    (if (empty? ts) "[]"
+      (let [locals (seq/map-indexed (lambda [i t] (str (local i) " " (emit/emit t args))) ts)
+            checks (seq/map-indexed (lambda [i t] (emit/check t i)) ts)
+            distinct (map unique-id (seq/indices (count order)))]
+        (str "(let [" (d/join locals) "] (if (and " (d/join checks) " " (d/join distinct)
+             ") [" (d/join (seq/map-indexed event order)) "] nil))")))))
+(fn body [output b args]
+  (cond (= output :effects) (events b args)
+        (= output :reply)
+          (str "(let [y0 " (emit/emit b args) "] (if " (emit/check b 0) " [y0] nil))")
+        :else (emit/emit b args)))
+(fn unit [i m]
+  (let [args (map variable (seq/indices (count (get m 1)))) branches (get m 2)
+        render (lambda [b] (body (first m) b args))]
+    (str "(fn part-" i " [route " (d/join args) "]\n  "
+         (if (= (count branches) 1) (render (first branches))
+           (str "(cond" (d/join (seq/map-indexed
+                  (lambda [k b] (str "\n    (= route " k ") " (render b))) branches))
+                "\n    :else nil)")) ")\n")))
+(fn dispatch [p]
+  (if (= (get p 1) :numeric)
+    (str "(fn route-of [i] (if (shape? i " (get p 4) ") 0 nil))\n")
+    (str "(fn route-of [i]\n  (cond"
+         (d/join (seq/map-indexed (lambda [j key] (str "\n    (= i " (d/literal key) ") " j))
+                                 (get p 5))) "\n    :else nil))\n")))
+(fn ref [n arity port]
+  (cond (< port n) (str "(get s " port ")")
+        (= arity 0) "i"
+        :else (str "(get i " (- port n) ")")))
+(fn calls [p n]
+  (let [read (lambda [j] (ref n (get p 4) j))]
+    (seq/map-indexed (lambda [i m]
+      (str "(part-" i " route " (d/join (map read (get m 1))) ")")) (get p 6))))
+(fn transition [p n]
+  (let [parts (calls p n)]
+    (str "(fn state? [s] (shape? s " n "))\n"
+         "(fn step [s i]\n  (let [route (route-of i)]\n"
+         "    (if (and (state? s) (not (= route nil)))\n"
+         "      (let [next [" (d/join (slice parts 0 n)) "]\n"
+         "            reply " (get parts n) "\n"
+         "            events " (get parts (+ n 1)) "]\n"
+         "        (if (and (state? next) reply events)\n"
+         "          {:state next :reply (first reply) :effects events} nil)) nil)))\n")))
+(fn surface [visible]
+  (str "(fn wrap [s] (if (state? s) [stamp s] nil))\n"
+       "(fn accepts? [w] (and (= (type w) :vector) (= (count w) 2)\n"
+       "                      (= (first w) stamp) (state? (get w 1))))\n"
+       "(fn view [w] (if (accepts? w) "
+       (if (= visible 0) "(first (get w 1))" (str "(slice (get w 1) 0 " visible ")")) " nil))\n"
+       "(fn advance [w i]\n  (if (accepts? w)\n"
+       "    (let [r (step (get w 1) i)] (if r (assoc r :state (wrap (get r :state))) nil)) nil))\n"
+       "(export step wrap view accepts? advance)\n"))
+(fn source [p]
+  (if (layout/program? p)
+    (str emit/prelude "; Each part reads only its arguments from the same prior state.\n"
+         "(def stamp " (d/literal p) ")\n" (dispatch p)
+         (apply str (seq/map-indexed unit (get p 6)))
+         (transition p (layout/columns p)) (surface (get p 2))) nil))
+(export source surface)

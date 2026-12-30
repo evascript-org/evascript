@@ -2,7 +2,11 @@
 
 [简体中文](synthesis.zh-CN.md) · [Handoff and checkpoints](evolution.md) · [Inventory service](../examples/continuity/reservations.eva) · [Five observations](../examples/continuity/reservations.json)
 
-EvaScript `5.0.0-preview.2` can derive a replacement for a running module from its observable transitions. A `rebuild` clause links the local learner. Verification finds a counterexample, feeds one more observation to the learner and tests the next proposal from the original cut. A successful switch returns a new session. Both compilation and learning run offline.
+EvaScript `5.0.0-preview.3` can derive a replacement for a running module from its observable transitions. A `rebuild` clause links the local learner. Verification finds a counterexample, feeds one more observation to the learner and tests the next proposal from the original cut. A successful switch returns a new session. Both compilation and learning run offline.
+
+When the public projection loses information, or when several recovered
+programs need to work together, use [active discovery and composition](discovery.md).
+The inventory example below uses plain `rebuild` with a sufficient public projection.
 
 ## Try the inventory service
 
@@ -31,6 +35,8 @@ The service starts with ten units and reserves two. At the cut there are eight u
 The learned program bounds stock at zero, replies with the smaller of the order and available stock, and increments the serial. This run uses five observed transitions and 142 comparisons across rounds, including 117 in the final round. The switch emits nothing. Two live orders for five then reserve five and three with receipt IDs 42 and 43.
 
 The separate `eva synth` command infers a standalone module using just a file of observations. In this example it produces exactly the same source as the live learner. Pick a fresh `.eva` output path each time.
+
+When a contract fails, `eva synth` reports conflicting row indices or the failing output without echoing the state, input or branch value into build logs. In-process diagnostics can include these values. Keep full review receipts and generated modules in trusted storage.
 
 ## Declare a live contract
 

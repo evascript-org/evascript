@@ -41,7 +41,7 @@
 (def evolution-api
   (map (lambda [file] (catalog "evolution" "implicit" file))
        ["stdlib/evolution.eva" "stdlib/evolution-checkpoint.eva" "stdlib/evolution-decisions.eva"
-        "stdlib/evolution-synthesis.eva"]))
+        "stdlib/evolution-synthesis.eva" "stdlib/evolution-discovery.eva"]))
 (def result {:schema "evascript.library/v1" :language "5.0-preview" :evolution evolution-api
              :core (primitives "runtime/core.def") :binary (primitives "runtime/binary.def")
              :tools (primitives "runtime/files.def") :intent (catalog "intent" "implicit" "stdlib/intent.eva")

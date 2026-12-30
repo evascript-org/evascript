@@ -1,0 +1,62 @@
+; Specialize a validated route. Use the expression emitter, never
+; textual substitution on learned strings or keywords.
+(import "std/collections" :as seq)
+(import "./domain.eva" :as d)
+(import "./emit.eva" :as emit)
+(import "./composition-emit.eva" :as parts)
+
+; Translate each local port to the same feature vector used by the
+; corresponding standalone stage. Literal vectors remain opaque.
+(fn expand [t ports]
+  (let [op (first t) v (get t 1)]
+    (cond (= op :var) [:var (get ports v)]
+          (or (= op :lit) (= op :fixed)) t
+          (= op :tuple) [:tuple (map (lambda [x] (expand x ports)) v)]
+          (= op :text) [:text v (expand (get t 2) ports)]
+          :else [op (expand v ports) (expand (get t 2) ports)])))
+(fn result [m] (expand (first (get m 2)) (get m 1)))
+(fn body [p xs n]
+  (if (= (first p) :synthesis-v1)
+    (let [b (first (get p 4))] (emit/body (get b 1) xs (get b 2)))
+    (let [ms (get p 6) out (get ms (+ n 1)) effects (first (get out 2))
+          terms (map (lambda [t] (expand t (get out 1))) (first effects))
+          state [:tuple (map result (slice ms 0 n))]]
+      (emit/body (seq/concat [[state (result (get ms n))] terms]) xs (get effects 1)))))
+(fn unit [k pair]
+  (let [cols (first pair) p (get pair 1) reads (map (lambda [c] (str "(get s " c ")")) cols)]
+    (str "(fn stage-" k " [s i]\n  (if (small? i)\n    "
+         (body p (seq/append reads "i") (count cols)) " nil))\n")))
+(fn slot [steps col i j]
+  (let [pair (get steps i) p (get pair 1) cols (first pair)]
+    (cond (= j (count cols)) (slot steps col (+ i 1) 0)
+          (= col (get cols j))
+            (let [out (str "(get r" i " :state)")]
+              (if (and (= (first p) :synthesis-v1) (= (get p 2) 0))
+                out (str "(get " out " " j ")")))
+          :else (slot steps col i (+ j 1)))))
+(fn finish [steps n]
+  (let [ids (seq/indices (count steps))
+        fields (map (lambda [j] (slot steps j 0 0)) (seq/indices n))
+        batches (map (lambda [i] (str "(get r" i " :effects)")) ids)]
+    (str "(let [batch (reduce join-batch [] [" (d/join batches) "])]\n"
+         "        (if (and (<= (count batch) 8) (distinct? batch {} 0))\n"
+         "          {:state [" (d/join fields) "] :reply (get r" (- (count steps) 1)
+         " :reply) :effects batch} nil))")))
+(fn calls [steps n i]
+  (if (= i (count steps)) (finish steps n)
+    (str "(let [r" i " (stage-" i " s " (if (= i 0) "i" (str "(get r" (- i 1) " :reply)"))
+         ")]\n      (if r" i " " (calls steps n (+ i 1)) " nil))")))
+(fn source [p]
+  (let [steps (get p 5) visible (get p 2) n (+ (if (= visible 0) 1 visible) (count (get p 3)))]
+    (str emit/prelude "; Stages share the prior state. Only replies feed later stages.\n"
+         "(def stamp " (d/literal p) ")\n"
+         "(fn state? [s] (shape? s " n "))\n"
+         "(fn join-batch [xs ys]\n  (apply vector (reduce (lambda [v e] (cons e v)) ()\n"
+         "    (reduce (lambda [v e] (cons e v)) (reduce (lambda [v e] (cons e v)) () xs) ys))))\n"
+         "(fn distinct? [batch seen i]\n  (if (= i (count batch)) true\n"
+         "    (let [id (get (get batch i) :id)]\n"
+         "      (and (not (get seen id)) (distinct? batch (assoc seen id true) (+ 1 i))))))\n"
+         (apply str (seq/map-indexed unit steps))
+         "(fn step [s i]\n  (if (state? s)\n    " (calls steps n 0) " nil))\n"
+         (parts/surface visible))))
+(export source)

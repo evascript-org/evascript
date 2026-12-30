@@ -21,20 +21,26 @@ owner. Use `evolve-observe`, `evolve-merge` and `evolve-accept` for joint requir
 
 Use `evolve-rebuild` to infer and verify a replacement for a contract with a
 `rebuild` clause. The [synthesis guide](synthesis.md) describes its bounds.
+Call `evolve-probe` to examine [state and wiring evidence](discovery.md)
+without requesting a switch.
 
 ## std/synthesis
 
 [Source](../stdlib/synthesis.eva)
 
-`fit mode rows budget` produces a proposal. `bind program` validates it once
+`fit mode rows budget` produces a proposal. Use
+`assemble mode rows budget visible hidden` to learn separate writers or
+`link programs rows budget visible hidden` to infer a serial ordering and
+state columns. For composite programs, `describe program` returns the
+wiring and `program? program` checks the data format. `bind program` validates it once
 and returns the five executable methods below, already bound to the program.
 `source program` emits an independent module implementing those same methods.
 
 | Function | Result |
 | --- | --- |
-| `step program state input` | Transition on a bare projection or `nil` |
+| `step program state input` | Transition on the raw state (a full vector for composites) or `nil` |
 | `wrap program state` | State stamped with its program or `nil` |
-| `accepts? program wrapped` | Whether the stamp and projected state match |
+| `accepts? program wrapped` | Whether the stamp and complete state are valid |
 | `view wrapped` | Bare projection. Validate incoming data before using it. |
 | `advance program wrapped input` | Transition carrying stamped successor state or `nil` |
 

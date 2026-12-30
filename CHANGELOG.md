@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.0.0-preview.3 · Active discovery and composition
+
+* Ask a live contract for [evidence of missing state](docs/discovery.md) with `discover` and `evolve-probe`. Probe reachable histories or explicitly permit guarded experiments on copies.
+* Learn independent state, reply and event writers. Supply two to six reconstructed numeric programs to infer their execution order and state columns. Reuse verifier counterexamples when a proposed state loses information.
+* Run the packing line and school examples in `eva new Relay --template evolution`. Compile recorded component examples into an independent receiver with `eva synth` and [the composition schema](docs/schemas/composition-v1.json).
+* Count both field search and evidence checks against the same per-solve limit. The verifier checks every successor even after early route selection.
+* Inspect discovery clauses in the Windows project index. `eva synth` distinguishes unavailable paths from existing files and reports conflicts by row index without echoing training values.
+
 ## 5.0.0-preview.2 · Rebuild from behavior
 
 * Declare a `rebuild` target and optional `scenarios` in [a live contract](docs/synthesis.md). Feed failing transitions back into the search and require a fresh check before committing.

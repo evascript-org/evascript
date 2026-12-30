@@ -12,7 +12,7 @@ The queue below exercises the explicit candidate path.
 
 ## Run the example
 
-Check that `eva --version` shows `5.0.0-preview.2`. The compiler embeds the
+Check that `eva --version` shows `5.0.0-preview.3`. The compiler embeds the
 template and runtime. You can create and build this project offline.
 
 ```text
@@ -77,6 +77,9 @@ indexes the declaration and its rules.
 | `initial`, `current` | Starting state, current version, a two-argument step and a one-argument projection. |
 | `candidate` | Each of 1 to 32 alternatives supplies a version, a migration from the current state, a step and a projection. |
 | `rebuild` | Replace all explicit candidates with one new label, a mode, observations and an expression budget. Use `evolve-rebuild` for automatic approval and commit. |
+| `discover` | [Probe missing fields](discovery.md) before learning a replacement. Only a full check can approve it. |
+| `intervene` | Permit guarded one-field edits to simulated states during discovery. |
+| `compose` | Learn separate writers or infer the order and state columns of a supplied bank of programs. |
 | `scenarios` | With `rebuild`, check up to 16 additional starting states with independent ledgers. |
 | `inputs`, `depth`, `budget` | Declare 1 to 16 distinct inputs. Depth and budget are integer literals in 1 to 16 and 0 to 1,000,000 respectively. |
 | `preserve` | Supply 1 to 64 Boolean rules over `[before after]` or `[history before after]`. The two views are checked at the empty history and after each prefix. |

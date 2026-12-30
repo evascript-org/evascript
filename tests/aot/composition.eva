@@ -1,0 +1,178 @@
+; Run this same file on native and Wasm. All rows are synthetic.
+(import "../../stdlib/synthesis/composition.eva" :as cm)
+(import "std/collections" :as seq)
+
+(fn expect [a b] (if (= a b) true (fail (str "Expected " b ", saw " a))))
+(fn refused [r status reason]
+  (expect [(get r :status) (get r :reason) (get r :program) (get r :modules)] [status reason nil nil]))
+(fn reject-program [p]
+  (expect [(cm/program? p) (cm/bind p) (cm/describe p) (cm/source p)
+           (cm/wrap p [1 2]) (cm/view [p [1 2]]) (cm/accepts? p [p [1 2]])
+           (cm/advance p [p [1 2]] :swap) (cm/step p [1 2] :swap)]
+          [false nil nil nil nil nil false nil nil]))
+(fn train [rows budget] (cm/assemble :actions rows budget 0 [:spare]))
+
+; Both writers read the previous snapshot. Updating coordinate zero first
+; would change [7 9] into [9 9]. Neither row contains the held-out values.
+(def cross [[[2 5] :swap [5 2] nil []] [[-5 12] :swap [12 -5] nil []]])
+(def fit (train cross 100))
+(def p (get fit :program))
+(def paid (get fit :examined))
+(def wiring [{:output 0 :reads [1] :inputs []} {:output 1 :reads [0] :inputs []}
+             {:output :reply :reads [] :inputs []} {:output :effects :reads [] :inputs []}])
+(expect (get fit :status) :ready)
+(expect (slice p 0 4) [:composition-v1 :actions 0 [:spare]])
+(expect (cm/describe p) wiring)
+(expect (get fit :modules) wiring)
+(expect paid 4)
+(expect (train (seq/concat [(seq/reverse cross) cross]) paid) fit)
+(refused (train cross 0) :unknown :budget)
+(def short (train cross (- paid 1)))
+(refused short :unknown :budget)
+(expect (get short :examined) (- paid 1))
+(expect [(get short :field) (get short :witness)] [1 {:kind :module :output :reply :branch :swap}])
+(def blocked (train cross 2))
+(expect [(get blocked :field) (get blocked :witness)] [0 {:kind :module :output 1 :branch :swap}])
+(def saved (cm/wrap p [7 9]))
+(def swap (cm/advance p saved :swap))
+(expect (cm/view saved) 7)
+(expect swap {:state [p [9 7]] :reply nil :effects []})
+(expect (cm/view (get swap :state)) 9)
+(expect (get (cm/advance p (get swap :state) :swap) :state) saved)
+(expect (cm/step p [7 9] :missing) nil)
+(expect (cm/advance p saved :missing) nil)
+(expect (cm/wrap p 7) nil)
+(expect (cm/step p [7 9 1] :swap) nil)
+
+; Same data, different meaning. Both projection shape and hidden labels
+; must participate in the program identity used to accept a handoff.
+(def other (get (cm/assemble :actions cross 100 1 [:spare]) :program))
+(def renamed (get (cm/assemble :actions cross 100 0 [:alternate]) :program))
+(def flat (get (cm/assemble :actions cross 100 2 []) :program))
+(expect (cm/view (cm/wrap other [7 9])) [7])
+(expect (cm/view (cm/wrap flat [7 9])) [7 9])
+(map (lambda [q]
+  (let [b (cm/bind q)]
+    (expect (cm/accepts? q saved) false)
+    (expect ((get b :view) saved) nil)
+    (expect ((get b :advance) saved :swap) nil))) [other renamed flat])
+(def left (cm/bind p))
+(def right (cm/bind (get (train cross paid) :program)))
+(expect ((get left :accepts?) ((get right :wrap) [7 9])) true)
+(expect ((get right :advance) saved :swap) swap)
+(expect ((get left :step) [7 9] :swap) (cm/step p [7 9] :swap))
+
+; A and B have identical labels and dimensions but different writers.
+; Crossing A -> B -> A must never make B's state acceptable to A.
+(def keep (get (train [[[2 5] :swap [2 5] nil []] [[-5 12] :swap [-5 12] nil []]] 100) :program))
+(def middle (cm/wrap keep [7 9]))
+(expect (cm/advance keep saved :swap) nil)
+(expect ((get right :advance) middle :swap) nil)
+(expect ((get right :accepts?) saved) true)
+(expect (cm/advance keep middle :swap) {:state middle :reply nil :effects []})
+(def switches (seq/concat [cross [[[2 5] false [3 5] false []] [[-5 12] false [-4 12] false []]]]))
+(def switch-fit (train switches 10000))
+(def switch-api (cm/bind (get switch-fit :program)))
+(def action (get switch-api :advance))
+(def first-move (action ((get switch-api :wrap) [7 9]) :swap))
+(def second-move (action (get first-move :state) false))
+(def last-move (action (get second-move :state) :swap))
+(expect (train (seq/concat [(seq/reverse switches) switches]) 10000) switch-fit)
+(expect (get second-move :reply) false)
+(expect (get (get last-move :state) 1) [7 10])
+
+(fn observation [row]
+  (let [x (get row 0) y (get row 1) k (get row 2) i (get row 3)]
+    [[x y k] i [y (+ x i) (+ k 1)] [x y]
+     [{:value i :id (str "log-" (+ k 1))} {:id "audit" :value nil}]]))
+(def samples (map observation [[2 8 11 3] [9 1 7 5] [-3 12 1 9] [12 0 3 -1] [-2 -9 15 4]]))
+(def num (cm/assemble :numeric samples 50000 2 [:clock]))
+(def q (get num :program))
+(expect (get num :modules)
+  [{:output 0 :reads [1] :inputs []} {:output 1 :reads [0] :inputs [0]}
+   {:output 2 :reads [2] :inputs []} {:output :reply :reads [0 1] :inputs []}
+   {:output :effects :reads [2] :inputs [0]}])
+(def result (cm/step q [14 -1 8] 10))
+(expect result {:state [-1 24 9] :reply [14 -1]
+                :effects [{:value 10 :id "log-9"} {:id "audit" :value nil}]})
+(expect (json (get result :effects)) "[{\"value\":10,\"id\":\"log-9\"},{\"id\":\"audit\",\"value\":null}]")
+(expect (cm/view (get (cm/advance q (cm/wrap q [14 -1 8]) 10) :state)) [-1 24])
+; A late failure must not expose a partial update or an event prefix.
+(map (lambda [s]
+  (let [w (cm/wrap q s)]
+    (expect (cm/step q s 10) nil)
+    (expect (cm/advance q w 10) nil)
+    (expect (cm/view w) (slice s 0 2)))) [[536870911 -1 8] [14 -1 536870911] [14 -1 -2]])
+(map (lambda [i] (expect (cm/step q [14 -1 8] i) nil)) [[10] 1.5 true nil 536870912])
+
+; Scalar views still use one coordinate in training and at step time.
+; Numeric inputs share the sixteen feature slots with those coordinates.
+(def wide (seq/indices 16))
+(def tail (slice wide 1))
+(def limit (cm/assemble :numeric [[[8] tail [15] 8 []]] 100 0 []))
+(def limit-p (get limit :program))
+(expect (get limit :status) :ready)
+(expect (cm/step limit-p [21] tail) {:state [15] :reply 21 :effects []})
+(expect (cm/step limit-p [21] wide) nil)
+(expect (cm/step limit-p [21] (slice tail 1)) nil)
+(expect (cm/step limit-p [21] 1) nil)
+(refused (cm/assemble :numeric [[[8] wide [15] 8 []]] 100 0 []) :invalid :domain)
+(refused (cm/assemble :numeric [[wide 1 wide 0 []]] 1000 16 []) :invalid :domain)
+(refused (cm/assemble :numeric [[1 1 2 0 []]] 1000 0 []) :invalid :domain)
+(refused (cm/assemble :numeric [[[1] 1 [2] 0 []] [[2] [1] [3] 0 []]] 1000 0 []) :invalid :domain)
+(def labels [:a :b :c :d :e :f :g :h :i :j :k :l :m :n :o])
+(def max-p (get (cm/assemble :actions [[wide wide wide true []]] 1000 0 labels) :program))
+(expect (cm/step max-p wide wide) {:state wide :reply true :effects []})
+(refused (cm/assemble :actions [[wide wide wide true []]] 1000 0 (seq/append labels :p)) :invalid :domain)
+(refused (cm/assemble :actions [[wide wide wide true []]] 1000 0 (seq/append (slice labels 1) :b)) :invalid :domain)
+(def copies (map (lambda [i] (first cross)) (seq/indices 128)))
+(expect (get (train copies 100) :status) :ready)
+(refused (train (seq/append copies (first cross)) 100) :invalid :domain)
+
+(def inconsistent (train (seq/append cross [[2 5] :swap [5 0] nil []]) 0))
+(refused inconsistent :conflict :inconsistent)
+(expect (get inconsistent :witness) {:kind :conflicting-rows :first 0 :second 2 :input [[2 5] :swap]})
+(def first-row [[2 5] :swap [5 2] nil [{:value 3 :id "one"}]])
+(def last-field (train [[[2 5] false [5 2] nil [{:id "a" :value true} {:value nil :id "b"}]]] 7))
+(refused last-field :unknown :budget)
+(expect [(get last-field :field) (get last-field :witness)]
+        [5 {:kind :module :output :effects :branch false}])
+(def a-event {:id "a" :value 1})
+(def b-event {:value 2 :id "b"})
+(def ordered [[2 5] :swap [5 2] false [a-event b-event]])
+(def swapped [[2 5] :swap [5 2] false [b-event a-event]])
+(refused (train [ordered swapped] 100) :conflict :inconsistent)
+(refused (train [ordered [[-5 12] :swap [12 -5] false [a-event {:id "b" :value 2}]]] 100)
+         :unknown :event-order)
+(refused (train [first-row [[2 5] :swap [5 2] nil [{:id "one" :value 3}]]] 30) :conflict :inconsistent)
+(refused (train [first-row [[3 6] :swap [6 3] nil [{:id "one" :value 3}]]] 30) :unknown :event-order)
+(refused (train [first-row (get cross 1)] 30) :unknown :effect-count)
+(map (lambda [x] (refused (cm/assemble :actions cross 100 (first x) (get x 1)) :invalid :domain))
+  [[0 []] [2 [:spare]] [0 ["name"]] [0 [:name :name]] [-1 []] [1 false]])
+(map (lambda [rows] (refused (train rows 50) :invalid :domain))
+  [nil [] [[7 :swap 9 nil []]] [[[1 2] :swap [2 1] false [{:id "x" :value 1} {:id "x" :value 2}]]]])
+(refused (cm/assemble :machine cross 100 2 []) :invalid :domain)
+(refused (cm/assemble :actions cross 100 0 [:bad?]) :invalid :domain)
+(refused (train cross 1000001) :invalid :domain)
+(def hostile "x]) (print \"unexpected\") ;")
+(refused (cm/assemble :actions cross 100 0 [hostile]) :invalid :domain)
+(refused (cm/assemble :actions cross 100 0 [(lambda [] true)]) :invalid :domain)
+
+; Validate the graph itself before any execution or source emission.
+(def parts (get p 6))
+(fn replace-at [v i value] (seq/concat [(slice v 0 i) [value] (slice v (+ i 1))]))
+(fn with-part [i part] (replace-at p 6 (replace-at parts i part)))
+(map reject-program
+  [nil true 42 [] [:composition-v1] (replace-at p 1 :machine) (replace-at p 5 [:swap :swap])
+   (replace-at p 3 [hostile]) (replace-at p 3 [:bad?]) (replace-at p 3 [:spare :spare])
+   (replace-at p 4 0) (replace-at p 6 (slice parts 0 3))
+   (with-part 0 [1 [1] [[:var 0]]])
+   (with-part 0 [0 [2] [[:var 0]]])
+   (with-part 0 [0 [1] [[:var 1]]])
+   (with-part 0 [0 [0 1] [[:var 1]]])
+   (with-part 0 [0 [1 0] [[:add [:var 0] [:var 1]]]])
+   (with-part 0 [0 [] [[:call "(print 99)"]]])
+   (with-part 1 [1 [] [[:lit 536870912]]])
+   (with-part 2 [:reply [] [[:fixed {:value true}]]])
+   (with-part 3 [:effects [] [[[] [false]]]])])
+(print "Composition checks passed")

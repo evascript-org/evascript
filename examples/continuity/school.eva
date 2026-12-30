@@ -1,0 +1,35 @@
+; A mentor can train at most one student per day. New graduates can
+; train others the next day. A separate register counts all graduates.
+(fn identity-view [n] n)
+(fn train [mentors students]
+  (let [n (if (< students mentors) students mentors)]
+    {:state (+ mentors n) :reply n :effects []}))
+(fn register [total newly-trained]
+  {:state (+ total newly-trained) :reply newly-trained :effects []})
+
+; Recover both parts independently. No supplied program or training rows.
+(fn recover [step]
+  (let [plan (evolution (initial 1) (current :original step identity-view)
+               (rebuild :part :numeric [] 100000)
+               (scenarios [3 5]) (inputs [0 1 2 5]) (depth 2) (budget 1000)
+               (preserve :count [before after] (= before after)))
+        r (evolve-rebuild (evolve-start plan))]
+    (if (= (get r :status) :committed) (get r :program) (fail "Cannot rebuild component"))))
+
+; Only the whole service's public behavior is available for wiring.
+(fn class-day [s students]
+  (let [m (get s :mentors) n (if (< m students) m students)]
+    {:state (assoc s :mentors (+ m n) :graduates (+ (get s :graduates) n))
+     :reply n :effects []}))
+(fn dashboard [s] [(get s :mentors) (get s :graduates)])
+(fn connect []
+  (let [parts [(recover register) (recover train)]
+        plan (evolution (initial {:mentors 1 :graduates 4})
+               (current :school class-day dashboard)
+               (rebuild :connected :numeric [] 100000)
+               (inputs [0 1 2]) (depth 3) (budget 1000)
+               (discover 2) (compose parts)
+               (preserve :totals [x y] (= x y))
+               (handoff :school [s] (= (type s) :map)))]
+    (evolve-rebuild (evolve-start plan))))
+(export connect)

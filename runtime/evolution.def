@@ -5,3 +5,6 @@
 (__evolution-callable? p-evolution-callable 2 2)
 (__evolution-query p-evolution-query 1 1)
 (__evolution-data p-evolution-data 1 1)
+(__evolution-keys p-evolution-keys 1 1)
+(__evolution-select p-evolution-select 2 2)
+(__evolution-pick p-evolution-pick 5 5)

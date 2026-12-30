@@ -1,0 +1,76 @@
+; Train one output at a time. Only the features and action guards are
+; shared. No output may depend on another output from the same transition.
+(import "std/collections" :as seq)
+(import "./domain.eva" :as d)
+(import "./expressions.eva" :as math)
+(import "./learner.eva" :as trainer)
+(import "./composition-layout.eva" :as layout)
+
+(fn group [mode rows key]
+  (let [samples (if (= mode :numeric) rows (filter (lambda [r] (= key (get r 1))) rows))
+        events (map (lambda [r] (get r 4)) samples)]
+    {:guard key :rows samples :events events
+     :features (map (lambda [r] (d/features mode (first r) (get r 1))) samples)}))
+(fn learn-events [mode xs events order i ts used limit]
+  (if (= i (* 2 (count order))) {:status :ready :expr [ts order] :examined used}
+    (let [id (= 0 (% i 2)) j (/ (if id i (- i 1)) 2) key (if id :id :value)
+          ys (map (lambda [es] (get (get es j) key)) events)
+          trial (trainer/infer mode xs ys id (- limit used))
+          spent (+ used (get trial :examined))]
+      (if (= :ready (get trial :status))
+        (learn-events mode xs events order (+ i 1) (seq/append ts (get trial :expr)) spent limit)
+        (assoc trial :examined spent :field (+ i 2))))))
+(fn outbox [mode features events limit]
+  (let [order (d/layout (first events))]
+    (cond (not (seq/every? (lambda [es] (= (count es) (count order))) events))
+            {:status :unknown :reason :effect-count :examined 0}
+          (not (seq/every? (lambda [es] (= (d/layout es) order)) events))
+            {:status :unknown :reason :event-order :examined 0}
+          :else (learn-events mode features events order 0 [] 0 limit))))
+(fn fit-one [mode g output budget]
+  (let [xs (get g :features) rows (get g :rows)]
+    (cond (= output :effects) (outbox mode xs (get g :events) budget)
+          (= output :reply) (trainer/infer mode xs (map (lambda [r] (get r 3)) rows) false budget)
+          :else (math/fit (seq/zip xs (map (lambda [r] (get (get r 2) output)) rows)) budget))))
+; Preserve the learner's field numbers (state, reply, then id/value pairs).
+; The module witness identifies the exact state coordinate and action even
+; when a caller only propagates :field and :witness in its error report.
+(fn failure [f spent key output]
+  (let [field (cond (= output :effects) (get f :field) (= output :reply) 1 :else 0)]
+    (assoc f :examined spent :branch key :output output :field field
+           :witness {:kind :module :output output :branch key})))
+(fn rules [mode groups output i bodies used budget]
+  (if (= i (count groups)) {:status :ready :bodies bodies :examined used}
+    (let [g (get groups i) f (fit-one mode g output (- budget used))
+          spent (+ used (get f :examined))]
+      (if (= (get f :status) :ready)
+        (rules mode groups output (+ i 1) (seq/append bodies (get f :expr)) spent budget)
+        (failure f spent (get g :guard) output)))))
+(fn learn [mode groups targets size i modules used budget]
+  (if (= i (count targets)) {:status :ready :parts modules :examined used}
+    (let [output (get targets i) trial (rules mode groups output 0 [] used budget)]
+      (if (not (= :ready (get trial :status))) trial
+        (let [m (layout/wire output (get trial :bodies) size)]
+          (learn mode groups targets size (+ i 1) (seq/append modules m)
+                 (get trial :examined) budget))))))
+(fn train [mode rows budget visible hidden arity]
+  (let [samples (d/ordered (seq/unique rows))
+        guards (if (= mode :numeric) [nil] (seq/unique (map (lambda [r] (get r 1)) samples)))
+        groups (map (lambda [key] (group mode samples key)) guards)
+        n (count (first (first rows))) size (count (first (get (first groups) :features)))
+        result (learn mode groups (layout/targets n) size 0 [] 0 budget)]
+    (if (= :ready (get result :status))
+      {:status :ready :examined (get result :examined)
+       :program [:composition-v1 mode visible hidden arity guards (get result :parts)]}
+      result)))
+(fn fit [mode rows budget visible hidden]
+  (let [invalid {:status :invalid :reason :domain :examined 0}]
+    (if (not (d/domain? mode rows budget)) invalid
+      (let [s (first (first rows)) arity (if (= mode :actions) -1 (d/dimension (get (first rows) 1)))]
+        (if (not (and (layout/shape? mode visible hidden arity)
+                      (= (d/dimension s) (+ (if (= visible 0) 1 visible) (count hidden)))))
+          invalid
+          (let [conflict (d/contradiction rows 0 {})]
+            (if conflict {:status :conflict :reason :inconsistent :examined 0 :witness conflict}
+              (train mode rows budget visible hidden arity))))))))
+(export fit)

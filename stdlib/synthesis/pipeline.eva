@@ -1,0 +1,88 @@
+; Link already learned machines without reading the implementation of
+; the system they will replace. A route is a list of [columns program]
+; pairs. The columns partition the *old* state. Only the reply travels
+; forward. Publish nothing unless the whole route succeeds.
+(import "std/collections" :as seq)
+(import "./domain.eva" :as d)
+(import "./model.eva" :as model)
+(import "./composition.eva" :as parts)
+(import "./composition-layout.eva" :as layout)
+(import "./pipeline-emit.eva" :as emit)
+
+(fn composite? [p] (= (first p) :composition-v1))
+(fn scalar? [p] (and (not (composite? p)) (= (get p 2) 0)))
+(fn width [p] (cond (composite? p) (layout/columns p) (scalar? p) 1 :else (get p 2)))
+(fn component? [p]
+  (and (= (type p) :vector) (= (get p 1) :numeric)
+       (if (composite? p) (and (parts/program? p) (= 0 (get p 4)))
+           (and (model/program? p) (= 0 (get p 3))))))
+(fn bank? [ps]
+  (and (= (type ps) :vector) (<= 2 (count ps) 6) (seq/every? component? ps)))
+(fn extent [ps] (reduce (lambda [n p] (+ n (width p))) 0 ps))
+(fn shape? [ps visible hidden n]
+  (and (layout/shape? :numeric visible hidden 0)
+       (= n (+ (if (= 0 visible) 1 visible) (count hidden))) (= n (extent ps))))
+(fn ports? [pair n]
+  (let [cols (first pair)]
+    (and (layout/vector-of? cols (width (get pair 1)))
+         (seq/every? (lambda [x] (and (d/integer? x) (<= 0 x) (< x n))) cols))))
+(fn program? [p]
+  (and (layout/vector-of? p 6) (= (first p) :pipeline-v1)
+       (= (get p 1) :numeric) (= (get p 4) 0)
+       (let [stages (get p 5)]
+         (and (= (type stages) :vector) (<= 2 (count stages) 6)
+              (seq/every? (lambda [x] (layout/vector-of? x 2)) stages)
+              (let [ps (map (lambda [x] (get x 1)) stages)]
+                (and (bank? ps)
+                     (let [n (extent ps)]
+                       (and (shape? ps (get p 2) (get p 3) n)
+                            (seq/every? (lambda [x] (ports? x n)) stages)
+                            (= (count (seq/unique (seq/flat-map first stages))) n)))))))))
+(fn describe [p]
+  (if (program? p)
+    (seq/map-indexed (lambda [i pair]
+      {:stage i :state (first pair) :from (if (= i 0) :input (- i 1))}) (get p 5)) nil))
+(fn source [p] (if (program? p) (emit/source p) nil))
+(fn read-cols [s cols] (map (lambda [k] (get s k)) cols))
+(fn activate [p]
+  (let [methods (if (composite? p) (parts/bind p) (model/bind p))]
+    {:step (get methods :step) :scalar (scalar? p) :width (width p)}))
+(fn tick [unit cols s input]
+  (let [step (get unit :step) part (read-cols s cols)]
+    (step (if (get unit :scalar) (first part) part) input)))
+(fn assign [out cols xs i]
+  (if (= i (count cols)) out
+    (assign (assoc out (str (get cols i)) (get xs i)) cols xs (+ 1 i))))
+(fn drive [units s input next batch i]
+  (let [pair (get units i) cols (first pair) result (tick (get pair 1) cols s input)]
+    (if result
+      (let [events (seq/concat [batch (get result :effects)]) reply (get result :reply)
+            written (assign next cols (d/as-vector (get result :state)) 0)]
+        (cond (not (d/effects? events)) nil
+              (= (+ i 1) (count units))
+                {:state (map (lambda [k] (get written (str k))) (seq/indices (count s)))
+                 :reply reply :effects events}
+              (not (d/integer? reply)) nil
+              :else (drive units s reply written events (+ i 1)))) nil)))
+(fn bind [p]
+  (if (program? p)
+    (let [units (map (lambda [pair] [(first pair) (activate (get pair 1))]) (get p 5))
+          visible (get p 2) n (+ (if (= visible 0) 1 visible) (count (get p 3)))
+          state? (lambda [s] (= (d/dimension s) n))
+          step (lambda [s i]
+                 (if (and (state? s) (d/integer? i)) (drive units s i {} [] 0) nil))
+          wrap (lambda [s] (if (state? s) [p s] nil))
+          accepts (lambda [w] (and (layout/vector-of? w 2) (= (first w) p) (state? (get w 1))))
+          view (lambda [w] (if (accepts w) (let [s (get w 1)]
+                              (if (= visible 0) (first s) (slice s 0 visible))) nil))
+          advance (lambda [w i] (if (accepts w)
+                    (let [r (step (get w 1) i)] (if r (assoc r :state (wrap (get r :state))) nil)) nil))]
+      {:step step :wrap wrap :accepts? accepts :view view :advance advance}) nil))
+(fn method [p k] (let [methods (bind p)] (if methods (get methods k) nil)))
+(fn step [p s i] (let [f (method p :step)] (if f (f s i) nil)))
+(fn wrap [p s] (let [f (method p :wrap)] (if f (f s) nil)))
+(fn accepts? [p w] (let [f (method p :accepts?)] (if f (f w) false)))
+(fn view [w] (let [f (method (first w) :view)] (if f (f w) nil)))
+(fn advance [p w i] (let [f (method p :advance)] (if f (f w i) nil)))
+(export bank? extent shape? program? describe source activate tick read-cols
+        bind step wrap view accepts? advance)

@@ -1,0 +1,30 @@
+; A two-stage packing line. A batch is sealed, moves to the rack
+; and ships on the next tick. In production the display mirrors the rack.
+(fn tick [s incoming]
+  (let [n (get s :rack) queued (get s :sealing) id (+ 1 (get s :tick))
+        next (assoc s :packed (+ (get s :packed) n) :tick id :rack queued
+                      :sealing incoming :display queued :paint (+ 7 (get s :paint)))]
+    {:state next :reply n :effects [{:id (str "load-" id) :value n}]}))
+(fn view [s] [(get s :packed) (get s :tick)])
+(def begin {:packed 10 :tick 30 :rack 2 :sealing 4 :display 2 :paint 1})
+(def shifts [{:packed 12 :tick 31 :rack 1 :sealing 3 :display 1 :paint 8}
+             {:packed 12 :tick 31 :rack 4 :sealing 7 :display 4 :paint 8}
+             {:packed 3 :tick 5 :rack 2 :sealing 5 :display 2 :paint 11}])
+; In an experiment a display may lag or lead. Only simulated
+; states satisfying this invariant can be queried. No field is named
+; as the answer and no migration or replacement code is supplied.
+(fn permitted [s]
+  (and (<= (- (get s :rack) 1) (get s :display) (+ (get s :rack) 1))
+       (<= 1 (get s :rack) 8) (<= 1 (get s :sealing) 8)
+       (<= 1 (get s :display) 8)))
+(fn plan [allow]
+  (evolution
+    (initial begin) (current :line-v1 tick view)
+    (rebuild :line-v2 :numeric [] 200000)
+    (scenarios shifts) (inputs [1 3 5]) (depth 3) (budget 1000)
+    (discover 48) (intervene [s] (and allow (permitted s))) (compose)
+    (preserve :counter [a b] (= a b))
+    (handoff :line [state] (= (type state) :map))))
+(fn live [allow] (get (evolve-step (evolve-start (plan allow)) 3) :session))
+(fn replace-line [] (evolve-rebuild (live true)))
+(export plan live replace-line)

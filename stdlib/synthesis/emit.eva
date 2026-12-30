@@ -60,4 +60,4 @@
         "(fn step [s i]\n  (cond\n    (not (state? s)) nil"
         (if (= mode :numeric) (str "\n    (not (shape? i " a ")) nil") "")
         (d/join clauses) "\n    :else nil))\n" epilogue))))
-(export source)
+(export source prelude emit check body)

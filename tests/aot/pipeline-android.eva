@@ -1,0 +1,93 @@
+; Independent scalar units for a two-press line. The only training data
+; describes the individual units. No order or column appears in these rows.
+(import "std/synthesis" :as sy)
+
+(def fit-a (sy/fit :numeric
+  [[0 1 1 2 [{:id "slip-1" :value 1}]]
+   [5 2 7 4 [{:id "slip-7" :value 2}]]
+   [2 6 8 12 [{:id "slip-8" :value 6}]]
+   [11 3 14 6 [{:id "slip-14" :value 3}]]] 10000))
+(def fit-b (sy/fit :numeric
+  [[0 1 2 1 [{:value 1 :id "slip-2"}]]
+   [5 2 9 7 [{:value 2 :id "slip-9"}]]
+   [2 6 14 8 [{:value 6 :id "slip-14"}]]
+   [11 3 17 14 [{:value 3 :id "slip-17"}]]] 10000))
+(def a (get fit-a :program))
+(def b (get fit-b :program))
+
+; The plant is a black box with two counters. The first job brings either
+; machine to [76 4] with slips 76 and 4 in the ledger, in opposite orders.
+(fn initial [forward]
+  {:left (if forward 75 73) :right (if forward 0 2) :press-maintenance 37})
+(fn view [s] [(get s :left) (get s :right)])
+(fn plant [forward]
+  (lambda [s x]
+    (let [l (get s :left) r (get s :right)
+          i (if forward x (+ r x)) j (if forward (* 2 x) x)
+          left (+ l i) right (+ r (* 2 j))
+          u {:id (str "slip-" left) :value i}
+          v {:value j :id (str "slip-" right)}]
+      {:state (assoc s :left left :right right :press-maintenance (+ 1 (get s :press-maintenance)))
+       :reply (if forward (+ r (* 2 x)) (* 2 (+ r x)))
+       :effects (if forward [u v] [v u])})))
+
+(fn sample [r] [(view (get r :state)) (get r :reply) (get r :effects)])
+(fn controls [forward]
+  (let [step (plant forward) sale (step (initial forward) 1) cut (get sale :state)
+        next (step cut 5)]
+    {:fit [(get fit-a :status) (get fit-b :status)]
+     :units (map (lambda [p] (sy/step p 19 7)) [a b])
+     :opening (sample sale)
+     :trials (map (lambda [x] (sample (step cut x))) [1 3 5])
+     :continued (sample (step (get next :state) 2))
+     :collision (sample (step cut (if forward 24 76)))
+     :history (sample (step cut (if forward 18 36)))}))
+
+; The very same pool is supplied to both plants. No stage, column or
+; intermediate input is named here. Only the public counters are preserved.
+(fn plan [forward]
+  (evolution
+    (initial (initial forward)) (current :v1 (plant forward) view)
+    (rebuild :v2 :numeric [] 200000) (discover 32) (compose [b a])
+    (inputs [1 3]) (depth 4) (budget 500)
+    (preserve :counter [x y] (= x y))
+    (handoff :press [s] (= (type s) :map))))
+(fn wiring [stage]
+  (let [p (get stage 1)]
+    [(first stage) (cond (= p b) 0 (= p a) 1 :else (fail "Foreign stage"))]))
+(fn direct [p x]
+  (let [out (sy/step p [76 4] x)]
+    (if out [(get out :state) (get out :reply) (get out :effects)] nil)))
+
+; Advance a branch of the immutable session without delivering its events.
+; The fresh process must save the exact same next checkpoint.
+(fn held-out [session]
+  (let [s (evolve-step session 5) saved (evolve-save (get s :session))]
+    (if (= :saved (get saved :status))
+      [(get s :reply) (get s :effects) (base64 (get saved :bytes))]
+      (fail "Unusable committed session"))))
+
+(fn request [forward method data deliver]
+  (if (or (not (= method "wire")) (not (= (count data) 0))) (fail "No incoming program") nil)
+  (let [sale (evolve-step (evolve-start (plan forward)) 1) live (get sale :session)
+        old (evolve-save live) r (evolve-rebuild live) d (get r :decision) p (get r :program)]
+    (if (not (= (get r :status) :committed))
+      (fail (json [(get r :status) (get d :witness) (get r :effects)])) nil)
+    (let [saved (evolve-save (get r :session)) s (get d :migrated)
+          source (sy/source p) branch (held-out (get r :session))]
+      (if (and (= (get old :status) :saved) (= (get saved :status) :saved)
+               (= s [p [76 4]]) (= (sy/view s) [76 4]) (sy/accepts? p s)
+               (= (type source) :string)) nil (fail "Invalid pipeline handoff"))
+      (map deliver (get sale :effects))
+      (print (json {:control (controls forward)
+                    :cut [(get sale :reply) (get old :version) (get old :revision)
+                          (get d :status) (get r :status) (get r :effects)
+                          (get saved :version) (get saved :revision) (get saved :effects)]
+                    :order (get d :order) :modules (get d :modules)
+                    :experiments (get d :experiments) :probes (get d :probes)
+                    :examined (get d :examined)
+                    :shape (slice p 0 5) :stages (map wiring (get p 5))
+                    :held (direct p 5) :branch branch :blocked (direct p (if forward 24 76))
+                    :old (base64 (get old :bytes)) :source source}))
+      (get saved :bytes))))
+(export request)

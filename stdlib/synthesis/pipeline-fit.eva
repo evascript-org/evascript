@@ -1,0 +1,93 @@
+; Search over component order and injective assignments to state columns.
+; A prefix must explain exactly its part of every successor and the next
+; slice of the ordered outbox. Discard the whole branch at the first miss.
+(import "std/collections" :as seq)
+(import "./domain.eva" :as d)
+(import "./pipeline.eva" :as pipe)
+
+(fn without [xs i] (seq/concat [(slice xs 0 i) (slice xs (+ i 1))]))
+(fn prefix? [es rest]
+  (and (<= (count es) (count rest))
+       (let [prefix (slice rest 0 (count es))]
+         (and (= es prefix) (= (d/layout es) (d/layout prefix))))))
+(fn residual [unit cols row last]
+  (let [r (pipe/tick unit cols (first row) (get row 1))
+        es (and r (get r :effects)) reply (and r (get r :reply))]
+    (if (and r (= (d/as-vector (get r :state)) (pipe/read-cols (get row 2) cols))
+             (prefix? es (get row 4)))
+      (if last
+        (and (= (count es) (count (get row 4))) (= reply (get row 3)))
+        (if (d/integer? reply)
+          [(first row) reply (get row 2) (get row 3) (slice (get row 4) (count es))] nil))
+      nil)))
+; Charge one unit per stage-row evaluation, including rejected prefixes.
+(fn test [unit cols rows last left i acc]
+  (cond (= i (count rows)) {:spent i :rows acc}
+        (= i left) {:spent i :cut true}
+        :else (let [v (residual unit cols (get rows i) last)]
+                (if v (test unit cols rows last left (+ i 1) (if last acc (seq/append acc v)))
+                  {:spent (+ i 1)}))))
+(fn stopped? [r] (or (get r :cut) (= 2 (count (get r :solutions)))))
+(fn trial [pool node index slots free r]
+  (let [ids (get node :ids) id (get ids index) last (= 1 (count ids))
+        result (test (get pool id) slots (get node :rows) last (get r :left) 0 [])
+        next (assoc r :left (- (get r :left) (get result :spent)))
+        path (seq/append (get node :path) [id slots])]
+    (cond (get result :cut) (assoc next :cut true)
+          (not (get result :rows)) next
+          last (assoc next :solutions (seq/append (get r :solutions) path))
+          :else (search pool {:ids (without ids index) :path path :free free :rows (get result :rows)}
+                        0 next))))
+(fn place [pool node index slots free need i r]
+  (cond (stopped? r) r
+        (= need 0) (trial pool node index slots free r)
+        (= i (count free)) r
+        :else
+          (let [next (place pool node index (seq/append slots (get free i))
+                            (without free i) (- need 1) 0 r)]
+            (place pool node index slots free need (+ i 1) next))))
+(fn search [pool node i r]
+  (let [ids (get node :ids)]
+    (if (or (stopped? r) (= i (count ids))) r
+      (let [id (get ids i) item (get pool id)
+            ; Interchanging two byte-identical programs is the same route.
+            copy (seq/any? (lambda [j] (= (get (get pool j) :program) (get item :program)))
+                           (slice ids 0 i))
+            next (if copy r (place pool node i [] (get node :free) (get item :width) 0 r))]
+        (search pool node (+ i 1) next)))))
+(fn program [ps visible hidden path]
+  [:pipeline-v1 :numeric visible hidden 0
+   (map (lambda [x] [(get x 1) (get ps (first x))]) path)])
+(fn replay? [step row]
+  (let [r (step (first row) (get row 1))]
+    (and (= r {:state (get row 2) :reply (get row 3) :effects (get row 4)})
+         (= (d/layout (get r :effects)) (d/layout (get row 4))))))
+(fn train [ps rows budget visible hidden]
+  (let [pool (map (lambda [p] (assoc (pipe/activate p) :program p)) ps)
+        start {:ids (seq/indices (count ps)) :free (seq/indices (pipe/extent ps))
+               :rows (d/ordered rows) :path []}
+        r (search pool start 0 {:solutions [] :left budget}) used (- budget (get r :left))
+        routes (get r :solutions)]
+    (cond (get r :cut) {:status :unknown :reason :budget :examined used}
+          (empty? routes) {:status :conflict :reason :no-wiring :examined used}
+          (> (count routes) 1)
+            {:status :ambiguous :reason :wiring :examined used
+             :witness {:first (first routes) :second (get routes 1)}}
+          :else
+            (let [path (first routes) p (program ps visible hidden path)
+                  methods (pipe/bind p) step (and methods (get methods :step))]
+              (if (and step (seq/every? (lambda [row] (replay? step row)) rows))
+                {:status :ready :program p :examined used :order (map first path) :modules (pipe/describe p)}
+                {:status :unknown :reason :replay :examined used})))))
+(fn link [ps rows budget visible hidden]
+  (cond (not (and (pipe/bank? ps) (d/domain? :numeric rows budget)
+                  (d/integer? (get (first rows) 1))))
+          {:status :invalid :reason :domain :examined 0}
+        (not (pipe/shape? ps visible hidden (d/dimension (first (first rows)))))
+          {:status :invalid :reason :width :examined 0
+           :witness {:required (pipe/extent ps) :observed (d/dimension (first (first rows)))}}
+        :else
+          (let [collision (d/contradiction rows 0 {})]
+            (if collision {:status :conflict :reason :inconsistent :examined 0 :witness collision}
+              (train ps rows budget visible hidden)))))
+(export link)

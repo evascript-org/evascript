@@ -1,6 +1,7 @@
 ; Embedded synthesis driver. This controller sees only a data contract.
 ; It never imports application code and never overwrites an existing path.
 (import "std/json" :as wire)
+(import "std/collections" :as seq)
 (import "std/synthesis" :as sy)
 (fn message [code result]
   [code (json (assoc result :schema "evascript.synthesis-result/v1"))])
@@ -16,23 +17,72 @@
     [(first row) (get row 1) (get row 2) (get row 3) (map event (get row 4))]
     nil))
 (fn mode [name] (match name "actions" :actions "numeric" :numeric "machine" :machine _ nil))
+(fn examples? [xs] (and (= (type xs) :vector) (<= 1 (count xs) 128)))
+(fn invalid [] {:status :invalid :reason :domain :examined 0})
+; One search budget covers all independently learned components and their
+; wiring. An incomplete component never enters the bank.
+(fn recover [groups rows limit n i used ps]
+  (if (= i (count groups))
+    (let [r (sy/link ps rows (- limit used) n [])]
+      (assoc r :examined (+ used (get r :examined))))
+    (let [part (sy/fit :numeric (map sample (get groups i)) (- limit used))
+          spent (+ used (get part :examined)) p (get part :program)]
+      (if p
+        (recover groups rows limit n (+ i 1) spent (seq/append ps p))
+        (assoc part :component i :examined spent)))))
+(fn composite [doc m rows allowance]
+  (let [row (first rows) state (if row (first row) nil)
+        groups (get doc "components")]
+    (cond (not (and (or (= m :numeric) (= m :actions)) (= (type state) :vector))) (invalid)
+          (= 4 (count doc)) (sy/assemble m rows allowance (count state) [])
+          (and (= m :numeric) (= (type groups) :vector) (<= 2 (count groups) 6)
+               (seq/every? examples? groups) (= (type allowance) :number) (<= 0 allowance 1000000))
+            (recover groups rows allowance (count state) 0 0 [])
+          :else (invalid))))
+(fn receipt [m rows r p composed src]
+  (let [linked (= (first p) :pipeline-v1)
+        info {:status "ready" :examined (get r :examined) :mode m :cases (count rows)
+              :branches (if linked 1 (count (get p (if composed 5 4)))) :bytes (count (utf8 src))}
+        result (if composed (assoc info :modules (get r :modules)) info)]
+    (message 0 (if linked (assoc result :order (get r :order)) result))))
+(fn schema? [doc]
+  (and (= (type doc) :map) (examples? (get doc "cases"))
+       (let [compose (= (get doc "schema") "evascript.composition/v1")
+             parts (= (get doc "components" false) (get doc "components" true))]
+         (and (or compose (= (get doc "schema") "evascript.synthesis/v1"))
+              (if parts (and compose (= (count doc) 5)) (= (count doc) 4))))))
+; The library exposes the disputed stimulus for local inspection. CLI
+; output is frequently captured in build logs. Retain indices and shape
+; diagnostics here without copying state, actions or learned guards.
+(fn diagnostic [r]
+  (let [out (reduce (lambda [acc key]
+                      (if (= (get r key) nil) acc (assoc acc key (get r key))))
+                    {} [:status :reason :examined :component :field :output])
+        w (get r :witness) reason (get r :reason)]
+    (cond (not w) out
+          (= reason :inconsistent)
+            (assoc out :witness {:kind :conflicting-rows :first (get w :first) :second (get w :second)})
+          (= (get w :kind) :module)
+            (assoc out :witness {:kind :module :output (get w :output)})
+          (or (= reason :wiring) (= reason :width)) (assoc out :witness w)
+          :else out)))
 (fn generate [doc path]
-  (if (not (and (= (type doc) :map) (= (count doc) 4)
-                (= (get doc "schema") "evascript.synthesis/v1")
-                (= (type (get doc "cases")) :vector) (<= 1 (count (get doc "cases")) 128)))
+  (if (not (schema? doc))
     (bad "contract")
     (let [rows (map sample (get doc "cases")) m (mode (get doc "mode"))
-          r (sy/fit m rows (get doc "budget")) p (get r :program)]
+          composed (= (get doc "schema") "evascript.composition/v1")
+          r (if composed (composite doc m rows (get doc "budget"))
+                (sy/fit m rows (get doc "budget")))
+          p (get r :program)]
       (if p
         ; Prepare both receipts before performing the one external write.
         (let [src (sy/source p)
-              failed (message 3 {:status "incomplete" :reason "new_file_required"
+              failed (message 3 {:status "incomplete" :reason "output_unavailable"
+                                 :hint "Choose a new file in an existing writable directory."
                                  :examined (get r :examined)})
-              done (if src (message 0 {:status "ready" :examined (get r :examined)
-                          :mode m :cases (count rows) :branches (count (get p 4))
-                          :bytes (count (utf8 src))}) nil)]
+              done (if src (receipt m rows r p composed src) nil)]
           (if (and done (create-text path src)) done failed))
-        (message 3 r)))))
+        (message 3 (diagnostic r))))))
 (fn command [xs]
   (let [src (get xs 1) dst (get xs 3)]
     (cond (not (and (= (count xs) 4) (= (get xs 2) "-o")

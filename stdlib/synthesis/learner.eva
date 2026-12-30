@@ -83,4 +83,4 @@
         (let [samples (d/ordered (seq/unique rows))
               keys (seq/unique (map (lambda [r] (guard mode r)) samples))]
           (learn mode samples keys 0 [] 0 budget))))))
-(export fit)
+(export fit infer)

@@ -49,10 +49,18 @@
         rebuild (if row (do (__evolution-data (get row 3)) row) nil)
         extra (first (tagged parts :scenarios))
         scenarios (if extra (__evolution-data (get extra 1)) [])
-        issue (bad-plan current candidates inputs depth budget rebuild scenarios)]
+        discovery (first (tagged parts :discover))
+        intervention (first (tagged parts :intervene))
+        composition (first (tagged parts :compose))
+        linked (and composition (= (count composition) 2))
+        bank (if linked (__evolution-data (get composition 1)) nil)
+        issue (or (bad-plan current candidates inputs depth budget rebuild scenarios)
+                  (and linked (not (and (= (type bank) :vector) (<= 2 (count bank) 6))) :components)
+                  (and discovery (not (empty? (get rebuild 3))) :examples))]
     (__evolution-wrap
       (if issue {:kind :plan :error issue}
         {:kind :plan :active current :state initial :candidates candidates :rules rules :rebuild rebuild :scenarios scenarios
+         :discover discovery :intervene (if intervention (get intervention 1) nil) :compose (and rebuild (= (count rebuild) 8)) :bank bank
          :inputs inputs :depth depth :budget budget :handoff (first (tagged parts :handoff))}))))
 (fn fields [handle kind]
   (if (= (type handle) :evolution)
@@ -126,17 +134,18 @@
             {:reject (assoc (problem :preserve :candidate name path)
                             :rule (get r 1) :before before :after after)}
             :else (compare-rules rules name before after path (+ i 1))))))
-(fn compare-state [s v before state path]
+(fn compare-state [s v before raw state path]
   (let [after (project v state) name (label v)]
     (or (and (get s :rebuild) (not (__evolution-same? before after))
              {:reject (assoc (problem :projection :candidate name path) :before before :after after)})
+        (ds-compare s raw state path name)
         (compare-rules (get s :rules) name before after path 0)
         (and (get s :observations) (compare-claims (get s :observations) name (ordered path) after 0))
         {:state state :projection after})))
 (fn migrate [s v before]
   (let [convert (get v :migrate) state (get s :state)
         target (__evolution-data (__evolution-query (lambda [] (convert state))))]
-    (compare-state s v before target [])))
+    (compare-state s v before state target [])))
 (fn mismatch [name path kind old new]
   {:reject (assoc (problem kind :candidate name path) :before (get old kind) :after (get new kind))})
 (fn compare-move [s frame input left before path v]
@@ -147,7 +156,7 @@
           (get right :error) {:invalid (step-problem right :candidate name path)}
           (not (__evolution-same? (get left :reply) (get right :reply))) (mismatch name path :reply left right)
           (not (__evolution-same? (get left :effects) (get right :effects))) (mismatch name path :effects left right)
-          :else (compare-state s v before (get right :state) path))))
+          :else (compare-state s v before (get left :state) (get right :state) path))))
 
 ; Only the prefix stack needs successor states. All surviving versions
 ; have exactly the same ordered effects, so one reservation set suffices.
@@ -166,14 +175,24 @@
               observed (if (and views (not rejected))
                          (assoc next :views (assoc views name (get reply :projection))) next)]
           (probe-group s frame input left before path live limit leaf observed (+ i 1)))))))
+; Discovery can finish before a bad edge is sampled. Check the same
+; domain on every verifier edge, even if the old view would mask it.
 (fn examine [s frame input path live limit leaf acc]
   (let [left (if frame (transition (get s :active) (get frame :state) input (get frame :sent))
-               {:state (get s :state) :sent (get s :sent)})]
-    (if (get left :error)
-      (assoc acc :invalid (step-problem left :current nil path) :attempted 1)
-      (let [before (project (get s :active) (get left :state))]
-        (probe-group s frame input left before path live limit leaf
-          (if leaf acc (assoc acc :state (get left :state) :sent (get left :sent))) 0)))))
+               {:state (get s :state) :sent (get s :sent)})
+        state (get left :state) discovery (get s :discover)]
+    (cond (get left :error)
+            (assoc acc :invalid (step-problem left :current nil path) :attempted 1)
+          (and discovery (not (= :map (type state))))
+            (assoc acc :invalid (problem :state-shape :current nil path) :attempted 1)
+          :else
+            (let [before (project (get s :active) state)]
+              (if (and discovery (not (= (ds-dim before) (get s :public-width))))
+                (assoc acc :invalid (problem :state-shape :current nil path) :attempted 1)
+                (let [next (if leaf acc (assoc acc :state state :sent (get left :sent)))
+                      result (probe-group s frame input left before path live limit leaf next 0)]
+                  (if (and frame discovery (or (get result :invalid) (get result :first)))
+                    (assoc result :captured (ds-capture s frame input left before)) result)))))))
 (fn unknown [acc v path]
   (assoc acc :missing (problem :budget :candidate (label v) path)))
 
@@ -280,10 +299,11 @@
         witness (cond bad bad missing missing (= status :conflict) (get result :first)
                       (= status :ambiguous) (ambiguity eligible (flip (get result :splits)))
                       :else nil)]
-    {:status status :chosen chosen :snapshot (snapshot s) :examined (get result :examined)
-     :eligible eligible :candidates (map (lambda [v] (candidate-row v result finished))
-                                         (get s :candidates))
-     :witness witness :migrated (if chosen (get (get root :states) chosen) nil)}))
+    (let [r {:status status :chosen chosen :snapshot (snapshot s) :examined (get result :examined)
+             :eligible eligible :candidates (map (lambda [v] (candidate-row v result finished))
+                                                 (get s :candidates))
+             :witness witness :migrated (if chosen (get (get root :states) chosen) nil)}]
+      (if (get result :captured) (assoc r :captured (get result :captured)) r))))
 (fn invalid-check [why snap]
   {:status :invalid :chosen nil :snapshot snap :examined 0 :eligible [] :candidates []
    :witness (problem why :session nil []) :migrated nil})
@@ -320,7 +340,8 @@
               v (if spec (generated-version spec (executable spec (get fresh :program)))
                   (first (filter (lambda [c] (= chosen (label c))) (get s :candidates))))
               ; The new live session needs neither the oracle nor its examples.
-              base (if (get s :rebuild) (assoc s :rebuild nil :scenarios [] :rules [] :candidates []) s)
+              base (if (get s :rebuild) (assoc s :rebuild nil :scenarios [] :rules [] :candidates []
+                                                      :discover nil :intervene nil :compose false :bank nil) s)
               next (assoc base :active v :state (get fresh :migrated)
                                :committed true :revision (+ (get s :revision) 1))]
           {:status :committed :session (__evolution-wrap next) :effects []})))

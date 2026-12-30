@@ -4,17 +4,52 @@
 (import "./synthesis/learner.eva" :as trainer)
 (import "./synthesis/model.eva" :as model)
 (import "./synthesis/emit.eva" :as emit)
+(import "./synthesis/composition.eva" :as parts)
+(import "./synthesis/pipeline.eva" :as pipe)
+(import "./synthesis/pipeline-fit.eva" :as wiring)
 
 (fn fit [mode rows budget]
   (let [r (trainer/fit mode rows budget) p (get r :program)]
     (if (or (not p) (and (model/program? p)
                          (seq/every? (lambda [row] (model/matches? p row)) rows)))
       r {:status :unknown :reason :replay :examined (get r :examined)})))
-(fn bind [program] (model/bind program))
-(fn step [program state input] (model/step program state input))
-(fn wrap [program state] (model/wrap program state))
-(fn view [wrapped] (model/view wrapped))
-(fn accepts? [program wrapped] (model/accepts? program wrapped))
-(fn advance [program wrapped input] (model/advance program wrapped input))
-(fn source [program] (emit/source program))
-(export fit bind step wrap view accepts? advance source)
+(fn composite? [p] (and (= (type p) :vector) (= (first p) :composition-v1)))
+(fn assemble [mode rows budget visible hidden] (parts/assemble mode rows budget visible hidden))
+(fn pipeline? [p] (and (= (type p) :vector) (= (first p) :pipeline-v1)))
+(fn link [programs rows budget visible hidden] (wiring/link programs rows budget visible hidden))
+(fn describe [program]
+  (if (pipeline? program) (pipe/describe program) (parts/describe program)))
+(fn program? [program]
+  (cond (pipeline? program) (pipe/program? program)
+        (composite? program) (parts/program? program)
+        :else (model/program? program)))
+(fn bind [program]
+  (cond (pipeline? program) (pipe/bind program)
+        (composite? program) (parts/bind program)
+        :else (model/bind program)))
+(fn step [program state input]
+  (cond (pipeline? program) (pipe/step program state input)
+        (composite? program) (parts/step program state input)
+        :else (model/step program state input)))
+(fn wrap [program state]
+  (cond (pipeline? program) (pipe/wrap program state)
+        (composite? program) (parts/wrap program state)
+        :else (model/wrap program state)))
+(fn view [wrapped]
+  (let [p (if (= (type wrapped) :vector) (first wrapped) nil)]
+    (cond (pipeline? p) (pipe/view wrapped)
+          (composite? p) (parts/view wrapped)
+          :else (model/view wrapped))))
+(fn accepts? [program wrapped]
+  (cond (pipeline? program) (pipe/accepts? program wrapped)
+        (composite? program) (parts/accepts? program wrapped)
+        :else (model/accepts? program wrapped)))
+(fn advance [program wrapped input]
+  (cond (pipeline? program) (pipe/advance program wrapped input)
+        (composite? program) (parts/advance program wrapped input)
+        :else (model/advance program wrapped input)))
+(fn source [program]
+  (cond (pipeline? program) (pipe/source program)
+        (composite? program) (parts/source program)
+        :else (emit/source program)))
+(export fit assemble link describe program? bind step wrap view accepts? advance source)

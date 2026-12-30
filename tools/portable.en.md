@@ -1,4 +1,4 @@
-# EvaScript 5.0.0-preview.2 · Offline SDK
+# EvaScript 5.0.0-preview.3 · Offline SDK
 
 [简体中文](README.zh-CN.md) · [Migration](docs/migration.md) · [Language](docs/language.md) · [Library](docs/library.md) · [MIT license](LICENSE)
 
@@ -14,9 +14,18 @@ the current state to the one implementation that passes.
 .\eva.exe run Relay/src/main.eva
 .\eva.exe build Relay
 .\eva.exe run Relay/src/rebuild.eva
+.\eva.exe run Relay/src/discover.eva
+.\eva.exe run Relay/src/connect.eva
+.\eva.exe synth Relay/assets/school.json -o Relay/build/connected.eva
+.\eva.exe check Relay/build/connected.eva
 .\eva.exe synth Relay/assets/reservations.json -o Relay/build/recovered.eva
 .\eva.exe check Relay/build/recovered.eva
 ~~~
+
+The [packing line and school](docs/discovery.md) show how to find missing
+fields and distinguish two routes. The school uses two probes to order
+two learned services and checks 39 histories before switching. The JSON
+example produces the same standalone module.
 
 The [inventory example](docs/synthesis.md) starts with zero samples. Failing
 orders refine the candidate, which must pass the live session and two more
@@ -89,7 +98,7 @@ Use the [behavior map](docs/evaview.md#behavior-map) to follow a possible path f
 
 ## Compare five appointment services (3.1 measurements)
 
-Open `bin/v5.0.0-preview.2/EvaBench.exe` or the adjacent offline `EvaBench.html`.
+Open `bin/v5.0.0-preview.3/EvaBench.exe` or the adjacent offline `EvaBench.html`.
 Press **1–5** to switch groups, then Left or Right to change workloads.
 Select a column to chart a metric. Page **3** counts real commits. Page
 **4** isolates SQLite reuse in the first two rows. The application displays
@@ -108,7 +117,7 @@ to reproduce seven reports, including the 59 incorrect waivers. Use a new
 output directory each time. See [reproduction steps](examples/appointments/README.md#reproduce-acceptance).
 
 To try the desktop application, open
-`bin/v5.0.0-preview.2/appointments/OpenAppointments.exe`. Press **1**, **R**, **2**,
+`bin/v5.0.0-preview.3/appointments/OpenAppointments.exe`. Press **1**, **R**, **2**,
 **Left**, **3** to book, retry, move and attempt a cancellation one minute too
 early. **Right**, **3** now frees the slot. Close the window and reopen it
 to check persistence. This example uses a private loopback service with no
@@ -129,7 +138,7 @@ Choose new output directories for the SDK and locked application builds.
 .\eva.exe check --json examples/appointments/desktop.eva
 .\eva.exe run tests/aot/language.eva
 .\eva.exe run --tools tools/make-sdk.eva -- bin/rebuilt
-Get-FileHash .\bin\rebuilt\EvaScript-5.0.0-preview.2-x64.zip
+Get-FileHash .\bin\rebuilt\EvaScript-5.0.0-preview.3-x64.zip
 ```
 
 Only enable `--tools`, `--storage` or `--host` for trusted sources.

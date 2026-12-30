@@ -2,7 +2,9 @@
 
 For a [rebuilding contract](synthesis.md), inspect `examples/continuity/rebuild.eva`.
 The behavior index lists the `rebuild` clause with its destination version and
-the `evolve-rebuild` call. The index does not run the learner or emit its rows.
+the `evolve-rebuild` call. Open [the packing line](../examples/continuity/discover.eva)
+to find the `discover`, `intervene` and `compose` clauses and calls to
+`evolve-probe`. The index does not run the learner or emit its rows.
 
 EvaView 3.6 preview and `eva inspect` use the same [read-only index](../compiler/src/index.eva) on Windows x64. Opening a project reads source locally. It never evaluates top-level forms, launches the application or loads its host extensions. There is no registration step or model service. The [debugger](debug.md) checks recorded locations against this index.
 

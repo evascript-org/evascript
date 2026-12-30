@@ -6,7 +6,8 @@
 (fn prepare [s methods remaining]
   (let [spec (get s :rebuild) wrap (get methods :wrap) read (get (get s :active) :project)
         v (generated-version spec methods)
-        candidate (assoc v :migrate (lambda [state] (wrap (read state))))]
+        candidate (assoc v :migrate (lambda [state]
+                     (wrap (if (get s :compose) (ds-read state read (get s :hidden [])) (read state)))))]
     (assoc s :candidates [candidate] :budget remaining)))
 
 ; Re-run only the failing path. Field, reply, event and successor
@@ -37,12 +38,14 @@
           (= index (count (get s :scenarios))) (assoc first-result :examined total)
           :else (check-worlds s methods (+ 1 index) (- remaining n) total first-result))))
 (fn progress-report [s r progress]
-  (let [p (get progress :program)]
-    (assoc r :snapshot (assoc (snapshot s) :candidates [(get (get s :rebuild) 1)])
+  (let [p (get progress :program)
+        clean (if (get r :captured) (assoc r :captured nil) r)
+        result (assoc clean :snapshot (assoc (snapshot s) :candidates [(get (get s :rebuild) 1)])
              :scenarios (count (get s :scenarios)) :examined (get progress :examined)
              :searched (get progress :searched) :rounds (get progress :rounds)
              :refinements (get progress :refinements) :examples (count (get progress :rows))
-             :program (if (= (get r :status) :ready) p nil))))
+             :program (if (= (get r :status) :ready) p nil))]
+    (if (get s :compose) (ds-report result progress) result)))
 (fn no-model [s progress status witness]
   (progress-report s (assoc (invalid-check :synthesis nil) :status status :witness witness) progress))
 (fn synth-issue [s why path]
@@ -52,7 +55,7 @@
 (fn retry? [w]
   (and w (= :candidate (get w :side)) (not (empty? (get w :history)))
        (let [k (get w :kind)]
-         (or (= k :projection) (= k :uncovered-state) (= k :reply) (= k :effects)
+         (or (= k :projection) (= k :successor) (= k :uncovered-state) (= k :reply) (= k :effects)
              (= k :invalid-step) (= k :duplicate-effect)))))
 (fn refine-program [s progress check]
   (let [failure (get check :witness)
@@ -69,6 +72,7 @@
             (no-model s progress :unknown (limit-at s :budget w))
           (>= (get progress :rounds) 32)
             (no-model s progress :unknown (limit-at s :round-limit w))
+          (get s :discover) (ds-refine s progress check)
           :else
           (let [probe (sample-edge (simulation s (get w :scenario)) path) row (get probe :row)]
             (cond (get probe :error)
@@ -81,9 +85,10 @@
 (fn try-program [s progress]
   (let [spec (get s :rebuild) fit (get spec 5) rounds (get progress :rounds)
         allowance (- (get spec 4) (get progress :searched))
-        result (fit (get spec 2) (get progress :rows) allowance)
+        result (if (get s :compose) (ds-fit s progress allowance)
+                 (fit (get spec 2) (get progress :rows) allowance))
         p (get result :program)
-        next (assoc progress :rounds (+ rounds 1) :program p
+        next (assoc progress :rounds (+ rounds 1) :program p :modules (get result :modules) :order (get result :order)
                     :searched (+ (get progress :searched) (get result :examined)))]
     (if p
       (let [spent (get next :examined) check (check-worlds s (executable spec p) 0 (- (get s :budget) spent) 0 nil)]
@@ -101,6 +106,7 @@
         start {:rows rows :examined 0 :searched 0 :rounds 0 :refinements []}]
     (cond (= 0 (get spec 4)) (no-model s start :unknown (synth-issue s :search-budget []))
           (= 0 (get s :budget)) (no-model s start :unknown (synth-issue s :budget []))
+          (get s :discover) (ds-learn s (ds-survey s) start)
           (not (empty? rows)) (try-program s start)
           :else
             (let [seed (sample-edge s [(first (get s :inputs))])]

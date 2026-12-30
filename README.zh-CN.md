@@ -6,7 +6,9 @@
 
 EvaScript 是一门采用 Lisp 风格语法的自举语言，能把 `.eva` 文件编译为 Windows x64、Linux x86-64 原生程序或 WebAssembly 模块。也能为 Android 生成交给 NDK Clang 编译的原生源码。用 EvaView 点开一次操作，就能沿着界面、判断、数据和验收记录，查清它为什么成功或失败。
 
-## 5.0.0-preview.2 · 从行为重建运行中的模块
+## 5.0.0-preview.3 · 发现缺失状态，自动组合模块
+
+[新实现必须记住什么？](docs/discovery.zh-CN.md) 装箱线让显示屏在模拟中偏一格，找出了真正决定后续发货量的两个字段。学校把两个分别重建的服务按逆序交给求解器。只用两次主动探测，它就找出了执行顺序和各自的状态列，再用全部 39 条声明范围内的历史验证接管。多个解释仍然成立时，原模块会继续运行。
 
 [库存示例](docs/synthesis.zh-CN.md)从空样本开始，通过 4 个反例学会限库存、按实际数量回复和连续开收据。同一候选通过当前会话和两个独立起点的检查后才能接管。[队列示例](docs/evolution.zh-CN.md)演示如何比较手写候选。
 
@@ -16,6 +18,8 @@ EvaScript 是一门采用 Lisp 风格语法的自举语言，能把 `.eva` 文�
 eva new Depot --template evolution
 eva test Depot
 eva run Depot/src/rebuild.eva
+eva run Depot/src/discover.eva
+eva run Depot/src/connect.eva
 ```
 
 ## 创建第一个应用

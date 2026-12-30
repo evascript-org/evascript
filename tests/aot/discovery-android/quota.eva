@@ -1,0 +1,62 @@
+; Each request prints the batch already queued, then queues the next one.
+; The public display shows only the remaining stock and last ticket number.
+(def initial {:stock 32 :serial 0 :batch 2 :printer-jitter 7})
+(fn view [s] [(get s :stock) (get s :serial)])
+(fn issue [s] [(+ (get s :serial) 1) (get s :batch)])
+(fn settle [s ticket next-batch]
+  (assoc s :stock (- (get s :stock) (get ticket 1)) :serial (first ticket)
+           :batch next-batch :printer-jitter (+ (* 2 (get s :printer-jitter)) (get s :batch))))
+(fn level [n] {:value n :id (str "level-" n)})
+(fn notify [ticket after]
+  (let [printed {:id (str "ticket-" (first ticket)) :value (get ticket 1)}
+        balance (level (get after :stock))]
+    ; The desk reserves its low-stock notification when it opens.
+    (if (= (first ticket) 1) [printed balance (level 17)] [printed balance])))
+(fn dispenser [large]
+  (lambda [s action]
+    (if (and (or (= action 1) (= action 2)) (>= (get s :stock) (get s :batch)))
+      (let [ticket (issue s)
+            after (settle s ticket (if (= action 1) 1 large))]
+        {:state after :reply (view after) :effects (notify ticket after)})
+      nil)))
+
+; A public-only program sees the same input twice with different replies.
+(fn plain [step]
+  (evolution
+    (initial initial) (current :v1 step view)
+    (rebuild :v2 :actions [] 500000)
+    (inputs [1 2]) (depth 4) (budget 500)
+    (preserve :display [a b] (= a b))
+    (handoff :tickets [s] (= (type s) :map))))
+(fn output [r] [(get r :reply) (get r :effects)])
+(fn failure [s r]
+  (let [w (get r :witness)]
+    [(get r :status) (get w :kind) (get w :id) (get w :index)
+     (= s (get r :session)) (get r :effects)]))
+(fn until-duplicate [s left]
+  (if (= 0 left) (fail "Missing duplicate in old trace")
+    (let [r (evolve-step s 2)]
+      (if (get r :status) [(failure s r)]
+        (cons (output r) (until-duplicate (get r :session) (- left 1)))))))
+(fn reach [step state history]
+  (reduce (lambda [s x] (get (step s x) :state)) state history))
+(fn controls [large]
+  (let [step (dispenser large) first-sale (evolve-step (evolve-start (plain step)) 1)
+        live (get first-sale :session) before (evolve-save live)
+        single (evolve-step live 1) bulk (evolve-step live 2)
+        cut (reach step initial [1])
+        left (reach step cut [1 2 1]) right (reach step cut [2 1 1])
+        result (evolve-rebuild live) decision (get result :decision)
+        after (evolve-save (get result :session))]
+    (print (json {:opening (output first-sale) :old (base64 (get before :bytes))
+                  :fork [(output single) (output bulk)]
+                  :next [(output (evolve-step (get single :session) 1))
+                         (output (evolve-step (get bulk :session) 1))]
+                  :states [(reach step cut [1]) (reach step cut [2])]
+                  :noise [[left (output (step left 1))] [right (output (step right 1))]]
+                  :plain [(get result :status) (get decision :witness)
+                          (= live (get result :session)) (= (get before :bytes) (get after :bytes))
+                          (get result :effects) (get result :program)]
+                  :trace (until-duplicate (get result :session) 9)}))
+    (bytes)))
+(export initial view dispenser controls failure)

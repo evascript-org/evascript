@@ -21,7 +21,7 @@
       (same s (z "evolve-check")) (same s (z "evolve-commit"))
       (same s (z "evolve-save")) (same s (z "evolve-resume"))
       (same s (z "evolve-observe")) (same s (z "evolve-merge")) (same s (z "evolve-accept"))
-      (same s (z "evolve-rebuild"))))
+      (same s (z "evolve-probe")) (same s (z "evolve-rebuild"))))
 (fn ix-reserved-op [s]
   (or (same s (z "solve")) (same s (z "verify")) (same s (z "predict"))
       (same s (z "counterexample")) (same s (z "diff")) (same s (z "ask"))
@@ -145,10 +145,13 @@
               (same h (z "preserve")) (same h (z "handoff")))
         (ix-token-site d (ix-child n) IX-RULE (ix-store h)
           (if (and (= (ix-kind a) 58) (< (ig a 4) 96)) (ix-store (ix-word a)) 0)) 0)
+      (if (or (same h (z "discover")) (same h (z "compose")) (same h (z "intervene")))
+        (ix-token-site d (ix-child n) IX-RULE (ix-store h) 0) 0)
       (cond (or (same h (z "preserve")) (same h (z "handoff"))) (ix-body d n b scope false)
+            (same h (z "intervene")) (ix-body d n a scope false)
             (or (same h (z "candidate")) (same h (z "current")) (same h (z "rebuild"))) (ix-sequence d n b scope)
             (or (same h (z "initial")) (same h (z "inputs")) (same h (z "scenarios")) (same h (z "depth"))
-                (same h (z "budget"))) (ix-sequence d n a scope)
+                (same h (z "budget")) (same h (z "discover")) (same h (z "compose"))) (ix-sequence d n a scope)
             :else (ix-report (m32 d) (z "E_EVOLUTION") n))
       (ix-evo-clauses d form (ix-after form n) scope))))
 (fn ix-clauses [d form n scope]

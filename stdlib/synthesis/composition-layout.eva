@@ -1,0 +1,101 @@
+; A program is [:composition-v1 mode visible hidden arity guards modules].
+; Each module is [output ports bodies]. Ports point into the old state's
+; coordinates followed by numeric input coordinates. Inside a module :var
+; addresses a local port, never an output or a global state slot.
+(import "std/collections" :as seq)
+(import "./domain.eva" :as d)
+(import "./model.eva" :as model)
+
+(fn vector-of? [v n] (and (= (type v) :vector) (= n (count v))))
+(fn extent [n] (if (= n 0) 1 n))
+(fn width [visible hidden] (+ (extent visible) (count hidden)))
+(fn columns [p] (width (get p 2) (get p 3)))
+(fn shape? [mode visible hidden arity]
+  (and (or (= mode :actions) (= mode :numeric))
+       (d/integer? visible) (<= 0 visible 16)
+       (= (type hidden) :vector) (<= (count hidden) 15)
+       (seq/every? d/tag? hidden) (= (count hidden) (count (seq/unique hidden)))
+       (d/integer? arity)
+       (if (= mode :actions)
+         (and (= arity -1) (<= (width visible hidden) 16))
+         (and (<= 0 arity 15) (<= (+ (width visible hidden) (extent arity)) 16)))))
+(fn targets [n] (seq/concat [(seq/indices n) [:reply :effects]]))
+
+; Only descend into known expression nodes. A constant can itself contain
+; a vector. Its contents are data, never code or references to ports.
+(fn refs [t]
+  (let [op (first t) a (get t 1)]
+    (cond (= op :var) [a]
+          (or (= op :lit) (= op :fixed)) []
+          (= op :tuple) (seq/flat-map refs a)
+          (= op :text) (refs (get t 2))
+          :else (seq/concat [(refs a) (refs (get t 2))]))))
+(fn dependencies [output bodies size]
+  (let [terms (if (= output :effects) (seq/flat-map first bodies) bodies)
+        used (seq/flat-map refs terms)]
+    (filter (lambda [j] (seq/contains? used j)) (seq/indices size))))
+(fn local-index [ports n j]
+  (cond (= j (count ports)) nil
+        (= n (get ports j)) j
+        :else (local-index ports n (+ j 1))))
+(fn rewrite [ports t]
+  (let [op (first t) a (get t 1)]
+    (cond (= op :var) [:var (local-index ports a 0)]
+          (or (= op :lit) (= op :fixed)) t
+          (= op :tuple) [op (map (lambda [e] (rewrite ports e)) a)]
+          (= op :text) [op a (rewrite ports (get t 2))]
+          :else [op (rewrite ports a) (rewrite ports (get t 2))])))
+(fn wire [output bodies size]
+  (let [ports (dependencies output bodies size) local (lambda [t] (rewrite ports t))]
+    [output ports
+     (if (= output :effects)
+       (map (lambda [b] [(map local (first b)) (get b 1)]) bodies)
+       (map local bodies))]))
+
+; An outbox branch stores paired id/value expressions and the original
+; field order of each event. No branch can change another module's route.
+(fn outbox? [mode n size body]
+  (and (vector-of? body 2)
+       (let [ts (first body) order (get body 1)]
+         (and (= (type order) :vector) (<= (count order) 8)
+              (vector-of? ts (* 2 (count order)))
+              (seq/every? (lambda [flag] (= :bool (type flag))) order)
+              (seq/every? (lambda [i] (model/output? mode n size (+ 2 i) (get ts i)))
+                          (seq/indices (count ts)))))))
+(fn ports? [ports size]
+  (and (= (type ports) :vector) (<= (count ports) size)
+       (seq/every? (lambda [i]
+          (let [k (get ports i)]
+            (and (d/integer? k) (<= 0 k) (< k size)
+                 (or (= i 0) (< (get ports (- i 1)) k))))) (seq/indices (count ports)))))
+(fn module? [m output mode n size routes]
+  (and (vector-of? m 3) (= (first m) output) (ports? (get m 1) size)
+       (vector-of? (get m 2) routes)
+       (let [k (count (get m 1)) bodies (get m 2)]
+         (and (seq/every? (lambda [b]
+                (cond (= output :effects) (outbox? mode n k b)
+                      (= output :reply) (model/output? mode n k 1 b)
+                      :else (model/scalar? b k 4))) bodies)
+              ; Reject invented edges as well as references to absent inputs.
+              (= (dependencies output bodies k) (seq/indices k))))))
+(fn program? [p]
+  (and (vector-of? p 7) (= (first p) :composition-v1)
+       (shape? (get p 1) (get p 2) (get p 3) (get p 4))
+       (let [mode (get p 1) n (columns p) guards (get p 5) modules (get p 6)
+             size (if (= mode :actions) n (+ n (extent (get p 4))))]
+         (and (if (= mode :numeric) (= guards [nil])
+                (and (= (type guards) :vector) (<= 1 (count guards) 128)
+                     (seq/every? d/value? guards)
+                     (= (count guards) (count (seq/unique guards)))))
+              (vector-of? modules (+ n 2))
+              (seq/every? (lambda [pair]
+                (module? (first pair) (get pair 1) mode n size (count guards)))
+                (seq/zip modules (targets n)))))))
+(fn manifest [p]
+  (let [n (columns p)]
+    (map (lambda [m]
+      (let [ports (get m 1)]
+        {:output (first m) :reads (filter (lambda [j] (< j n)) ports)
+         :inputs (map (lambda [j] (- j n)) (filter (lambda [j] (>= j n)) ports))}))
+      (get p 6))))
+(export vector-of? columns shape? targets wire program? manifest)

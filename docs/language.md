@@ -2,7 +2,8 @@
 
 The original 3.6 contract below remains a reference for ordinary programs.
 See [4.0 additions](v4.md) and the [5.0 preview](evolution.md) for the
-`evolution` declaration, the ten session operations, [automatic rebuilding](synthesis.md) and the finite policy solver.
+`evolution` declaration, the eleven session operations, [automatic rebuilding](synthesis.md),
+[active discovery and composition](discovery.md) and the finite policy solver.
 The preview also reserves the `evolution` form and reports `E_EVOLUTION` for malformed contracts.
 
 This document covers ordinary `.eva` programs. The compiler, EvaView and trusted

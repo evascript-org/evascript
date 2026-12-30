@@ -1,0 +1,111 @@
+; All policy and fixture inputs live on the producer side of the boundary.
+(import "./quota.eva" :as q)
+(import "std/synthesis" :as sy)
+
+(fn discover-plan [step]
+  (evolution
+    (initial q/initial) (current :v1 step q/view)
+    (rebuild :v2 :actions [] 500000) (discover 64) (compose)
+    (inputs [1 2]) (depth 4) (budget 500)
+    (preserve :display [a b] (= a b))
+    (handoff :tickets [s] (= (type s) :map))))
+
+; With just the two opening branches, the hidden field is not yet observable.
+; A failed verification edge must become evidence without an extra probe.
+(fn sparse [step p]
+  (let [plan (evolution
+               (initial q/initial) (current :v1 step q/view)
+               (rebuild :v2 :actions [] 500000) (discover 2) (compose)
+               (inputs [1 2]) (depth 4) (budget 500)
+               (preserve :display [a b] (= a b)))
+        live (get (evolve-step (evolve-start plan) 1) :session)
+        probe (evolve-probe live) check (evolve-check live)]
+    {:observed [(get probe :status) (get probe :hidden)]
+     :status (get check :status) :hidden (get check :hidden)
+     :probes (get check :probes) :experiments (get check :experiments)
+     :refinements (get check :refinements) :evidence (get check :evidence)
+     :examples (get check :examples) :same (= p (get check :program))}))
+
+; The only permitted extra coordinate cannot distinguish the two histories.
+(fn restricted [step]
+  (let [plan (evolution
+               (initial q/initial) (current :v1 step q/view)
+               (rebuild :v2 :actions [] 500000) (discover 64 [:printer-jitter]) (compose)
+               (inputs [1 2]) (depth 4) (budget 500)
+               (preserve :display [a b] (= a b))
+               (handoff :tickets [s] (= (type s) :map)))
+        live (get (evolve-step (evolve-start plan) 1) :session)
+        before (evolve-save live) r (evolve-rebuild live) check (get r :decision)
+        after (evolve-save (get r :session))]
+    (print (json {:status (get r :status) :witness (get check :witness)
+                  :probes (get check :probes) :experiments (get check :experiments)
+                  :rollback [(= live (get r :session)) (get before :status) (= before after)
+                             (get r :effects) (get r :program)]}))
+    (bytes)))
+
+; A well-formed, same-channel v2 with the right stamp, revision, projection
+; and opening ledger but only the visible coordinates. Use the actual codec.
+(fn visible [s] (get s 1))
+(fn incomplete [stamp display opening]
+  (let [move (lambda [s x] {:state s :reply x :effects (if (= x 1) opening [])})
+        test (evolution
+               (initial [stamp display]) (current :v2 move visible)
+               (candidate :unused (lambda [s] s) move visible)
+               (inputs [1 2]) (depth 1) (budget 2)
+               (preserve :display [a b] (= a b)) (handoff :tickets [s] true))
+        a (evolve-step (evolve-start test) 1)
+        b (evolve-step (get a :session) 2)]
+    (evolve-save (get b :session))))
+
+(fn bind-proof [p migrated]
+  (let [api (sy/bind p) view (get api :view) wrap (get api :wrap)
+        accepts (get api :accepts?) advance (get api :advance)
+        full (get migrated 1) raw (sy/step p full 2) next (advance migrated 2)]
+    {:full full :view (view migrated) :step raw
+     :consistent (and (= p (first migrated)) (= migrated (wrap full)) (accepts migrated)
+                      (not (accepts [p (view migrated)])) (= nil (sy/step p (view migrated) 2))
+                      (= next (assoc raw :state (wrap (get raw :state))))
+                      (= (view (get next :state)) (get raw :reply)))}))
+
+(fn rebuild [large deliver]
+  (let [step (q/dispenser large) plan (discover-plan step)
+        sale (evolve-step (evolve-start plan) 1) live (get sale :session)
+        old (evolve-save live)
+        probe (evolve-probe live) refused (evolve-commit live probe)
+        result (evolve-rebuild live)
+        check (get result :decision) p (get result :program)]
+    (if (not (= :committed (get result :status)))
+      (do (print (json [:refused (get result :status) (get check :witness)
+                        (= live (get result :session)) (get result :effects)])) (bytes))
+      (let [saved (evolve-save (get result :session))
+            bound (bind-proof p (get check :migrated))
+            short (incomplete p (get bound :view) (get sale :effects))
+            reduced (sparse step p)]
+        (if (not (and (= :saved (get old :status)) (= :saved (get saved :status))
+                      (= :saved (get short :status)) (get bound :consistent)))
+          (fail "Could not encode the audited handoff") nil)
+        (map deliver (get sale :effects))
+        (print (json {:old (base64 (get old :bytes)) :short (base64 (get short :bytes))
+                      :source (sy/source p) :bound bound
+                      :cut [(get probe :status) (get check :status) (get result :status)
+                            (get result :effects) (get saved :version) (get saved :revision)
+                            (get saved :effects) (get short :version) (get short :revision)]
+                      :hidden (get check :hidden) :modules (get check :modules)
+                      :probes (get check :probes) :experiments (get check :experiments)
+                      :evidence (get check :evidence) :refinements (get check :refinements)
+                      :observation [(get probe :hidden) (= (get probe :probes) (get check :probes))
+                                    (= (get probe :evidence) (get check :evidence))
+                                    (get refused :status) (= live (get refused :session))
+                                    (get refused :effects)]
+                      :sparse reduced
+                      :examples (get check :examples) :examined (get check :examined)
+                      :rounds (get check :rounds) :searched (get check :searched)}))
+        (get saved :bytes)))))
+
+(fn request [large method data deliver]
+  (if (not (= 0 (count data))) (fail "A producer accepts no training data") nil)
+  (cond (= method "control") (q/controls large)
+        (= method "restricted") (restricted (q/dispenser large))
+        (= method "rebuild") (rebuild large deliver)
+        :else (fail "Unknown producer method")))
+(export request)
