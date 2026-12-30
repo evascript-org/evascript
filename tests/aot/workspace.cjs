@@ -31,7 +31,10 @@ function copyFixture(source, target) {
   fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
 }
 function area(tag) {
-  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "eva-"+tag+"-"));
+  // Windows runners may pass an 8.3 alias in TEMP. Use the same native
+  // spelling at creation and when checking directory identity on cleanup.
+  const parent = fs.realpathSync.native(os.tmpdir());
+  const dir = fs.mkdtempSync(path.join(parent, "eva-"+tag+"-"));
   const file = (...p) => path.join(dir,...p);
   const project = file("copy Ω");
   function reset(name = "appointments") {

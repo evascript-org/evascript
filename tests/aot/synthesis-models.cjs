@@ -355,7 +355,7 @@ const stamp = fs.lstatSync(work.dir,{bigint:true});
 let result;
 try { result = runSuite(work); }
 finally {
-  assert.equal(path.dirname(work.dir),fs.realpathSync(require("node:os").tmpdir()));
+  assert.equal(path.dirname(work.dir),fs.realpathSync.native(require("node:os").tmpdir()));
   assert.equal(fs.realpathSync.native(work.dir),work.dir);
   const current = fs.lstatSync(work.dir,{bigint:true});
   assert(current.isDirectory() && stamp.dev === current.dev && stamp.ino === current.ino);

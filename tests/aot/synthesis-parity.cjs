@@ -328,7 +328,7 @@ const mark = fs.lstatSync(work.dir,{bigint:true});
 let summary;
 try { summary = main(work); }
 finally {
-  assert.equal(path.dirname(work.dir),fs.realpathSync(require("node:os").tmpdir()));
+  assert.equal(path.dirname(work.dir),fs.realpathSync.native(require("node:os").tmpdir()));
   assert.equal(fs.realpathSync.native(work.dir),work.dir);
   const entry = fs.lstatSync(work.dir,{bigint:true});
   assert(entry.isDirectory() && entry.dev === mark.dev && entry.ino === mark.ino);
