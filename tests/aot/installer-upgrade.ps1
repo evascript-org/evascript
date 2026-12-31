@@ -133,8 +133,45 @@ function Assert-Removed([string]$Bin) {
         throw 'PATH not restored'
     }
 }
+# Put a different, unowned file at exactly one package destination. Require
+# the collision search itself to fire, not just an arbitrary installer error.
+function Assert-InstallConflict([string]$Label,[string]$Relative,[bool]$Custom) {
+    $root = if ($Custom) { Join-Path $work $Label } else { $default }
+    if (Test-Path -LiteralPath $root) { throw 'Conflict fixture exists' }
+    $options = @()
+    if ($Custom) { $options = @("INSTALLDIR=$root",'EVAONPATH=1') }
+    $collision = Join-Path $root $Relative
+    $marker = "fixture-$Label-$([guid]::NewGuid())"
+    $before = Get-SearchPath User
+    $dir = [IO.Directory]::CreateDirectory((Split-Path -Parent $collision))
+    try {
+        $stream = [IO.File]::Open($collision,'CreateNew','Write','None')
+        try { $stream.Write([Text.Encoding]::UTF8.GetBytes($marker)) } finally { $stream.Dispose() }
+        Invoke-Transaction '/i' $new $Label @($options) 1603
+        $log = Join-Path $work "$Label.log"
+        if (!(Select-String -LiteralPath $log -Pattern 'EVAPAYLOADFOUND' -Quiet) -or
+            [IO.File]::ReadAllText($collision) -cne $marker -or (Test-Product $newId) -or
+            (Test-Path -LiteralPath $registry) -or (Get-SearchPath User) -cne $before -or
+            (Get-SearchPath Machine) -cne $machinePath) { throw "Pre-existing file was not protected in $Label" }
+    } finally {
+        if (!$Custom) {
+            # Only the flat, empty-before-use default location lies outside $work.
+            $item = Get-Item -LiteralPath $collision -Force
+            if ($dir.FullName -cne $default -or $dir.LinkType -or $item.LinkType -or
+                $item.DirectoryName -cne $default -or [IO.File]::ReadAllText($collision) -cne $marker) {
+                throw 'Unexpected conflict fixture. Refusing cleanup.'
+            }
+            Remove-Item -LiteralPath $item.FullName
+            [IO.Directory]::Delete($dir.FullName,$false)
+        }
+    }
+}
 Push-Location -LiteralPath $work
 try {
+    Assert-InstallConflict 'conflict-default' 'eva.exe' $false
+    Assert-InstallConflict 'conflict-docs' 'README.md' $false
+    Assert-InstallConflict 'conflict-personal' 'EvaView.exe' $true
+    Assert-InstallConflict 'conflict-android' 'android/tools/Build-Tools.ps1' $true
     foreach ($mode in 'default','existing') {
         $custom = $mode -eq 'existing'
         $bin = $default
@@ -196,11 +233,12 @@ try {
     Assert-Release $default $false
     Invoke-Transaction '/x' $newId 'clean-remove'
     Assert-Removed $default
-    if ($records.Count -ne 12) { throw 'Missing transactions' }
+    if ($records.Count -ne 16) { throw 'Missing transactions' }
     $result = [ordered]@{
         schema='evascript.installer-test/v1';from='4.0.0';to='5.0.0'
         previous=$previousHash;installer=$newHash;sdk=$sdkHash;compiler=$files['eva.exe']
-        verifiedFiles=(3+$android.Count);preservedUserFiles=$true;pathRestored=$true;transactions=$records
+        verifiedFiles=(3+$android.Count);preservedUserFiles=$true;conflictsBlocked=4
+        pathRestored=$true;pathTextIdentical=((Get-SearchPath User) -ceq $userPath);transactions=$records
     }
     [IO.File]::WriteAllText($report, ($result|ConvertTo-Json -Depth 6)+[char]10)
     Write-Host 'Clean installation, both upgrade paths, downgrade rejection, repair and removal passed.'

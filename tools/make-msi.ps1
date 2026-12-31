@@ -1,6 +1,7 @@
 #requires -Version 7.4
 # Build the per-user Windows installer from one locally verified stable SDK.
-# The output uses Windows Installer standard actions only. No SDK code is run.
+# Only Windows Installer tables and a type 51 property assignment are used.
+# No SDK code, executable custom action or script runs during installation.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Sdk,
@@ -149,18 +150,32 @@ try {
     )
     Import-MsiTable LaunchCondition 'Condition Description' 's255 l255' Condition @(
         'Installed OR (VersionNT64 AND NOT ALLUSERS)|请在 Windows x64 上为当前用户安装。',
-        'Installed OR NOT NEWERPRODUCTS|已安装相同或更新的 EvaScript。'
+        'Installed OR NOT NEWERPRODUCTS|已安装相同或更新的 EvaScript。',
+        'Installed OR OLDPRODUCTS OR NOT EVAPAYLOADFOUND|目标位置已有同名文件。请检查安装目录或改用便携版，安装程序未覆盖现有文件。'
     )
     Import-MsiTable Feature 'Feature Feature_Parent Title Description Display Level Directory_ Attributes' 's38 S38 L64 L255 I2 i2 S72 i2' Feature @(
         'Core||EvaScript||1|1|INSTALLDIR|0'
     )
-    # Use INSTALLDIR=<personal bin> EVAONPATH=1 only with an existing, collision-free
-    # directory already on Path. Remember the choice for repairs and removal.
-    Import-MsiTable AppSearch 'Property Signature_' 's72 s72' 'Property Signature_' @(
-        'INSTALLDIR|SavedDirectory', 'EVAONPATH|SavedMode'
+    # Resolve the default before AppSearch so an empty path never starts a
+    # drive-wide search. A supplied personal bin or a saved upgrade path wins.
+    Import-MsiTable CustomAction 'Action Type Source Target' 's72 i2 S72 L0' Action @(
+        'DefaultCliDirectory|51|INSTALLDIR|[LocalAppDataFolder]Programs\EvaScript'
     )
-    # These signatures locate registry values, not files.
-    Import-MsiTable Signature 'Signature FileName MinVersion MaxVersion MinSize MaxSize MinDate MaxDate Languages' 's72 s255 S20 S20 I4 I4 I4 I4 S255' Signature @()
+    $search = @('INSTALLDIR|SavedDirectory','EVAONPATH|SavedMode')
+    $signatures = @()
+    $locations = @()
+    foreach ($name in $payload.Keys) {
+        $id = 'Existing' + $signatures.Count
+        $dir = if ($name -in 'README.md','LICENSE') { '[LocalAppDataFolder]Programs\EvaScript' } else { '[INSTALLDIR]' }
+        $parent = [IO.Path]::GetDirectoryName($name)
+        if ($parent) { $dir = [IO.Path]::Combine($dir, $parent) }
+        $search += "EVAPAYLOADFOUND|$id"
+        $signatures += "$id|$([IO.Path]::GetFileName($name))|||||||"
+        $locations += "$id||$dir|0"
+    }
+    Import-MsiTable AppSearch 'Property Signature_' 's72 s72' 'Property Signature_' $search
+    Import-MsiTable Signature 'Signature FileName MinVersion MaxVersion MinSize MaxSize MinDate MaxDate Languages' 's72 s255 S20 S20 I4 I4 I4 I4 S255' Signature $signatures
+    Import-MsiTable DrLocator 'Signature_ Parent Path Depth' 's72 S72 L255 I2' 'Signature_ Parent Path' $locations
     Import-MsiTable RegLocator 'Signature_ Root Key Name Type' 's72 i2 s255 S255 I2' Signature_ @(
         'SavedDirectory|1|Software\EvaScript\WindowsCLI|INSTALLDIR|18',
         'SavedMode|1|Software\EvaScript\WindowsCLI|UseExistingBin|18'
@@ -212,7 +227,7 @@ try {
     Import-MsiTable Media 'DiskId LastSequence DiskPrompt Cabinet VolumeLabel Source' 'i2 i2 L64 S255 S32 S72' DiskId @("1|$($fileRows.Count)||#payload.cab||")
     # The MSI list marker keeps the rest of the user's Path intact on install and removal.
     Import-MsiTable Environment 'Environment Name Value Component_' 's72 l255 L255 s72' Environment @('CliPath|=-Path|[~];%LOCALAPPDATA%\Programs\EvaScript|CPath')
-    $cost = @('FindRelatedProducts||25','AppSearch||50','LaunchConditions||100','CostInitialize||800','FileCost||900','CostFinalize||1000')
+    $cost = @('FindRelatedProducts||25','DefaultCliDirectory|NOT INSTALLDIR|35','AppSearch||50','LaunchConditions||100','CostInitialize||800','FileCost||900','CostFinalize||1000')
     Import-MsiTable InstallExecuteSequence 'Action Condition Sequence' 's72 S255 I2' Action ($cost + @(
         'InstallValidate||1400','InstallInitialize||1500','RemoveExistingProducts|OLDPRODUCTS|1510',
         'ProcessComponents||1600','UnpublishFeatures||1800','RemoveEnvironmentStrings||3300',
