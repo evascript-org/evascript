@@ -49,7 +49,7 @@ function reject(code,message,opts=[],mode="check"){
 }
 try{
   const version=run(exe,["--version"]);
-  assert.match(version,/EvaScript (?:1\.(?:3\.[012]|[4-9]\.0)|2\.[0-9]\.0|3\.(?:[0-4]\.0|5\.[01]|6\.0(?:-preview\.\d+)?|[7-9]\.0)|4\.0\.0|5\.0\.0-preview\.\d+)\b/);
+  assert.match(version,/EvaScript (?:1\.(?:3\.[012]|[4-9]\.0)|2\.[0-9]\.0|3\.(?:[0-4]\.0|5\.[01]|6\.0(?:-preview\.\d+)?|[7-9]\.0)|4\.0\.0|5\.0\.0(?:-preview\.\d+)?)(?=\s|$)/);
   const [major,minor]=version.split(" ")[1].split(".").map(Number);
   if(major>=2){
     reject('(tool-env "SAMPLE")',/--tools/);
