@@ -132,6 +132,9 @@ function exercise() {
   assert.match(checks, /Rebuild checks passed/);
   assert.match(checks, /Discovery checks passed/);
   assert.match(checks, /Wiring checks passed/);
+  const capacity = JSON.parse(invoke(["run","src/capacity.eva"],"Dispatch"));
+  assert.deepEqual([capacity.detected.priority,capacity.action,capacity.decision,capacity.nextSearch],
+    [2,"repaired",[2,2],0]);
   const discovery = invoke(["run","src/discover.eva"], "Dispatch");
   assert.match(discovery, /:reachable :ambiguous/);
   assert.match(discovery, /:reason :separate/);
@@ -163,6 +166,67 @@ function exercise() {
   invoke(["pack","Dispatch"]);
   const archive = entries("Dispatch/dist/packages/Dispatch.zip");
   matches(archive.get(path.basename(image)).bytes, read("Dispatch/dist/"+image), "wrong evolution app");
+  // A normal project consumes just a generated decision. No executable or
+  // output path is configurable. Always recheck the rules before each verb.
+  assert.match(help,/--template [^\]]*goal/);
+  invoke(["new","Orders","--template","goal"]);
+  const assignment=manifest("Orders"), decision="Orders/build/goal/decision.eva";
+  assert.equal(assignment.kind,"console");
+  assert.equal(assignment.goal,"assets/dispatch.goal");
+  const policy="Orders/assets/dispatch.goal", originalRule=read(policy).toString();
+  const appPath="Orders/dist/"+(win?"windows/Orders.exe":"linux/Orders.elf");
+  const answer=()=>JSON.parse(invoke([],"Orders",false,at(appPath))).decision;
+  assert(!fs.existsSync(at(decision)));
+  const created=invoke(["test"],"Orders/src");
+  assert.match(created,/"status":"ready"/);
+  assert.match(created,/Goal application checks passed/);
+  assert.match(invoke(["build","Orders"]),/"searched":0/);
+  const first=read(decision);
+  assert.deepEqual(answer(),[3,2]);
+  // Changing the objective must propagate through pack, without shipping
+  // rule files, examples or the source of the generated decision.
+  write(policy,originalRule.replace("maximize sent","minimize sent"));
+  assert.match(invoke(["pack","Orders"]),/"changed":true/);
+  assert.deepEqual(answer(),[0,5]);
+  const prior=read(decision), priorApp=read(appPath), priorZip=read("Orders/dist/packages/Orders.zip");
+  assert(!first.equals(prior));
+  assert.deepEqual([...entries("Orders/dist/packages/Orders.zip").keys()].sort(),
+    [path.basename(appPath),"README.md"].sort());
+  const unchanged=()=>{
+    matches(read(decision),prior,"last valid decision replaced");
+    matches(read(appPath),priorApp,"installed application changed");
+    matches(read("Orders/dist/packages/Orders.zip"),priorZip,"installed package changed");
+    assert(!fs.existsSync(at("Orders/build/goal/next.eva")));
+  };
+  for(const [verb,bad,status] of [
+    ["build",originalRule.replace("maximize sent",""),"ambiguous"],
+    ["test",originalRule.replace("maximize sent","require exact: sent > stock"),"conflict"],
+    ["pack",originalRule.replace("500000","0"),"unknown"],
+    ["build",originalRule.replace("sent <= stock","sent <= missing"),"invalid"]
+  ]){
+    write(policy,bad);
+    rejects([verb,"Orders"],new RegExp('"status":"'+status+'"'));
+    unchanged();
+  }
+  for(const goal of ["../Orders/assets/dispatch.goal","src/main.eva","assets/../src/policy.goal"]){
+    write("Orders/app.json",JSON.stringify({...assignment,goal}));
+    rejects(["build","Orders"],/under assets/);
+    unchanged();
+  }
+  write("Orders/app.json",JSON.stringify({...assignment,goal:"assets/dispatch.zh-CN.goal"}));
+  write(decision,"(print 777)\n");
+  rejects(["build","Orders"],/"reason":"candidate"/);
+  assert.equal(read(decision).toString(),"(print 777)\n");
+  write(decision,prior);
+  write("Orders/build/goal/next.eva","in use");
+  rejects(["test","Orders"],/staging path/);
+  assert.equal(read("Orders/build/goal/next.eva").toString(),"in use");
+  fs.unlinkSync(at("Orders/build/goal/next.eva"));
+  unchanged();
+  assert.match(invoke(["build","Orders"]),/"changed":true/);
+  assert.deepEqual(answer(),[3,2]);
+  assert.deepEqual(fs.readdirSync(at("Orders/src")),["main.eva"]);
+  assert.deepEqual(fs.readdirSync(at("Orders/build/goal")),["decision.eva"]);
   invoke(["new","Worker","--template","console"]);
   fs.mkdirSync(at("Worker/build"));
   write("Worker/build/keep","existing");
@@ -226,7 +290,7 @@ function exercise() {
   } finally {
     fs.unlinkSync(link);
   }
-  console.log("Standalone project commands passed with all five templates, five targets and an empty PATH.");
+  console.log("Standalone project commands passed with all six templates, five targets and an empty PATH.");
 }
 try {
   exercise();

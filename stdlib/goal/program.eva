@@ -1,0 +1,77 @@
+; A decision is a bounded expression model plus its input and output
+; guards. It contains neither example rows nor rule names nor callbacks.
+(import "std/collections" :as seq)
+(import "std/json" :as wire)
+(import "../synthesis/domain.eva" :as d)
+(import "./contract.eva" :as c)
+(import "./learn.eva" :as learn)
+
+(fn wrap [plan model]
+  [:goal-v1 (c/bounds (get plan 1)) (c/bounds (get plan 2))
+   (map (lambda [r] (get r 1)) (get plan 3)) model])
+(fn program? [p]
+  (and (c/form? p 5) (= :goal-v1 (first p))
+       (let [ins (get p 1) outs (get p 2) pre (get p 3) model (get p 4)]
+         (and (c/ranges? ins) (c/ranges? outs) (<= (* (c/volume ins) (c/volume outs)) 1000000)
+              (c/items? pre 32)
+              (seq/every? (lambda [e] (c/term? e (count ins) true)) pre)
+              (learn/program? model) (= (get model 1) (count ins))
+              (= (count (get model 2)) (count outs))))))
+(fn accepts? [p xs]
+  (and (c/inside? (get p 1) xs)
+       (seq/every? (lambda [e] (= true (c/value e xs []))) (get p 3))))
+(fn run [p xs]
+  (if (accepts? p xs)
+    (let [ys (learn/evaluate (get p 4) xs)]
+      (if (c/inside? (get p 2) ys) ys nil)) nil))
+(fn decide [p xs] (if (program? p) (run p xs) nil))
+
+; Emit only known tokens and checked integer literals. No text supplied
+; by the author, variable names or rule names enters executable code.
+(def logic
+  "(fn guard-test [op a b]\n  (cond (= a nil) nil\n        (= op :not) (not a)\n        (= op :or) (if a true b) (= op :and) (if a b false)\n        (= b nil) nil\n        (= op :eq) (= a b) (= op :ne) (not (= a b))\n        (= op :lt) (< a b) (= op :le) (<= a b)\n        (= op :gt) (> a b) (= op :ge) (>= a b)\n        :else nil))\n(fn guard-if [a b c] (if (= a nil) nil (if a b c)))\n")
+(fn emit [e]
+  (let [op (first e) x (get e 1) y (get e 2)]
+    (cond (= op :lit) (json x)
+          (= op :var) (str "(get xs " x ")")
+          (= op :if) (str "(guard-if " (emit x) " " (emit y) " " (emit (get e 3)) ")")
+          (= op :not) (str "(guard-test :not " (emit x) " nil)")
+          :else (let [f (get {:add "learn-add" :sub "learn-sub" :mul "learn-mul"
+                               :min "learn-min" :max "learn-max"} op)]
+                  (str "(" (if f f (str "guard-test " op)) " " (emit x) " " (emit y) ")")))))
+(fn bounds-test [name intervals]
+  (d/join (seq/map-indexed (lambda [i r]
+    (str "(<= " (first r) " (get " name " " i ") " (get r 1) ")")) intervals)))
+(def prefix "; EvaScript goal/v1 ")
+(fn source [p]
+  (if (program? p)
+    (let [ins (get p 1) outs (get p 2) pre (get p 3)]
+      (str prefix (json p) "\n" (learn/source (get p 4))
+           (if (empty? pre) "" logic)
+           "(fn decide [xs]\n  (if (and (learn-vector? xs " (count ins) ") "
+           (bounds-test "xs" ins) (if (empty? pre) "" (str " " (d/join (map emit pre)))) ")\n"
+           "    (let [ys (predict xs)]\n"
+           "      (if (and ys " (bounds-test "ys" outs) ") ys nil)) nil))\n(export decide)\n"))
+    nil))
+
+; Decode only the data header. Regenerate the complete module and require
+; an exact match, including its body. No part of the file is executed.
+; Matching identifies a canonical candidate, never evidence of correctness.
+(def tags {"goal-v1" :goal-v1 "goal-fn-v1" :goal-fn-v1 "lit" :lit "var" :var
+           "add" :add "sub" :sub "mul" :mul "min" :min "max" :max
+           "floor-div" :floor-div "if-le" :if-le "if" :if "and" :and
+           "or" :or "not" :not "le" :le "lt" :lt "ge" :ge "gt" :gt "eq" :eq "ne" :ne})
+(fn unpack [v depth]
+  (cond (> depth 22) nil
+        (= (type v) :string) (get tags v)
+        (= (type v) :number) v
+        (and (= (type v) :vector) (<= (count v) 32))
+          (map (lambda [item] (unpack item (+ 1 depth))) v)
+        :else nil))
+(fn restore [s]
+  (if (and (= (type s) :string) (<= (count s) 262144) (starts? s prefix))
+    (let [header (first (split s "\n")) r (wire/parse (slice header (count prefix)))
+          p (if (get r :ok) (unpack (get r :value) 0) nil)]
+      (if (and (program? p) (= s (source p))) p nil))
+    nil))
+(export wrap program? accepts? run decide source restore)

@@ -1,0 +1,68 @@
+; Embedded controller. Neither the rules nor a prior module are executable
+; inputs. Output is optional and create-only, after complete verification.
+(import "std/goal" :as g)
+(fn message [code r] [code (json (assoc r :schema "evascript.goal-result/v1"))])
+(fn bad [reason] (message 3 {:status :invalid :reason reason}))
+(fn usage []
+  (message 3 {:status :invalid :reason :usage
+              :hint "eva goal file.goal [-o new.eva | --run [1,2] | --check prior.eva | --repair prior.eva -o new.eva | --observe [1,2] [0,1] [-o new.eva]] [--explain]"}))
+(fn mode [xs]
+  (let [n (count xs) op (get xs 2)]
+    (cond (= n 2) :solve
+          (and (= n 4) (= op "-o")) :write
+          (and (= n 4) (= op "--run")) :run
+          (and (= n 4) (= op "--check")) :check
+          (and (= op "--observe") (or (= n 5) (and (= n 7) (= (get xs 5) "-o")))) :observe
+          (and (= n 6) (= op "--repair") (= (get xs 4) "-o")) :repair
+          :else nil)))
+(fn integer-byte? [b]
+  (or (<= 48 b 57) (= b 45) (= b 44) (= b 91) (= b 93) (= b 32) (= b 9) (= b 10) (= b 13)))
+(fn integer-text? [bytes i]
+  (or (= i (count bytes)) (and (integer-byte? (get bytes i)) (integer-text? bytes (+ 1 i)))))
+(fn input [text]
+  (if (and (<= (count text) 256) (integer-text? (utf8 text) 0) (__synthesis-integers? text))
+    (let [r (__guard-read-json text)] (if (get r :ok) (get r :value) nil)) nil))
+(fn summary [op r verbose]
+  (let [core (reduce (lambda [acc k] (assoc acc k (get r k)))
+                     {:operation op} [:status :examined :evaluated :searched :rounds :examples :changed :witness])
+        info (if (or (= op :run) (= op :observe))
+               (assoc core :decision (get r :decision) :detected (get r :detected) :action (get r :action)) core)]
+    (if verbose (assoc info :refinements (get r :refinements) :program (get r :program)) info)))
+(fn finish [op r dst verbose]
+  (let [info (summary op r verbose)]
+    (cond (= (get r :status) :observed) (message 0 info)
+          (not (= (get r :status) :ready)) (message 3 info)
+          (not dst) (message 0 info)
+          :else
+            (let [src (g/source (get r :program))
+                  success (if src (message 0 (assoc info :bytes (count (utf8 src)))) nil)
+                  failed (message 3 {:status :incomplete :reason :output_unavailable})]
+              (if (and success (create-text dst src)) success failed)))))
+(fn observe [plan arg answer]
+  (let [ys (input answer)]
+    (if (or ys (= answer "null")) (g/observe plan (input arg) ys)
+      {:status :invalid :witness {:kind :observation} :examined 0 :evaluated 0
+       :searched 0 :rounds 0 :examples 0 :changed false})))
+(fn process [op plan arg answer dst verbose]
+  (let [needs (or (= op :check) (= op :repair))
+        prior (if needs (g/restore (read-limited arg 262144)) nil)]
+    (if (and needs (not prior)) (bad :candidate)
+      (let [r (cond (= op :check) (g/check plan prior)
+                    (= op :repair) (g/repair plan prior)
+                    (= op :run) (g/maintain plan nil (input arg))
+                    (= op :observe) (observe plan arg answer)
+                    :else (g/solve plan))]
+        (finish op r dst verbose)))))
+(fn command [argsv]
+  (let [last (- (count argsv) 1) verbose (= "--explain" (get argsv last))
+        xs (if verbose (slice argsv 0 last) argsv) op (mode xs) path (get xs 1) arg (get xs 3)
+        dst (cond (= op :write) arg (= op :repair) (get xs 5) (= op :observe) (get xs 6) :else nil)]
+    (cond (or (not op) (empty? path) (and (or (= op :check) (= op :repair)) (empty? arg))
+              (and dst (not (ends? dst ".eva")))) (usage)
+          (and dst (exists? dst)) (bad :new_file_required)
+          :else
+            (let [text (read-limited path 32768) parsed (if text (g/parse text) nil)]
+              (cond (not parsed) (bad :input)
+                    (get parsed :plan) (process op (get parsed :plan) arg (get xs 4) dst verbose)
+                    :else (message 3 parsed))))))
+(command (args))

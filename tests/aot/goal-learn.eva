@@ -1,0 +1,96 @@
+; Standalone adversarial and boundary checks. The differential driver also
+; compiles the learner's emitted functions in a separate receiver.
+(import "../../stdlib/goal/learn.eva" :as learn)
+(import "std/collections" :as seq)
+
+(fn check [value expected]
+  (if (= value expected) true (fail (str "Expected " expected ", received " value))))
+(fn declines [rows budget old status]
+  (let [r (learn/fit rows budget old)]
+    (check (get r :status) status)
+    (check (get r :program) nil)
+    (get r :examined)))
+(fn malformed [p]
+  (check (learn/program? p) false)
+  (check (learn/evaluate p [4]) nil)
+  (check (learn/source p) nil))
+(fn wrong [e] (malformed [:goal-fn-v1 1 [e]]))
+
+(def sample [[[4] [2]]])
+(map malformed [nil false {} [] [:goal-fn-v1 1 []] [:goal-fn-v1 0 [[:lit 1]]]
+                [:goal-fn-v1 9 [[:lit 1]]] [:goal-fn-v1 1 [[:lit 1]] nil]
+                [:goal-fn-v1 1 (map (lambda [i] [:var 0]) (seq/indices 9))]
+                [:goal-fn-v1 1.5 [[:lit 1]]] [:other 1 [[:lit 1]]]])
+(map wrong [nil 1 true {} [] [:lit] [:lit 2 3] [:lit true] [:lit 0.125] [:lit -536870913]
+            [:lit 536870912] [:lit "0) (fail \"injected\")"] [:var "0"] [:var 1]
+            [:var -1] [:var 0.5] [:call [:var 0] [:lit 1]] [:add [:lit 3] nil]
+            [:lit (lambda [] (fail "Do not call supplied data"))]
+            [:floor-div [:var 0] 0] [:floor-div [:var 0] -1] [:floor-div [:var 0] 1.5]
+            [:floor-div [:var 0] [:lit 1]] [:if-le [:lit 2] [:lit 1] nil [:lit 3]]
+            [:if-le [:var 0] [:var 0] [:lit 5] [:lit "hidden"]]])
+(def large (reduce (lambda [e i] [:add e e]) [:var 0] (seq/indices 6)))
+(def deep (reduce (lambda [e i] [:add e [:lit 1]]) [:var 0] (seq/indices 11)))
+(def table (reduce (lambda [e i] [:if-le [:var 0] [:lit i] [:lit i] e]) [:var 0] (seq/indices 3)))
+(map wrong [large deep table])
+
+(def ninth (seq/indices 9))
+(map (lambda [rows] (check (declines rows 100 nil :invalid) 0))
+     [nil {} [] [nil] [[]] [[[0]]] [[[0] [0] nil]] [[0 [0]]] [[[1] 2]] [[[] [0]]] [[[1] []]]
+      [[ninth [1]]] [[[1] ninth]] [[[1] [true]]] [[[-536870913] [0]]] [[[0] [536870912]]]
+      [[[0.5] [1]]] [[[0] [1.5]]] [[[0] [1]] [[0 1] [1]]] [[[0] [1]] [[1] [1 2]]]
+      (map (lambda [i] [[i] [i]]) (seq/indices 129))])
+(map (lambda [n] (check (declines sample n nil :invalid) 0)) [nil true -1 1000001 0.5])
+(map (lambda [prior] (check (declines sample 100 prior :invalid) 0))
+     [false {} [:goal-fn-v1 2 [[:var 1]]] [:goal-fn-v1 1 [[:var 0] [:var 0]]]])
+(check (declines [[[1] [1]] [[1] [0]]] 0 nil :conflict) 0)
+(check (declines sample 0 nil :unknown) 0)
+
+(def prior [:goal-fn-v1 2 [[:sub [:add [:var 0] [:lit 7]] [:lit 7]] [:lit 99]]])
+(def rows [[[3 5] [3 8]] [[2 -1] [2 1]] [[11 7] [11 18]] [[1 11] [1 12]]])
+(def fixed (learn/fit rows 10000 prior))
+(def corrected (get fixed :program))
+(check (get fixed :status) :ready)
+(check (first (get corrected 2)) (first (get prior 2)))
+(check (learn/evaluate prior [12 15]) [12 99])
+(check (learn/evaluate corrected [12 15]) [12 27])
+(check (declines rows 0 corrected :unknown) 0)
+(check (declines rows 1 corrected :unknown) 1)
+(check (get (learn/fit rows 2 corrected) :program) corrected)
+(check (learn/evaluate corrected [536870911 -2]) nil)
+(map (lambda [x] (check (learn/evaluate corrected x) nil))
+     [nil false [1] [1 2 3] [0 2.5] [true 1] ["1" 0] [536870912 0]])
+
+(def ramp [:goal-fn-v1 1 [[:floor-div [:var 0] 3]
+                          [:if-le [:var 0] [:lit 0] [:lit 9] [:mul [:var 0] [:var 0]]]]])
+(check (learn/evaluate ramp [-536870912]) [-178956971 9])
+(check (learn/evaluate ramp [-2]) [-1 9])
+(check (learn/evaluate ramp [0]) [0 9])
+(check (learn/evaluate ramp [23170]) [7723 536848900])
+(check (learn/evaluate ramp [23171]) nil)
+(check (learn/evaluate [:goal-fn-v1 1 [[:min [:lit 0] [:add [:var 0] [:lit 1]]]]] [536870911]) nil)
+(check (learn/evaluate [:goal-fn-v1 1 [[:if-le [:sub [:var 0] [:lit 1]] [:lit 0]
+                                               [:lit 1] [:lit 2]]]] [-536870912]) nil)
+
+; Cover the exact upper widths and sample count, including successful use
+; of the very last trial. A failed field must not leak a partial program.
+(def full (map (lambda [i] (let [xs (map (lambda [j] (+ i j)) (seq/indices 8))] [xs xs]))
+               (seq/indices 128)))
+(def wide (learn/fit full 36 nil))
+(check (get wide :status) :ready)
+(check (get wide :examined) 36)
+(check (learn/evaluate (get wide :program) (seq/indices 8)) (seq/indices 8))
+(check (declines full 35 nil :unknown) 35)
+(def steps (map (lambda [i] [[i] [(cond (< i 5) 7 (< i 10) -3 :else 12)]]) (seq/indices 15)))
+(def grouped (learn/fit steps 100000 nil))
+(def used (get grouped :examined))
+(check (get grouped :status) :ready)
+(check (learn/fit (seq/append (seq/reverse steps) (first steps)) used nil) grouped)
+(check (declines steps (- used 1) nil :unknown) (- used 1))
+(check (learn/evaluate (get grouped :program) [-5]) [7])
+(check (learn/evaluate (get grouped :program) [19]) [12])
+
+; A deliberately irregular series must not become one literal per input.
+(def noisy (map (lambda [x] [[x] [(% (+ (* 197 x x) (* 11 x) 673) 251)]]) (seq/indices 32)))
+(def unsolved (declines noisy 1000000 nil :unknown))
+(check (< 0 unsolved 1000000) true)
+(print "Goal learner checks passed")

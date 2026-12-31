@@ -6,7 +6,33 @@
 
 EvaScript is a self-hosted language with Lisp-style syntax. Write ordinary `.eva` files, compile them to Windows x64, Linux x86-64 or WebAssembly. Generate [Android native sources](docs/android-native.md) for NDK Clang. Then use the native EvaView workbench to follow an action from the UI to the decision and the data it changed.
 
-## 5.0.0-preview.3 · Discover missing state and connect modules
+## 5.0.0-preview.4 · Write a goal and verify the generated program
+
+A service has four slots and two queues. Both `[1,3]` and `[2,2]` minimize
+the squared backlog for demand `[2,3]`. The second preference favors the
+interactive queue. EvaScript catches the first allocation, derives a
+replacement from that counterexample and checks all 625 input/output pairs.
+Run the [program](examples/continuity/capacity.eva) with
+`eva run examples/continuity/capacity.eva`.
+
+Start with an [English](examples/continuity/dispatch.goal) or
+[Chinese](examples/continuity/dispatch.zh-CN.goal) rule file. Choose the
+input and output ranges, constraints and preferences. The compiler generates
+an ordinary decision module under `build/goal/`. Changing the rules triggers
+verification and, when necessary, repair on the next project command.
+
+```text
+eva new Orders --template goal
+eva test Orders
+eva goal Orders/assets/dispatch.goal --run "[5,3]"
+eva pack Orders
+```
+
+[Goal programming guide](docs/goals.md) · [API](docs/library.md#stdgoal).
+This preview supports finite integer decisions and fixed rule syntax.
+Ambiguous goals and incomplete searches leave the previous module in place.
+
+### Discover missing state and connect modules
 
 [What does a replacement need to remember?](docs/discovery.md)
 The packing line finds two missing state fields by testing whether its

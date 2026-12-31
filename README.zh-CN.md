@@ -6,7 +6,22 @@
 
 EvaScript 是一门采用 Lisp 风格语法的自举语言，能把 `.eva` 文件编译为 Windows x64、Linux x86-64 原生程序或 WebAssembly 模块。也能为 Android 生成交给 NDK Clang 编译的原生源码。用 EvaView 点开一次操作，就能沿着界面、判断、数据和验收记录，查清它为什么成功或失败。
 
-## 5.0.0-preview.3 · 发现缺失状态，自动组合模块
+## 5.0.0-preview.4 · 写下目标，自动生成、验证和修复程序
+
+两个队列共用 4 个时隙，需求是 `[2,3]`。分配 `[1,3]` 和 `[2,2]` 都让缺口平方和最小。人再给出第二个偏好，成本相同时优先照顾交互请求。EvaScript 能识别第一种分配的问题，自动推导新程序，检查全部 625 种输入输出组合后才交付。运行 `eva run examples/continuity/capacity.eva` 查看[完整示例](examples/continuity/capacity.eva)。
+
+也可以直接用[中文规则](examples/continuity/dispatch.zh-CN.goal)或[英文规则](examples/continuity/dispatch.goal)写范围、约束和优化目标。工程命令会在 `build/goal/` 生成独立决策模块。修改目标后，再次构建会自动复验和修复。
+
+```text
+eva new Orders --template goal
+eva test Orders
+eva goal Orders/assets/dispatch.zh-CN.goal --run "[5,3]"
+eva pack Orders
+```
+
+参见[目标编程指南](docs/goals.zh-CN.md)与[标准库](docs/library.md#stdgoal)。本版支持固定语法和有限整数决策。目标不明确、约束冲突或搜索超出预算时，原模块保持不变。
+
+### 发现缺失状态，自动组合模块
 
 [新实现必须记住什么？](docs/discovery.zh-CN.md) 装箱线让显示屏在模拟中偏一格，找出了真正决定后续发货量的两个字段。学校把两个分别重建的服务按逆序交给求解器。只用两次主动探测，它就找出了执行顺序和各自的状态列，再用全部 39 条声明范围内的历史验证接管。多个解释仍然成立时，原模块会继续运行。
 

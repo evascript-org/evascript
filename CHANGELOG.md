@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.0.0-preview.4 · Goal-directed programming
+
+* Declare finite integer decisions in EvaScript or write [English and Chinese rules](docs/goals.md). Solve from constraints and ordered objectives without a prior program or training examples.
+* Check every admitted input and all its possible answers. Explain infeasible inputs, unresolved ties, arithmetic errors, budget exhaustion and suboptimal decisions.
+* Use `std/goal` to observe proposed answers, repair failing columns, recheck replacements and emit standalone modules. The host accepts only canonical generated candidates for file-based repair.
+* Create a project with `eva new Orders --template goal`. Project commands verify or update the generated module under `build/goal/` before using it.
+* Cover both hosts, WebAssembly and native Android with independent decision oracles, repeated million-pair verification and clean receiver tests.
+
 ## 5.0.0-preview.3 · Active discovery and composition
 
 * Ask a live contract for [evidence of missing state](docs/discovery.md) with `discover` and `evolve-probe`. Probe reachable histories or explicitly permit guarded experiments on copies.

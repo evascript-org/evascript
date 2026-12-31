@@ -1,0 +1,13 @@
+; App-level invariants protect the consumer even when priorities change.
+(import "../build/goal/decision.eva" :as policy)
+
+(fn validate [xs]
+  (let [result (policy/decide xs) stock (first xs)]
+    (if (and (= :vector (type result)) (= 2 (count result))
+             (<= 0 (first result) stock) (<= (first result) (get xs 1))
+             (= stock (+ (first result) (get result 1))))
+      true (fail (str "Invalid decision for " xs)))))
+(map validate [[0 0] [0 5] [2 4] [8 0] [8 8] [5 3]])
+(if (or (policy/decide [9 0]) (policy/decide [0 9]) (policy/decide [1.5 1]))
+  (fail "Rejected order accepted") nil)
+(print "Goal application checks passed")

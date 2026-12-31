@@ -2,7 +2,7 @@
 
 [简体中文](discovery.zh-CN.md) · [Synthesis](synthesis.md) · [Handoff](evolution.md) · [Android checks](../tests/aot/discovery-android/README.md)
 
-Two machines show the same numbers and receive the same input. How can they ship different orders tomorrow? EvaScript 5.0.0-preview.3 can ask the current implementation about simulated transitions, identify the state that explains those differences, and reconstruct the next version. Given independent learned programs, it can also infer which program runs first and which state columns each one owns.
+Two machines show the same numbers and receive the same input. How can they ship different orders tomorrow? EvaScript 5.0.0-preview.4 can ask the current implementation about simulated transitions, identify the state that explains those differences, and reconstruct the next version. Given independent learned programs, it can also infer which program runs first and which state columns each one owns.
 
 ## Try it offline
 

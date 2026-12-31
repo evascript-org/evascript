@@ -11,6 +11,7 @@
   (say (z "  eva inspect <folder|entry.eva> [--json]\n"))
   (say (z "  eva expand [--json] file.eva\n"))
   (say (z "  eva synth contract.json -o generated.eva\n"))
+  (say (z "  eva goal file.goal [-o new.eva | --run [1,2] | --check old.eva | --repair old.eva -o new.eva] [--explain]\n  eva goal file.goal --observe [1,2] [0,1] [-o new.eva] [--explain]\n"))
   (say (z "  eva timeline run plan.json -o new.json\n"))
   (say (z "  eva timeline verify record.json --pin sha256\n"))
   (say (z "  eva timeline compare left.json --pin sha256 --against right.json --against-pin sha256\n"))
@@ -34,7 +35,7 @@
   (say (z "             [--focus output.field] [--context description] [--json]\n"))
   (say (z "  eva check [--tools|--kernel|--storage|--android] [--stats|--json] file.eva\n"))
   (say (z "  eva sdk -o new-directory\n"))
-  (say (z "  SDK modules: std/review, std/policy, std/synthesis, std/json, std/router, std/parallel, std/http and std/http/client (Windows)\n"))
+  (say (z "  SDK modules: std/review, std/policy, std/goal, std/synthesis, std/json, std/router, std/parallel, std/http and std/http/client (Windows)\n"))
   (say (z "  eva --view [file.eva|folder|report.json]\n"))
   (say (z "  eva build --android [--ui|--kernel] file.eva -o new-directory\n"))
   (say (z "  eva build --library [--wasm] file.eva -o new-directory|module.wasm\n"))
@@ -108,6 +109,11 @@
 (fn app-compiler []
   (let [p (exe-path)]
     (if (= p 0) (die (z "Cannot locate running compiler") 0) (copy-text p (z-len p)))))
+(fn app-self [args n] (app-invoke (app-compiler) args n))
+(fn app-publish [src dst]
+  (let [a (win-path src) b (win-wide dst 1638400 32768)]
+    (and a b (not (= (WReplace a b 9) 0)))))
+(fn app-discard [path] (WRemoveTemp (win-path path)))
 (fn app-run-test [path]
   (let [argv (array 2)]
     (s32 argv (z "run")) (put argv 4 path)

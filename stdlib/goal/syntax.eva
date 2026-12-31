@@ -1,0 +1,84 @@
+; Translate the line notation to exactly the contract used by (goal ...).
+; Keep source line numbers through name resolution and type checking.
+(import "std/collections" :as seq)
+(import "./infix.eva" :as lex)
+(import "./contract.eva" :as c)
+
+(fn problem [line why]
+  {:status :invalid :witness {:kind :syntax :line line :reason why}})
+(fn interval [ts]
+  (let [a (lex/number-at ts 2)
+        b (if (and a (= ".." (get ts (get a 1)))) (lex/number-at ts (+ 1 (get a 1))) nil)]
+    (if (and b (= (count ts) (get b 1)) (<= (first a) (first b)))
+      [(get ts 1) (first a) (first b)] nil)))
+(fn add-field [state tag ts line]
+  (let [name (get ts 1) field (interval ts) names (get state :names)]
+    (cond (not (lex/identifier? name)) (problem line :identifier)
+          (get names name) (problem line :duplicate-variable)
+          (not field) (problem line :interval)
+          :else (let [fields (seq/append (get state tag) field)]
+                  (if (c/ranges? (c/bounds fields))
+                    (assoc state tag fields :names (assoc names name true))
+                    (problem line :domain-size))))))
+(fn declare [state ts line]
+  (let [tag (get lex/words (first ts)) name (get ts 1)]
+    (cond (not tag) (problem line :unknown-clause)
+          (= tag :title)
+            (if (and (= 2 (count ts)) (not (get state tag)) (lex/identifier? name))
+              (assoc state tag name) (problem line :title))
+          (or (= tag :in) (= tag :out)) (add-field state tag ts line)
+          (or (= tag :budget) (= tag :limit))
+            (let [v (lex/number-at ts 1)]
+              (if (and v (= (get v 1) (count ts)) (<= 0 (first v) 1000000) (= (get state tag) nil))
+                (assoc state tag (first v)) (problem line tag)))
+          :else (assoc state :terms (seq/append (get state :terms) [line tag ts])))))
+(fn collect [lines i state]
+  (if (or (= i (count lines)) (get state :witness)) state
+    (let [ts (lex/scan (get lines i)) line (+ 1 i)]
+      (cond (= ts nil) (problem line :line-size)
+            (empty? ts) (collect lines line state)
+            :else (collect lines line (declare state ts line))))))
+(fn resolve-term [row env width state]
+  (let [line (first row) tag (get row 1) ts (get row 2)
+        rule (or (= tag :require) (= tag :assume)) id (if rule (get ts 1) tag)
+        group (if rule tag :objectives) terms (get state group) labels (get state :labels)]
+    (cond (and rule (not (and (lex/identifier? id) (= ":" (get ts 2))))) (problem line :label)
+          (and rule (get labels id)) (problem line :duplicate-label)
+          (if rule (>= (count labels) 32) (>= (count terms) 8)) (problem line :too-many)
+          :else
+            (let [e (lex/expression ts env (if rule 3 1) width rule)]
+              (if e (assoc state group (seq/append terms [id e])
+                           :labels (if rule (assoc labels id true) labels))
+                    (problem line (if rule :predicate :objective)))))))
+(fn terms [rows i env n state]
+  (if (or (= i (count rows)) (get state :witness)) state
+    (let [row (get rows i) width (if (= (get row 1) :assume) n (count env))]
+      (terms rows (+ i 1) env n (resolve-term row env width state)))))
+(fn environment [fields i env]
+  (if (= i (count fields)) env
+    (environment fields (+ i 1) (assoc env (first (get fields i)) i))))
+(fn finish [state]
+  (let [xs (get state :in) ys (get state :out)
+        env (environment (seq/concat [xs ys]) 0 {})
+        t (terms (get state :terms) 0 env (count xs) {:labels {} :assume [] :require [] :objectives []})]
+    (cond (get t :witness) t
+          (or (empty? xs) (empty? ys)) (problem 0 :missing-domain)
+          (and (empty? (get t :require)) (empty? (get t :objectives))) (problem 0 :missing-goal)
+          :else
+            (let [p [:goal-contract-v1 xs ys (get t :assume) (get t :require) (get t :objectives)
+                     (get state :budget 1000000) (get state :limit 1000000)]]
+              (if (c/valid? p) {:status :ready :plan p :name (get state :title)}
+                  (problem 0 :domain-size))))))
+(fn parse [text]
+  (if (and (= (type text) :string) (<= (count text) 32768) (<= (count (utf8 text)) 32768))
+    (let [s (if (starts? text "\uFEFF") (slice text 1) text)
+          ; Split before removing comments. A change of line ending must
+          ; not turn an active constraint into part of a preceding comment.
+          normalized (reduce (lambda [s separator] (replace s separator "\n"))
+                             s ["\r\n" "\r" "\u0085" "\u2028" "\u2029" "\u000B" "\u000C"])
+          lines (split normalized "\n")]
+      (if (> (count lines) 128) (problem 0 :lines)
+        (let [state (collect lines 0 {:in [] :out [] :names {} :terms []})]
+          (if (get state :witness) state (finish state)))))
+    (problem 0 :size)))
+(export parse)

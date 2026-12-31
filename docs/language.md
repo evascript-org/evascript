@@ -6,6 +6,12 @@ See [4.0 additions](v4.md) and the [5.0 preview](evolution.md) for the
 [active discovery and composition](discovery.md) and the finite policy solver.
 The preview also reserves the `evolution` form and reports `E_EVOLUTION` for malformed contracts.
 
+A [goal declaration](goals.md) lowers to typed data. `(goal name (inputs ...) (outputs ...) ...)`
+binds a module value. Omit the name to construct an inline goal. The compiler
+recognizes this form by its clauses, so ordinary functions called `goal`
+can still be used. Constraints have a closed expression grammar. Invalid
+goal terms report `E_GOAL`. Import `std/goal` to solve and check them.
+
 This document covers ordinary `.eva` programs. The compiler, EvaView and trusted
 platform adapters also use a restricted systems dialect with integer addresses,
 native symbols and explicit memory operations. That dialect, the native ABI

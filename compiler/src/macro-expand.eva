@@ -4,7 +4,8 @@
 (fn mx-declaration [n]
   (or (form-is n (z "import")) (form-is n (z "export")) (form-is n (z "defmacro"))
       (form-is n (z "fn")) (form-is n (z "def")) (form-is n (z "intent"))
-      (and (form-is n (z "evolution")) (evo-named n)) (ty-record-form n)))
+      (and (form-is n (z "evolution")) (evo-named n)) (and (goal-form n) (evo-named n))
+      (ty-record-form n)))
 (fn mx-context [call definition parent]
   (let [id (inc MX-STEPS)]
     (if (> id MX-MAX-STEPS) (mx-limit call (z "Macro invocation limit exceeded")) 0)
@@ -84,6 +85,7 @@
         (form-is n (z "defmacro")) (mx-error n (z "defmacro must be at module level") 0)
         (and (form-is n (z "->")) (mx-pipe-needs (third n) locals))
           (mx-expression (mx-pipe-build n locals (second n) (third n) 0 0) locals depth level parent)
+        (goal-form n) n
         (form-is n (z "evolution")) (mx-evolution n locals depth level parent)
         (form-is n (z "lambda")) (mx-function n (second n) locals depth level parent)
         (or (form-is n (z "let")) (form-is n (z "let-ok")))
@@ -109,7 +111,7 @@
 (fn mx-top [u n]
   (cond
     (or (form-is n (z "fn")) (form-is n (z "def")) (ty-record-form n) (form-is n (z "intent"))
-        (and (form-is n (z "evolution")) (evo-named n)))
+        (and (form-is n (z "evolution")) (evo-named n)) (and (goal-form n) (evo-named n)))
       (do (if (mx-defined u (token (second n))) (mx-error n (z "Name already defines a macro") (token (second n))) 0)
           (cond (form-is n (z "fn")) (mx-function n (third n) 0 0 0 0)
                 (form-is n (z "def")) (do (mx-after (second n) 0 1 0 0) n)

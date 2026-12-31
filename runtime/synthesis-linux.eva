@@ -15,7 +15,8 @@
       (syn-argv v (+ i 1) n))))
 (fn syn-args [args]
   (rt-effect)
-  (let [n (arg-count)] (if (= n 4) (syn-argv (rt-new-seq RT-VEC n) 0 n) (rt-new-seq RT-VEC 0))))
+  ; synth validates four tokens. goal accepts up to eight, including --explain.
+  (let [n (arg-count)] (if (<= n 8) (syn-argv (rt-new-seq RT-VEC n) 0 n) (rt-new-seq RT-VEC 0))))
 (fn syn-path [x]
   (rt-effect)
   (let [s (rt-text x) p (rt-data s)]

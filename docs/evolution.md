@@ -12,7 +12,7 @@ The queue below exercises the explicit candidate path.
 
 ## Run the example
 
-Check that `eva --version` shows `5.0.0-preview.3`. The compiler embeds the
+Check that `eva --version` shows `5.0.0-preview.4`. The compiler embeds the
 template and runtime. You can create and build this project offline.
 
 ```text

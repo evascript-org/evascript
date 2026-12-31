@@ -1,0 +1,98 @@
+; Goal IR is untrusted, including values assembled without the compiler.
+; Validate shapes and bound the expanded tree before interpreting any term.
+(import "std/collections" :as seq)
+(import "../synthesis/domain.eva" :as d)
+
+(fn form? [v n] (and (= (type v) :vector) (= (count v) n)))
+(fn items? [v n] (and (= (type v) :vector) (<= (count v) n)))
+(fn inspect [e width flag depth left]
+  (if (and (> left 0) (<= depth 16) (items? e 4))
+    (let [op (first e) a (get e 1) b (get e 2) rem (- left 1) next (+ 1 depth)]
+      (cond
+        (and (not flag) (= (count e) 2) (d/integer? a)
+          (or (= op :lit) (and (= op :var) (<= 0 a) (< a width)))) rem
+        (and flag (= op :not) (= (count e) 2)) (inspect a width true next rem)
+        (and (not flag) (= op :if) (= (count e) 4))
+          (inspect (get e 3) width false next
+            (inspect b width false next (inspect a width true next rem)))
+        (and (= (count e) 3)
+          (if flag (seq/contains? [:and :or :lt :le :gt :ge :eq :ne] op)
+                   (seq/contains? [:add :sub :mul :min :max] op)))
+          (let [logic (or (= op :and) (= op :or))]
+            (inspect b width logic next (inspect a width logic next rem)))
+        :else -1)) -1))
+(fn term? [expr width flag] (>= (inspect expr width flag 0 127) 0))
+(fn safe [x] (if (<= -536870912 x 536870911) x nil))
+; nil means arithmetic failure, distinct from a false rule. Lazy operators
+; never inspect the unreachable branch. No product is rounded to a fit.
+(fn binary [op x y]
+  (cond (= y nil) nil
+        (= op :le) (<= x y) (= op :ge) (>= x y)
+        (= op :lt) (< x y) (= op :gt) (> x y)
+        (= op :eq) (= x y) (= op :ne) (not (= x y))
+        (= op :add) (safe (+ x y)) (= op :sub) (safe (- x y))
+        (= op :mul) (if (or (<= -23170 x 23170) (<= -23170 y 23170)) (safe (* x y)) nil)
+        (= op :min) (if (< x y) x y) (= op :max) (if (> x y) x y)
+        :else nil))
+(fn value [e xs ys]
+  (let [op (first e) a (get e 1)]
+    (cond (= op :var) (if (< a (count xs)) (get xs a) (get ys (- a (count xs))))
+          (= op :lit) a
+          :else
+            (let [x (value a xs ys) b (get e 2)]
+              (cond (= x nil) nil
+                    (= op :and) (if x (value b xs ys) false)
+                    (= op :or) (if x true (value b xs ys))
+                    (= op :not) (not x)
+                    (= op :if) (value (if x b (get e 3)) xs ys)
+                    :else (binary op x (value b xs ys)))))))
+(fn interval? [r]
+  (and (form? r 2) (d/integer? (first r)) (d/integer? (get r 1))
+       (<= (first r) (get r 1) (+ (first r) 4095))))
+(fn size [r] (+ 1 (- (get r 1) (first r))))
+(fn product [v i n]
+  (cond (> n 4096) 0 (= i (count v)) n
+        :else (product v (+ i 1) (* n (size (get v i))))))
+(fn volume [v] (product v 0 1))
+(fn ranges? [v] (and (items? v 8) (> (count v) 0) (seq/every? interval? v) (> (volume v) 0)))
+(fn bounds [v] (map (lambda [field] [(get field 1) (get field 2)]) v))
+(fn inside [v xs i]
+  (or (= i (count v))
+      (let [r (get v i) x (get xs i)]
+        (and (d/integer? x) (<= (first r) x (get r 1)) (inside v xs (+ i 1))))))
+(fn inside? [v xs] (and (form? xs (count v)) (inside v xs 0)))
+; Mixed radix, last coordinate changes fastest. The two domains are
+; materialized separately, never the Cartesian product.
+(fn expand [v i n acc]
+  (if (< i 0) (seq/reverse acc)
+    (let [r (get v i) k (size r) digit (% n k)]
+      (expand v (- i 1) (/ (- n digit) k) (seq/append acc (+ (first r) digit))))))
+(fn points [v] (map (lambda [i] (expand v (- (count v) 1) i [])) (seq/indices (volume v))))
+(fn name? [x] (and (d/text? x) (> (count x) 0)))
+(fn label? [x]
+  (or (name? x) (and (= (type x) :keyword) (name? (str x)) (> (count (str x)) 1))))
+(fn field? [x] (and (form? x 3) (name? (first x))))
+(fn clauses? [xs width flag]
+  (and (items? xs (if flag 32 8))
+       (seq/every? (lambda [row]
+                    (and (form? row 2)
+                         (if flag (label? (first row)) (seq/contains? [:maximize :minimize] (first row)))
+                         (term? (get row 1) width flag))) xs)))
+(fn unique? [xs] (= (count xs) (count (seq/unique (map first xs)))))
+(fn valid? [p]
+  (and (form? p 8) (= :goal-contract-v1 (first p)) (d/budget? (get p 6)) (d/budget? (get p 7))
+       (let [ins (get p 1) outs (get p 2) pre (get p 3) rules (get p 4) aims (get p 5)]
+         (and (items? ins 8) (items? outs 8) (seq/every? field? ins) (seq/every? field? outs)
+              (unique? (seq/concat [ins outs]))
+              (ranges? (bounds ins)) (ranges? (bounds outs))
+              (<= (* (volume (bounds ins)) (volume (bounds outs))) 1000000)
+              (let [k (count ins) w (+ k (count outs))]
+                (and (clauses? pre k true) (clauses? rules w true) (clauses? aims w false)
+                     (<= (+ (count pre) (count rules)) 32) (unique? (seq/concat [pre rules]))
+                     (> (+ (count rules) (count aims)) 0)))))))
+; Return true, the first violated rule, or nil for a failed calculation.
+(fn holds [clauses xs ys i]
+  (if (= i (count clauses)) true
+    (let [r (get clauses i) ok (value (get r 1) xs ys)]
+      (cond ok (holds clauses xs ys (+ i 1)) (= ok nil) nil :else (first r)))))
+(export form? items? term? value volume ranges? bounds inside? points valid? holds)

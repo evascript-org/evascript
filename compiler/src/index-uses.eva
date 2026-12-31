@@ -116,6 +116,7 @@
             (same h (z "lambda")) (ix-body d n first scope false)
             (same h (z "->")) (do (ix-expression d first scope) (ix-stages d n (ix-third n) scope))
             (same h (z "match")) (do (ix-expression d first scope) (ix-arms d n (ix-third n) scope 0))
+            (and (same h (z "goal")) (ix-goal-row first)) 0
             (same h (z "evolution")) (ix-evo-clauses d n first scope)
             (reserved-name h) (ix-sequence d n first scope)
             :else
@@ -177,6 +178,7 @@
         (same h (z "defmacro")) 0
         (same h (z "def")) (if d (ix-expression d (ix-third n) 0) 0)
         (same h (z "intent")) (if d (ix-clauses d n (ix-third n) 0) 0)
+        (and d (same h (z "goal"))) 0
         (and d (same h (z "evolution"))) (ix-evo-clauses d n (ix-third n) 0)
         (or (same h (z "extern")) (same h (z "include")) (same h (z "expose")) (same h (z "thread-entry"))
             (same h (z "embed")) (same h (z "callback")) (same h (z "app-icon")))

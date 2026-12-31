@@ -152,6 +152,9 @@
 (fn main []
   (rt-memory 0)
   (guard-call guard-entry 0)
+  (if (and (= (rt-zlen (arg-at 0)) 4) (rt-eq-bytes (arg-at 0) (z "goal") 4))
+    (do (rt-say (z "{\"schema\":\"evascript.goal-result/v1\",\"status\":\"incomplete\",\"reason\":\"controller_aborted\"}\n"))
+        (stop 3)) 0)
   (if (and (= (rt-zlen (arg-at 0)) 5) (rt-eq-bytes (arg-at 0) (z "synth") 5))
     (do (rt-say (z "{\"schema\":\"evascript.synthesis-result/v1\",\"status\":\"incomplete\",\"reason\":\"controller_aborted\"}\n"))
         (stop 3)) 0)

@@ -25,7 +25,7 @@
   (or (same op (z "new")) (same op (z "test")) (same op (z "pack"))
       (and (same op (z "build")) (app-build-options 1))))
 (fn app-usage []
-  (say (z "  eva new <directory> [--template web|console|desktop|android|evolution]\n"))
+  (say (z "  eva new <directory> [--template web|console|desktop|android|evolution|goal]\n"))
   (say (z "  eva build [directory] [--target windows|linux|web|wasm|android]\n"))
   (say (z "  eva test [directory] [--target target]\n"))
   (say (z "  eva pack [directory] [--target target] [--apk]\n")) 0)
@@ -73,7 +73,7 @@
 (fn app-template [name id]
   (let [src (sdk-source (cat (z "templates/app/") name)) n (+ (z-len src) 1024) out (alloc n)]
     (app-expand src id (z-len id) out (+ out n)) out))
-(fn app-manifest [id kind]
+(fn app-manifest [id kind goal]
   (let [head (cat3 (z "{\n  \"format\": \"eva-app/1\",\n  \"id\": \"") id (z "\",\n  \"title\": \""))
         title (cat3 head id (z "\",\n  \"product\": \""))
         product (cat3 title id (z "\",\n  \"kind\": \""))
@@ -82,7 +82,7 @@
           (cat3 (cat3 (z ",\n  \"android\": [{\"id\": \"") (app-lower id false) (z "\", \"title\": \""))
                 id (cat3 (z "\", \"applicationId\": \"org.evascript.app.") (app-lower id true) (z "\"}]")))
           (z ""))]
-    (cat3 base settings (z "\n}\n"))))
+    (cat3 base (if goal (z ",\n  \"goal\": \"assets/dispatch.goal\"") settings) (z "\n}\n"))))
 (fn app-new-dir [path]
   (if (not (app-create path)) (die (z "Choose a new project directory. Cannot create") path) 0))
 (fn app-evolution-file [dir file]
@@ -101,15 +101,21 @@
   (app-evolution-file dir (z "discover.eva"))
   (app-evolution-file dir (z "school.eva"))
   (app-evolution-file dir (z "connect.eva"))
+  (app-evolution-file dir (z "capacity.eva"))
   (app-write dir (z "assets/reservations.json") (sdk-source (z "examples/continuity/reservations.json")))
   (app-write dir (z "assets/school.json") (sdk-source (z "examples/continuity/school.json")))
   (app-write dir (z "tests/smoke.eva") (app-template (z "evolution-test.eva") id)))
+(fn app-goal-template [dir id]
+  (app-write dir (z "src/main.eva") (app-template (z "goal.eva") id))
+  (app-write dir (z "tests/smoke.eva") (app-template (z "goal-test.eva") id))
+  (app-write dir (z "assets/dispatch.goal") (sdk-source (z "examples/continuity/dispatch.goal")))
+  (app-write dir (z "assets/dispatch.zh-CN.goal") (sdk-source (z "examples/continuity/dispatch.zh-CN.goal"))))
 (fn app-new []
-  (if (not (m32 APP-ROOT)) (die (z "Usage: eva new <directory> [--template web|console|desktop|android|evolution]") 0) 0)
+  (if (not (m32 APP-ROOT)) (die (z "Usage: eva new <directory> [--template web|console|desktop|android|evolution|goal]") 0) 0)
   (let [dir (app-absolute (m32 APP-ROOT)) id (dir-end dir dir)
         template (if (m32 APP-KIND) (m32 APP-KIND) (z "web"))
-        evolution (same template (z "evolution"))
-        kind (if evolution (z "console") template) target (app-default kind)]
+        evolution (same template (z "evolution")) goal (same template (z "goal"))
+        kind (if (or evolution goal) (z "console") template) target (app-default kind)]
     (if (not (app-id id))
       (die (z "Use an application name starting with a letter, followed by letters, digits, '-' or '_'.") 0) 0)
     (app-dir (app-parent dir))
@@ -117,19 +123,20 @@
     (app-new-dir (app-join dir (z "src"))) (app-new-dir (app-join dir (z "tests")))
     (app-new-dir (app-join dir (z "assets"))) (app-new-dir (app-join dir (z "scripts")))
     (app-new-dir (app-join dir (z "platforms")))
-    (if evolution (app-evolution dir id)
-      (do
+    (cond evolution (app-evolution dir id)
+          goal (app-goal-template dir id)
+          :else (do
         (app-write dir (z "src/main.eva") (app-template (if (same kind (z "console")) (z "console.eva") (z "ui.eva")) id))
         (app-write dir (z "src/model.eva") (app-template (z "model.eva") id))
         (app-write dir (z "tests/smoke.eva") (app-template (z "smoke.eva") id))))
     (app-write dir (z "assets/.gitkeep") (z "")) (app-write dir (z "scripts/.gitkeep") (z ""))
     (app-write dir (z "platforms/.gitkeep") (z ""))
-    (app-write dir (z "README.md") (cat (app-template (if evolution (z "evolution.md") (z "README.md")) id)
+    (app-write dir (z "README.md") (cat (app-template (cond goal (z "goal.md") evolution (z "evolution.md") :else (z "README.md")) id)
       (if (= target 5)
         (z "\nOn Windows with the Android toolchain, run `eva pack --apk` in the project\nor `pwsh -File ./android/Pack-Project.ps1` in the extracted native ZIP.\n")
         (z ""))))
     (app-write dir (z ".gitignore") (z "/build/\n/dist/\n*.keystore\n*.jks\n*.p12\n"))
-    (app-write dir (z "app.json") (app-manifest id kind))
+    (app-write dir (z "app.json") (app-manifest id kind goal))
     (say (z "Created ")) (say kind) (say (z " project ")) (say dir)
     (say (z "\nNext: cd \"")) (say (m32 APP-ROOT))
     (say (z "\"\n      eva build\n      eva test\n      eva pack\n")) 0))
@@ -159,6 +166,38 @@
             (= (m8 title) 64) (= (m8 title) 63))
       (die (z "Expected a title and lowercase Android applicationId such as org.example.counter") 0) 0)
     (cat3 (cat3 (z "{\"title\":\"") (app-escaped title) (z "\",\"applicationId\":\"")) id (z "\"}\n"))))
+; A manifest can name one data-only goal under assets/. Never accept an
+; executable, arguments, or an output path from the manifest. Only the
+; running compiler can write a new candidate. An existing module must be
+; canonical and is always re-verified against the current rules.
+(fn app-infer [source old dest]
+  (let [argv (array 6) i (if old 16 8)]
+    (s32 argv (z "goal")) (put argv 4 source)
+    (if old (do (put argv 8 (z "--repair")) (put argv 12 old)) 0)
+    (put argv i (z "-o")) (put argv (+ i 4) dest)
+    (if (not (= (app-self argv (if old 6 4)) 0))
+      (die (z "Goal did not produce a verified decision") source) 0)))
+(fn app-update-goal [source dir target]
+  (let [staged (app-join dir (z "next.eva"))]
+    (if (not (= (app-kind staged) 0)) (die (z "Goal staging path is in use") staged) 0)
+    (app-infer source target staged)
+    ; create-text succeeded for this invocation. Do not remove another
+    ; process's file on exclusive-create failure, even on a concurrent build.
+    (if (and (= (app-kind staged) 1) (= (app-kind target) 1) (app-publish staged target))
+      0 (do (if (= (app-kind staged) 1) (app-discard staged) 0)
+            (die (z "Could not install verified decision") target)))))
+(fn app-goal [doc]
+  (let [field (app-get doc (z "goal"))]
+    (if (= field -1) 0
+      (let [rel (app-text field (z "goal"))]
+        (if (not (and (<= (z-len rel) 512) (has-prefix rel (z "assets/"))
+                      (has-suffix rel (z ".goal")) (app-relative rel)))
+          (die (z "Expected a .goal file under assets/") rel) 0)
+        (let [source (app-resolve (m32 APP-ROOT) rel false)
+              dir (app-build-dir (z "goal"))
+              target (app-output (app-join dir (z "decision.eva")))]
+          (if (= (app-kind target) 0) (app-infer source 0 target)
+            (app-update-goal source dir target)))))))
 (fn app-project [pack]
   (let [root (if (m32 APP-ROOT) (app-dir (app-absolute (m32 APP-ROOT))) (app-find (app-absolute (z ".")) 0))
         file (app-file (app-join root (z "app.json"))) doc (app-json file)]
@@ -179,7 +218,8 @@
         (die (z "--apk needs an Android project or --target android") 0) 0)
       (if (and (m32 APP-APK) (not (= HOST-NATIVE 1)))
         (die (z "Debug APK signing requires Windows. Use eva pack for the portable native kit.") 0) 0)
-      (if (and pack (= (m32 APP-TARGET) 5)) (s32 APP-ANDROID-JSON (app-android-config doc)) 0))))
+      (if (and pack (= (m32 APP-TARGET) 5)) (s32 APP-ANDROID-JSON (app-android-config doc)) 0)
+      (app-goal doc))))
 (fn app-tests []
   (let [dir (app-dir (app-join (m32 APP-ROOT) (z "tests"))) n (app-test-files dir 0)]
     (if (= n 0) (die (z "No .eva test scripts in tests/") 0) 0)

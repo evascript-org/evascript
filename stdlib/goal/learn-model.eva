@@ -1,0 +1,92 @@
+; A closed, data-only expression language. Depth, node and conditional
+; limits also apply to imported programs, including shared subtrees.
+(import "std/collections" :as seq)
+(import "../synthesis/domain.eva" :as d)
+
+(fn tuple? [v] (and (d/tuple? v) (<= (count v) 8)))
+(fn width? [v] (and (d/integer? v) (<= 1 v 8)))
+(fn atom? [e width]
+  (and (= (type e) :vector) (= 2 (count e))
+       (let [v (get e 1)]
+         (and (d/integer? v) (or (= :lit (first e))
+              (and (= :var (first e)) (<= 0 v) (< v width)))))))
+(fn test? [e width]
+  (or (atom? e width)
+      (and (= (type e) :vector) (= (count e) 3)
+           (or (= (first e) :add) (= (first e) :sub))
+           (atom? (get e 1) width) (atom? (get e 2) width))))
+; left = [remaining nodes, remaining comparisons]. Check the next subtree
+; only when the previous one was valid and left sufficient space.
+(fn inspect [e width depth left]
+  (if (and left (> (first left) 0) (= (type e) :vector))
+    (let [op (first e) n (count e) a (get e 1) b (get e 2)
+          nodes (- (first left) 1) guards (get left 1) rest [nodes guards]]
+      (cond (atom? e width) rest
+            (= depth 0) nil
+            (and (= n 3) (= op :floor-div) (d/integer? b) (> b 0))
+              (inspect a width (- depth 1) rest)
+            (and (= n 3) (seq/contains? [:add :sub :mul :min :max] op))
+              (inspect b width (- depth 1) (inspect a width (- depth 1) rest))
+            (and (= n 5) (= op :if-le) (> guards 0) (test? a width) (atom? b width))
+              (inspect (get e 4) width (- depth 1)
+                       (inspect (get e 3) width (- depth 1)
+                                [(- nodes (if (= (count a) 2) 2 4)) (- guards 1)]))
+            :else nil))
+    nil))
+(fn expression? [e width] (not (= (inspect e width 10 [63 2]) nil)))
+(fn program? [p]
+  (and (= (type p) :vector) (= (count p) 3) (= (first p) :goal-fn-v1)
+       (width? (get p 1)) (= (type (get p 2)) :vector) (width? (count (get p 2)))
+       (seq/every? (lambda [e] (expression? e (get p 1))) (get p 2))))
+
+; All accepted products are exact in binary64. No larger product can fit
+; if both magnitudes exceed 23170. % keeps the sign of the dividend.
+(fn safe [v] (if (d/integer? v) v nil))
+(fn floor-by [x k]
+  (let [r (% x k) q (/ (- x r) k)] (if (< r 0) (- q 1) q)))
+(fn calc [op x y]
+  (cond (or (= x nil) (= y nil)) nil
+        (= op :add) (safe (+ x y))
+        (= op :sub) (safe (- x y))
+        (= op :min) (if (< x y) x y)
+        (= op :max) (if (> x y) x y)
+        (= op :mul) (if (or (<= -23170 x 23170) (<= -23170 y 23170)) (safe (* x y)) nil)
+        :else nil))
+; Internal evaluator. Callers validate both the expression and input first.
+(fn value [e xs]
+  (let [op (first e) a (get e 1) b (get e 2)]
+    (cond (= op :lit) a
+          (= op :var) (get xs a)
+          (= op :floor-div) (let [x (value a xs)] (if (= x nil) nil (floor-by x b)))
+          (= op :if-le) (let [x (value a xs)]
+                          (if (= x nil) nil
+                            (value (get e (if (<= x (value b xs)) 3 4)) xs)))
+          :else (calc op (value a xs) (value b xs)))))
+(fn evaluate [p xs]
+  (if (and (program? p) (tuple? xs) (= (get p 1) (count xs)))
+    (let [ys (map (lambda [e] (value e xs)) (get p 2))]
+      (if (tuple? ys) ys nil)) nil))
+
+; Only validated integers and fixed identifiers reach source. Keep each
+; branch lazy, and propagate a missing intermediate through min/max too.
+(def prelude
+  "(fn learn-int? [x] (and (= (type x) :number) (<= -536870912 x 536870911) (= (% x 1) 0)))\n(fn learn-vector? [v n] (and (= (type v) :vector) (= (count v) n) (reduce (lambda [ok x] (and ok (learn-int? x))) true v)))\n(fn learn-safe [x] (if (learn-int? x) x nil))\n(fn learn-add [a b] (if (and a b) (learn-safe (+ a b)) nil))\n(fn learn-sub [a b] (if (and a b) (learn-safe (- a b)) nil))\n(fn learn-mul [a b] (if (and a b (or (<= -23170 a 23170) (<= -23170 b 23170))) (learn-safe (* a b)) nil))\n(fn learn-min [a b] (if (and a b) (if (< a b) a b) nil))\n(fn learn-max [a b] (if (and a b) (if (> a b) a b) nil))\n(fn learn-floor [a b] (if a (let [r (% a b) q (/ (- a r) b)] (if (< r 0) (- q 1) q)) nil))\n")
+(fn emit [e]
+  (let [op (first e) a (get e 1) b (get e 2)]
+    (cond (= op :lit) (json a)
+          (= op :var) (str "(get xs " (json a) ")")
+          (= op :floor-div) (str "(learn-floor " (emit a) " " (json b) ")")
+          (= op :if-le) (str "(let [learn-test " (emit a) "] "
+                              "(if learn-test (if (<= learn-test " (emit b) ") "
+                              (emit (get e 3)) " " (emit (get e 4)) ") nil))")
+          :else (str "(" (get {:add "learn-add" :sub "learn-sub" :mul "learn-mul"
+                               :min "learn-min" :max "learn-max"} op)
+                     " " (emit a) " " (emit b) ")"))))
+(fn source [p]
+  (if (program? p)
+    (let [es (get p 2)]
+      (str prelude "(fn predict [xs]\n  (if (learn-vector? xs " (json (get p 1)) ")\n"
+           "    (let [ys [" (d/join (map emit es)) "]]\n"
+           "      (if (learn-vector? ys " (count es) ") ys nil)) nil))\n"))
+    nil))
+(export tuple? expression? program? evaluate source value calc floor-by)

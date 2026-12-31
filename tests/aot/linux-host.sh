@@ -40,6 +40,12 @@ require_hash "next host/eva.elf" "$elf"
 require_hash final.elf "$elf"
 ./final.elf self --windows -o win.exe
 require_hash win.exe "$win"
+# Reproduce a repair with the freshly bootstrapped Linux host. Only its
+# standalone output crosses to the other compiler for verification.
+./final.elf run "$base/tests/aot/goals.eva"
+./final.elf goal "$base/examples/continuity/dispatch.zh-CN.goal" --observe '[4,3]' '[0,4]' -o decision.eva --explain
+./eva goal "$base/examples/continuity/dispatch.goal" --check decision.eva
+./eva check decision.eva
 # The host test needs no NDK. Compare both static source ABIs with Windows
 # without allowing paths from the incoming proof to select local files.
 counter="$base/examples/ui/counter.eva"

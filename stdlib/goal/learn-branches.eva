@@ -1,0 +1,76 @@
+; At most two comparisons, with arithmetic leaves. Never dispatch on the
+; complete input vector. Try single cuts first, then split the residual of
+; a few high-support partial partitions. The grammar is independent of the
+; number of examples. Each attempted cut and each leaf trial costs one.
+(import "std/collections" :as seq)
+(import "../synthesis/expressions.eva" :as math)
+(import "./learn-model.eva" :as m)
+
+(fn thresholds [xs e]
+  (let [vs (seq/unique (map (lambda [x] (m/value e x)) xs))]
+    (if (seq/contains? vs nil) []
+      (let [high (reduce (lambda [a b] (if (> a b) a b)) (first vs) vs)]
+        (map (lambda [k] [e [:lit k]]) (filter (lambda [k] (< k high)) vs))))))
+(fn cuts [xs]
+  (let [ids (seq/indices (count (first xs)))
+        axes (seq/flat-map (lambda [i] (thresholds xs [:var i])) ids)
+        pairs (seq/flat-map (lambda [i]
+          (map (lambda [j] [[:var i] [:var j]]) (filter (lambda [j] (not (= i j))) ids))) ids)]
+    (seq/concat [axes pairs])))
+(fn combined [xs]
+  (let [ids (seq/indices (count (first xs)))]
+    (seq/flat-map (lambda [i]
+      (seq/flat-map (lambda [j]
+        (seq/concat [(thresholds xs [:add [:var i] [:var j]])
+                     (thresholds xs [:sub [:var i] [:var j]])])) (slice ids (+ i 1)))) ids)))
+(fn left? [g xs] (<= (m/value (first g) xs) (m/value (get g 1) xs)))
+(fn split [g rows]
+  [(filter (lambda [r] (left? g (first r))) rows)
+   (filter (lambda [r] (not (left? g (first r)))) rows)])
+(fn leaf [rows budget]
+  (if (or (empty? rows) (= budget 0)) {:examined 0}
+    (math/fit rows (if (< budget 96) budget 96))))
+(fn branch [guard a b] [:if-le (first guard) (get guard 1) a b])
+; Preserve deterministic ties. Keep only a small number of residuals,
+; described by the guard rather than a retained copy of every row.
+(fn record-cut [choices item]
+  (let [before (filter (lambda [x] (>= (first x) (first item))) choices)
+        after (filter (lambda [x] (< (first x) (first item))) choices)]
+    (slice (seq/concat [before [item] after]) 0 12)))
+(fn scan [rows guards budget i used choices]
+  (cond (= used budget) {:reason :budget :examined used}
+        (= i (count guards)) {:reason :grammar :examined used :choices choices}
+        :else
+          (let [g (get guards i) halves (split g rows) a (first halves) b (get halves 1)
+                next (+ used 1)]
+            (if (or (empty? a) (empty? b))
+              (scan rows guards budget (+ i 1) next choices)
+              (let [l (leaf a (- budget next)) x (get l :expr) paid (+ next (get l :examined))
+                    r (if (or x choices) (leaf b (- budget paid)) {:examined 0})
+                    y (get r :expr) total (+ paid (get r :examined))
+                    size (if x (count a) (count b))]
+                (cond (and x y) {:expr (branch g x y) :examined total}
+                      (and choices (or x y) (or (> size 1) (<= (count rows) 8)))
+                        (scan rows guards budget (+ i 1) total
+                              (record-cut choices [size g x y]))
+                      :else (scan rows guards budget (+ i 1) total choices)))))))
+(fn refine [rows choices budget i used]
+  (cond (= used budget) {:reason :budget :examined used}
+        (= i (count choices)) {:reason :grammar :examined used}
+        :else
+          (let [c (get choices i) g (get c 1) a (get c 2) b (get c 3)
+                rest (get (split g rows) (if a 1 0))
+                r (scan rest (cuts (map first rest)) budget 0 used nil)
+                e (get r :expr) paid (get r :examined)]
+            (if e {:expr (branch g (or a e) (or b e)) :examined paid}
+              (refine rows choices budget (+ i 1) paid)))))
+(fn fit [xs ys budget]
+  (let [rows (seq/zip xs ys) a (scan rows (cuts xs) budget 0 0 [])]
+    (if (or (get a :expr) (= budget (get a :examined))) a
+      (let [b (refine rows (get a :choices) budget 0 (get a :examined))]
+        (if (or (get b :expr) (= budget (get b :examined))) b
+          (let [extra (combined xs)
+                c (scan rows (slice extra 0 512) budget 0 (get b :examined) nil)]
+            (if (and (> (count extra) 512) (= :grammar (get c :reason)))
+              (assoc c :reason :frontier) c)))))))
+(export fit)

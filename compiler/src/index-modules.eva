@@ -13,6 +13,12 @@
 (def IX-EXTERN 7)
 (def IX-MACRO 8)
 (def IX-EVOLUTION 9)
+(def IX-GOAL 10)
+(fn ix-goal-row [n]
+  (let [h (ix-head n)]
+    (or (same h (z "inputs")) (same h (z "outputs")) (same h (z "assume"))
+        (same h (z "require")) (same h (z "maximize")) (same h (z "minimize"))
+        (same h (z "budget")) (same h (z "limit")))))
 (def IX-FIELDS 136)
 ; One row per declared field.
 (fn ix-attr [i] (ix-record 6 i 24 9))
@@ -64,6 +70,7 @@
       (same s (z "std/extension"))
       (same s (z "std/path")) (same s (z "std/date")) (same s (z "std/time"))
       (same s (z "std/test")) (same s (z "std/collections")) (same s (z "std/policy")) (same s (z "std/synthesis"))
+      (same s (z "std/goal"))
       (same s (z "std/ui")) (same s (z "std/ui/preview")) (same s (z "std/insight"))
       (same s (z "std/store")) (same s (z "std/sqlite"))
       (same s (z "std/memory")) (same s (z "std/cli"))
@@ -148,6 +155,7 @@
         (same h (z "def")) (ix-declare m n IX-VALUE)
         (same h (z "intent")) (ix-declare m n IX-INTENT)
         (and (same h (z "evolution")) (ix-name (ix-second n))) (ix-declare m n IX-EVOLUTION)
+        (and (same h (z "goal")) (ix-name (ix-second n)) (ix-goal-row (ix-third n))) (ix-declare m n IX-GOAL)
         (same h (z "extern")) (do (ip m 92 1) (ix-declare m n IX-EXTERN))
         (or (same h (z "embed")) (same h (z "callback")) (same h (z "thread-entry")))
           (do (ip m 92 1) (ix-declare m n IX-HOST))

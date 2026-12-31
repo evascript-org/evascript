@@ -1,0 +1,89 @@
+; Counterexamples are input/target vector pairs. A ready proposal fits
+; only those pairs. Verification over the goal domain belongs to the caller.
+; No predicates, callbacks, external state or training rows enter the model.
+(import "std/collections" :as seq)
+(import "../synthesis/domain.eva" :as d)
+(import "../synthesis/expressions.eva" :as math)
+(import "./learn-model.eva" :as m)
+(import "./learn-faces.eva" :as faces)
+(import "./learn-branches.eva" :as branches)
+
+(fn program? [p] (m/program? p))
+(fn evaluate [p xs] (m/evaluate p xs))
+(fn source [p] (m/source p))
+(fn pair? [r]
+  (and (= (type r) :vector) (= (count r) 2) (m/tuple? (first r)) (m/tuple? (get r 1))))
+(fn valid? [rows budget prior]
+  (and (d/budget? budget) (= (type rows) :vector) (<= 1 (count rows) 128)
+       (seq/every? pair? rows)
+       (let [w (count (first (first rows))) h (count (get (first rows) 1))]
+         (and (seq/every? (lambda [r]
+                (and (= (count (first r)) w) (= (count (get r 1)) h))) rows)
+              (or (= prior nil) (and (program? prior) (= (get prior 1) w)
+                                     (= (count (get prior 2)) h)))))))
+(fn conflict? [rows i seen]
+  (if (= (count rows) i) false
+    (let [r (get rows i) k (json (first r)) old (get seen k) ys (get r 1)]
+      (if (and old (not (= old ys))) true
+        (conflict? rows (+ i 1) (assoc seen k ys))))))
+(fn decline [status why used]
+  {:status status :reason why :examined used :program nil})
+(fn column? [rows e i]
+  (or (= i (count rows))
+      (let [r (get rows i)]
+        (and (= (get r 1) (m/value e (first r))) (column? rows e (+ i 1))))))
+(fn combine [spent r] (assoc r :examined (+ spent (get r :examined))))
+; Share one budget across old-column tests, bounded arithmetic search,
+; integer bounds and guarded leaves. A cap on one phase reserves room for
+; the next without treating that phase's incomplete search as a conflict.
+(fn infer [xs ys previous old budget]
+  (let [rows (seq/zip xs ys) charge (if old 1 0) n (count (first xs))
+        cap (+ 64 (* 24 n n)) left (- budget charge)]
+    (if (and old (column? rows old 0)) {:expr old :examined 1}
+      (let [direct (combine charge (math/fit rows (if (< left cap) left cap)))
+            used (get direct :examined)]
+        (if (or (get direct :expr) (= used budget)) direct
+          (let [bounds (combine used (faces/fit xs ys previous (- budget used)))
+                total (get bounds :examined)]
+            (if (or (get bounds :expr) (= total budget)) bounds
+              (combine total (branches/fit xs ys (- budget total))))))))))
+; An output can be a residual of one declared later. Defer an unsolved
+; coordinate while another can supply a useful expression. Stop after a
+; pass with no progress. Repeated attempts still pay from the same budget.
+; Each fitted expression inlines its dependencies. No cyclic reads or
+; partially computed answers are possible at execution time.
+(fn columns [xs ys prior budget used queue stalled out]
+  (cond (empty? queue)
+          (let [by-id (reduce (lambda [m pair] (assoc m (str (first pair)) (get pair 1))) {} out)
+                ordered (map (lambda [i] (get by-id (str i))) (seq/indices (count out)))]
+            {:status :ready :reason nil :examined used
+             :program [:goal-fn-v1 (count (first xs)) ordered]})
+        (= used budget) (decline :unknown :budget used)
+        :else
+          (let [i (first queue) next (slice queue 1)
+                targets (map (lambda [v] (get v i)) ys)
+                old (if prior (get (get prior 2) i) nil)
+                terms (map (lambda [pair] (get pair 1)) out)
+                r (infer xs targets terms old (- budget used))
+                paid (+ used (get r :examined)) e (get r :expr)]
+            (cond e (columns xs ys prior budget paid next 0 (seq/append out [i e]))
+                  (and (< paid budget) (< (+ stalled 1) (count queue)))
+                    (columns xs ys prior budget paid (seq/append next i) (+ stalled 1) out)
+                  :else (assoc (decline :unknown (if (= paid budget) :budget (get r :reason :grammar)) paid)
+                               :output i)))))
+(fn replay? [rows p]
+  (and (program? p)
+       (seq/every? (lambda [r]
+         (= (get r 1) (map (lambda [e] (m/value e (first r))) (get p 2)))) rows)))
+(fn fit [rows budget prior]
+  (cond (not (valid? rows budget prior)) (decline :invalid :domain 0)
+        (conflict? rows 0 {}) (decline :conflict :inconsistent 0)
+        (= budget 0) (decline :unknown :budget 0)
+        :else
+          (let [samples (d/ordered (seq/unique rows))
+                result (columns (map first samples) (map (lambda [r] (get r 1)) samples)
+                                prior budget 0 (seq/indices (count (get (first samples) 1))) 0 [])
+                p (get result :program)]
+            (if (and p (not (replay? samples p)))
+              (decline :unknown :replay (get result :examined)) result))))
+(export fit program? evaluate source)

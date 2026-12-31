@@ -43,11 +43,14 @@ Linux 上把 `.\eva.exe` 换成 `./eva`。新建时指定一个还不存在的�
 名称以英文字母开头，可包含英文字母、数字、短横线和下划线，最长 64 个字符。
 两种系统都保留 Windows 设备名，便于项目跨平台使用。
 
+可在 `app.json` 声明 `"goal": "assets/dispatch.zh-CN.goal"`，路径须位于 `assets/` 下、以 `.goal` 结尾。构建、测试和打包前会自动生成或复验决策模块。可在 `src/` 中导入 `../build/goal/decision.eva`。无法完成验证时，命令停止并保留原决策。只有明确需要公开规则时才把它加入打包资源列表。
+
 ## 模板与产物
 
 | 命令 | 默认产物，相对于应用目录 |
 | --- | --- |
 | `eva new Counter` 或 `eva new Counter --template web` | `dist/web/Counter.html`，内嵌 WebAssembly |
+| `eva new Orders --template goal` | [根据规则生成决策](goals.zh-CN.md)，构建当前系统的原生控制台应用 |
 | `eva new Relay --template evolution` | [5.0 预览版](evolution.zh-CN.md)控制台工程，含[库存自动重建](synthesis.zh-CN.md)、队列接管、测试与跨进程示例 |
 | `eva new Tool --template console` | 根据当前系统生成 `dist/windows/Tool.exe` 或 `dist/linux/Tool.elf` |
 | `eva new Desk --template desktop` | `dist/windows/Desk.exe`，原生 Windows 界面 |

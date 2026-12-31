@@ -1,0 +1,166 @@
+; Two workshops share four hours. The only difference between these goals
+; is which workshop gets the last hour when the primary scores tie.
+(import "std/goal" :as g)
+
+(goal first-shop
+  (inputs [a 0 4] [b 0 4])
+  (outputs [x 0 4] [y 0 4])
+  (require :capacity (<= (+ x y) 4))
+  (require :first (<= x a))
+  (require :second (<= y b))
+  (minimize (+ (* (- a x) (- a x)) (* (- b y) (- b y))))
+  (maximize x)
+  (budget 500000))
+
+(goal second-shop
+  (inputs [a 0 4] [b 0 4])
+  (outputs [x 0 4] [y 0 4])
+  (require :capacity (<= (+ x y) 4))
+  (require :first (<= x a))
+  (require :second (<= y b))
+  (minimize (+ (* (- a x) (- a x)) (* (- b y) (- b y))))
+  (maximize y)
+  (budget 500000))
+
+; A feasible allocation can violate the priority. Dropping capacity can also
+; violate a hard constraint. Generate both mistakes from alternate goals.
+(goal uncapped
+  (inputs [a 0 4] [b 0 4])
+  (outputs [x 0 4] [y 0 4])
+  (require :first (<= x a))
+  (require :second (<= y b))
+  (maximize (+ x y))
+  (budget 500000))
+
+; Correct on its restricted domain, silent on the very first shortage.
+(goal quiet-shift
+  (inputs [a 0 4] [b 0 4])
+  (outputs [x 0 4] [y 0 4])
+  (assume :enough (<= (+ a b) 4))
+  (require :first (= x a))
+  (require :second (= y b))
+  (budget 500000))
+
+(goal untied
+  (inputs [a 0 4] [b 0 4])
+  (outputs [x 0 4] [y 0 4])
+  (require :capacity (<= (+ x y) 4))
+  (require :first (<= x a))
+  (require :second (<= y b))
+  (minimize (+ (* (- a x) (- a x)) (* (- b y) (- b y))))
+  (budget 500000))
+
+(goal all-or-nothing
+  (inputs [a 0 4] [b 0 4])
+  (outputs [x 0 4] [y 0 4])
+  (require :capacity (<= (+ x y) 4))
+  (require :full (= x a))
+  (require :both (= y b))
+  (budget 500000))
+
+(goal no-search
+  (inputs [a 0 4] [b 0 4])
+  (outputs [x 0 4] [y 0 4])
+  (require :capacity (<= (+ x y) 4))
+  (require :first (<= x a))
+  (require :second (<= y b))
+  (minimize (+ (* (- a x) (- a x)) (* (- b y) (- b y))))
+  (maximize x)
+  (budget 0))
+
+(goal one-short
+  (inputs [a 0 4] [b 0 4])
+  (outputs [x 0 4] [y 0 4])
+  (require :first (= x a))
+  (require :second (= y b))
+  (budget 500000)
+  (limit 624))
+
+(fn record [r]
+  {:status (get r :status) :witness (get r :witness) :changed (get r :changed)
+   :action (get r :action) :decision (get r :decision) :hasProgram (not (= (get r :program) nil))
+   :examined (get r :examined) :evaluated (get r :evaluated)
+   :searched (get r :searched) :examples (get r :examples) :rounds (get r :rounds)
+   :refinements (get r :refinements)})
+
+(fn expect [r status]
+  (if (and (= (get r :status) status)
+           (or (= status :ready) (and (= nil (get r :program))
+                                      (= nil (get r :action)) (= nil (get r :decision)))))
+    (record r) (fail (str "Unexpected goal result " (json (record r))))))
+
+(fn program [r]
+  (let [p (get r :program)]
+    (if (and (= :ready (get r :status)) (= :vector (type p)))
+      p (fail (str "No generated decision " (json (record r)))))))
+
+(fn answers [p inputs] (map (lambda [x] (g/decide p x)) inputs))
+
+(fn trial [target other inputs]
+  (let [seed (g/maintain other nil [1 4])
+        old (program seed)
+        original (json old)
+        before (answers old inputs)
+        own (expect (g/check other old) :ready)
+        rejected (expect (g/check target old) :conflict)
+        blocked (g/checked-source target old)
+        invalid (map (lambda [xs] (expect (g/maintain target old xs) :invalid))
+                     (slice inputs 25 (count inputs)))
+        continued (g/decide old [1 4])
+        repair (g/maintain target old [1 4])
+        fixed (program repair)
+        checked (expect (g/check target fixed) :ready)
+        reversed (expect (g/check other fixed) :conflict)
+        again (g/maintain target fixed [4 4])
+        same (program again)
+        source (g/checked-source target fixed)]
+    (if (and (= nil blocked) (= (type source) :string)
+             (= fixed (program (g/repair target old)))
+             (= true (get repair :changed)) (= false (get again :changed))
+             (= fixed same) (= original (json old)) (= before (answers old inputs))) nil
+      (fail "Repair did not preserve the original or changed an already verified decision"))
+    {:solve (record seed) :own own :rejected rejected :repair (record repair)
+     :checked checked :reversed reversed :again (record again) :originalUnchanged true
+     :invalid invalid :blockedSource blocked
+     :before before :continued continued :after (answers fixed inputs) :source source}))
+
+; One answer from the uncapped plan happens to be right. That local check
+; must not certify its next proposal. Only use a fully verified replacement.
+(fn observe-shift [old inputs]
+  (let [kept (g/observe first-shop [2 2] (g/decide old [2 2]))
+        excess (g/decide old [1 4])
+        failed (g/observe no-search [1 4] excess)
+        repaired (g/observe first-shop [1 4] excess)
+        fixed (program repaired)]
+    {:kept (record kept) :detected (get repaired :detected)
+     :failed (expect failed :unknown) :unresolved (get failed :detected)
+     :repaired (record repaired) :answers (answers fixed inputs)
+     :old (g/decide old [1 4])}))
+
+(fn boundaries [inputs]
+  (let [p (program (g/solve uncapped)) original (json p)
+        observation (observe-shift p inputs)
+        constraint (expect (g/check first-shop p) :conflict)
+        partial (program (g/solve quiet-shift))
+        accepted (expect (g/check quiet-shift partial) :ready)
+        missing (expect (g/check first-shop partial) :conflict)
+        excluded (expect (g/maintain quiet-shift p [1 4]) :invalid)
+        impossible (expect (g/solve all-or-nothing) :conflict)
+        tied (expect (g/solve untied) :ambiguous)
+        limited (expect (g/solve no-search) :unknown)
+        cutoff (expect (g/solve one-short) :unknown)
+        refusal (expect (g/maintain all-or-nothing p [1 4]) :conflict)
+        continued [(g/decide p [1 4]) (g/decide p [4 4])]
+        rechecked (expect (g/check uncapped p) :ready)]
+    (if (= original (json p)) nil (fail "Failed repair mutated its input"))
+    {:observation observation :constraint constraint :accepted accepted :missing missing :excluded excluded
+     :impossible impossible :tied tied :limited limited :cutoff cutoff
+     :refusal refusal :continued continued :rechecked rechecked
+     :originalUnchanged true}))
+
+(fn request [side method inputs]
+  (cond (= method "boundaries") (boundaries inputs)
+        (= method "trial") (if (= side 0) (trial first-shop second-shop inputs)
+                              (trial second-shop first-shop inputs))
+        :else (fail "Unknown workshop optimization request")))
+(export request)

@@ -1,0 +1,10 @@
+goal dispatch
+input stock 0..8
+input demand 0..8
+output sent 0..8
+output left 0..8
+require supply: sent <= stock
+require request: sent <= demand
+require balance: sent + left = stock
+maximize sent
+budget 500000

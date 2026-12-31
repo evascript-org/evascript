@@ -1,0 +1,159 @@
+; Fit sparse integer bounds and combine their tight regions. For
+; floor((v + b) / d) >= y the smallest admissible b is max(d*y - v).
+; The dual lower bound uses min(d*y - v) + d - 1. With a lower clip,
+; points at the clip no longer constrain that upper-bound intercept.
+(import "std/collections" :as seq)
+(import "../synthesis/domain.eva" :as d)
+(import "./learn-model.eva" :as m)
+
+(fn lo [a b] (if (< a b) a b))
+(fn hi [a b] (if (> a b) a b))
+(fn min-of [vs] (reduce lo (first vs) vs))
+(fn max-of [vs] (reduce hi (first vs) vs))
+(fn done? [s] (or (get s :expr) (get s :reason)))
+(fn shift [e b] (if (= b 0) e [:add e [:lit b]]))
+(fn ratio [e k] (if (= k 1) e [:floor-div e k]))
+(fn scale [e k] (if (= k 1) e [:mul e [:lit k]]))
+
+; Each upper bound is >= y everywhere, so a point is correct when any
+; bound is tight there. The dual holds for lower bounds. Keep 24 distinct
+; support sets per side. Check single complements before pairs. At least
+; one member of a covering pair has to hit the first uncovered point.
+(fn complete [s sides tree op missing i]
+  (cond (= i (count sides)) s
+        (= (get s :examined) (get s :limit)) (assoc s :reason :budget)
+        :else
+          (let [item (get sides i) hits (get item 1) e [op (first item) tree]
+                paid (assoc s :examined (+ 1 (get s :examined)))]
+            (if (and (<= (count missing) (get item 2))
+                     (seq/every? (lambda [j] (get hits j)) missing)
+                     (m/expression? e (get s :width)))
+              (assoc paid :expr e)
+              (complete paid sides tree op missing (+ i 1))))))
+(fn complement [s sides tree op missing i most]
+  (cond (done? s) s
+        (or (= i (count sides)) (> (count missing) (* 2 most))) s
+        (= (get s :examined) (get s :limit)) (assoc s :reason :budget)
+        :else
+          (let [item (get sides i) hits (get item 1)
+                paid (assoc s :examined (+ 1 (get s :examined)))
+                rest (if (get hits (first missing))
+                       (filter (lambda [j] (not (get hits j))) missing) nil)
+                next (if (and rest (<= (count rest) most))
+                       (complete paid sides [op (first item) tree] op rest 0) paid)]
+            (complement next sides tree op missing (+ i 1) most))))
+(fn mix [s op tree support missing]
+  (let [sides (get s op)]
+    (if (seq/any? (lambda [x] (= support (get x 1))) sides) s
+      (let [most (reduce (lambda [n item] (hi n (get item 2))) 0 sides)
+            a (if (> (count missing) most) s (complete s sides tree op missing 0))
+            b (complement a sides tree op missing 0 most)]
+        (if (or (done? b) (>= (count sides) 24)) b
+          (assoc b op (seq/append sides [tree support (- (count support) (count missing))])))))))
+(fn trial [ctx s tree]
+  (cond (done? s) s
+        (>= (get s :examined) (get s :limit)) (assoc s :reason :budget)
+        :else
+          (let [paid (assoc s :examined (+ 1 (get s :examined)))
+                ys (get ctx :ys) ids (get ctx :ids)
+                vs (map (lambda [x] (m/value tree x)) (get ctx :xs))]
+            (cond (= ys vs) (assoc paid :expr tree)
+                  (seq/contains? vs nil) paid
+                  :else
+                    (let [hits (map (lambda [j] (= (get vs j) (get ys j))) ids)
+                          missing (filter (lambda [j] (not (get hits j))) ids)]
+                      (cond (= (count missing) (count ids)) paid
+                            (seq/every? (lambda [j] (> (get vs j) (get ys j))) missing)
+                              (mix paid :min tree hits missing)
+                            (seq/every? (lambda [j] (< (get vs j) (get ys j))) missing)
+                              (mix paid :max tree hits missing)
+                            :else paid))))))
+
+(fn trials [ctx s trees i]
+  (if (or (done? s) (= i (count trees))) s
+    (let [tree (get trees i)]
+      (trials ctx (if (and tree (m/expression? tree (get s :width))) (trial ctx s tree) s)
+              trees (+ i 1)))))
+(fn bound [e k bias]
+  (if (d/integer? bias) (ratio (shift e bias) k) nil))
+(fn proposals [ctx e vs k]
+  (let [ys (get ctx :ys) low (get ctx :low) high (get ctx :high)
+        rs (map (lambda [i] (- (* k (get ys i)) (get vs i))) (get ctx :ids))
+        up (max-of rs) down (+ (min-of rs) (- k 1))
+        cu (max-of (map (lambda [i] (get rs i)) (get ctx :above)))
+        cd (+ (min-of (map (lambda [i] (get rs i)) (get ctx :below))) (- k 1))
+        u (bound e k cu) l (bound e k cd)]
+    (seq/unique [(ratio e k) (bound e k up) (bound e k down)
+                 (if (and u (< cu up)) [:max [:lit low] u] nil)
+                 (if (and l (> cd down)) [:min [:lit high] l] nil)])))
+(fn scan [ctx s trees divisors i]
+  (if (or (done? s) (= (count trees) i)) s
+    (let [e (get trees i) vs (map (lambda [x] (m/value e x)) (get ctx :xs))
+          next (if (seq/contains? vs nil) s
+                 (reduce (lambda [a k]
+                           (if (done? a) a (trials ctx a (proposals ctx e vs k) 0)))
+                         s divisors))]
+      (scan ctx next trees divisors (+ i 1)))))
+(fn pair-forms [terms]
+  (seq/flat-map (lambda [i]
+    (let [a (get terms i)]
+      (seq/flat-map (lambda [b] [[:sub a b] [:sub b a] [:add a b]])
+                     (slice terms (+ i 1))))) (seq/indices (count terms))))
+(fn weighted [terms others k]
+  (seq/flat-map (lambda [b]
+    (let [term (scale b k)]
+      (seq/flat-map (lambda [a] [[:sub a term] [:sub term a] [:add a term]])
+                    (filter (lambda [a] (not (= a b))) terms)))) others))
+
+; A wider model can reveal its slopes in pairs which vary just one
+; coordinate. Find the longest such secant for each axis. Rounding gives
+; proposals only. Every resulting model must still fit the actual rows.
+(fn secant [rows axis]
+  (let [state (reduce (lambda [s row]
+                (let [v (first row) x (get v axis) y (get row 1)
+                      key (json (seq/concat [(slice v 0 axis) (slice v (+ 1 axis))]))
+                      bands (first s) edge (get bands key [x y x y])
+                      a (< x (first edge)) b (> x (get edge 2))
+                      v0 (if a x (first edge)) v1 (if b x (get edge 2))
+                      y0 (if a y (get edge 1)) y1 (if b y (get edge 3))
+                      dx (- v1 v0) best (get s 1)]
+                  [(assoc bands key [v0 y0 v1 y1])
+                   (if (> dx (first best)) [dx (- y1 y0)] best)]))
+              [{} [0 0]] rows)]
+    (get state 1)))
+(fn estimate [slopes k]
+  (let [parts (seq/map-indexed (lambda [i v]
+                (let [dx (first v) dy (get v 1)
+                      a (if (= dx 0) 0 (m/floor-by (+ (* 2 k dy) dx) (* 2 dx)))]
+                  (if (and (d/integer? a) (not (= a 0))) (scale [:var i] a) nil))) slopes)]
+    (reduce (lambda [a b] (cond (not b) a (not a) b :else [:add a b])) nil parts)))
+(fn inferred [ctx s]
+  (let [rows (seq/zip (get ctx :xs) (get ctx :ys))
+        slopes (map (lambda [i] (secant rows i)) (seq/indices (get s :width)))]
+    (reduce (lambda [state k]
+              (if (done? state) state
+                (let [e (estimate slopes k)]
+                  (if e (scan ctx state [e] [k] 0) state))))
+            s [1 2 3 4 5 6 7 8])))
+(fn fit [xs ys previous budget]
+  (let [width (count (first xs)) ids (seq/indices (count ys)) low (min-of ys) high (max-of ys)
+        ctx {:xs xs :ys ys :ids ids :low low :high high
+             :above (filter (lambda [i] (> (get ys i) low)) ids)
+             :below (filter (lambda [i] (< (get ys i) high)) ids)}
+        s {:width width :examined 0 :limit budget :min [] :max []}
+        vars (map (lambda [i] [:var i]) (seq/indices width))
+        axes (seq/concat [vars [[:lit low] [:lit high]]])
+        a (trials ctx s axes 0)
+        pairs (pair-forms vars)
+        raw (trials ctx a pairs 0)
+        b (if (done? raw) raw (scan ctx raw vars [2 1 3 4] 0))
+        c (if (done? b) b (scan ctx b pairs [2 1 3 4] 0))
+        ; Prefer simple input formulas before reusing other outputs. This
+        ; prevents alternating repairs from repeatedly inlining each other.
+        reused (if (or (done? c) (empty? previous)) c
+                 (trials ctx c (seq/concat [(weighted vars previous 1)
+                                             (weighted vars previous 2)]) 0))
+        linear (if (done? reused) reused (inferred ctx reused))
+        e (if (done? linear) linear (scan ctx linear (weighted vars vars 2) [1 2 3] 0))]
+    {:expr (get e :expr) :examined (get e :examined) :reason (get e :reason)}))
+(export fit)

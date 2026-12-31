@@ -46,11 +46,19 @@ on Linux. Choose an unused directory name. The parent must exist. Use an
 ASCII letter first, then letters, digits, `-` or `_`, up to 64 characters
 in total. Windows device names are reserved on both hosts.
 
+An optional `"goal": "assets/dispatch.goal"` in `app.json` runs the
+embedded solver before build, test or pack. Import the generated
+`../build/goal/decision.eva` from `src/`. The path must be a relative
+`.goal` file under `assets/`. Keep rules out of the list of packaged
+assets unless they are intentionally public. An unresolved goal stops
+the command and preserves the previous decision.
+
 ## Templates and output
 
 | Command | Default output inside the new project |
 | --- | --- |
 | `eva new Counter` or `eva new Counter --template web` | `dist/web/Counter.html` with embedded WebAssembly |
+| `eva new Orders --template goal` | [Generate a decision from rules](goals.md), then build a native console app for the current host |
 | `eva new Relay --template evolution` | [5.0 preview](evolution.md) console project with [automatic inventory reconstruction](synthesis.md), a live queue, tests and handoff programs |
 | `eva new Tool --template console` | `dist/windows/Tool.exe` or `dist/linux/Tool.elf` on the current host |
 | `eva new Desk --template desktop` | `dist/windows/Desk.exe`, a native Windows UI |

@@ -62,6 +62,11 @@ Locations use one-based lines and UTF-8 byte columns, excluding the initial BOM.
 
 The index shares [syntax rules](../compiler/src/syntax.eva) with the compiler and uses a tolerant reader to preserve unaffected files. It tracks local bindings, imports, exports and statically visible calls. Higher-order calls may remain unresolved. Counts describe code locations. Execution order, actual branch choices and runtime frequencies require a trace.
 
+Named [goal declarations](goals.md) appear with symbol kind `goal`.
+Input and output columns and rule operators are local to the contract.
+The index does not interpret them as calls to application functions.
+Use `eva check` for type and domain diagnostics.
+
 In the 5.0 preview, a named [handoff plan](evolution.md) has symbol kind
 `evolution`. Run `eva inspect examples/continuity/main.eva --json` on Windows.
 Find the exported symbol `dispatch`, then select `behavior.sites` whose `from`

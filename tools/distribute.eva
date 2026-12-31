@@ -1,8 +1,8 @@
 ; Build a portable SDK without copying unrelated workspace files.
 (import "../stdlib/zip.eva" :as zip)
 (import "./sdk-files.eva" :as sdk)
-(def build (get (args) 1 "bin/v5.0.0-preview.3"))
-(def prefix "bin/v5.0.0-preview.3/")
+(def build (get (args) 1 "bin/v5.0.0-preview.4"))
+(def prefix "bin/v5.0.0-preview.4/")
 (fn location [file]
   (cond (= file "README.md") "tools/portable.en.md"
         (= file "README.zh-CN.md") "tools/portable.md"
@@ -15,8 +15,8 @@
   [file (read-bytes (location file))])
 (fn summary [item] [(first item) (count (get item 1)) (sha256 (get item 1))])
 (let [all (map entry sdk/catalog)
-      index {:schema "evascript.sdk/v1" :release "5.0.0-preview.3" :files (map summary all)}
+      index {:schema "evascript.sdk/v1" :release "5.0.0-preview.4" :files (map summary all)}
       archive (zip/archive (cons ["MANIFEST.json" (utf8 (json index))] all))
-      path (get (args) 0 "bin/v5.0.0-preview.3/EvaScript-5.0.0-preview.3-x64.zip")]
+      path (get (args) 0 "bin/v5.0.0-preview.4/EvaScript-5.0.0-preview.4-x64.zip")]
   (if (exists? path) (fail "Choose a new ZIP path") nil)
   (print "Packaged" (+ 1 (count all)) "files" path (write-bytes path archive) "bytes" (sha256 archive)))

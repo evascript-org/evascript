@@ -1,0 +1,23 @@
+; Two queues share four slots. First reduce the sum of squared backlogs,
+; then break ties in favor of interactive work. No allocation code is given.
+(import "std/goal" :as g)
+(goal capacity
+  (inputs [interactive 0 4] [batch 0 4])
+  (outputs [online 0 4] [offline 0 4])
+  (require :pool (<= (+ online offline) 4))
+  (require :interactive (<= online interactive))
+  (require :batch (<= offline batch))
+  (minimize (+ (* (- interactive online) (- interactive online))
+               (* (- batch offline) (- batch offline))))
+  (maximize online))
+
+; The proposed [1 3] is feasible and has optimal primary cost. It loses
+; the tie. Only the observed pair is provided, never a reference function.
+(let [update (g/observe capacity [2 3] [1 3]) p (get update :program)]
+  (if (and p (= :ready (get (g/check capacity p) :status)))
+    (let [again (g/maintain capacity p [4 1])]
+      (print (json {:detected (get update :detected) :action (get update :action)
+                    :examined (get update :examined) :evaluated (get update :evaluated)
+                    :decision (get update :decision) :next (get again :decision)
+                    :nextSearch (get again :searched) :outside (g/decide p [5 2])})))
+    (fail (json (get update :witness)))))

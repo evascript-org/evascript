@@ -1,0 +1,107 @@
+; No examples, demonstration answers or implementation are supplied to solve.
+(import "std/goal" :as g)
+
+(goal supply
+  (inputs [stock 0 8] [demand 0 8])
+  (outputs [sent 0 8] [left 0 8])
+  (require :stock (<= sent stock))
+  (require :demand (<= sent demand))
+  (require :balance (= (+ sent left) stock))
+  (maximize sent)
+  (budget 500000))
+
+(goal conserve
+  (inputs [stock 0 8] [demand 0 8])
+  (outputs [sent 0 8] [left 0 8])
+  (require :stock (<= sent stock))
+  (require :demand (<= sent demand))
+  (require :balance (= (+ sent left) stock))
+  (minimize sent))
+
+; All legal inputs are safe. The unreachable product would overflow.
+(def guarded
+  (goal (inputs [x -4 4]) (outputs [y -4 4])
+    (assume :exclude (and (!= x -1) (not (= x 2))))
+    (assume :lazy (or (>= x -4) (= (* 50000 50000) 0)))
+    (assume :choose (< (if (<= x 4) x (* 50000 50000)) 5))
+    (require :check (= y (max (min x 4) -4)))))
+(goal tied (inputs [x 0 2]) (outputs [y 0 2]) (require :cap (<= y x)))
+(goal impossible
+  (inputs [x 0 2]) (outputs [y 0 2])
+  (require :ceil (<= y x)) (require :floor (> y x)))
+(goal empty-inputs
+  (inputs [x 0 2]) (outputs [y 0 2]) (assume :skip (< x 0)) (maximize y))
+(goal exhausted (inputs [x 0 2]) (outputs [y 0 2]) (maximize y) (budget 0))
+(goal partial (inputs [x 0 2]) (outputs [y 0 2]) (maximize y) (limit 3))
+(goal overflow (inputs [x 0 2]) (outputs [y 0 2]) (maximize (+ 536870910 y)))
+(goal old-rule (inputs [x 0 2]) (outputs [y 0 2]) (minimize y))
+(fn same [name got expected]
+  (if (= got expected) true (fail (str "goal regression " name " " got))))
+(fn no-output [r status]
+  (same :status (get r :status) status)
+  (same :no-program (get r :program) nil)
+  (same :no-decision (get r :decision) nil)
+  (same :unchanged (get r :changed) false))
+
+(let [made (g/maintain conserve nil [3 2]) old (get made :program) stamp (json old)
+      failed (g/check supply old) fixed (g/maintain supply old [3 2]) p (get fixed :program)
+      again (g/maintain supply p [7 3]) checked (g/check supply p)]
+  (same :created (get made :action) :created)
+  (same :old (get made :decision) [0 3])
+  (no-output failed :conflict)
+  (same :kind (get (get failed :witness) :kind) :objective)
+  (same :refused-source (g/checked-source supply old) nil)
+  (same :repaired (get fixed :action) :repaired)
+  (same :result (get fixed :decision) [2 1])
+  (same :first-witness (first (get fixed :refinements)) (get failed :witness))
+  (same :kept (get again :action) :kept)
+  (same :free (get again :searched) 0)
+  (same :whole [(get checked :status) (get checked :examined) (get checked :evaluated)] [:ready 81 6561])
+  (same :unchanged (json old) stamp)
+  (same :old-usable (g/decide old [8 5]) [0 8])
+  (same :restored (g/restore (g/checked-source supply p)) p)
+  (same :tampered (g/restore (str (g/source p) "(print 7)")) nil)
+  (no-output (g/maintain supply old [9 1]) :invalid)
+  (no-output (g/repair old-rule p) :invalid)
+  (same :outside (map (lambda [xs] (g/decide p xs)) [[9 0] [] nil 3 [1.5 2] [1 "2"]]) [nil nil nil nil nil nil]))
+
+(let [ok (g/observe supply [3 2] [2 1]) wrong (g/observe supply [3 2] [1 2])
+      missing (g/observe supply [3 2] nil)]
+  (same :only-one [(get ok :status) (get ok :examined) (get ok :evaluated) (get ok :searched) (get ok :program)]
+                  [:observed 1 81 0 nil])
+  (same :observed [(get wrong :status) (get wrong :action) (get wrong :decision)] [:ready :repaired [2 1]])
+  (same :first (first (get wrong :refinements)) (get wrong :detected))
+  (same :all [(get wrong :examined) (get wrong :evaluated)] [81 6561])
+  (same :missing (get missing :decision) [2 1])
+  (no-output (g/observe partial [1] [0]) :unknown)
+  (no-output (g/observe exhausted [1] [0]) :unknown)
+  (no-output (g/observe tied [0] [1]) :ambiguous)
+  (no-output (g/observe supply [0 0] ["bad"]) :invalid))
+
+(let [r (g/solve guarded) p (get r :program) old (get (g/solve old-rule) :program)]
+  (same :guards [(get r :status) (get r :examined) (g/decide p [0]) (g/decide p [-1]) (g/decide p [2])]
+                [:ready 7 [0] nil nil])
+  (same :header (g/restore (g/source p)) p)
+  (no-output (g/repair impossible old) :conflict)
+  (no-output (g/repair exhausted old) :unknown)
+  (same :after-failure (g/decide old [2]) [0])
+  (no-output (g/solve empty-inputs) :invalid)
+  (no-output (g/solve tied) :ambiguous)
+  (no-output (g/solve partial) :unknown)
+  (no-output (g/solve overflow) :invalid)
+  (same :overflow (get (get (g/solve overflow) :witness) :priority) 1)
+  (same :empty (get (get (g/solve impossible) :witness) :blockedBy)
+               [{:rule :ceil :outputs 2} {:rule :floor :outputs 1}])
+  (same :independent (get (g/check guarded p) :status) :ready))
+(fn goal [v] (+ v 1))
+(same :local (goal 4) 5)
+(same :preserve (first (quote (goal (inputs 3)))) (first (quote (goal))))
+(let [bad [nil [] [:goal-v1 [] [] [] []] true 1 "1" (lambda [] 0) {}]]
+  (map (lambda [x]
+    (same :invalid (g/valid? x) false)
+    (same :invalid (g/program? x) false)
+    (same :invalid (g/decide x [1]) nil)
+    (same :invalid (g/source x) nil)
+    (same :invalid (g/restore x) nil)
+    (no-output (g/solve x) :invalid)) bad))
+(print "Goal checks passed")

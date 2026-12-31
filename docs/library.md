@@ -24,6 +24,32 @@ Use `evolve-rebuild` to infer and verify a replacement for a contract with a
 Call `evolve-probe` to examine [state and wiring evidence](discovery.md)
 without requesting a switch.
 
+## std/goal
+
+[Goal programming](goals.md) · [Source](../stdlib/goal.eva)
+
+A compiled `(goal ...)` and the plan returned by `parse` are data.
+Only a full `:ready` result carries a verified decision program.
+Check the status before installing it.
+
+| Function | Contract |
+|---|---|
+| `(parse text)` | Translate a UTF-8 rule string into a result with `:plan` or a syntax witness. |
+| `(valid? plan)` | Validate the domain and typed terms. Feasibility is checked separately. |
+| `(solve plan)` | Infer without examples from the caller, then check every admitted input. |
+| `(check plan p)` | Independently enumerate legal answers and compare the program. No search. |
+| `(repair plan p)` | Reuse a compatible program or refit its failing columns. No mutation. |
+| `(maintain plan prior xs)` | With `nil`, solve. Otherwise recheck or repair. Return a verified program and decision together. |
+| `(observe plan xs ys)` | Check one proposed answer or a missing answer (`nil`). A single pass returns `:observed`. A failure triggers a full replacement attempt. |
+| `(program? p)` | Check the guarded expression format. |
+| `(decide p xs)` | Run the program on an integer tuple. Invalid or inadmissible inputs return `nil`. |
+| `(source p)` | Emit a standalone module for a structurally valid program. |
+| `(checked-source plan p)` | Verify the plan before emitting. Failure returns `nil`. |
+| `(restore text)` | Read an exact canonical module as data or return `nil`. Recheck it before use. |
+
+The rules and learned models are portable. The native host supplies the
+`eva goal` file command. The on-device library needs no file access.
+
 ## std/synthesis
 
 [Source](../stdlib/synthesis.eva)

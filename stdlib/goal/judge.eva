@@ -1,0 +1,122 @@
+; Exhaustive reference semantics. No learner, proposed expression or
+; user function participates in deciding which results are correct.
+(import "std/collections" :as seq)
+(import "./contract.eva" :as c)
+
+(fn scores [aims xs ys]
+  (map (lambda [r] (c/value (get r 1) xs ys)) aims))
+; Signed, one-based index of the first decisive objective.
+(fn compare-scores [aims a b i]
+  (if (= i (count aims)) 0
+    (let [x (get a i) y (get b i)]
+      (cond (= x y) (compare-scores aims a b (+ i 1))
+            (= (> x y) (= :maximize (first (get aims i)))) (+ 1 i)
+            :else (- -1 i)))))
+(fn outcome [xs best alt rank]
+  (cond (not best) {:kind :infeasible :input xs}
+        alt {:kind :tie :input xs :first best :second alt :scores rank}
+        :else [xs best]))
+; A later, strictly better answer erases any earlier tie. Checking every
+; objective when an output is feasible catches even losing overflows.
+(fn failed [terms xs ys i]
+  (let [term (get terms i)]
+    (if (= (c/value (get term 1) xs ys) nil) i (failed terms xs ys (+ i 1)))))
+(fn choose [rules aims xs domain i best alt rank]
+  (if (= i (count domain)) (outcome xs best alt rank)
+    (let [ys (get domain i) ok (c/holds rules xs ys 0)]
+      (cond (= ok nil) {:kind :arithmetic :input xs :output ys :phase :constraint
+                          :rule (first (get rules (failed rules xs ys 0))) :attempted (+ 1 i)}
+            (not (= ok true)) (choose rules aims xs domain (+ 1 i) best alt rank)
+            :else
+              (let [score (scores aims xs ys)
+                    diff (if (seq/contains? score nil) nil
+                           (if best (compare-scores aims score rank 0) 1))]
+                (cond (= diff nil) {:kind :arithmetic :input xs :output ys :phase :objective
+                                    :priority (+ 1 (failed aims xs ys 0)) :attempted (+ 1 i)}
+                      (> diff 0) (choose rules aims xs domain (+ 1 i) ys nil score)
+                      :else (choose rules aims xs domain (+ 1 i) best
+                              (if (and (= diff 0) (not alt)) ys alt) rank)))))))
+(fn refuse [status witness]
+  {:status status :witness witness :examined 0 :evaluated 0})
+(fn first-error [items kind i]
+  (cond (= i (count items)) nil
+        (= (type (get items i)) :vector) (first-error items kind (+ i 1))
+        (= (get (get items i) :kind) kind) (get items i)
+        :else (first-error items kind (+ i 1))))
+; This is a partition by the first violated rule, not a claimed minimal
+; unsatisfiable core. Each output is accounted for exactly once.
+(fn partition [rules domain issue]
+  (let [xs (get issue :input)
+        rejected (reduce (lambda [counts ys]
+                   (let [id (c/holds rules xs ys 0)]
+                     (assoc counts id (+ 1 (get counts id 0))))) {} domain)]
+    (assoc issue :blockedBy
+      (map (lambda [row] {:rule (first row) :outputs (get rejected (first row))})
+           (filter (lambda [row] (get rejected (first row))) rules)))))
+(fn arithmetic [rows issue n k]
+  (let [errors (filter (lambda [v] (and (= :map (type v)) (= :arithmetic (get v :kind)))) rows)
+        done (- n (count errors))
+        attempted (reduce (lambda [sum r] (+ sum (get r :attempted))) 0 errors)]
+    {:status :invalid :witness issue :examined done :evaluated (+ (* done k) attempted)}))
+(fn counted [r cached k]
+  (if cached (assoc r :examined 1 :evaluated k) r))
+; A direct tail call gives the native and Wasm collectors a safe point
+; between inputs. Keep one row per input, never the temporary score vectors
+; from all output candidates. A map callback alone has no such boundary.
+(fn sweep [rules aims inputs domain cached i rows]
+  (if (= i (count inputs)) (seq/reverse rows)
+    (let [xs (get inputs i)
+          row (if (and cached (= xs (first cached))) cached
+                (choose rules aims xs domain 0 nil nil nil))]
+      (sweep rules aims inputs domain cached (+ 1 i) (cons row rows)))))
+(fn examine [plan inputs out cached]
+  (let [n (count inputs) k (c/volume out) work (* n k)]
+    (cond (= n 0) (refuse :invalid {:kind :empty-domain})
+          (> work (get plan 7)) (counted (refuse :unknown {:kind :limit :required work :available (get plan 7)}) cached k)
+          :else
+            (let [domain (c/points out) rules (get plan 4) aims (get plan 5)
+                  rows (sweep rules aims inputs domain cached 0 ())
+                  error (first-error rows :arithmetic 0)
+                  impossible (first-error rows :infeasible 0)
+                  tie (first-error rows :tie 0)
+                  status (cond error :invalid impossible :conflict tie :ambiguous :else :ready)]
+              (if error (arithmetic rows error n k)
+                {:status status :examined n :evaluated work
+                 :witness (if impossible (partition rules domain impossible) tie)
+                 :rows (if (= status :ready) rows nil)})))))
+(fn pre-error [pre xs]
+  {:kind :arithmetic :phase :assume :input xs :rule (first (get pre (failed pre xs [] 0)))})
+; Internal reuse of the one row already checked in the same observation.
+; Never take a cached row from a caller of the public goal interface.
+(fn complete [plan cached]
+  (if (c/valid? plan)
+    (let [xs (c/points (c/bounds (get plan 1))) pre (get plan 3)
+          tests (map (lambda [x] [(c/holds pre x [] 0) x]) xs)
+          errors (filter (lambda [t] (= nil (first t))) tests)]
+      (if (empty? errors)
+        (examine plan (map (lambda [t] (get t 1)) (filter (lambda [t] (= true (first t))) tests))
+                      (c/bounds (get plan 2)) cached)
+        (counted (refuse :invalid (pre-error pre (get (first errors) 1))) cached
+                 (c/volume (c/bounds (get plan 2))))))
+    (refuse :invalid {:kind :goal})))
+(fn resolve [plan] (complete plan nil))
+(fn point [plan xs]
+  (cond (not (c/valid? plan)) (refuse :invalid {:kind :goal})
+        (not (c/inside? (c/bounds (get plan 1)) xs)) (refuse :invalid {:kind :input})
+        :else
+          (let [pre (get plan 3) ok (c/holds pre xs [] 0)]
+            (cond (= ok nil) (refuse :invalid (pre-error pre xs))
+                  (not (= true ok)) (refuse :invalid {:kind :input :rule ok})
+                  :else (examine plan [xs] (c/bounds (get plan 2)) nil)))))
+(fn explain [plan row actual]
+  (let [xs (first row) expected (get row 1)
+        detail {:input xs :expected expected :actual actual}
+        ok (if (c/inside? (c/bounds (get plan 2)) actual) (c/holds (get plan 4) xs actual 0) nil)]
+    (cond (= ok nil) (assoc detail :kind :output)
+          (not (= ok true)) (assoc (assoc detail :kind :constraint) :rule ok)
+          :else
+            (let [aims (get plan 5) a (scores aims xs expected) b (scores aims xs actual)
+                  priority (compare-scores aims a b 0)]
+              (assoc (assoc (assoc (assoc detail :kind :objective)
+                            :priority priority) :expectedScores a) :actualScores b)))))
+(export resolve explain point complete)

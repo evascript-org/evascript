@@ -14,12 +14,12 @@
           (same a (z "--case")) (same a (z "--cases")) (same a (z "--root")) (guard-flag (+ i 1))))))
 (fn guard-operation [op]
   (or (same op (z "approve")) (same op (z "replay")) (same op (z "repair")) (same op (z "audit"))
-      (same op (z "package")) (same op (z "timeline")) (same op (z "synth"))
+      (same op (z "package")) (same op (z "timeline")) (same op (z "synth")) (same op (z "goal"))
       (and (same op (z "review")) (guard-flag 1))))
 (fn guard-options []
   (s32 GUARD-CLI (cond (same (arg-at 0) (z "repair")) 2 (same (arg-at 0) (z "audit")) 3
                        (same (arg-at 0) (z "package")) 4 (same (arg-at 0) (z "timeline")) 5
-                       (same (arg-at 0) (z "synth")) 6 :else 1))
+                       (same (arg-at 0) (z "synth")) 6 (same (arg-at 0) (z "goal")) 7 :else 1))
   ; A verifier and its child probes never need the optional provider key.
   (if (not (= (m32 GUARD-CLI) 2)) (WEnvSet (win-wide (z "DEEPSEEK_API_KEY") 1760 128) 0) 0)
   (s32 FILE-TOOLS 1) (s32 RUN 1) (s32 RUN-ARGS 0)
@@ -28,11 +28,14 @@
                    (= (m32 GUARD-CLI) 4) (z "stdlib/package.eva")
                    (= (m32 GUARD-CLI) 5) (z "stdlib/timeline-cli.eva")
                    (= (m32 GUARD-CLI) 6) (z "stdlib/synthesis-cli.eva")
+                   (= (m32 GUARD-CLI) 7) (z "stdlib/goal-cli.eva")
                    (= (m32 GUARD-CLI) 3) (z "stdlib/audit.eva") :else (z "stdlib/guard-cli.eva"))))
 ; Never expose a workstation path or switch to the legacy report schema if
 ; creating the temporary controller fails before it can format a response.
 (fn guard-aborted []
-  (cond (= (m32 GUARD-CLI) 6)
+  (cond (= (m32 GUARD-CLI) 7)
+    (say (z "{\"schema\":\"evascript.goal-result/v1\",\"status\":\"incomplete\",\"reason\":\"controller_aborted\"}\n"))
+    (= (m32 GUARD-CLI) 6)
     (say (z "{\"schema\":\"evascript.synthesis-result/v1\",\"status\":\"incomplete\",\"reason\":\"controller_aborted\"}\n"))
     (= (m32 GUARD-CLI) 5)
     (say (z "{\"schema\":\"evascript.timeline-result/v1\",\"status\":\"incomplete\",\"error\":\"CONTROLLER_ABORTED\",\"driverCalls\":null}\n"))
@@ -103,6 +106,7 @@
       (if (or (same path (z "stdlib/guard.eva")) (same path (z "stdlib/evidence.eva"))
               (same path (z "stdlib/guard-cli.eva"))
               (and (= (m32 GUARD-CLI) 6) (same path (z "stdlib/synthesis-cli.eva")))
+              (and (= (m32 GUARD-CLI) 7) (same path (z "stdlib/goal-cli.eva")))
               (and (= (m32 GUARD-CLI) 5)
                    (or (same path (z "stdlib/timeline-cli.eva")) (same path (z "stdlib/timeline.eva"))))
               (and (= (m32 GUARD-CLI) 3) (same path (z "stdlib/audit.eva")))

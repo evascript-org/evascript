@@ -3,7 +3,7 @@
 (import "std/json" :as wire)
 (import "std/collections" :as seq)
 (def modules
-  [["date" "portable"] ["synthesis" "portable"] ["policy" "portable"] ["time" "portable"] ["path" "portable"] ["test" "portable"]
+  [["date" "portable"] ["synthesis" "portable"] ["goal" "portable"] ["policy" "portable"] ["time" "portable"] ["path" "portable"] ["test" "portable"]
    ["ui" "ui"] ["ui/preview" "preview"] ["insight" "portable"] ["cli" "native"]
    ["store" "portable"] ["memory" "portable"] ["buffer" "portable"] ["compute" "portable"]
    ["extension" "library"] ["sqlite" "storage"]

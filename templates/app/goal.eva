@@ -1,0 +1,5 @@
+; The app imports only the verified decision. Edit the rules in assets/.
+(import "../build/goal/decision.eva" :as policy)
+
+(let [order [5 3] answer (policy/decide order)]
+  (print (json {:order order :decision answer})))

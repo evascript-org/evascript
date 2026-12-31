@@ -1,0 +1,115 @@
+; Counterexample-guided programming. The exhaustive judge runs in isolation.
+; Only selected disagreements cross the boundary into learn/fit. A candidate
+; that fits the examples is never a certificate.
+(import "std/collections" :as seq)
+(import "./synthesis/domain.eva" :as d)
+(import "./goal/contract.eva" :as c)
+(import "./goal/judge.eva" :as judge)
+(import "./goal/learn.eva" :as learn)
+(import "./goal/program.eva" :as unit)
+(import "./goal/syntax.eva" :as syntax)
+
+(fn parse [text] (syntax/parse text))
+(fn restore [s] (unit/restore s))
+(fn valid? [plan] (c/valid? plan))
+(fn program? [p] (unit/program? p))
+(fn decide [p xs] (unit/decide p xs))
+(fn source [p] (unit/source p))
+(fn result [truth status witness p changed spent rounds feedback]
+  {:status status :examined (get truth :examined) :evaluated (get truth :evaluated)
+   :searched spent :rounds rounds :examples (count feedback) :refinements feedback
+   :witness witness :program p :changed changed})
+(fn refused [r] (result r (get r :status) (get r :witness) nil false 0 0 []))
+(fn invalid [kind]
+  (refused {:status :invalid :witness {:kind kind} :examined 0 :evaluated 0}))
+(fn report [plan p row]
+  (let [actual (unit/run p (first row))]
+    (if (= actual (get row 1)) nil (judge/explain plan row actual))))
+; Take counterexamples from both ends. This is also a complete equality
+; check when no mismatch is found. The front witness is deterministic.
+(fn seek [plan p rows i end step]
+  (if (= i end) nil
+    (let [issue (report plan p (get rows i))]
+      (if issue issue (seek plan p rows (+ i step) end step)))))
+(fn compatible? [plan p] (= (unit/wrap plan (get p 4)) p))
+(fn check [plan p]
+  (if (not (program? p)) (invalid :program)
+    (let [truth (judge/resolve plan) rows (get truth :rows)]
+      (if rows
+        (let [issue (seek plan p rows 0 (count rows) 1)]
+          (cond issue (result truth :conflict issue nil false 0 0 [])
+                (not (compatible? plan p)) (result truth :conflict {:kind :domain} nil false 0 0 [])
+                :else (result truth :ready nil p false 0 0 []))) (refused truth)))))
+(fn counterexamples [plan p rows issue]
+  (let [other (seek plan p rows (- (count rows) 1) -1 -1)]
+    (if (= (get other :input) (get issue :input)) [issue] [issue other])))
+(fn sample [event] [(get event :input) (get event :expected)])
+(fn refine [plan truth old model spent rounds feedback]
+  (let [left (- (get plan 6) spent) rows (get truth :rows)]
+    (cond (= left 0) (result truth :unknown {:kind :budget} nil false spent rounds feedback)
+          (or (>= rounds 64) (> (count feedback) 128))
+            (result truth :unknown {:kind :refinement-limit} nil false spent rounds feedback)
+          :else
+            (let [learned (learn/fit (map sample feedback) left model)
+                  cost (+ spent (get learned :examined)) n (+ 1 rounds) proposal (get learned :program)]
+              (if (not proposal)
+                (result truth :unknown {:kind (get learned :reason) :output (get learned :output)}
+                        nil false cost n feedback)
+                (let [p (unit/wrap plan proposal)
+                      issue (seek plan p rows 0 (count rows) 1)]
+                  (if issue
+                    (let [more (counterexamples plan p rows issue)]
+                      (if (> (+ (count feedback) (count more)) 128)
+                        (result truth :unknown {:kind :refinement-limit} nil false cost n feedback)
+                        (refine plan truth old proposal cost n (seq/concat [feedback more]))))
+                    (result truth :ready nil p (not (= old nil)) cost n feedback))))))))
+(fn solve [plan]
+  (let [truth (judge/resolve plan) rows (get truth :rows)]
+    (if rows
+      (let [row (first rows)]
+        (refine plan truth nil nil 0 0 [{:kind :seed :input (first row) :expected (get row 1)}]))
+      (refused truth))))
+; A correct old program costs no search. Rebinding a changed guard is
+; itself a candidate and must pass the same test as a new expression.
+(fn repair [plan old]
+  (if (not (program? old)) (invalid :program)
+    (let [truth (judge/resolve plan) rows (get truth :rows)]
+      (if rows
+        (let [model (get old 4) p (unit/wrap plan model)]
+          (if (program? p)
+            (let [issue (seek plan p rows 0 (count rows) 1)]
+              (if issue (refine plan truth old model 0 0 (counterexamples plan p rows issue))
+                (result truth :ready nil p (not (= old p)) 0 0 [])))
+            (invalid :signature))) (refused truth)))))
+(fn checked-source [plan p] (if (= :ready (get (check plan p) :status)) (source p) nil))
+; A pure update boundary. Only release an answer and a replacement together
+; after the complete new domain passes. Callers retain their old value on
+; failures. An inadmissible request cannot trigger installation.
+(fn maintain [plan prior xs]
+  (cond (not (valid? plan)) (invalid :goal)
+        (not (and (c/inside? (c/bounds (get plan 1)) xs) (= (c/holds (get plan 3) xs [] 0) true)))
+          (invalid :input)
+        :else
+          (let [r (if (= prior nil) (solve plan) (repair plan prior)) p (get r :program)]
+            (if p (assoc r :decision (decide p xs)
+                         :action (cond (= prior nil) :created (get r :changed) :repaired :else :kept))
+                r))))
+; Monitor a proposed answer from any implementation, without running that
+; implementation inside the solver. One good answer authorizes only that
+; answer. A discrepancy seeds a replacement and triggers a full proof.
+(fn recover [plan row issue]
+  (let [truth (judge/complete plan row)
+        r (if (get truth :rows) (refine plan truth nil nil 0 0 [issue]) (refused truth))
+        p (get r :program) checked (assoc r :detected issue)]
+    (if p (assoc checked :action :repaired :changed true :decision (decide p (first row)))
+        checked)))
+(fn observe [plan xs ys]
+  (if (not (or (= ys nil) (d/tuple? ys))) (invalid :observation)
+    (let [local (judge/point plan xs) rows (get local :rows)]
+      (if rows
+        (let [row (first rows)]
+          (if (= ys (get row 1))
+            (assoc (result local :observed nil nil false 0 0 []) :decision ys :action :kept)
+            (recover plan row (judge/explain plan row ys))))
+        (refused local)))))
+(export parse restore valid? program? solve check repair maintain observe decide source checked-source)

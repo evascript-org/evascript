@@ -11,9 +11,10 @@
     (if (not (rt-valid-utf8 raw (+ raw n))) (die (z "Expected UTF-8 argument") 0) 0)
     (copy-text raw n)))
 (fn host-forms [path scope]
-  (if (= (m32 GUARD-CLI) 6)
-    (if (same path (z "stdlib/synthesis-cli.eva")) (parse-memory path scope (sdk-source path))
-      (die (z "Unexpected synthesis module") 0))
+  (if (or (= (m32 GUARD-CLI) 6) (= (m32 GUARD-CLI) 7))
+    (if (same path (if (= (m32 GUARD-CLI) 6) (z "stdlib/synthesis-cli.eva") (z "stdlib/goal-cli.eva")))
+      (parse-memory path scope (sdk-source path))
+      (die (z "Unexpected decision module") 0))
     (parse path scope)))
 (fn host-evidence [dst] (die (z "Evidence probes require the Windows controller") dst))
 (fn lx-directory [base i]
@@ -54,6 +55,7 @@
   (app-usage)
   (say (z "  eva self [--linux|--windows] [--sdk directory] -o eva.elf|eva.exe\n"))
   (say (z "  eva synth contract.json -o generated.eva\n"))
+  (say (z "  eva goal file.goal [-o new.eva | --run [1,2] | --check old.eva | --repair old.eva -o new.eva] [--explain]\n  eva goal file.goal --observe [1,2] [0,1] [-o new.eva] [--explain]\n"))
   (say (z "  eva sdk -o new-directory\n"))
   (say (z "  eva run file.eva [-- arguments...]\n"))
   (say (z "  eva expand [--json] file.eva\n"))
@@ -72,6 +74,9 @@
     (or (= (arg-count) 0) (same (arg-at 0) (z "--help"))) (usage)
     (same (arg-at 0) (z "--version")) (do (version) 0)
     (app-operation (arg-at 0)) (app-command)
+    (same (arg-at 0) (z "goal"))
+      (do (s32 GUARD-CLI 7) (s32 RUN 1) (s32 RUN-ARGS 0)
+          (s32 INPUT (z "stdlib/goal-cli.eva")) (finish-command))
     (same (arg-at 0) (z "synth"))
       (do (s32 GUARD-CLI 6) (s32 RUN 1) (s32 RUN-ARGS 0)
           (s32 INPUT (z "stdlib/synthesis-cli.eva")) (finish-command))
@@ -110,6 +115,15 @@
   (let [fd (LxOpen (ptr dir) 196608 0)]
     (if (< fd 0) (die (z "Cannot list tests") dir)
       (do (app-list-next head fd (alloc 16384) 0 0) (LxClose fd)))))
+(fn app-args [dst args i n]
+  (if (= i n) (s64 dst 0)
+    (do (s64 dst (ptr (at args (* i 4)))) (app-args (+ dst 8) args (+ i 1) n))))
+(fn app-self [args n]
+  (let [image (z "/proc/self/exe") argv (alloc (* 8 (+ n 2)))]
+    (s64 argv (ptr image)) (app-args (+ argv 8) args 0 n)
+    (lx-launch image argv)))
+(fn app-publish [src dst] (= (LxRename (ptr src) (ptr dst)) 0))
+(fn app-discard [path] (LxUnlink (ptr path)))
 (fn app-run-test [path]
   (let [image (z "/proc/self/exe") argv (alloc 32)]
     (s64 argv (ptr image)) (s64 (+ argv 8) (ptr (z "run")))

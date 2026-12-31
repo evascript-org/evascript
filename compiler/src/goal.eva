@@ -1,0 +1,148 @@
+; A goal is inert, typed data. Its names are local columns, never calls
+; into application code. Keep existing identifiers named "goal" legal.
+(fn goal-row-head [n]
+  (or (form-is n (z "inputs")) (form-is n (z "outputs"))
+      (form-is n (z "assume")) (form-is n (z "require"))
+      (form-is n (z "maximize")) (form-is n (z "minimize"))
+      (form-is n (z "budget")) (form-is n (z "limit"))))
+(fn goal-form [n] (and (form-is n (z "goal")) (goal-row-head (evo-rows n))))
+(fn goal-error [n msg] (diag-problem n (z "E_GOAL") msg (if (tag (child n)) (head n) (token n))))
+(fn goal-int [n]
+  (let [s (if (= (tag n) SYMBOL) (token n) (z ""))]
+    (if (or (not (is-integer s)) (m8 (after-digits (after-sign s)))
+            (> (z-len (raw-significant (after-sign s))) 9))
+      (goal-error n (z "Expected a bounded integer literal")) 0)
+    (let [v (atoi s)]
+      (if (or (< v -536870912) (> v 536870911))
+        (goal-error n (z "Goal integer out of range")) v))))
+(fn goal-domains [row env slot width total]
+  (if row
+    (let [name (child row) lo (second row) hi (third row)]
+      (if (or (not (= (tag row) VECTOR)) (not (= (length name) 3)) (>= width 8))
+        (goal-error row (z "Expected up to eight [name low high] ranges")) 0)
+      (let [key (check-name name) start (goal-int lo) end (goal-int hi)
+            count (+ 1 (- end start))]
+        (if (> (z-len key) 128) (goal-error name (z "Goal name exceeds 128 bytes")) 0)
+        (if (lookup env key) (goal-error name (z "Duplicate goal variable")) 0)
+        (if (or (< count 1) (> count 4096) (> (* total count) 4096))
+          (goal-error row (z "Expected 1 to 4096 combinations per domain")) 0)
+        (bind-name env key (+ 1 slot))
+        (let [field (synthetic name STRING key 0)]
+          (put field 28 (z-len key))
+          (put row 8 (followed field lo)))
+        (goal-domains (next row) env (+ 1 slot) (+ 1 width) (* total count))))
+    total))
+(fn goal-length [n k]
+  (if (not (= (length (second n)) k)) (goal-error n (z "Wrong arity in goal")) 0))
+(fn goal-collect [row slots names rules aims]
+  (if row
+    (let [item (second row) key (head row)]
+      (if (not (goal-row-head row)) (goal-error row (z "Unknown goal clause")) 0)
+      (cond
+        (or (same key (z "assume")) (same key (z "require")))
+          (do (goal-length row 2)
+              (if (or (>= rules 32) (not (= (tag item) SYMBOL)) (not (= (m8 (token item)) 58))
+                      (< (z-len (token item)) 2) (> (z-len (token item)) 128) (lookup names (token item)))
+                (goal-error row (z "Expected at most 32 rules with unique keyword labels")) 0)
+              (bind-name names (token item) row)
+              (goal-collect (next row) slots names (+ 1 rules) aims))
+        (or (same key (z "maximize")) (same key (z "minimize")))
+          (do (goal-length row 1)
+              (if (>= aims 8) (goal-error row (z "At most eight ordered objectives")) 0)
+              (goal-collect (next row) slots names rules (+ 1 aims)))
+        :else
+          (do (if (lookup slots key) (goal-error row (z "Duplicate goal clause")) 0)
+              (bind-name slots key row)
+              (if (or (same key (z "inputs")) (same key (z "outputs")))
+                (if (not item) (goal-error row (z "Missing goal range")) 0)
+                (do (goal-length row 1)
+                    (let [n (goal-int item)]
+                      (if (or (< n 0) (> n 1000000))
+                        (goal-error row (z "Budget must be 0 to 1000000")) 0))))
+              (goal-collect (next row) slots names rules aims))))
+    0))
+; Integer and Boolean terms are distinct. A precondition cannot
+; inspect the decision. A user function or macro cannot redefine an op.
+(fn goal-atom [n env vars]
+  (let [s (token n)]
+    (cond
+      (not (= (tag n) SYMBOL)) (goal-error n (z "Expected an integer or a goal variable"))
+      (is-integer s)
+        (do (goal-int n) (vector-at n (followed (symbol-at n (z ":lit")) (only n))))
+      (and (lookup env s) (<= (lookup env s) vars))
+        (vector-at n (followed (symbol-at n (z ":var"))
+                               (symbol-at n (itoa (- (lookup env s) 1)))))
+      :else (goal-error n (z "Unknown variable or output used in assume")))))
+(fn goal-operator [n bool]
+  (if (not (= (tag (child n)) SYMBOL)) (goal-error n (z "Expected a goal operator symbol")) 0)
+  (let [op (head n)]
+    (cond
+      bool (cond (same op (z "<=")) (z ":le") (same op (z "<")) (z ":lt")
+                 (same op (z ">=")) (z ":ge") (same op (z ">")) (z ":gt")
+                 (same op (z "=")) (z ":eq") (same op (z "!=")) (z ":ne")
+                 (same op (z "and")) (z ":and") (same op (z "or")) (z ":or")
+                 (same op (z "not")) (z ":not")
+                 :else (goal-error n (z "Expected a Boolean goal expression")))
+      (same op (z "+")) (z ":add") (same op (z "-")) (z ":sub")
+      (same op (z "*")) (z ":mul") (same op (z "min")) (z ":min")
+      (same op (z "max")) (z ":max") (same op (z "if")) (z ":if")
+      :else (goal-error n (z "Expected an integer goal expression")))))
+(fn goal-term [n env vars bool depth nodes]
+  (if (>= (m32 nodes) 127) (goal-error n (z "More than 127 expression nodes")) 0)
+  (inc nodes)
+  (if (> depth 16) (goal-error n (z "Goal expression too deep")) 0)
+  (if (not (= (tag n) LIST))
+    (if bool (goal-error n (z "A rule must use a comparison or logical operator"))
+             (goal-atom n env vars))
+    (let [op (goal-operator n bool) unary (same op (z ":not")) choice (same op (z ":if"))
+          logic (or unary (same op (z ":or")) (same op (z ":and"))) level (+ 1 depth)]
+      (goal-length n (if choice 3 (if unary 1 2)))
+      (let [a (goal-term (second n) env vars (or choice logic) level nodes)
+            b (if unary 0 (goal-term (third n) env vars logic level nodes))
+            c (if choice (goal-term (next (third n)) env vars false level nodes) 0)]
+        (if b (put b 12 c) 0)
+        (vector-at n (followed (symbol-at n op) (followed a b)))))))
+(fn goal-terms [row env vars group]
+  (if row
+    (let [aim (or (form-is row (z "maximize")) (form-is row (z "minimize")))
+          more (goal-terms (next row) env vars group)]
+      (if (if group (form-is row group) aim)
+        (let [a (if aim (symbol-at row (if (form-is row (z "maximize")) (z ":maximize") (z ":minimize")))
+                    (only (second row)))
+              nodes (alloc 4) reset (s32 nodes 0)
+              expr (goal-term (if aim (second row) (third row)) env vars (not aim) 0 nodes)]
+          (followed (vector-at row (followed a expr)) more))
+        more)) 0))
+(fn goal-allowance [n slots name]
+  (let [row (lookup slots name)]
+    (if row (only (second row)) (symbol-at n (z "1000000")))))
+(fn goal-plan [n rows]
+  (let [slots (table 16) env (table 32)]
+    (goal-collect rows slots (table 64) 0 0)
+    (let [in (lookup slots (z "inputs")) out (lookup slots (z "outputs"))]
+      (if (or (not in) (not out)) (goal-error n (z "A goal requires inputs and outputs")) 0)
+      (let [xs (second in) ys (second out) k (length xs) vars (+ k (length ys))
+            left (goal-domains xs env 0 0 1) right (goal-domains ys env k 0 1)]
+        (if (> (* left right) 1000000) (goal-error n (z "Too many input/output pairs")) 0)
+        (let [assumes (vector-at n (goal-terms rows env k (z "assume")))
+              rules (vector-at n (goal-terms rows env vars (z "require")))
+              goals (vector-at n (goal-terms rows env vars 0))
+              budget (goal-allowance n slots (z "budget")) limit (goal-allowance n slots (z "limit"))]
+          (if (and (not (child rules)) (not (child goals)))
+            (goal-error n (z "Expected require, maximize or minimize")) 0)
+          (followed (symbol-at n (z ":goal-contract-v1"))
+            (followed (vector-at in xs) (followed (vector-at out ys)
+              (followed assumes (followed rules (followed goals (followed budget limit))))))))))))
+(fn lower-goal [n top]
+  (let [name (second n) named (evo-named n) plan (goal-plan n (evo-rows n))]
+    (if named
+      (do (if (not top) (goal-error n (z "Named goal must be at module level")) 0)
+          (check-name name)
+          (put n 8 (followed (symbol-at n (z "def")) (followed (only name) (vector-at n plan)))))
+      (do (s32 n VECTOR) (put n 8 plan)))))
+(fn expand-goals [n top]
+  (if n
+    (do (cond (goal-form n) (lower-goal n top)
+              (and (child n) (not (form-is n (z "quote")))) (expand-goals (child n) false)
+              :else 0)
+        (expand-goals (next n) top)) 0))
