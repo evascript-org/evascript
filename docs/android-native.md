@@ -202,3 +202,10 @@ range during a callback traps the instance after control returns to EvaScript.
   the paired source generation and diagnostics without a C toolchain.
   These independent tests use Node to compare the existing portable target
   with native results. The application does not load the test runner.
+- The [4.0 to 5.0 upgrade test](../tests/aot/arm64-device/README.md) checks
+  checkpoint compatibility, cold starts, damaged records and goal repair.
+  Run `node tests/aot/arm64-device/run.cjs --self-test` to check the test
+  harness without a device. Running on an emulator or a dedicated USB
+  device takes explicit options. The report identifies translated ARM64
+  execution and records the Android kernel's page size separately from ELF
+  alignment.

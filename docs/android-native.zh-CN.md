@@ -92,3 +92,4 @@ Android 宿主使用应用私有目录并关闭备份。存档与 `:copy` 剪贴
 - 除法异常、越界和过深的非尾递归只终止出错实例。直接自尾调用复用栈帧。编译器限制单帧估算值为 32 KiB，运行时按 192 KiB 预算检查调用深度。实际栈用量取决于宿主与 C 编译器。死循环仍可阻塞线程。原生程序及其宿主必须可信，错误保护无法替代进程隔离。
 - 单份源码上限为 8 MiB，生成的 C 文件缓冲上限为 16 MiB。先确认编译和链接成功，再单独验证 APK 的启动和实际绘制。构建和签名文件应留在源码清单之外。
 - Windows 开发环境安装 Visual Studio C++ Build Tools 和 Windows SDK 后，可执行 `node tests/aot/android.cjs ./eva.exe`。添加 `--ndk <目录>`，额外核对 API 26 两种架构及 16 KiB 段对齐。使用 `--portable` 仅检查源码复建和错误诊断。Node 只在独立测试中运行参考后端和比较结果。
+- [4.0 升级到 5.0 的测试](../tests/aot/arm64-device/README.md)覆盖旧存档兼容、冷启动、坏档拒绝和目标修复。运行 `node tests/aot/arm64-device/run.cjs --self-test` 可离线检查测试工具。连接模拟器或专用 USB 测试机时需显式传参。报告会标明 ARM64 是否经转译执行，并分别记录系统页大小和 ELF 段对齐。

@@ -57,6 +57,8 @@ function Get-SearchPath([string]$Scope) {
 }
 $userPath = Get-SearchPath User
 $machinePath = Get-SearchPath Machine
+$processPath = $env:Path
+$beforeCustom = $null
 if ($default -in $userPath.Split(';') -or $default -in $machinePath.Split(';')) { throw 'Unexpected PATH entry' }
 $work = [IO.Directory]::CreateTempSubdirectory('eva-upgrade-').FullName
 $records = [Collections.Generic.List[object]]::new()
@@ -84,11 +86,15 @@ function Invoke-Transaction([string]$Action,[string]$File,[string]$Log,[string[]
     $records.Add([ordered]@{step=$Log;exit=$rc})
     Write-Host "Windows Installer $Log passed ($rc)"
 }
-function Assert-PathMode([bool]$Custom) {
+function Assert-PathMode([string]$Bin,[bool]$Custom) {
     if ((Get-SearchPath Machine) -cne $machinePath) { throw 'Machine PATH changed' }
     $now = Get-SearchPath User
     if ($Custom) {
-        if ($now -cne $userPath) { throw 'Personal bin mode modified PATH' }
+        # Compare the exact user value immediately before this installation.
+        # A prior default uninstall can normalize the final list separator.
+        if ($now -cne $beforeCustom) { throw 'Personal bin mode modified PATH' }
+        $command = Get-Command eva.exe -CommandType Application -ErrorAction Stop
+        if ($command.Source -ne (Join-Path $Bin 'eva.exe')) { throw 'Existing PATH resolved another compiler' }
     } else {
         $matches = @($now.Split(';') | Where-Object { $_.TrimEnd('\') -eq $default })
         if ($matches.Count -ne 1) { throw 'Default CLI missing or duplicated in PATH' }
@@ -106,7 +112,7 @@ function Assert-Version([string]$Bin,[string]$Version) {
 function Assert-Release([string]$Bin,[bool]$Custom) {
     if ((Test-Product $oldId) -or !(Test-Product $newId)) { throw 'Upgrade registration incomplete' }
     Assert-Version $Bin '5.0.0'
-    Assert-PathMode $Custom
+    Assert-PathMode $Bin $Custom
     foreach ($n in @('eva.exe','EvaView.exe','LICENSE') + $android) {
         $base = if ($n -eq 'LICENSE') { $default } else { $Bin }
         if ((Get-Digest (Join-Path $base $n)) -ne $files[$n]) { throw "Installed payload mismatch $n" }
@@ -133,16 +139,22 @@ try {
         $custom = $mode -eq 'existing'
         $bin = $default
         $options = @()
+        $env:Path = $processPath
         if ($custom) {
             $bin = [IO.Directory]::CreateDirectory((Join-Path $work 'existing')).FullName
             $options = @("INSTALLDIR=$bin",'EVAONPATH=1')
+            # The personal directory is already reachable from this shell.
+            $env:Path = "$bin;$processPath"
+            $beforeCustom = Get-SearchPath User
+            if ($beforeCustom.TrimEnd(';') -cne $userPath.TrimEnd(';')) { throw 'Unexpected initial user PATH' }
+            Write-Host "Default uninstall normalized trailing separators: $($beforeCustom -cne $userPath)"
             [IO.File]::WriteAllText((Join-Path $bin 'keep.txt'),'not part of the installer')
         }
         $legacy = "Previous-$mode"
         $demo = "Orders-$mode"
         Invoke-Transaction '/i' $old "$mode-4" $options
         Assert-Version $bin '4.0.0'
-        Assert-PathMode $custom
+        Assert-PathMode $bin $custom
         if (!(Test-Product $oldId) -or (Get-Digest (Join-Path $bin 'eva.exe')) -cne $previousCli) {
             throw '4.0 installation incomplete'
         }
@@ -172,6 +184,7 @@ try {
         Assert-Release $bin $custom
         Invoke-Transaction '/x' $newId "$mode-remove"
         Assert-Removed $bin
+        if ($custom -and (Get-SearchPath User) -cne $beforeCustom) { throw 'Custom uninstall modified PATH' }
         if ($custom -and [IO.File]::ReadAllText((Join-Path $bin 'keep.txt')) -cne 'not part of the installer') {
             throw 'Other bin contents changed'
         }
@@ -192,6 +205,7 @@ try {
     [IO.File]::WriteAllText($report, ($result|ConvertTo-Json -Depth 6)+[char]10)
     Write-Host 'Clean installation, both upgrade paths, downgrade rejection, repair and removal passed.'
 } finally {
+    $env:Path = $processPath
     Pop-Location
     try {
         if (Test-Product $newId) { Invoke-Transaction '/x' $newId 'cleanup-new' }

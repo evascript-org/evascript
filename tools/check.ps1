@@ -102,6 +102,7 @@ try {
             Invoke-EvaCheck $node @("tests/aot/$test.cjs", $eva)
         }
         Invoke-EvaCheck $node @('tests/aot/goal-android/run.cjs', $eva, '--text')
+        Invoke-EvaCheck $node @('tests/aot/arm64-device/run.cjs', '--self-test')
         Invoke-EvaCheck $node @('tests/aot/android.cjs', $eva)
         Invoke-EvaCheck $node @('tests/aot/scheduler.cjs', $eva)
         Invoke-EvaCheck $node @('tests/aot/lifetime.cjs', $eva)
