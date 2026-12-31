@@ -74,6 +74,14 @@ $guide = @"
     eva pack
 
 在自己的工作目录创建工程。网页在 dist/web，发布包在 dist/packages。
+用下列命令根据中文目标生成并检查程序。项目正式构建使用 app.json 中指定的规则文件。
+
+    eva new Orders --template goal
+    eva test Orders
+    eva goal Orders/assets/dispatch.zh-CN.goal --run "[5,3]"
+
+Use the goal template above to generate a decision from constraints.
+The example returns [3,2] after checking all 81 inputs.
 使用 eva --view 打开随附的 EvaView。生成 Android APK 另需 PowerShell 7.4+、
 JDK 17、Android SDK 与 NDK。卸载时在 Windows 设置的“已安装的应用”中搜索 EvaScript。
 仅运行可信工程的测试与打包脚本。许可见 LICENSE。

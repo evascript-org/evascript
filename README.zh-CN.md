@@ -6,7 +6,7 @@
 
 EvaScript 是一门采用 Lisp 风格语法的自举语言，能把 `.eva` 文件编译为 Windows x64、Linux x86-64 原生程序或 WebAssembly 模块。也能为 Android 生成交给 NDK Clang 编译的原生源码。用 EvaView 点开一次操作，就能沿着界面、判断、数据和验收记录，查清它为什么成功或失败。
 
-## 5.0.0-preview.4 · 写下目标，自动生成、验证和修复程序
+## 5.0.0 · 写下目标，自动生成、验证和修复程序
 
 两个队列共用 4 个时隙，需求是 `[2,3]`。分配 `[1,3]` 和 `[2,2]` 都让缺口平方和最小。人再给出第二个偏好，成本相同时优先照顾交互请求。EvaScript 能识别第一种分配的问题，自动推导新程序，检查全部 625 种输入输出组合后才交付。运行 `eva run examples/continuity/capacity.eva` 查看[完整示例](examples/continuity/capacity.eva)。
 
@@ -27,7 +27,7 @@ eva pack Orders
 
 [库存示例](docs/synthesis.zh-CN.md)从空样本开始，通过 4 个反例学会限库存、按实际数量回复和连续开收据。同一候选通过当前会话和两个独立起点的检查后才能接管。[队列示例](docs/evolution.zh-CN.md)演示如何比较手写候选。
 
-可从成功的 [main 构建](https://github.com/evascript-org/evascript/actions/workflows/verify.yml)下载经过复验的 SDK，也可在 Windows x64 运行 `pwsh -File tools/check.ps1` 后使用 `bin/check/` 下的编译器。下方的 4.0 下载仍为稳定版。
+可从成功的 [main 构建](https://github.com/evascript-org/evascript/actions/workflows/verify.yml)下载经过复验的 SDK，也可在 Windows x64 运行 `pwsh -File tools/check.ps1` 后使用 `bin/check/` 下的编译器。
 
 ```text
 eva new Depot --template evolution
@@ -39,9 +39,9 @@ eva run Depot/src/connect.eva
 
 ## 创建第一个应用
 
-**EvaScript 4.0.0** · [Windows x64 安装包](https://github.com/evascript-org/evascript/releases/download/v4.0.0/EvaScript-4.0.0-windows-x64.msi) · [完整离线 SDK](https://github.com/evascript-org/evascript/releases/download/v4.0.0/EvaScript-4.0.0-x64.zip) · [发行说明与 SHA-256 校验值](https://github.com/evascript-org/evascript/releases/tag/v4.0.0)
+**EvaScript 5.0.0** · [Windows x64 安装包](https://github.com/evascript-org/evascript/releases/download/v5.0.0/EvaScript-5.0.0-windows-x64.msi) · [完整离线 SDK](https://github.com/evascript-org/evascript/releases/download/v5.0.0/EvaScript-5.0.0-x64.zip) · [发行说明与 SHA-256 校验值](https://github.com/evascript-org/evascript/releases/tag/v5.0.0)
 
-在 Windows 上双击 MSI 为当前用户安装。它会更新 `PATH` 并升级已安装的 3.5.1。重新打开终端，运行 `eva --version`，确认显示 `EvaScript 4.0.0`。安装包尚未签名。
+在 Windows 上双击 MSI 为当前用户安装。它会更新 `PATH` 并升级已安装的 4.0.0。重新打开终端，运行 `eva --version`，确认显示 `EvaScript 5.0.0`。安装包尚未签名。
 
 想保留旧版时，把 SDK 解压到新目录。Windows 用户在该目录运行 `.\eva.exe --version`。Linux x86-64 用户执行 `chmod +x eva-linux.elf`，再运行 `./eva-linux.elf --version`。如果没有设置 `PATH`，把下面的 `eva` 换成编译器的完整路径。
 
@@ -73,7 +73,7 @@ eva pack
 
 我们希望把 EvaScript 做成一门适合 AI 编写、方便人理解的高性能通用语言。你或你正在使用的编程助手直接编写 `.eva` 程序。EvaScript 负责原生编译和独立验收，EvaView 帮你核对程序行为。需求有歧义时如何取舍、哪些改动可以上线，最终由人决定。
 
-[v4.0.0 源码版](docs/migration.md)包含离线 SDK、可持久化的预约应用和独立的[设备借还示例](examples/loans/README.md)。日常开发与审查不需要另接模型。查看[开发计划与实测](docs/roadmap-v3.zh-CN.md)。独立团队的项目接入和 [5 人盲测](docs/study.md)仍待开展。
+[v5.0.0 源码版](docs/migration.md)包含离线 SDK、可持久化的预约应用和独立的[设备借还示例](examples/loans/README.md)。日常开发与审查不需要另接模型。查看[开发计划与实测](docs/roadmap-v3.zh-CN.md)。独立团队的项目接入和 [5 人盲测](docs/study.md)仍待开展。
 
 ## 在 Android 上写一条清单
 
@@ -137,7 +137,7 @@ NDK Clang 生成 arm64-v8a 和 x86_64 机器码。Android 原生输入框负责�
 
 ```powershell
 .\eva.exe run --tools tools/build-appointments.eva
-.\bin\v4.0.0\appointments\OpenAppointments.exe
+.\bin\v5.0.0\appointments\OpenAppointments.exe
 ```
 
 [语言规范](docs/language.md) · [标准库](docs/library.md) · [诊断和追踪格式](docs/contracts.md) · [查看器指南](examples/viewer/README.md) · [离线 SDK 与迁移](docs/migration.md)
@@ -215,7 +215,7 @@ Set-Location evascript
 
 编译器、运行时和打包工具都用 EvaScript 实现。构建应用不需要 Go、Python 或 Node.js。编译器修改后，用 `self --sdk .` 从当前源码重新构建。单独运行 `self` 会使用已有编译器内嵌的 SDK。
 
-要制作完整离线开发包，执行 `.\eva.exe run --tools tools/make-sdk.eva -- bin/portable`，输出目录需要是新目录。解压 `bin/portable/EvaScript-4.0.0-x64.zip`，在解压根目录执行 `.\eva.exe run --tools tools/verify-sdk.eva` 检查文件。只对可信代码使用 `--tools` 和 `--host`。
+要制作完整离线开发包，执行 `.\eva.exe run --tools tools/make-sdk.eva -- bin/portable`，输出目录需要是新目录。解压 `bin/portable/EvaScript-5.0.0-x64.zip`，在解压根目录执行 `.\eva.exe run --tools tools/verify-sdk.eva` 检查文件。只对可信代码使用 `--tools` 和 `--host`。
 
 ## 只看订单，能判断 AI 改对了吗？
 
@@ -242,7 +242,7 @@ Set-Location evascript
 
 ```powershell
 .\eva.exe run --tools examples/shipping-repair/build.eva
-.\bin\v4.0.0\EvaRepair.exe
+.\bin\v5.0.0\EvaRepair.exe
 .\eva.exe run --tools examples/shipping-repair/experiment.eva -- bin/recheck retry
 ```
 
@@ -254,10 +254,10 @@ Set-Location evascript
 
 ```powershell
 .\eva.exe run --tools examples/shipping-guard/build.eva
-.\bin\v4.0.0\EvaGuard.exe
+.\bin\v5.0.0\EvaGuard.exe
 ```
 
-点击上方五个场景比较两种验收结果，点击下方的普通用户、会员和修正版查看反例。桌面程序和 `bin/v4.0.0/EvaGuard.html` 都展示本次构建实际采集的记录。[按命令行逐步复现](examples/shipping-guard/README.md)时，单条重放正确仍需完成 404 条全量验收。实际使用时，审核人要把验证器和预期的批准摘要保存在提交者无权修改的地方。
+点击上方五个场景比较两种验收结果，点击下方的普通用户、会员和修正版查看反例。桌面程序和 `bin/v5.0.0/EvaGuard.html` 都展示本次构建实际采集的记录。[按命令行逐步复现](examples/shipping-guard/README.md)时，单条重放正确仍需完成 404 条全量验收。实际使用时，审核人要把验证器和预期的批准摘要保存在提交者无权修改的地方。
 
 ## 看 AI 改错和漏改的地方
 

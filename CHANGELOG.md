@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.0.0 · Verified decisions and module handoff
+
+* Write finite decision goals, generate programs and check or repair them with `eva goal`, `std/goal` and the `goal` project template. [Goal guide](docs/goals.md)
+* Discover missing state in simulated histories, compose reconstructed modules and verify handoff before changing implementations. [Discovery guide](docs/discovery.md)
+* Give branch fitting enough room for arithmetic candidates with multiple inputs. Each attempted expression is still charged to the shared search budget. A regression test checks both sides of a repair budget boundary.
+* Record the correct compiler version alongside its digest in release plans. Test 4.0 projects, upgrade and removal on an isolated Windows runner. [Migration](docs/migration.md)
+
 ## 5.0.0-preview.4 · Goal-directed programming
 
 * Declare finite integer decisions in EvaScript or write [English and Chinese rules](docs/goals.md). Solve from constraints and ordered objectives without a prior program or training examples.

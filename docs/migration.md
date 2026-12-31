@@ -1,12 +1,36 @@
-# Moving to EvaScript 4.0
+# Moving to EvaScript 5.0
 
-The 4.0.0 source tree builds an offline SDK. Independent onboarding and the
+The 5.0.0 source tree builds an offline SDK. Independent onboarding and the
 [human review study](study.md) remain open. No participant scores have been collected.
+
+## Moving from 4.0 or a 5.0 preview
+
+Keep a copy of your source, data, 4.0 compiler and compiler-pinned records.
+For a side-by-side trial, extract the new SDK into a fresh directory and run
+its compiler by absolute path. The Windows installer upgrades the per-user
+4.0.0 installation. Open a new terminal, run `eva --version`, and make sure
+it reports 5.0.0. On Linux the standalone executable is named `eva` in the
+small CLI archive and `eva-linux.elf` in the SDK.
+
+1. Run `eva test`, `eva build` and `eva pack` on a working copy of each
+   project. Existing manifests can omit the optional `goal` field. The
+   [project guide](projects.md) describes the two new templates.
+2. Check hand-written forms named `evolution`. The compiler now recognizes
+   that declaration. An ordinary function called `goal` remains usable.
+   The [language guide](language.md) explains which forms are declarations.
+3. Reproduce target reports, approval plans and checkpoints against the new
+   compiler. Keep the originals with the compiler that produced them. A byte
+   comparison across versions alone cannot establish behavioral equivalence.
+4. For a [goal project](goals.md), version your rule files and application
+   tests. Keep generated modules under `build/goal/`. Re-run `eva test`
+   after changing a priority. A tied optimum, a conflict or an exhausted
+   budget stops publication of the new decision. An observed correct result
+   approves only that request.
 
 ## Moving from 3.6 through 3.9
 
 Rebuild with the SDK's own compiler, viewer and standard modules. Check
-imports against [the 4.0 inventory](library.md). Native task groups are
+imports against [the current inventory](library.md). Native task groups are
 scoped to one join. Owner and borrow names in `std/buffer` have lexical
 lifetimes. Numeric batching requires `--auto-parallel` and the worker
 capability. Use `--scalar` for a reference run. [The 4.0 guide](v4.md)
@@ -95,7 +119,7 @@ repository root in Windows x64 PowerShell.
 .\eva.exe check --json examples/appointments/desktop.eva
 .\eva.exe run tests/aot/language.eva
 .\eva.exe run --tools tools/make-sdk.eva -- bin/portable
-Get-FileHash .\bin\portable\EvaScript-4.0.0-x64.zip
+Get-FileHash .\bin\portable\EvaScript-5.0.0-x64.zip
 ```
 
 The last build command requires a new directory one level below `bin`. It
@@ -116,7 +140,7 @@ who can replace the entire ZIP can also replace its manifest.
 ```powershell
 .\eva.exe run --tools tools/verify-sdk.eva
 .\eva.exe run --tools tools/make-sdk.eva -- bin/rebuilt
-Get-FileHash .\bin\rebuilt\EvaScript-4.0.0-x64.zip
+Get-FileHash .\bin\rebuilt\EvaScript-5.0.0-x64.zip
 .\EvaView.exe --folder examples/appointments
 ```
 
@@ -159,7 +183,7 @@ Keep the exact compiler digest for reproducing an artifact.
    For the [appointment project](../examples/appointments/README.md), the
    minute grid covers 2,882 decisions. The database and UI have their own
    tests. A passing grid does not establish the behavior of every request.
-3. Run `.\bin\v4.0.0\appointments\OpenAppointments.exe` in the extracted SDK.
+3. Run `.\bin\v5.0.0\appointments\OpenAppointments.exe` in the extracted SDK.
    Try booking, duplicate submission, moving, cancellation and read-only
    fallback in the [documented sequence](../examples/appointments/README.md#use-the-desktop-and-real-storage).
 4. Try [equipment loans](../examples/loans/README.md) with the same binaries.

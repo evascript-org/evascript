@@ -108,6 +108,9 @@ function validateTrial(dir){
   const plan=parsed(dir+"/plan.json");
   assert.equal(plan.id,sha(JSON.stringify(plan.body)));
   const {bindings, facts}=plan.body;
+  const version=call(exe,["--version"]).match(/^EvaScript (\S+) /);
+  assert(version,"Missing compiler version");
+  assert.equal(bindings.compiler,version[1]);
   assert.equal(bindings.compilerHash,sha(fs.readFileSync(exe)));
   assert.equal(bindings.report,digest(dir+"/package/acceptance.json"));
   assert.equal(bindings.proposal,digest("examples/returns/policy.eva"));

@@ -1,4 +1,4 @@
-# Standard library 5.0 preview
+# Standard library 5.0
 
 [Current inventory](library-v5.json) · [4.0 inventory](library-v4.json) · [Language](language.md) · [Local packages](packages.md) · [Portability](targets.md)
 

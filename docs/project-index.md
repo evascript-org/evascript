@@ -67,7 +67,7 @@ Input and output columns and rule operators are local to the contract.
 The index does not interpret them as calls to application functions.
 Use `eva check` for type and domain diagnostics.
 
-In the 5.0 preview, a named [handoff plan](evolution.md) has symbol kind
+In 5.0, a named [handoff plan](evolution.md) has symbol kind
 `evolution`. Run `eva inspect examples/continuity/main.eva --json` on Windows.
 Find the exported symbol `dispatch`, then select `behavior.sites` whose `from`
 matches its ID. The `current`, `candidate`, `preserve` and `handoff` operations

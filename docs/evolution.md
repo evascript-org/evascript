@@ -1,4 +1,4 @@
-# Module handoff in the 5.0 preview
+# Module handoff in EvaScript 5.0
 
 [简体中文](evolution.zh-CN.md) · [Projects](projects.md) · [Queue contract](../examples/continuity/dispatch.eva) · [Receiver](../examples/continuity/receive.eva)
 
@@ -12,7 +12,7 @@ The queue below exercises the explicit candidate path.
 
 ## Run the example
 
-Check that `eva --version` shows `5.0.0-preview.4`. The compiler embeds the
+Check that `eva --version` shows `5.0.0`. The compiler embeds the
 template and runtime. You can create and build this project offline.
 
 ```text

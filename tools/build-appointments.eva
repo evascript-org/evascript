@@ -2,7 +2,7 @@
 ; lock, including the storage capability of the current and fallback services.
 (def project "examples/appointments")
 (def options (args))
-(def dir (get options 0 "bin/v5.0.0-preview.4/appointments"))
+(def dir (get options 0 "bin/v5.0.0/appointments"))
 (def plan
   [["desktop.eva" "windows" "AppointmentDesk.exe"]
    ["service.eva" "storage" "BookingService.exe"]

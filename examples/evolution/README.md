@@ -1,6 +1,6 @@
 # 接管运行中的程序
 
-**5.0 预览版用户**可以直接运行 `eva new Relay --template evolution`，参阅[语言和编译器的模块接管指南](../../docs/evolution.zh-CN.md)。以下内容保留了早期对照实验及其 4.0 验证方法。
+**5.0 用户**可以直接运行 `eva new Relay --template evolution`，参阅[语言和编译器的模块接管指南](../../docs/evolution.zh-CN.md)。以下内容保留了早期对照实验及其 4.0 验证方法。
 
 这是 EvaScript 5.0 的研究实验，使用现有的 EvaScript 4.0 编译器。策略求解、独立验证和寻找分歧用 EvaScript 实现。Node.js 负责装载 Wasm、隔离预演、批准切换和记录结果。它未修改已发布的语言语义或命令。
 

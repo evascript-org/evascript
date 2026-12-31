@@ -13,9 +13,9 @@ $app = 'examples/appointments'
 .\bin\check\EvaView.exe --folder $app --graph targets --case 4
 ```
 
-The [plan](../examples/appointments/targets.plan.json) includes both desired builds and desired rejections. The 5.0.0-preview.4 sample reproduces 12 images in two independent trees and rejects 7 unsupported combinations before building. EvaView numbers cases from zero. Use `--case 4` to see the Linux HTTP server or `--case 5` to trace the same entry to the missing listener capability on Wasm. A green byte comparison and a test observation answer different questions. An empty observation means that these hosts supplied no comparable behavior sample for this entry.
+The [plan](../examples/appointments/targets.plan.json) includes both desired builds and desired rejections. The 5.0.0 sample reproduces 12 images in two independent trees and rejects 7 unsupported combinations before building. EvaView numbers cases from zero. Use `--case 4` to see the Linux HTTP server or `--case 5` to trace the same entry to the missing listener capability on Wasm. A green byte comparison and a test observation answer different questions. An empty observation means that these hosts supplied no comparable behavior sample for this entry.
 
-We collected [103 observations](../examples/appointments/targets.tests.json) with 5.0.0-preview.4. All values matched 4.0.0. Each of the eight runs includes the digest of the tested image.
+We collected [103 observations](../examples/appointments/targets.tests.json) with 5.0.0. All values matched 4.0.0. Each of the eight runs includes the digest of the tested image.
 
 | Entry | Hosts | Samples per host | Total |
 | --- | --- | ---: | ---: |
@@ -27,7 +27,7 @@ One offline Playwright Headless Shell reproduced the eight UI states using click
 
 With the same lock and plan, all 12 binaries differ from 4.0.0. Comparing both digests and observed behavior helps distinguish a change to compiler output from a change a user can observe on the sampled inputs.
 
-| Entry | Target | 4.0.0 bytes | 5.0.0-preview.4 bytes | Change in bytes |
+| Entry | Target | 4.0.0 bytes | 5.0.0 bytes | Change in bytes |
 | --- | --- | ---: | ---: | ---: |
 | `quote.eva` | windows | 91,136 | 92,672 | +1,536 |
 | `quote.eva` | linux | 96,168 | 96,264 | +96 |
@@ -42,7 +42,7 @@ With the same lock and plan, all 12 binaries differ from 4.0.0. Comparing both d
 | `desktop.eva` | windows | 218,112 | 219,648 | +1,536 |
 | `previous.eva` | storage | 201,728 | 203,264 | +1,536 |
 
-The [paired report](../examples/appointments/targets.json) identifies the 5.0.0-preview.4 Windows compiler by its SHA-256 digest `b4ed6831043ab30d2b9a831d1f072013b5b3e947ce5a4930fd63c28bf2a1cbad`. The Linux compiler has SHA-256 `a06be976844c2bee81bc77fe4090cb52df1bae3427c5ca6d75a7f0a73c4c34e4`. Supplying the 4.0.0 receipts failed with `invalid_observation`. Keep each compiler with the samples it produced. The [performance data](performance-v3.1.md) covers the earlier 3.1 builds.
+The [paired report](../examples/appointments/targets.json) identifies the 5.0.0 Windows compiler by its SHA-256 digest `01ad7bbb511ba9999a86cf6dce58f40cde7a27ab939d9541040a4883fabbcf46`. The Linux compiler has SHA-256 `1b3e42dcebdd96a4576c7a1a4f690dda64f2215ee133d03ea770b58ab198511c`. Supplying the 4.0.0 receipts failed with `invalid_observation`. Keep each compiler with the samples it produced. The [performance data](performance-v3.1.md) covers the earlier 3.1 builds.
 
 The Linux host check also compares six Android source files against `host-android.sha256` from Windows. Both the incoming compiler and a fresh self-build generate C and a header for the counter UI, a kernel with explicit UTF-8 imports and [Pocket](../examples/pocket/README.md). This comparison covers source generation. The [Android guide](android-native.md) covers native linking and APK verification separately.
 

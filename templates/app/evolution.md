@@ -1,6 +1,6 @@
 # @NAME@
 
-This console project uses the evolution support built into EvaScript 5.0 preview.
+This console project uses the evolution support built into EvaScript 5.0.
 Run these commands from the project directory. Run `eva run src/capacity.eva`
 to see a goal recover an allocation that satisfies all hard constraints
 but loses a tie on the second objective.

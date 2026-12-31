@@ -1,0 +1,65 @@
+; A single process owns a rolling application value. Every round flips
+; the objective without changing the signature. The old code still runs
+; after the repair, but it must not be accepted under the new contract.
+(import "std/goal" :as g)
+(import "std/memory" :as memory)
+
+(goal low
+  (inputs [a 0 999]) (outputs [x 0 999])
+  (minimize x) (minimize x) (minimize x) (minimize x)
+  (minimize x) (minimize x) (minimize x) (minimize x))
+(goal high
+  (inputs [a 0 999]) (outputs [x 0 999])
+  (maximize x) (maximize x) (maximize x) (maximize x)
+  (maximize x) (maximize x) (maximize x) (maximize x))
+
+; Also train and decode a nonconstant multi-output model in every round.
+; The second column is the residual of the first.
+(goal allocate
+  (inputs [supply -3 5] [need -3 5])
+  (outputs [sent -3 5] [left 0 8])
+  (require :available (<= sent supply))
+  (require :requested (<= sent need))
+  (require :balance (= (+ sent left) supply))
+  (maximize sent))
+
+(fn demand [ok where]
+  (if ok true (fail (str "goal stress failed at " where))))
+(fn proved [response]
+  (demand (and (= :ready (get response :status)) (= 1000 (get response :examined))
+               (= 1000000 (get response :evaluated))) :coverage)
+  (get response :program))
+(fn round-trip [p]
+  (let [copy (g/restore (g/source p))]
+    (demand (and (g/program? copy) (= p copy)) :restore)
+    copy))
+(fn cycle [i previous]
+  (let [up (= 1 (% i 2)) plan (if up high low) before (if up [0] [999])
+        after (if up [999] [0]) xs [(% i 1000)]
+        made (g/solve plan) p (proved made) old (if previous previous (proved (g/solve low)))
+        checked (g/check plan old) fixed (g/repair plan old) q (proved fixed)
+        observed (g/observe plan xs before) r (proved observed)
+        fit (g/solve allocate) program (round-trip (get fit :program))
+        a (- (% i 9) 3) b (- (% (* i 5) 9) 3) first-out (if (< a b) a b)]
+    (demand (and (= (get checked :status) :conflict) (= 1000000 (get checked :evaluated))
+                 (= :objective (get (get checked :witness) :kind)) (= nil (get checked :program))) :stale)
+    (demand (and (= before (g/decide old xs)) (= after (g/decide p xs))
+                 (= after (g/decide q xs)) (= after (g/decide r xs))
+                 (= after (get observed :decision)) (= :repaired (get observed :action))
+                 (get fixed :changed) (get observed :changed)) :repair)
+    (demand (and (= 6561 (get fit :evaluated))
+                 (= [first-out (- a first-out)] (g/decide program [a b]))
+                 (= nil (g/decide program [6 0]))) :allocation)
+    [(round-trip q) (+ (get made :searched) (get fixed :searched)
+                       (get observed :searched) (get fit :searched))]))
+(fn repeat-rounds [n interval i previous]
+  (if (> i n) true
+    (let [pair (cycle i previous)]
+      (if (or (= i 1) (= i n) (= 0 (% i interval)))
+        (print (json [i (get pair 1) (memory/stats)])) nil)
+      (repeat-rounds n interval (+ i 1) (first pair)))))
+(fn exercise [n interval]
+  (demand (and (<= 1 n 1000000) (<= 1 interval n)) :range)
+  (print (json [0 0 (memory/stats)]))
+  (repeat-rounds n interval 1 nil))
+(export exercise)

@@ -6,7 +6,7 @@
 
 EvaScript is a self-hosted language with Lisp-style syntax. Write ordinary `.eva` files, compile them to Windows x64, Linux x86-64 or WebAssembly. Generate [Android native sources](docs/android-native.md) for NDK Clang. Then use the native EvaView workbench to follow an action from the UI to the decision and the data it changed.
 
-## 5.0.0-preview.4 · Write a goal and verify the generated program
+## 5.0.0 · Write a goal and verify the generated program
 
 A service has four slots and two queues. Both `[1,3]` and `[2,2]` minimize
 the squared backlog for demand `[2,3]`. The second preference favors the
@@ -29,7 +29,7 @@ eva pack Orders
 ```
 
 [Goal programming guide](docs/goals.md) · [API](docs/library.md#stdgoal).
-This preview supports finite integer decisions and fixed rule syntax.
+This release supports finite integer decisions and fixed rule syntax.
 Ambiguous goals and incomplete searches leave the previous module in place.
 
 ### Discover missing state and connect modules
@@ -45,7 +45,7 @@ Four counterexamples teach it to handle stock limits and issue consecutive recei
 Only a candidate that passes the live contract and both independent starts can take over.
 The [queue example](docs/evolution.md) compares handwritten versions.
 
-Use the verified SDK artifact from a successful [main build](https://github.com/evascript-org/evascript/actions/workflows/verify.yml) or build locally on Windows x64 with `pwsh -File tools/check.ps1` and run the compiler under `bin/check/`. The 4.0 downloads below remain stable.
+Use the verified SDK artifact from a successful [main build](https://github.com/evascript-org/evascript/actions/workflows/verify.yml) or build locally on Windows x64 with `pwsh -File tools/check.ps1` and run the compiler under `bin/check/`.
 
 ```text
 eva new Depot --template evolution
@@ -57,9 +57,9 @@ eva run Depot/src/connect.eva
 
 ## Create your first app
 
-**EvaScript 4.0.0** · [Windows x64 installer](https://github.com/evascript-org/evascript/releases/download/v4.0.0/EvaScript-4.0.0-windows-x64.msi) · [Full offline SDK](https://github.com/evascript-org/evascript/releases/download/v4.0.0/EvaScript-4.0.0-x64.zip) · [Release notes and SHA-256 checksums](https://github.com/evascript-org/evascript/releases/tag/v4.0.0)
+**EvaScript 5.0.0** · [Windows x64 installer](https://github.com/evascript-org/evascript/releases/download/v5.0.0/EvaScript-5.0.0-windows-x64.msi) · [Full offline SDK](https://github.com/evascript-org/evascript/releases/download/v5.0.0/EvaScript-5.0.0-x64.zip) · [Release notes and SHA-256 checksums](https://github.com/evascript-org/evascript/releases/tag/v5.0.0)
 
-On Windows, double-click the MSI to install for your user account. It updates PATH and upgrades a previous 3.5.1 installation. Open a new terminal and run `eva --version` to confirm it prints `EvaScript 4.0.0`. The installer is unsigned.
+On Windows, double-click the MSI to install for your user account. It updates PATH and upgrades a previous 4.0.0 installation. Open a new terminal and run `eva --version` to confirm it prints `EvaScript 5.0.0`. The installer is unsigned.
 
 To keep an older compiler, extract the SDK into a new directory. Run `.\eva.exe --version` there on Windows. On Linux x86-64, run `chmod +x eva-linux.elf` and `./eva-linux.elf --version`. Use the path to your compiler in place of `eva` below if it is not on PATH.
 
@@ -96,7 +96,7 @@ cross-build comparison tools.
 
 Our goal is a high-performance, general-purpose language that coding assistants can write efficiently and people can understand by inspecting program behavior. You or your existing assistant edit `.eva` files directly. EvaScript compiles the program and checks it against independently defined rules. People use EvaView to review the results, resolve ambiguity and decide what may ship.
 
-The [4.0.0 source build](docs/migration.md) includes an offline SDK, a persistent appointment application and a second exercise for [equipment loans](examples/loans/README.md). Work on ordinary scripts and review their results without connecting a model. The [roadmap](docs/roadmap-v3.md) keeps independent onboarding and a [five-person usability study](docs/study.md) open.
+The [5.0.0 source build](docs/migration.md) includes an offline SDK, a persistent appointment application and a second exercise for [equipment loans](examples/loans/README.md). Work on ordinary scripts and review their results without connecting a model. The [roadmap](docs/roadmap-v3.md) keeps independent onboarding and a [five-person usability study](docs/study.md) open.
 
 ## Build a native Android checklist
 
@@ -168,7 +168,7 @@ To try the real [desktop application and SQLite service](examples/appointments/R
 
 ```powershell
 .\eva.exe run --tools tools/build-appointments.eva
-.\bin\v4.0.0\appointments\OpenAppointments.exe
+.\bin\v5.0.0\appointments\OpenAppointments.exe
 ```
 
 [Language reference](docs/language.md) · [Standard library](docs/library.md) · [Diagnostics and trace formats](docs/contracts.md) · [Visual review guide](docs/evaview.md) · [Offline SDK and migration](docs/migration.md)
@@ -268,7 +268,7 @@ Set-Location evascript
 
 The compiler, runtime and application build tools are written in EvaScript. The compiler embeds the SDK. You can build and run these examples offline without Go, Python or Node.js.
 
-Use `.\eva.exe run --tools tools/make-sdk.eva -- bin/portable` to build the full developer kit in a **new** directory. Extract `bin/portable/EvaScript-4.0.0-x64.zip` and run `.\eva.exe run --tools tools/verify-sdk.eva` from the extracted root. Use `--tools` or `--host` only with trusted code.
+Use `.\eva.exe run --tools tools/make-sdk.eva -- bin/portable` to build the full developer kit in a **new** directory. Extract `bin/portable/EvaScript-5.0.0-x64.zip` and run `.\eva.exe run --tools tools/verify-sdk.eva` from the extracted root. Use `--tools` or `--host` only with trusted code.
 
 ## Review an AI change without reading code
 
@@ -295,7 +295,7 @@ EvaRepair opens with a [real two-attempt run](examples/shipping-repair/record/re
 
 ```powershell
 .\eva.exe run --tools examples/shipping-repair/build.eva
-.\bin\v4.0.0\EvaRepair.exe
+.\bin\v5.0.0\EvaRepair.exe
 .\eva.exe run --tools examples/shipping-repair/experiment.eva -- bin/recheck retry
 ```
 
@@ -307,10 +307,10 @@ In the [shipping demo](examples/shipping-guard/README.md), deleting the two fail
 
 ```powershell
 .\eva.exe run --tools examples/shipping-guard/build.eva
-.\bin\v4.0.0\EvaGuard.exe
+.\bin\v5.0.0\EvaGuard.exe
 ```
 
-The build records five comparisons and four single-case replays. EvaGuard displays the captured evidence on the desktop or in `bin/v4.0.0/EvaGuard.html`. [Run the verifier directly](docs/guard.md#try-the-shipping-check) to check another implementation. Keep the verifier and the expected approval digest outside the proposing agent's control. A single matching replay cannot pass the full check.
+The build records five comparisons and four single-case replays. EvaGuard displays the captured evidence on the desktop or in `bin/v5.0.0/EvaGuard.html`. [Run the verifier directly](docs/guard.md#try-the-shipping-check) to check another implementation. Keep the verifier and the expected approval digest outside the proposing agent's control. A single matching replay cannot pass the full check.
 
 ## Catch an incorrect change and a missing change
 

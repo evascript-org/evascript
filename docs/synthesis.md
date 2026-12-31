@@ -2,7 +2,7 @@
 
 [简体中文](synthesis.zh-CN.md) · [Handoff and checkpoints](evolution.md) · [Inventory service](../examples/continuity/reservations.eva) · [Five observations](../examples/continuity/reservations.json)
 
-EvaScript `5.0.0-preview.4` can derive a replacement for a running module from its observable transitions. A `rebuild` clause links the local learner. Verification finds a counterexample, feeds one more observation to the learner and tests the next proposal from the original cut. A successful switch returns a new session. Both compilation and learning run offline.
+EvaScript `5.0.0` can derive a replacement for a running module from its observable transitions. A `rebuild` clause links the local learner. Verification finds a counterexample, feeds one more observation to the learner and tests the next proposal from the original cut. A successful switch returns a new session. Both compilation and learning run offline.
 
 When the public projection loses information, or when several recovered
 programs need to work together, use [active discovery and composition](discovery.md).
@@ -10,7 +10,7 @@ The inventory example below uses plain `rebuild` with a sufficient public projec
 
 ## Try the inventory service
 
-From a writable directory use the Windows or Linux x64 preview compiler. Replace `eva` with its full path if needed.
+From a writable directory use the Windows or Linux x64 compiler. Replace `eva` with its full path if needed.
 
 ```text
 eva new Depot --template evolution

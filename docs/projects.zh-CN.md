@@ -51,7 +51,7 @@ Linux 上把 `.\eva.exe` 换成 `./eva`。新建时指定一个还不存在的�
 | --- | --- |
 | `eva new Counter` 或 `eva new Counter --template web` | `dist/web/Counter.html`，内嵌 WebAssembly |
 | `eva new Orders --template goal` | [根据规则生成决策](goals.zh-CN.md)，构建当前系统的原生控制台应用 |
-| `eva new Relay --template evolution` | [5.0 预览版](evolution.zh-CN.md)控制台工程，含[库存自动重建](synthesis.zh-CN.md)、队列接管、测试与跨进程示例 |
+| `eva new Relay --template evolution` | [5.0 接管示例](evolution.zh-CN.md)控制台工程，含[库存自动重建](synthesis.zh-CN.md)、队列接管、测试与跨进程示例 |
 | `eva new Tool --template console` | 根据当前系统生成 `dist/windows/Tool.exe` 或 `dist/linux/Tool.elf` |
 | `eva new Desk --template desktop` | `dist/windows/Desk.exe`，原生 Windows 界面 |
 | `eva new Phone --template android` | `dist/android/eva_native.c` 和 `eva_native.h` |

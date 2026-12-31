@@ -1,0 +1,42 @@
+(import "std/http" :as http)
+(import "std/goal" :as g)
+
+; Keep the first verified plan alive for the whole server lifetime.
+; Repairs are request-local. The next request must still see the old plan.
+(goal first-queue
+  (inputs [a 0 3] [b 0 3]) (outputs [x 0 3] [y 0 3])
+  (require :capacity (<= (+ x y) 3))
+  (require :a (<= x a)) (require :b (<= y b))
+  (maximize (+ x y)) (maximize x))
+(goal second-queue
+  (inputs [a 0 3] [b 0 3]) (outputs [x 0 3] [y 0 3])
+  (require :capacity (<= (+ x y) 3))
+  (require :a (<= x a)) (require :b (<= y b))
+  (maximize (+ x y)) (maximize y))
+(goal undecided
+  (inputs [a 0 3] [b 0 3]) (outputs [x 0 3] [y 0 3])
+  (require :capacity (<= (+ x y) 3))
+  (require :a (<= x a)) (require :b (<= y b))
+  (maximize (+ x y)))
+
+(def prior (get (g/solve first-queue) :program))
+(def inputs [[0 0] [0 1] [0 2] [0 3] [1 0] [1 1] [1 2] [1 3]
+             [2 0] [2 1] [2 2] [2 3] [3 0] [3 1] [3 2] [3 3] [0 4] [1.5 3]])
+(fn decisions [program] (map (lambda [x] (g/decide program x)) inputs))
+(fn changed [r]
+  (let [p (get r :program)]
+    [(get r :status) (get r :action) (get r :changed)
+     (get r :examined) (get r :evaluated) (get r :decision)
+     (if p (decisions p) nil) (g/decide prior [3 3])]))
+(fn handle [request]
+  (let [path (get request :target)]
+    {:status 200 :body
+      (match path
+        "/repair" (changed (g/maintain second-queue prior [3 3]))
+        "/correct" (changed (g/observe first-queue [3 3] [0 3]))
+        "/keep" (changed (g/observe first-queue [3 3] [3 0]))
+        "/reject" (changed (g/repair undecided prior))
+        "/copy" (decisions (g/restore (g/source prior)))
+        "/decide" (decisions prior)
+        _ nil)}))
+(http/serve (assoc (http/options 0) :max-clients 16 :request-timeout-ms 15000) handle)

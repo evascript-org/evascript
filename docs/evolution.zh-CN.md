@@ -1,4 +1,4 @@
-# EvaScript 5.0 预览版的模块接管
+# EvaScript 5.0 的模块接管
 
 [English](evolution.md) · [工程命令](projects.zh-CN.md) · [完整队列契约](../examples/continuity/dispatch.eva) · [第二个进程](../examples/continuity/receive.eva)
 
@@ -8,7 +8,7 @@
 
 ## 先跑一次
 
-使用 `eva --version` 显示为 `5.0.0-preview.4` 的编译器。单个编译器已内置模板和求解器，创建工程和编译不需要联网、Node.js 或额外下载库。下面的命令在可写目录中创建一个新应用。
+使用 `eva --version` 显示为 `5.0.0` 的编译器。单个编译器已内置模板和求解器，创建工程和编译不需要联网、Node.js 或额外下载库。下面的命令在可写目录中创建一个新应用。
 
 ```text
 eva new Relay --template evolution

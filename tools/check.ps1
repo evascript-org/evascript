@@ -93,7 +93,7 @@ try {
     if ($Full) {
         # Node runs independent test hosts. It is never part of an EvaScript application.
         $node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-        foreach ($test in 'apps', 'goals', 'goal-models', 'goal-learn',
+        foreach ($test in 'apps', 'goals', 'goal-models', 'goal-learn', 'goal-stress/run', 'goal-service/run',
                               'evolution', 'evolution-models', 'policy-models', 'evolution-android/run',
                               'synthesis', 'synthesis-parity', 'synthesis-models', 'synthesis-android/run',
                               'composition', 'discovery', 'discovery-models', 'pipeline-models',

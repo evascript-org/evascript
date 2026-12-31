@@ -1,0 +1,55 @@
+; A constant prior passes one side of the cut by chance. The repair
+; therefore receives a different sequence of counterexamples than solve.
+(import "std/goal" :as g)
+(import "std/collections" :as seq)
+
+(goal prior
+  (inputs [a -111 -108] [b -1 1]) (outputs [x 3 5])
+  (minimize x))
+(goal change
+  (inputs [a -111 -108] [b -1 1]) (outputs [x 3 5])
+  (require :branch (= x (if (<= a -110) (+ b 4) (- 4 b))))
+  (budget 50000))
+
+(fn with-budget [n] (seq/concat [(slice change 0 6) [n] (slice change 7)]))
+(fn demand [ok name] (if ok true (fail (str "branch regression " name))))
+(fn expected [point]
+  (let [a (first point) b (get point 1)]
+    [(if (< a -109) (+ 4 b) (- 4 b))]))
+(def samples
+  (seq/flat-map (lambda [a] (map (lambda [b] [a b]) [-1 0 1])) [-111 -110 -109 -108]))
+(fn verify [r]
+  (let [p (get r :program) feedback (get r :refinements)]
+    (demand (and (= :ready (get r :status)) (= 12 (get r :examined))
+                 (= 36 (get r :evaluated)) (<= 1 (get r :searched) 50000)
+                 (= (get r :examples) (count feedback)) (<= 1 (count feedback) 128)
+                 (<= 1 (get r :rounds) 64)) :proof)
+    (demand (seq/every? (lambda [e] (= (get e :expected) (expected (get e :input)))) feedback) :example)
+    (demand (seq/every? (lambda [x] (= (expected x) (g/decide p x))) samples) :decisions)
+    (demand (= p (g/restore (g/checked-source change p))) :export)))
+(def old (get (g/solve prior) :program))
+(def frozen (g/source old))
+(def solved (g/solve change))
+(def fixed (g/repair change old))
+(def observed (g/observe change [-111 0] [3]))
+(verify solved)
+(verify fixed)
+(verify observed)
+(demand (and (get fixed :changed) (get observed :changed) (= :repaired (get observed :action))
+             (= [4] (get observed :decision)) (= :constraint (get (get observed :detected) :kind)))
+        :publication)
+(def cost (get fixed :searched))
+(def exact (g/repair (with-budget cost) old))
+(demand (= exact fixed) :exact)
+(fn short [n]
+  (let [limited (g/repair (with-budget n) old)]
+    (demand (and (= :unknown (get limited :status)) (= :budget (get (get limited :witness) :kind))
+                 (= n (get limited :searched)) (= nil (get limited :program))
+                 (= nil (get limited :decision)) (not (get limited :changed))) :refusal)))
+(short 0)
+(short 1)
+(short (- cost 1))
+(demand (and (= frozen (g/source old)) (= [3] (g/decide old [-111 0]))
+             (= :conflict (get (g/check change old) :status))) :retention)
+(print (json [(get solved :searched) cost (get observed :searched)
+              (get fixed :rounds) (get fixed :examples)]))

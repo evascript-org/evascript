@@ -34,8 +34,8 @@ Windows 与 Linux x64 控制台可以用 `std/parallel` 固定分片，或用 [`
 
 ```powershell
 .\eva.exe run examples/parallel.eva
-.\eva.exe build examples/parallel.eva -o bin/v4.0.0/Parallel.exe
-.\bin\v4.0.0\Parallel.exe
+.\eva.exe build examples/parallel.eva -o bin/v5.0.0/Parallel.exe
+.\bin\v5.0.0\Parallel.exe
 ```
 
 ### 标准库接口
@@ -86,7 +86,7 @@ Windows v3.1 的工作区先保留地址范围，再按使用量提交内存。�
 [运费服务](../examples/server/main.eva) 的第四个命令行参数可调节线程数。下面的命令启动 8 个线程，空闲 60 秒自动退出。总连接上限是 128。
 
 ```powershell
-.\bin\v4.0.0\EvaLocal.exe 8787 0 60 8
+.\bin\v5.0.0\EvaLocal.exe 8787 0 60 8
 ```
 
 配置、超时、错误响应和停止统计见 [HTTP 手册](http.md)。

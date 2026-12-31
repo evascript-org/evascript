@@ -26,7 +26,7 @@ after the full check. The SDK directory must be new.
 
 ```powershell
 .\bin\check\eva.exe run --tools tools/make-sdk.eva -- bin/release
-.\tools\make-cli.ps1 -Sdk bin/release/EvaScript-4.0.0-x64.zip
+.\tools\make-cli.ps1 -Sdk bin/release/EvaScript-5.0.0-x64.zip
 ```
 
 Extract each download on its matching system and run `tests/aot/apps.cjs`
@@ -51,6 +51,29 @@ It rejects preview versions. The MSI uses Windows Installer for per-user
 installation, repair and removal. Each build gets a new package code, so
 compare installed file hashes when reproducing a release. Publish the hash
 of the exact MSI you tested and state whether it is signed.
+
+The Windows installation job uses a clean hosted runner and the pinned
+4.0.0 installer. It exercises upgrade, refusal of a downgrade, repair and
+uninstall in both the default directory and a personal bin directory.
+It also tests a fresh install. The release MSI is the one from that job.
+Only run `tests/aot/installer-upgrade.ps1` on a disposable Windows account.
+
+### Goal service stability
+
+Run a short, local service test with
+`node tests/aot/goal-service/run.cjs bin/check/eva.exe`. On Linux, supply the
+Linux compiler path. The client checks every reply against a separate
+enumeration of feasible assignments. An accepted repair must leave the
+server's original policy available to subsequent requests.
+
+For the extended Windows test, run
+`./tests/aot/goal-service/monitor.ps1 -Compiler bin/check/eva.exe` in PowerShell 7.4+.
+The default test holds one process open for at least two hours. It sends
+345,600 requests in 14,400 waves and samples the server's private memory,
+working set, handles and threads. Failed responses, unreclaimed request
+allocations and handler errors fail the test. After warm-up the last fifth
+of samples may grow by at most 4 MiB of median private memory, four handles
+or one thread compared with the second fifth. Review the samples for trends.
 
 ### Focused checks
 

@@ -2,13 +2,13 @@
 
 [English](synthesis.md) · [接管与存档](evolution.zh-CN.md) · [库存模块](../examples/continuity/reservations.eva) · [五条观测](../examples/continuity/reservations.json)
 
-在 `5.0.0-preview.4` 中，可以只写正在工作的模块、要保留的行为和探索范围。编译器遇到 `rebuild` 时接入本地合成器。程序在当前状态推导候选，从失败路径补充观测，检查通过后切换到新会话。整个过程不需要模型服务、网络、插件或手写迁移函数。
+在 `5.0.0` 中，可以只写正在工作的模块、要保留的行为和探索范围。编译器遇到 `rebuild` 时接入本地合成器。程序在当前状态推导候选，从失败路径补充观测，检查通过后切换到新会话。整个过程不需要模型服务、网络、插件或手写迁移函数。
 
 如果公开投影遗漏了关键状态，或者需要让几个已重建的程序协作，请参阅[主动探测与自动组合](discovery.zh-CN.md)。下面的库存示例使用普通 `rebuild`，所需信息都在公开投影中。
 
 ## 跑一次库存接管
 
-用 Windows 或 Linux x64 预览版在可写目录中运行。也可以把 `eva` 换成编译器的绝对路径。
+用 Windows 或 Linux x64 编译器在可写目录中运行。也可以把 `eva` 换成编译器的绝对路径。
 
 ```text
 eva new Depot --template evolution

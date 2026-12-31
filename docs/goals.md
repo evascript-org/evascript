@@ -2,7 +2,7 @@
 
 [简体中文](goals.zh-CN.md) · [Project commands](projects.md) · [Learning from behavior](synthesis.md) · [State handoff](evolution.md)
 
-EvaScript 5.0.0-preview.4 can derive a standalone decision function from finite integer domains, constraints and ordered preferences. It works locally with the compiler alone. You supply the meaning of a correct decision. The compiler needs no training cases, prior implementation, network access or API key. English and Chinese rules use a defined grammar.
+EvaScript 5.0.0 can derive a standalone decision function from finite integer domains, constraints and ordered preferences. It works locally with the compiler alone. You supply the meaning of a correct decision. The compiler needs no training cases, prior implementation, network access or API key. English and Chinese rules use a defined grammar.
 
 ## Try one order
 

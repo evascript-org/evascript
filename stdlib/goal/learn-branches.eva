@@ -27,9 +27,17 @@
 (fn split [g rows]
   [(filter (lambda [r] (left? g (first r))) rows)
    (filter (lambda [r] (not (left? g (first r)))) rows)])
+; Size the local search for the arithmetic learner's first layers. With
+; w inputs there are at most w variables, 6 fixed/extreme literals and
+; 2w hints. Allow six operations per variable/atom pair, then at most
+; w squared sparse affine proposals. Preserve the single-axis allowance.
+; scan charges the actual trials and passes only the unspent budget.
 (fn leaf [rows budget]
   (if (or (empty? rows) (= budget 0)) {:examined 0}
-    (math/fit rows (if (< budget 96) budget 96))))
+    (let [width (count (first (first rows))) atoms (+ 6 (* 3 width))
+          layer (+ atoms (* 6 width atoms) (* width width))
+          cap (if (< layer 96) 96 layer)]
+      (math/fit rows (if (< budget cap) budget cap)))))
 (fn branch [guard a b] [:if-le (first guard) (get guard 1) a b])
 ; Preserve deterministic ties. Keep only a small number of residuals,
 ; described by the guard rather than a retained copy of every row.

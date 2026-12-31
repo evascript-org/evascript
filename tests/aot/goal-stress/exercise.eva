@@ -1,0 +1,40 @@
+; The oracle never enters the compiled program. Cross the same public
+; boundaries as a caller that has only contract text and an older version.
+(import "std/goal" :as g)
+(import "std/collections" :as seq)
+(fn verify [ok id message]
+  (if ok true (fail (str "case " id " " message))))
+(fn contract [id text]
+  (let [result (g/parse text)]
+    (verify (and (= :ready (get result :status)) (g/valid? (get result :plan))) id (json result))
+    (get result :plan)))
+(fn snapshot [id plan probes response]
+  (let [p (get response :program) ok (= :ready (get response :status))
+        src (if p (g/checked-source plan p) nil)]
+    (verify (if ok (and (g/program? p) src (= p (g/restore src))) (= nil p)) id :release)
+    (verify (= (get response :examples) (count (get response :refinements))) id :history)
+    [(get response :status) (get response :examined) (get response :evaluated)
+     (get response :witness) (get response :searched) (get response :rounds)
+     (get response :changed) (get response :action) (get response :decision)
+     (get response :detected) (if p (map (lambda [xs] (g/decide p xs)) probes) nil) src]))
+(fn exercise [request]
+  (let [id (first request) plan (contract id (get request 1))
+        previous (contract id (get request 2)) probes (get request 3)
+        prior (g/solve previous) old (get prior :program) stamp (json old)
+        capture (lambda [r] (snapshot id plan probes r))
+        checked (g/check plan old) fixed (g/repair plan old)
+        queries (get request 4) bad (g/parse (get request 5))]
+    (verify (and (= :invalid (get bad :status)) (= nil (get bad :plan))) id :malformed)
+    (verify (and (not (g/valid? old)) (not (g/program? plan))
+                 (= :invalid (get (g/check plan plan) :status))) id :identity)
+    (verify (= stamp (json old)) id :mutation)
+    (if (= :ready (get fixed :status))
+      (let [p (get fixed :program) again (g/repair plan p)]
+        (verify (and (= p (get again :program)) (= 0 (get again :searched))
+                     (not (get again :changed))) id :idempotence)) nil)
+    (seq/concat [[(snapshot id previous probes prior) (capture (g/solve plan))
+                  (capture checked) (capture fixed)]
+                 (map (lambda [q] (capture (g/observe plan (first q) (get q 1)))) queries)])))
+(fn run-cases [cases i]
+  (if (< i (count cases))
+    (do (print (json (exercise (get cases i)))) (run-cases cases (+ 1 i))) nil))

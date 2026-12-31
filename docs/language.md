@@ -1,10 +1,10 @@
 # EvaScript language contract
 
 The original 3.6 contract below remains a reference for ordinary programs.
-See [4.0 additions](v4.md) and the [5.0 preview](evolution.md) for the
+See [4.0 additions](v4.md) and the [5.0 handoff guide](evolution.md) for the
 `evolution` declaration, the eleven session operations, [automatic rebuilding](synthesis.md),
 [active discovery and composition](discovery.md) and the finite policy solver.
-The preview also reserves the `evolution` form and reports `E_EVOLUTION` for malformed contracts.
+The compiler also reserves the `evolution` form and reports `E_EVOLUTION` for malformed contracts.
 
 A [goal declaration](goals.md) lowers to typed data. `(goal name (inputs ...) (outputs ...) ...)`
 binds a module value. Omit the name to construct an inline goal. The compiler
